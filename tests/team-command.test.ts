@@ -374,3 +374,64 @@ test("status prints the tickets under way, by priority, and says when one waits 
   assert.ok(down.out_lines.some((l) => /^agent-control\s+control\s+Stopped/.test(l)), down.out_lines.join("\n"));
   assert.ok(down.out_lines.includes("tickets: unavailable"));
 });
+
+// ------------------------------------------- l'hôte répond au laptop sur un ticket (plan 3d, tâche 2)
+
+const TICKET_REPLY = {
+  ticket: { id: "T-1", title: "Paginate", description: "d", status: "human-review", priority: 2, repositories: [{ name: "web", base: "main" }] },
+  subtasks: [
+    { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, text: "The list\nmore" },
+    { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", text: "The API" },
+    { id: "T-1.3", ticket: "T-1", repository: "web", position: 1, rank: 3, status: "ready", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Fix it" },
+  ],
+  requests: [], comments: [],
+};
+const MISSION_REPLY = { spec: "# Spec\n", answers: "A1\n", split: null };
+const inControl = (): FakeIncus => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  return fake;
+};
+
+test("team ticket prints the stack of the ticket's repository, bottom first, the fixes counted, the unfinished and the mission files", async () => {
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(TICKET_REPLY) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")), {
+    id: "T-1", title: "Paginate", status: "human-review",
+    stacks: [{ repository: "web", base: "origin/main", specDir: null, subtasks: [
+      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
+      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
+    ] }],
+    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n",
+  });
+  const missing = project(inControl(), [{ match: "forge-team ticket T-7 --json", code: 1, stderr: "forge-team: ticket not found: T-7\n" }]).ctx;
+  assert.equal(await cmdTeam(missing, ["ticket", "T-7"]), 1);
+  assert.ok(missing.err_lines.some((l) => l.includes("ticket not found: T-7")), missing.err_lines.join("\n"));
+});
+
+test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
+  const prs = [{ subtask: "T-1.1", url: "https://github.com/o/web/pull/1" }];
+  const client = "/opt/forge/lib/orchestrator/human-client.ts";
+  const { ctx } = project(inControl(), [
+    { match: "id -u forge-orch", stdout: "1002\n" },
+    { match: "id -g forge-orch", stdout: "1002\n" },
+    { match: client, stdout: '{"ok":true}\n' },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["shipped", "T-1"], { stdin: async () => JSON.stringify(prs) }), 0);
+  const i = ctx.calls.findIndex((c) => c.includes(client));
+  const run = ctx.calls[i]!.join(" ");
+  assert.ok(run.includes("exec agent-control --user 1002 --group 1002 "), run);
+  assert.ok(!run.includes("--user 1001") && !run.includes("https://"), run);
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "shipped", id: "T-1", prs });
+
+  const refused = project(inControl(), [
+    { match: "id -u forge-orch", stdout: "1002\n" },
+    { match: "id -g forge-orch", stdout: "1002\n" },
+    { match: client, code: 1, stdout: '{"ok":false,"error":"T-1 is dev: only a reviewed ticket is shipped"}\n', stderr: "T-1 is dev: only a reviewed ticket is shipped\n" },
+  ]).ctx;
+  assert.equal(await cmdTeam(refused, ["merged", "T-1"]), 1);
+  assert.ok(refused.err_lines.some((l) => l.includes("T-1 is dev: only a reviewed ticket is shipped")), refused.err_lines.join("\n"));
+});

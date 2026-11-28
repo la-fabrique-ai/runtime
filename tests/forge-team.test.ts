@@ -136,6 +136,21 @@ test("control: ticket prints a request without answer as WAITING", async () => {
   assert.match(r.stdout, /request 1 on T-1\.1: WAITING\nWhich limit\?\n/);
 });
 
+// Lu par l'hôte (forge team ticket) : la réponse du canal, en JSON.
+test("control: ticket --json prints the reply's ticket, sub-tasks, requests and comments; mission --json the three files", async () => {
+  const reply = {
+    ticket: { id: "T-1", title: "Paginate", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
+    subtasks: [], requests: [], comments: [],
+  };
+  answer = JSON.stringify({ ok: true, ...reply });
+  const r = await control(["ticket", "T-1", "--json"]);
+  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, reply]);
+  assert.equal(received.at(-1), JSON.stringify({ op: "ticket", id: "T-1" }));
+  answer = JSON.stringify({ ok: true, mission: { spec: "s", answers: null, split: null } });
+  const m = await control(["mission", "T-1", "--json"]);
+  assert.deepEqual([m.code, JSON.parse(m.stdout)], [0, { spec: "s", answers: null, split: null }]);
+});
+
 test("with the channel's socket, done is a usage error; without it, tickets is", async () => {
   const done = await control(["done"]);
   assert.equal(done.code, 64);

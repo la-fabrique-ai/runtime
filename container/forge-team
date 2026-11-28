@@ -33,8 +33,8 @@ const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-repo
        forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
        forge-team status`;
 const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
-       forge-team ticket <id>
-       forge-team mission <id> <spec|answers|split>
+       forge-team ticket <id> [--json]
+       forge-team mission <id> <spec|answers|split> | --json
        forge-team problems [--json]
        forge-team open <id>
        forge-team write-mission <id> <spec|answers|split>   (the text on stdin)
@@ -71,10 +71,11 @@ function controlRequest(command, args) {
       return statuses.length === 0 ? { op: "tickets" } : { op: "tickets", status: statuses };
     }
     case "ticket":
-      exactly(1, "a ticket id");
+      if (!(args.length === 1 || (args.length === 2 && args[1] === "--json"))) usage("ticket takes a ticket id, and --json");
       return { op: "ticket", id: args[0] };
     case "mission":
-      exactly(2, "a ticket id and spec, answers or split");
+      exactly(2, "a ticket id and spec, answers or split, or --json");
+      if (args[1] === "--json") return { op: "mission", id: args[0], file: null };
       if (!FILES.includes(args[1])) usage("the file is spec, answers or split");
       return { op: "mission", id: args[0], file: args[1] };
     case "problems":
@@ -221,6 +222,10 @@ function printControl(req, reply) {
       for (const p of reply.problems) w(`problem: ${p}`);
       return;
     case "ticket": {
+      // --json : ce que l'hôte lit (forge team ticket).
+      if (process.argv.includes("--json")) {
+        return w(JSON.stringify({ ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments }));
+      }
       const t = reply.ticket;
       w(`${t.id} [${t.status}] P${t.priority} ${t.title}`);
       w(`repositories: ${t.repositories.map((r) => `${r.name} (base ${r.base})`).join(", ")}`);
@@ -250,6 +255,7 @@ function printControl(req, reply) {
       return;
     }
     case "mission": {
+      if (req.file === null) return w(JSON.stringify(reply.mission));
       const text = reply.mission[req.file];
       if (text === null) {
         process.stderr.write("(none)\n");
