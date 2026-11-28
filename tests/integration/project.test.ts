@@ -112,6 +112,16 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   must("second team converge", forge(["team", "converge"]));
   assert.equal(inControl(["systemctl", "is-active", "forge-orchestrator"]).stdout.trim(), "active");
   assert.equal(mainPid(), pid, "the second converge restarted the orchestrator");
+  // Le canal réservé (plan 3d) : forge-orch l'atteint (le refus d'un ticket
+  // inconnu vient du canal lui-même), aiuser non (le client sort en 2).
+  const CLIENT = "/opt/forge/lib/orchestrator/human-client.ts";
+  const MERGED = JSON.stringify({ op: "merged", id: "T-404" });
+  assert.match(must("the reserved socket's mode", inControl(["stat", "-c", "%a %U", "/run/forge-orch/human.sock"])).stdout, /^600 forge-orch$/m);
+  const byOrch = await asOrch(["node", CLIENT], MERGED);
+  assert.equal(byOrch.status, 1, raw("human-client as forge-orch", byOrch));
+  assert.match(byOrch.stderr, /T-404/);
+  const byAiuser = await asAiuser(CONTROL, ["sh", "-c", `echo '${MERGED}' | node ${CLIENT}`]);
+  assert.equal(byAiuser.status, 2, raw("human-client as aiuser", byAiuser));
   // La suite joue le rôle de l'orchestrateur sur la socket : le vrai, qui
   // reprendrait les missions perdues, s'arrête.
   must("stop the orchestrator", inControl(["systemctl", "stop", "forge-orchestrator"]));

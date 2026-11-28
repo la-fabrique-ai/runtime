@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { connect } from "node:net";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
@@ -214,4 +215,116 @@ test("tickets: a ticket whose requests cannot be read is a problem line, the oth
   assert.equal(r.ok, true);
   assert.deepEqual(r.tickets.map((t) => [t.id, t.waiting]), [["T-1", 0]]);
   assert.ok(r.problems.includes("T-1: request 1 is unreadable"), JSON.stringify(r.problems));
+});
+
+// ------------------------------------------------- le canal réservé (plan 3d, tâche 1)
+
+const human = (d: ChannelDeps, req: unknown) => handleChannel(d, JSON.stringify(req), "human");
+
+// T-1 en human-review, deux sous-tâches finies dans web.
+async function reviewed(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[] }> {
+  const { d, tickets, logs } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  const b = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", text: "s2" });
+  await tickets.setSubtaskStatus({ id: b.id, status: "done" });
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  return { d, tickets, logs };
+}
+const PRS = [
+  { subtask: "T-1.1", url: "https://github.com/o/web/pull/1" },
+  { subtask: "T-1.2", url: "https://github.com/o/web/pull/2" },
+];
+
+test("shipped: the pull request links and the ticket in pr-review; sent again, nothing changes", async () => {
+  const { d, tickets, logs } = await reviewed();
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.pr), PRS.map((p) => p.url));
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+  assert.deepEqual(logs, ["shipped T-1: 2 pull requests"]);
+  const before = await tickets.listSubtasks({ ticket: "T-1" });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+  assert.deepEqual(await tickets.listSubtasks({ ticket: "T-1" }), before);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+});
+
+test("shipped on a ticket in dev, or with a sub-task of another ticket: refused, no link written", async () => {
+  const { d, tickets } = await reviewed();
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }),
+    { ok: false, error: "T-1 is dev: only a reviewed ticket is shipped" });
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  const r = await human(d, { op: "shipped", id: "T-1", prs: [PRS[0], { subtask: "T-2.1", url: "https://github.com/o/web/pull/9" }] });
+  assert.equal(r.ok, false);
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.pr), [null, null]);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "human-review");
+});
+
+test("merged: a ticket in pr-review is done; one in human-review is refused", async () => {
+  const { d, tickets } = await reviewed();
+  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }),
+    { ok: false, error: "T-1 is human-review: only a ticket in pr-review is merged" });
+  await human(d, { op: "shipped", id: "T-1", prs: PRS });
+  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
+  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: true });
+});
+
+test("the two channels keep their verbs apart: shipped on the Pilot's, create-fixes on the reserved one", async () => {
+  const { d } = await reviewed();
+  assert.deepEqual(await ask(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: false, error: "shipped is not a verb of the channel" });
+  assert.deepEqual(await ask(d, { op: "merged", id: "T-1" }), { ok: false, error: "merged is not a verb of the channel" });
+  assert.deepEqual(await human(d, { op: "create-fixes", id: "T-1", fixes: [] }), { ok: false, error: "create-fixes is not a verb of the channel" });
+  assert.deepEqual(await human(d, { op: "tickets" }), { ok: false, error: "tickets is not a verb of the channel" });
+});
+
+test("serveChannel for the reserved verbs leaves its socket in mode 600", async () => {
+  const { d, dir } = await setup();
+  const path = join(dir, "human.sock");
+  const ac = new AbortController();
+  const served = serveChannel(d, { path, group: null, verbs: "human" }, ac.signal);
+  try {
+    while (!existsSync(path)) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+  } finally {
+    ac.abort();
+    await served;
+  }
+});
+
+// Le client du canal réservé, que l'hôte lance dans le contrôle : une requête
+// sur stdin, la réponse sur stdout ; 0 accepté, 1 refusé (le message sur
+// stderr), 2 sans réponse de la socket.
+const CLIENT = join(import.meta.dirname, "..", "cli", "lib", "orchestrator", "human-client.ts");
+function runClient(socket: string, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [CLIENT, socket], { stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (b) => { stdout += b; });
+    child.stderr.on("data", (b) => { stderr += b; });
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(input);
+  });
+}
+
+test("human-client: accepted is 0, refused is 1 with the message on stderr, no socket is 2", async () => {
+  const { d, tickets } = await reviewed();
+  const dir = mkdtempSync(join(tmpdir(), "forge-human-"));
+  const path = join(dir, "human.sock");
+  const ac = new AbortController();
+  const served = serveChannel(d, { path, group: null, verbs: "human" }, ac.signal);
+  try {
+    while (!existsSync(path)) await new Promise((r) => setTimeout(r, 10));
+    const ok = await runClient(path, JSON.stringify({ op: "shipped", id: "T-1", prs: PRS }));
+    assert.deepEqual([ok.code, ok.stdout.trim()], [0, '{"ok":true}']);
+    assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+    const no = await runClient(path, JSON.stringify({ op: "merged", id: "T-9" }));
+    assert.equal(no.code, 1);
+    assert.match(no.stderr, /T-9/);
+  } finally {
+    ac.abort();
+    await served;
+  }
+  const gone = await runClient(join(dir, "absent.sock"), JSON.stringify({ op: "merged", id: "T-1" }));
+  assert.equal(gone.code, 2);
 });

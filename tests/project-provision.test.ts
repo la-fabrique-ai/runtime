@@ -328,7 +328,7 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
     "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
     "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state --prefix Q" +
-      " --channel /run/forge-orch/channel.sock --channel-group 1001"]) {
+      " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
   const calls = flat(ctx);
