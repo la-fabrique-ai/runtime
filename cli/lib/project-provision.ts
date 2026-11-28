@@ -12,7 +12,7 @@ import { ForgeError, mustSucceed } from "./context.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
-  configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, pullText, pushText, waitReady,
+  configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
@@ -135,9 +135,17 @@ function requireTickets(p: ProjectConfig): void {
 
 // L'adaptateur dans le contrôle : la maison de forge-orch, puis son dossier
 // 0700, l'exécutable (0700) et le fichier d'identifiants (0600) à forge-orch.
-// Sans fichier d'identifiants, celui d'un converge d'avant est retiré.
+// Sans fichier d'identifiants, celui d'un converge d'avant est retiré. La base
+// Markdown d'un converge d'avant n'est plus montée : son device part, le
+// dossier de l'hôte reste.
 async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
   const files = adapterFiles(p)!;
+  if ((await deviceNames(ctx, name)).includes(TICKETS_DEVICE)) {
+    // Le dossier vraiment monté, lu sur le device : la config ne le nomme plus.
+    const source = (await listInstances(ctx)).find((i) => i.name === name)?.devices[TICKETS_DEVICE]?.source ?? "";
+    await mustSucceed("unmount the ticket base", ctx.exec(incus("config", "device", "remove", name, TICKETS_DEVICE)));
+    ctx.out(`The Markdown ticket base is no longer mounted in ${name}: its folder stays on the host${source ? ` (${source})` : ""}.`);
+  }
   for (const dir of [ORCH_HOME, ADAPTER_DIR]) {
     await mustSucceed(`prepare ${dir}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", dir]));
   }
@@ -146,6 +154,13 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
   await push(files.command, ADAPTER_PATH, "700");
   if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
   else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
+}
+
+// Sans adaptateur dans la config, celui d'un converge d'avant quitte le
+// contrôle, son fichier d'identifiants avec lui : une credential qui n'est
+// plus dans la config ne reste pas dans le container.
+async function dropAdapter(ctx: Context, name: string): Promise<void> {
+  await mustSucceed("remove the old ticket adapter", execArgv(ctx, name, ["rm", "-r", "-f", ADAPTER_DIR]));
 }
 
 // Ce que les aides d'agent-files.ts lisent d'un container du projet : le kit
@@ -400,7 +415,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await ensureRunning(ctx, m.name);
   await requireOrchestratorImage(ctx, m.name);
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
-  else await ensureTicketBase(ctx, p, m.name);
+  else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
   await ensureControlWorkspace(ctx, p, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   const files = await installAgentFiles(ctx, agentFiles(p, m), ORCH_SOCKET);

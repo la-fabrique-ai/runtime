@@ -37,7 +37,10 @@ credential file in `0600`. The agents' user cannot read either. The
 orchestrator then reads and writes the tickets through your adapter instead of
 the Markdown base, which is neither created nor mounted. Without `adapter`,
 forge uses the Markdown base, as before. A change of the executable or of the
-token on the host reaches the container at the next converge.
+token on the host reaches the container at the next converge. Moving a project
+to an adapter unmounts its Markdown base from the control container (the folder
+stays on the host, and converge says so); removing the adapter from the config
+removes its folder from the container, the credential file with it.
 
 ## What an adapter is
 

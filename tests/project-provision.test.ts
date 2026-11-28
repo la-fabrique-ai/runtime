@@ -461,3 +461,32 @@ test("an adapter whose command is not a file on the host is refused before the c
   await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.command .* is not a file on the host/);
   assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
 });
+
+// Relecture de la PR 211 : un contrôle qui change de source de tickets ne garde
+// rien de l'autre.
+test("converging to an adapter removes the ticket base's device from the control, keeps the host folder, and says so", async () => {
+  const cfg = adapterConfig(true);
+  const { fake, ctx } = setup();
+  const base = join(home, "tickets");
+  mkdirSync(base, { recursive: true });
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: base, path: TICKETS_MOUNT } },
+  });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  assert.equal(fake.expandedDevices("agent-forge", CONTROL).tickets, undefined);
+  assert.ok(existsSync(base), "the host folder stays");
+  assert.ok(ctx.out_lines.some((l) => l.startsWith("The Markdown ticket base is no longer mounted in agent-control") && l.includes(base)),
+    ctx.out_lines.join("\n"));
+});
+
+test("converging without an adapter removes the adapter's folder from the control, its credential with it", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
+  });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  assert.ok(flat(ctx).some((c) => c.endsWith(`exec ${CONTROL} -- rm -r -f /var/lib/forge-orch/adapter`)), flat(ctx).join("\n"));
+});
