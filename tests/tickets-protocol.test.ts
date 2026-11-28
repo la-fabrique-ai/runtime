@@ -73,3 +73,8 @@ test("une liste dont un ticket est invalide est refusée", async () => {
   const line = '{"ok":true,"result":{"tickets":[{}],"problems":[]}}';
   await assert.rejects(client(fixed(line)).listTickets({}), (e: Error) => e.message.startsWith("adapter "));
 });
+
+test("an adapter killed for an output past the cap says so", async () => {
+  await assert.rejects(client(async () => ({ code: 137, stdout: "", stderr: "", tooLarge: true })).getTicket({ id: "T-1" }),
+    (e: Error) => e.message === "adapter my-adapter: its output was larger than 16 MiB");
+});

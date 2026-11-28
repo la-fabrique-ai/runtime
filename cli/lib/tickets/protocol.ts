@@ -86,7 +86,7 @@ export type ExecContext = {
   exec(
     argv: string[],
     opts?: { input?: string; env?: Record<string, string>; cwd?: string; timeoutMs?: number },
-  ): Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>;
+  ): Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean; tooLarge?: boolean }>;
 };
 
 // Côté client : chaque appel lance l'adaptateur une fois. Le fichier
@@ -104,6 +104,7 @@ export function execAdapter(
     const env = opts.credentialFile === undefined ? undefined : { FORGE_ADAPTER_CREDENTIAL_FILE: opts.credentialFile };
     const r = await ctx.exec(opts.argv, { input: JSON.stringify({ op, args }) + "\n", env, timeoutMs: opts.timeoutMs ?? 30_000 });
     if (r.timedOut) return fail("timed out");
+    if (r.tooLarge) return fail("its output was larger than 16 MiB");
     if (r.code !== 0) return fail(`exit code ${r.code}`);
     const out = r.stdout.endsWith("\n") ? r.stdout.slice(0, -1) : r.stdout;
     if (out === "" || out.includes("\n")) return fail("expected exactly one line of output");

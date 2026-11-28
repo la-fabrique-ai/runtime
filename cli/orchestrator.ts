@@ -5,23 +5,29 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openMarkdownBase } from "./lib/tickets/markdown-base.ts";
+import { execAdapter } from "./lib/tickets/protocol.ts";
+import { spawnExec } from "./lib/tickets/spawn.ts";
 import { socketHost } from "./lib/orchestrator/host.ts";
 import { serveChannel } from "./lib/orchestrator/channel.ts";
 import { fileCursor, tick } from "./lib/orchestrator/tick.ts";
 
 export type Args = {
-  base: string; socket: string; state: string; prefix: string; pollSeconds: number;
+  // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
+  // fichier d'identifiants `adapterCredential`) : l'un ou l'autre.
+  base: string | null; socket: string; state: string; prefix: string; pollSeconds: number;
   channel: string | null; channelGroup: number | null;
   // Le canal réservé aux gestes de l'humain (plan 3d), en 600 ; null : aucun.
   human: string | null;
+  adapter: string | null; adapterCredential: string | null;
 };
 
 const USAGE =
-  "usage: orchestrator.ts --base <dir> --socket <path> --state <dir> [--prefix <p>] [--poll-seconds <n>] " +
-  "[--channel <path> [--channel-group <gid>]] [--human <path>]";
+  "usage: orchestrator.ts (--base <dir> | --adapter <executable> [--adapter-credential <file>]) --socket <path> --state <dir> " +
+  "[--prefix <p>] [--poll-seconds <n>] [--channel <path> [--channel-group <gid>]] [--human <path>]";
 
 export function parseArgs(argv: string[]): Args {
-  const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group", "--human"];
+  const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group", "--human",
+    "--adapter", "--adapter-credential"];
   const v = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 2) {
     const k = argv[i]!;
@@ -43,10 +49,13 @@ export function parseArgs(argv: string[]): Args {
   if (group !== undefined && (!/^[0-9]{1,9}$/.test(group) || !v.has("--channel"))) {
     throw new Error(`--channel-group must be a numeric gid, with --channel\n${USAGE}`);
   }
+  if (v.has("--base") === v.has("--adapter")) throw new Error(`one of --base or --adapter is required, not both\n${USAGE}`);
+  if (v.has("--adapter-credential") && !v.has("--adapter")) throw new Error(`--adapter-credential goes with --adapter\n${USAGE}`);
   return {
-    base: need("--base"), socket: need("--socket"), state: need("--state"), prefix: v.get("--prefix") ?? "T", pollSeconds,
+    base: v.get("--base") ?? null, socket: need("--socket"), state: need("--state"), prefix: v.get("--prefix") ?? "T", pollSeconds,
     channel: v.get("--channel") ?? null, channelGroup: group === undefined ? null : Number(group),
     human: v.get("--human") ?? null,
+    adapter: v.get("--adapter") ?? null, adapterCredential: v.get("--adapter-credential") ?? null,
   };
 }
 
@@ -83,7 +92,11 @@ async function main(): Promise<number> {
 
   try {
     mkdirSync(args.state, { recursive: true, mode: 0o700 });
-    const tickets = openMarkdownBase(args.base, { prefix: args.prefix });
+    // Un adaptateur (docs/connector.md) : lancé à chaque appel, son fichier
+    // d'identifiants passé par l'environnement ; sinon la base Markdown.
+    const tickets = args.adapter !== null
+      ? execAdapter(spawnExec, { argv: [args.adapter], ...(args.adapterCredential === null ? {} : { credentialFile: args.adapterCredential }) })
+      : openMarkdownBase(args.base!, { prefix: args.prefix });
     const host = socketHost(args.socket);
     const cursor = fileCursor(join(args.state, "cursor"));
     // Les problèmes du dernier tour, que le canal local sert.
