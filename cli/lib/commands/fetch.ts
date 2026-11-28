@@ -5,6 +5,7 @@ import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, teamRem
 import { remoteExec } from "../laptop/remote.ts";
 import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../laptop/ship-plan.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
+import { readTicket } from "../laptop/ticket.ts";
 import { printable } from "../printable.ts";
 import { isTaskName } from "../validate.ts";
 
@@ -93,10 +94,13 @@ export async function agentTasks(
   return all.filter(isTaskName);
 }
 
-export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string } = {}): Promise<number> {
-  const { root, remote, bases: recorded } = await fetchAgents(ctx, opts);
+// `ticket`: fetch as always, then show that ticket's stack instead of every
+// branch, with the one command that reads the whole ticket.
+export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string; ticket?: string } = {}): Promise<number> {
+  const { root, remote, team, host, bases: recorded } = await fetchAgents(ctx, opts);
   const git = async (...args: string[]) =>
     (await mustSucceed(`git ${args[0]}`, ctx.exec(["git", ...args], { cwd: root }))).stdout;
+  if (opts.ticket !== undefined) return showTicket(ctx, root, remote, host, team, opts.ticket, git);
   const names = async (prefix: string) =>
     (await git("for-each-ref", "--format=%(refname)", prefix)).split("\n").filter(Boolean).map((r) => r.slice(prefix.length));
 
@@ -142,5 +146,41 @@ export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string
     }
     ctx.out(line);
   }
+  return 0;
+}
+
+// The stack of a ticket, bottom first: each branch with its commits on the one
+// below (the bottom: on the ticket's base), and what GitHub does not have yet.
+async function showTicket(
+  ctx: Context, root: string, remote: string, host: LaptopHost, repository: string, id: string,
+  git: (...args: string[]) => Promise<string>,
+): Promise<number> {
+  const t = await readTicket(ctx, host, id, repository);
+  ctx.out(`${t.id}  ${printable(t.status)}  ${printable(t.title)}`);
+  const base = githubRef(t.base.slice("origin/".length));
+  let below: { ref: string; label: string } = { ref: base, label: t.base };
+  for (const s of t.subtasks) {
+    const task = s.branch.slice("agent/".length);
+    const head = agentRef(remote, task);
+    if (!(await refExists(ctx, root, head))) {
+      ctx.out(`  ${s.branch}  not in the team mirror`);
+      below = { ref: head, label: s.branch };
+      continue;
+    }
+    const known = await refExists(ctx, root, below.ref);
+    let line = known
+      ? `  ${s.branch}  ${(await git("rev-list", "--count", head, `^${below.ref}`)).trim()} commits on ${below.label}`
+      : `  ${s.branch}  ${below.label} is gone`;
+    const shipped = githubRef(s.branch);
+    if (await refExists(ctx, root, shipped)) {
+      const cherry = await git("cherry", shipped, head, ...(known ? [below.ref] : []));
+      line += `, ${cherry.split("\n").filter((l) => l.startsWith("+")).length} not shipped`;
+    }
+    ctx.out(line);
+    below = { ref: head, label: s.branch };
+  }
+  if (t.unfinished.length > 0) ctx.out(`${t.id} is still moving: ${t.unfinished.join(", ")} not done`);
+  const top = t.subtasks.at(-1);
+  if (top) ctx.out(`Review it: git log -p ${base}..${agentRef(remote, top.branch.slice("agent/".length))}`);
   return 0;
 }

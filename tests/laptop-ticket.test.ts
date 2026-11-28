@@ -1,0 +1,30 @@
+// The ticket's stack as the host answers it: checked by hand, its branch names
+// and its base become git arguments.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ForgeError } from "../cli/lib/context.ts";
+import { parseTicket } from "../cli/lib/laptop/ticket.ts";
+
+export const REPLY = {
+  id: "T-3", title: "Paginate", status: "human-review",
+  stacks: [{ repository: "web", base: "origin/main", specDir: null, subtasks: [
+    { id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null },
+    { id: "T-3.2", branch: "agent/T-3.2", text: "The list", pr: null },
+  ] }],
+  fixes: 0, unfinished: [], spec: "# Spec\n", answers: null,
+};
+
+test("parseTicket picks the stack of the clone's repository", () => {
+  const t = parseTicket(REPLY, "web", "forge-local");
+  assert.deepEqual([t.id, t.repository, t.base, t.subtasks.map((s) => s.branch)], ["T-3", "web", "origin/main", ["agent/T-3.1", "agent/T-3.2"]]);
+});
+
+test("parseTicket refuses a branch that would be an option, a base that is a range, and names the ticket's repository elsewhere", () => {
+  const evil = structuredClone(REPLY);
+  evil.stacks[0]!.subtasks[1]!.branch = "--upload-pack=x";
+  assert.throws(() => parseTicket(evil, "web", "forge-local"), new ForgeError("forge-local answered something that is not a ticket"));
+  const range = structuredClone(REPLY);
+  range.stacks[0]!.base = "origin/main..HEAD";
+  assert.throws(() => parseTicket(range, "web", "forge-local"), /not a ticket/);
+  assert.throws(() => parseTicket(REPLY, "api", "forge-local"), new ForgeError("T-3 has no sub-task in api: its stack is in web"));
+});

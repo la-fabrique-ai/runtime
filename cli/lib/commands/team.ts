@@ -1,5 +1,5 @@
 // forge team converge | status | sync | assign | release | for-repo |
-// task-base | upload-pack, du côté de l'hôte : un projet (forge à tickets),
+// task-base | upload-pack | ticket | shipped | merged | peer-comments, du côté de l'hôte : un projet (forge à tickets),
 // c'est-à-dire un container de contrôle, N exécuteurs, et par dépôt un miroir
 // d'origine et un miroir des agents. Les missions viennent de l'orchestrateur
 // du contrôle, par l'API ; `assign` et `release` sont la main de l'humain sur un
@@ -15,8 +15,8 @@ import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { provisioningMarker } from "../containers.ts";
 import { readEnvFile } from "../dotenv.ts";
-import { sessionState, type SessionState } from "../hc-session.ts";
-import { execAsAgentArgv, forgeProject, listInstances, type Instance } from "../incus.ts";
+import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
+import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } from "../incus.ts";
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import type { HeldMission } from "../orchestrator/host.ts";
 import { configPath } from "../paths.ts";
@@ -25,8 +25,10 @@ import { ensurePilot } from "../pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
-  convergeControl, convergeExecutor, orchestratorState, provisionControl, provisionExecutor, type OrchestratorState,
+  convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
+  type OrchestratorState,
 } from "../project-provision.ts";
+import { isTicketId } from "../tickets/model.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -38,7 +40,9 @@ const USAGE = `Usage: forge team converge
        forge team sync <repository>
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
-       forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)`;
+       forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
+       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
 export type TeamOptions = {
@@ -60,7 +64,9 @@ export type ProjectMemberStatus = {
 export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number };
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
-const SUBCOMMANDS = ["converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack"];
+const SUBCOMMANDS = [
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments",
+];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
   const [sub, a, b] = args;
@@ -85,6 +91,10 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "release": return releaseCommand(ctx, p, a);
     case "for-repo": return forRepo(ctx, p, a);
     case "task-base": return taskBase(ctx, p, a);
+    case "ticket": return ticketCommand(ctx, p, a);
+    case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
+    case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
+    case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     default: return uploadPack(ctx, p, a);
   }
 }
@@ -415,4 +425,153 @@ async function uploadPack(ctx: Context, p: ProjectConfig, name: string | undefin
   const protocol = process.env.GIT_PROTOCOL;
   const env = protocol !== undefined && /^version=[0-9]$/.test(protocol) ? { GIT_PROTOCOL: protocol } : undefined;
   return ctx.attach(["git", "-c", "core.hooksPath=/dev/null", "upload-pack", repoTeamMirror(repo)], env ? { env } : undefined);
+}
+
+// ------------------------------------------------ un ticket, pour le laptop (plan 3d, tâche 2)
+
+// Le contrôle répond en 15 s, ou c'est un refus qui le dit (sortie 2).
+const TICKET_MS = 15_000;
+
+function requireTicketId(id: string | undefined): string {
+  if (!isTicketId(id)) throw new ForgeError(`a ticket id is required, such as T-3\n${USAGE}`);
+  return id;
+}
+
+type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; text: string };
+type ReplyTicket = {
+  ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[] };
+  subtasks: ReplySubtask[];
+};
+
+// `forge team ticket <ticket>` : une ligne JSON, la pile de chaque dépôt du
+// ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
+// nombre de correctifs, ce qui n'est pas fini et les fichiers de mission. Lu
+// par le canal du Pilote, en aiuser, comme `forge team status`.
+async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
+  const id = requireTicketId(raw);
+  const read = async (argv: string[]): Promise<unknown | number> => {
+    const r = await execAsAgentArgv(ctx, CONTROL, argv, { timeoutMs: TICKET_MS });
+    if (r.timedOut) {
+      ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
+      return 2;
+    }
+    if (r.code !== 0) {
+      ctx.err(printableText(r.stderr.trim().replace(/^forge-team: /, "") || `forge-team exited with code ${r.code}`));
+      return r.code === 1 ? 1 : 2;
+    }
+    try {
+      return JSON.parse(r.stdout) as unknown;
+    } catch {
+      ctx.err(`${CONTROL} answered something that is not JSON`);
+      return 2;
+    }
+  };
+  const t = await read(["forge-team", "ticket", id, "--json"]);
+  if (typeof t === "number") return t;
+  const m = await read(["forge-team", "mission", id, "--json"]);
+  if (typeof m === "number") return m;
+  const { ticket, subtasks } = t as ReplyTicket;
+  const mission = m as { spec: string | null; answers: string | null };
+  const stacks = ticket.repositories.map((r) => {
+    if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${r.name} is based on another ticket's stack, which comes with part 4`);
+    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name).sort((a, b) => a.position - b.position);
+    return {
+      repository: r.name, base: `origin/${r.base}`, specDir: p.repositories[r.name]?.specDir ?? null,
+      subtasks: own.map((s) => ({ id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr })),
+    };
+  }).filter((s) => s.subtasks.length > 0);
+  ctx.out(JSON.stringify({
+    id: ticket.id, title: ticket.title, status: ticket.status, stacks,
+    fixes: subtasks.filter((s) => s.kind === "fix").length,
+    unfinished: subtasks.filter((s) => s.status !== "done").map((s) => s.id),
+    spec: mission.spec, answers: mission.answers,
+  }));
+  return 0;
+}
+
+// Le tableau [{subtask, url}…] de `forge team shipped`, lu sur stdin.
+function readPrs(text: string): unknown[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new ForgeError("forge team shipped reads a JSON array of {subtask, url} on stdin");
+  }
+  if (!Array.isArray(v)) throw new ForgeError("forge team shipped reads a JSON array of {subtask, url} on stdin");
+  return v;
+}
+
+// Un geste de l'humain (`shipped`, `merged`) : le client du canal réservé,
+// lancé dans le contrôle sous l'utilisateur de l'orchestrateur (son uid lu
+// dans le container ; ni aiuser, ni root), la requête sur stdin, jamais dans
+// un argv. Son code de sortie et son message sont relayés.
+async function humanGesture(ctx: Context, raw: string | undefined, request: (id: string) => Promise<object>): Promise<number> {
+  const id = requireTicketId(raw);
+  return (await humanClient(ctx, await request(id))).code;
+}
+
+// Le client du canal réservé : son code (0, 1, 2) et sa ligne de réponse.
+async function humanClient(ctx: Context, req: object): Promise<{ code: number; reply: string }> {
+  const ids: string[] = [];
+  for (const flag of ["-u", "-g"]) {
+    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs: TICKET_MS });
+    const n = r.stdout.trim();
+    if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
+      ctx.err(`cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
+      return { code: 2, reply: "" };
+    }
+    ids.push(n);
+  }
+  const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
+    "/usr/bin/node", `${ORCH_DIR}/lib/orchestrator/human-client.ts`), { input: JSON.stringify(req), timeoutMs: TICKET_MS });
+  if (r.timedOut) {
+    ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
+    return { code: 2, reply: "" };
+  }
+  if (r.code !== 0) {
+    ctx.err(printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`));
+    return { code: r.code === 1 ? 1 : 2, reply: "" };
+  }
+  return { code: 0, reply: r.stdout.trim() };
+}
+
+// La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
+const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
+
+// `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
+// stdin, gardés par le canal réservé ; puis, s'il y en a de nouveaux, une ligne
+// dans la session du Pilote, le geste de l'humain (décision 31) : l'id du
+// ticket et un nombre, jamais un texte, un nom ni une URL. Une ligne JSON :
+// {"added", "pilot": "told" | "not running" | "nothing new"}.
+async function peerCommentsCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
+  const id = requireTicketId(raw);
+  let comments: unknown;
+  try {
+    comments = JSON.parse(await stdin());
+  } catch {
+    throw new ForgeError("forge team peer-comments reads a JSON array of comments on stdin");
+  }
+  if (!Array.isArray(comments)) throw new ForgeError("forge team peer-comments reads a JSON array of comments on stdin");
+  const r = await humanClient(ctx, { op: "peer-comments", id, comments });
+  if (r.code !== 0) return r.code;
+  let added: number;
+  try {
+    const v = JSON.parse(r.reply) as { added?: unknown };
+    if (!Number.isSafeInteger(v.added)) throw new Error("no added");
+    added = v.added as number;
+  } catch {
+    ctx.err("the reserved channel answered something unreadable");
+    return 2;
+  }
+  let pilot = "nothing new";
+  if (added > 0) {
+    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+      pilot = "not running";
+    } else {
+      await typeNotice(ctx, CONTROL, `[forge] ticket ${id}: ${added} new peer comment${added === 1 ? "" : "s"} on its pull requests (forge-team ticket ${id})`);
+      pilot = "told";
+    }
+  }
+  ctx.out(JSON.stringify({ added, pilot }));
+  return 0;
 }

@@ -8,6 +8,13 @@
 // Le canal ne rend jamais un chemin, une trace ni une credential : seulement le
 // message d'une ConnectorError, d'une RuleError ou de sa propre validation ;
 // toute autre erreur est `internal error`. Rien ici n'écrit dans une session.
+//
+// Le même code sert une seconde socket, le canal réservé (plan 3d) : ses
+// verbes sont les gestes de l'humain qui changent un statut (`shipped`,
+// `merged`), et les commentaires des pairs qu'il importe de GitHub
+// (`peer-comments`, plan 3e), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
+// en 600 à l'utilisateur de l'orchestrateur : seul l'hôte, qui lance le client
+// sous cet utilisateur, l'atteint. Aucun verbe ne pose un statut par son nom.
 import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
@@ -32,8 +39,19 @@ class ChannelError extends Error {}
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// Les deux jeux de verbes : celui du Pilote, celui de l'humain (canal réservé).
+export type ChannelVerbs = "pilot" | "human";
+type VerbSet = Record<string, { need: string[]; may?: string[] }>;
+
+// Les gestes de l'humain, depuis sa machine par l'hôte.
+const HUMAN_VERBS: VerbSet = {
+  shipped: { need: ["id", "prs"] },
+  merged: { need: ["id"] },
+  "peer-comments": { need: ["id", "comments"] },
+};
+
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
-const VERBS: Record<string, { need: string[]; may?: string[] }> = {
+const VERBS: VerbSet = {
   tickets: { need: [], may: ["status"] },
   ticket: { need: ["id"] },
   mission: { need: ["id"] },
@@ -86,7 +104,7 @@ function ticketId(v: unknown): string {
   return v;
 }
 
-function parse(line: string): { op: string; req: Obj } {
+function parse(line: string, verbs: VerbSet): { op: string; req: Obj } {
   let json: unknown;
   try {
     json = JSON.parse(line);
@@ -96,7 +114,7 @@ function parse(line: string): { op: string; req: Obj } {
   if (!isObj(json)) throw new ChannelError("the request must be a JSON object");
   const op = json.op;
   if (typeof op !== "string") throw new ChannelError("op must be a string");
-  const verb = Object.hasOwn(VERBS, op) ? VERBS[op] : undefined;
+  const verb = Object.hasOwn(verbs, op) ? verbs[op] : undefined;
   // Le nom n'est répété que s'il a la forme d'un verbe.
   const named = (s: string) => (/^[a-z][a-z-]{0,30}$/.test(s) ? s : "this");
   if (verb === undefined) throw new ChannelError(`${named(op)} is not a verb of the channel`);
@@ -201,9 +219,118 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`comment ${id}`);
       return { ok: true };
     }
+    case "shipped":
+      return shipped(d, ticketId(req.id), req.prs);
+    case "peer-comments":
+      return peerComments(d, ticketId(req.id), req.comments);
+    case "merged": {
+      const id = ticketId(req.id);
+      const t = await tickets.getTicket({ id });
+      if (t.status === "done") return { ok: true };
+      if (t.status !== "pr-review") throw new ChannelError(`${id} is ${t.status}: only a ticket in pr-review is merged`);
+      await tickets.setTicketStatus({ id, status: "done" });
+      d.log(`merged ${id}`);
+      return { ok: true };
+    }
     default:
       return { ok: true, problems: d.problems() };
   }
+}
+
+const PR_URL_MAX = 500;
+
+// Les commentaires des pairs, du texte de dehors : vérifiés, plafonnés, gardés
+// comme commentaires du ticket, jamais interprétés. Un ticket livré, ou revenu
+// en développement pour des correctifs, en reçoit encore.
+const PEER_STATUSES: TicketStatus[] = ["pr-review", "human-review", "dev", "qa"];
+const PEER_TEXT_MAX = 16_384;
+const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 100) {
+    throw new ChannelError("peer-comments: comments must be a list of 1 to 100 {key, author, subtask, where, text}");
+  }
+  const t = await tickets.getTicket({ id });
+  if (!PEER_STATUSES.includes(t.status)) throw new ChannelError(`${id} is ${t.status}: peer comments go to a shipped ticket`);
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const items = raw.map((c, i) => {
+    const n = i + 1;
+    const fields = ["key", "author", "subtask", "where", "text"];
+    if (!isObj(c) || Object.keys(c).some((k) => !fields.includes(k))) throw new ChannelError(`peer-comments: comment ${n} must be {key, author, subtask, where, text}`);
+    const { key, author, subtask, where, text: body } = c;
+    if (typeof key !== "string" || !key.startsWith("https://") || Buffer.byteLength(key, "utf8") > PR_URL_MAX ||
+      CONTROL.test(key) || /\s/.test(key)) {
+      throw new ChannelError(`peer-comments: comment ${n}'s key must be an https:// URL of at most ${PR_URL_MAX} bytes, without spaces`);
+    }
+    if (typeof author !== "string" || !GITHUB_LOGIN.test(author)) throw new ChannelError(`peer-comments: comment ${n}'s author must be a GitHub login`);
+    if (subtask !== null && !(typeof subtask === "string" && subtasks.some((s) => s.id === subtask))) {
+      throw new ChannelError(`peer-comments: comment ${n}'s subtask must be a sub-task of ${id}, or null`);
+    }
+    if (where !== null && !(typeof where === "string" && where !== "" && Buffer.byteLength(where, "utf8") <= PR_URL_MAX && !CONTROL.test(where))) {
+      throw new ChannelError(`peer-comments: comment ${n}'s where must be one line of at most ${PR_URL_MAX} bytes, or null`);
+    }
+    const text = typeof body === "string" ? body : "";
+    if (text.trim() === "" || Buffer.byteLength(text, "utf8") > PEER_TEXT_MAX) {
+      throw new ChannelError(`peer-comments: comment ${n}'s text must be a non-empty text of at most ${PEER_TEXT_MAX} bytes`);
+    }
+    const marker = `[github ${key}]`;
+    const from = `From ${author}${subtask === null ? "" : `, on sub-task ${subtask}`}${where === null ? "" : ` (${where})`}:`;
+    return { marker, text: `${marker}\n${from}\n\n${text}` };
+  });
+  // Une fois chacun : la première ligne d'un commentaire déjà gardé.
+  const stored = new Set((await tickets.listComments({ ticket: id })).comments.map((c) => c.text.split("\n", 1)[0]));
+  let added = 0;
+  for (const item of items) {
+    if (stored.has(item.marker)) continue;
+    await tickets.addComment({ ticket: id, author: "peer", kind: "note", text: item.text });
+    stored.add(item.marker);
+    added++;
+  }
+  d.log(`peer-comments ${id}: ${added} added, ${items.length - added} already there`);
+  return { ok: true, added };
+}
+
+// `shipped` : les liens des pull requests d'un ticket relu, puis le ticket en
+// `pr-review`. Tout est vérifié avant la première écriture ; renvoyé, il ne
+// change rien.
+async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 100) {
+    throw new ChannelError("shipped: prs must be a list of 1 to 100 {subtask, url}");
+  }
+  const t = await tickets.getTicket({ id });
+  if (t.status !== "human-review" && t.status !== "pr-review") {
+    throw new ChannelError(`${id} is ${t.status}: only a reviewed ticket is shipped`);
+  }
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const prs = raw.map((item, i): { subtask: string; url: string } => {
+    const n = i + 1;
+    if (!isObj(item) || Object.keys(item).some((k) => k !== "subtask" && k !== "url")) {
+      throw new ChannelError(`shipped: pr ${n} must be {subtask, url}`);
+    }
+    const s = subtasks.find((x) => x.id === item.subtask);
+    if (!s || s.kind !== "implementation" || s.status !== "done") {
+      throw new ChannelError(`shipped: pr ${n} names ${typeof item.subtask === "string" && item.subtask.length <= 40 ? item.subtask : "something"}, ` +
+        `which is not a done implementation sub-task of ${id}`);
+    }
+    const url = item.url;
+    if (typeof url !== "string" || !url.startsWith("https://") || Buffer.byteLength(url, "utf8") > PR_URL_MAX ||
+      /[\u0000-\u0020\u007f-\u009f]/.test(url)) {
+      throw new ChannelError(`shipped: pr ${n}'s url must be an https:// URL of at most ${PR_URL_MAX} bytes`);
+    }
+    return { subtask: s.id, url };
+  });
+  for (const p of prs) {
+    const s = subtasks.find((x) => x.id === p.subtask)!;
+    if (s.pr !== p.url) await tickets.setSubtaskLinks({ id: p.subtask, pr: p.url });
+  }
+  if (t.status !== "pr-review") {
+    await tickets.setTicketStatus({ id, status: "pr-review" });
+    d.log(`shipped ${id}: ${prs.length} pull request${prs.length === 1 ? "" : "s"}`);
+  }
+  return { ok: true };
 }
 
 // La pile d'un ticket en `spec`, dans l'ordre de la liste (le rang) ; la
@@ -266,10 +393,10 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
 }
 
 // Une requête, une réponse ; ne lève jamais.
-export async function handleChannel(d: ChannelDeps, line: string): Promise<ChannelReply> {
+export async function handleChannel(d: ChannelDeps, line: string, verbs: ChannelVerbs = "pilot"): Promise<ChannelReply> {
   try {
     if (Buffer.byteLength(line, "utf8") > CHANNEL_LINE_MAX) throw new ChannelError(`the request is longer than ${CHANNEL_LINE_MAX} bytes`);
-    const { op, req } = parse(line);
+    const { op, req } = parse(line, verbs === "human" ? HUMAN_VERBS : VERBS);
     return await run(d, op, req);
   } catch (e) {
     if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError) return { ok: false, error: e.message };
@@ -281,9 +408,12 @@ export async function handleChannel(d: ChannelDeps, line: string): Promise<Chann
 // est retirée ; la nouvelle est en 660, au groupe `group` s'il est donné. Une
 // requête par connexion : la première ligne, la réponse, la fermeture ; une
 // connexion muette 10 s est coupée.
+// `verbs: "human"` : le canal réservé, sa socket en 600, sans groupe, créée
+// sous un umask qui ne laisse jamais d'instant où elle serait ouverte à d'autres.
 export async function serveChannel(
-  d: ChannelDeps, opts: { path: string; group: number | null }, signal: AbortSignal,
+  d: ChannelDeps, opts: { path: string; group: number | null; verbs?: ChannelVerbs }, signal: AbortSignal,
 ): Promise<void> {
+  const verbs = opts.verbs ?? "pilot";
   try {
     if (lstatSync(opts.path).isSocket()) unlinkSync(opts.path);
   } catch {}
@@ -315,15 +445,24 @@ export async function serveChannel(
       if (nl < 0) return;
       answered = true;
       clearTimeout(timer);
-      void handleChannel(d, buf.slice(0, nl)).then((r) => socket.end(`${JSON.stringify(r)}\n`));
+      void handleChannel(d, buf.slice(0, nl), verbs).then((r) => socket.end(`${JSON.stringify(r)}\n`));
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(opts.path, () => resolve());
-  });
-  chmodSync(opts.path, 0o660);
-  if (opts.group !== null) chownSync(opts.path, process.getuid?.() ?? -1, opts.group);
+  const previous = verbs === "human" ? process.umask(0o177) : null;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(opts.path, () => resolve());
+    });
+  } finally {
+    if (previous !== null) process.umask(previous);
+  }
+  if (verbs === "human") {
+    chmodSync(opts.path, 0o600);
+  } else {
+    chmodSync(opts.path, 0o660);
+    if (opts.group !== null) chownSync(opts.path, process.getuid?.() ?? -1, opts.group);
+  }
   await new Promise<void>((resolve) => {
     const stop = () => {
       for (const s of sockets) s.destroy();

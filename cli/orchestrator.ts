@@ -12,14 +12,16 @@ import { fileCursor, tick } from "./lib/orchestrator/tick.ts";
 export type Args = {
   base: string; socket: string; state: string; prefix: string; pollSeconds: number;
   channel: string | null; channelGroup: number | null;
+  // Le canal réservé aux gestes de l'humain (plan 3d), en 600 ; null : aucun.
+  human: string | null;
 };
 
 const USAGE =
   "usage: orchestrator.ts --base <dir> --socket <path> --state <dir> [--prefix <p>] [--poll-seconds <n>] " +
-  "[--channel <path> [--channel-group <gid>]]";
+  "[--channel <path> [--channel-group <gid>]] [--human <path>]";
 
 export function parseArgs(argv: string[]): Args {
-  const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group"];
+  const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group", "--human"];
   const v = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 2) {
     const k = argv[i]!;
@@ -44,6 +46,7 @@ export function parseArgs(argv: string[]): Args {
   return {
     base: need("--base"), socket: need("--socket"), state: need("--state"), prefix: v.get("--prefix") ?? "T", pollSeconds,
     channel: v.get("--channel") ?? null, channelGroup: group === undefined ? null : Number(group),
+    human: v.get("--human") ?? null,
   };
 }
 
@@ -97,6 +100,17 @@ async function main(): Promise<number> {
         process.exit(1);
       });
     }
+    // Le canal réservé : les mêmes dépendances, les verbes de l'humain.
+    let human: Promise<void> = Promise.resolve();
+    if (args.human !== null) {
+      human = serveChannel({
+        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] human: ${line}`),
+      }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
+      human.catch((e) => {
+        console.error(`[orchestrator] fatal: reserved channel: ${e instanceof Error ? e.message : String(e)}`);
+        process.exit(1);
+      });
+    }
     // Les problèmes du tour précédent : une ligne identique n'est imprimée
     // qu'une fois, jusqu'à ce que l'ensemble change.
     let previous = new Set<string>();
@@ -117,6 +131,7 @@ async function main(): Promise<number> {
       await sleep(args.pollSeconds * 1000);
     }
     await channel;
+    await human;
     return 0;
   } catch (e) {
     console.error(`[orchestrator] fatal: ${e instanceof Error ? e.message : String(e)}`);

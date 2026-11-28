@@ -14,7 +14,9 @@ import { cmdCompletion } from "./lib/commands/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdOpen } from "./lib/commands/open.ts";
+import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
+import { cmdComments } from "./lib/commands/comments.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
 import { cmdRelay } from "./lib/commands/relay.ts";
 import { cmdApi } from "./lib/commands/api.ts";
@@ -79,13 +81,14 @@ On your laptop:
   cloud rebuild-relay [--host <name>]
                                     Replace the relay with a new one: a new bot token, push key and
                                     signing key
-  fetch [--host <name>]             Fetch the agents' branches into this clone and list the sub-tasks
+  fetch [<ticket>] [--host <name>]  Fetch the agents' branches into this clone and list the sub-tasks (with a ticket, its stack)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
                                     (team assign, release, status and sync also work from here, over SSH)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
   pilot <ticket> [--fresh] [--host <name>]   Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot (--fresh: in a new session)
-  ship <task> [--host <name>]       Re-sign a task's new commits, push agent/<task> and open its PR
-                                    (a stacked task ships with the tasks under it, bottom first)
+  ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
+                                    sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
+  comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
 
 A bracketed argument is asked for when you leave it out, as a numbered menu.
 With no terminal on stdin (scripts, CI) nothing is asked and the command
@@ -122,8 +125,13 @@ function dispatch(
     case "install": return cmdInstall(ctx, laptop);
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
     case "open": return cmdOpen(ctx, { host: laptop.host });
-    case "fetch": return cmdFetch(ctx, { host: laptop.host });
+    case "fetch": {
+      // Without an argument, every branch; with one, a ticket's stack.
+      if (a !== undefined && !isTicketId(a)) throw new ForgeError(`forge fetch takes a ticket id, such as T-3: forge fetch [<ticket>]\n${USAGE}`);
+      return cmdFetch(ctx, { host: laptop.host, ...(a === undefined ? {} : { ticket: a }) });
+    }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
+    case "comments": return cmdComments(ctx, a, { host: laptop.host });
     default: throw new ForgeError(`unknown command '${cmd}'\n${USAGE}`);
   }
 }
@@ -154,9 +162,9 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "open", "fetch", "ship", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, open, fetch, ship, cloud, team and pilot: forge install --host <name>, " +
-        "forge open --host <name>, forge fetch --host <name>, forge ship <task> --host <name>, forge cloud start --host <name>");
+    if (values.host !== undefined && !["install", "open", "fetch", "ship", "comments", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, open, fetch, ship, comments, cloud, team and pilot: forge install --host <name>, " +
+        "forge open --host <name>, forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
     if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {

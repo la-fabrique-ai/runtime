@@ -3,6 +3,7 @@
 // exécuteurs, qui ont un clone de chaque dépôt (/workspace/<nom>). Les fichiers
 // que forge pose dans chacun sont ceux d'agent-files.ts. Le contrôle a aussi
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
+import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -429,6 +430,9 @@ export const ORCH_SERVICE = "forge-orchestrator";
 // systemd crée pour le service : forge-orch possède la socket, le groupe
 // d'aiuser peut l'écrire (660). Les exécuteurs n'en ont pas.
 export const CHANNEL_SOCKET = "/run/forge-orch/channel.sock";
+// Le canal réservé aux gestes de l'humain (plan 3d) : 600 à forge-orch, que
+// l'hôte atteint en lançant human-client.ts sous cet utilisateur.
+export const HUMAN_SOCKET = HUMAN_SOCKET_PATH;
 const ORCH_MANIFEST = `${ORCH_DIR}/.manifest`;
 const ORCH_STATE = `${ORCH_HOME}/state`;
 const ORCH_LIBS = ["orchestrator", "tickets"];
@@ -453,7 +457,7 @@ export function orchestratorUnit(prefix: string): string {
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
     `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts --base ${TICKETS_MOUNT} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE} --prefix ${prefix}` +
-      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP}`,
+      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET}`,
     "Restart=always",
     "RestartSec=5",
     "UMask=0007",
