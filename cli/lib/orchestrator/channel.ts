@@ -11,7 +11,8 @@
 //
 // Le même code sert une seconde socket, le canal réservé (plan 3d) : ses
 // verbes sont les gestes de l'humain qui changent un statut (`shipped`,
-// `merged`), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
+// `merged`), et les commentaires des pairs qu'il importe de GitHub
+// (`peer-comments`, plan 3e), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
 // en 600 à l'utilisateur de l'orchestrateur : seul l'hôte, qui lance le client
 // sous cet utilisateur, l'atteint. Aucun verbe ne pose un statut par son nom.
 import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
@@ -46,6 +47,7 @@ type VerbSet = Record<string, { need: string[]; may?: string[] }>;
 const HUMAN_VERBS: VerbSet = {
   shipped: { need: ["id", "prs"] },
   merged: { need: ["id"] },
+  "peer-comments": { need: ["id", "comments"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -219,6 +221,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "shipped":
       return shipped(d, ticketId(req.id), req.prs);
+    case "peer-comments":
+      return peerComments(d, ticketId(req.id), req.comments);
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
@@ -234,6 +238,59 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
 }
 
 const PR_URL_MAX = 500;
+
+// Les commentaires des pairs, du texte de dehors : vérifiés, plafonnés, gardés
+// comme commentaires du ticket, jamais interprétés. Un ticket livré, ou revenu
+// en développement pour des correctifs, en reçoit encore.
+const PEER_STATUSES: TicketStatus[] = ["pr-review", "human-review", "dev", "qa"];
+const PEER_TEXT_MAX = 16_384;
+const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 100) {
+    throw new ChannelError("peer-comments: comments must be a list of 1 to 100 {key, author, subtask, where, text}");
+  }
+  const t = await tickets.getTicket({ id });
+  if (!PEER_STATUSES.includes(t.status)) throw new ChannelError(`${id} is ${t.status}: peer comments go to a shipped ticket`);
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const items = raw.map((c, i) => {
+    const n = i + 1;
+    const fields = ["key", "author", "subtask", "where", "text"];
+    if (!isObj(c) || Object.keys(c).some((k) => !fields.includes(k))) throw new ChannelError(`peer-comments: comment ${n} must be {key, author, subtask, where, text}`);
+    const { key, author, subtask, where, text: body } = c;
+    if (typeof key !== "string" || !key.startsWith("https://") || Buffer.byteLength(key, "utf8") > PR_URL_MAX ||
+      CONTROL.test(key) || /\s/.test(key)) {
+      throw new ChannelError(`peer-comments: comment ${n}'s key must be an https:// URL of at most ${PR_URL_MAX} bytes, without spaces`);
+    }
+    if (typeof author !== "string" || !GITHUB_LOGIN.test(author)) throw new ChannelError(`peer-comments: comment ${n}'s author must be a GitHub login`);
+    if (subtask !== null && !(typeof subtask === "string" && subtasks.some((s) => s.id === subtask))) {
+      throw new ChannelError(`peer-comments: comment ${n}'s subtask must be a sub-task of ${id}, or null`);
+    }
+    if (where !== null && !(typeof where === "string" && where !== "" && Buffer.byteLength(where, "utf8") <= PR_URL_MAX && !CONTROL.test(where))) {
+      throw new ChannelError(`peer-comments: comment ${n}'s where must be one line of at most ${PR_URL_MAX} bytes, or null`);
+    }
+    const text = typeof body === "string" ? body : "";
+    if (text.trim() === "" || Buffer.byteLength(text, "utf8") > PEER_TEXT_MAX) {
+      throw new ChannelError(`peer-comments: comment ${n}'s text must be a non-empty text of at most ${PEER_TEXT_MAX} bytes`);
+    }
+    const marker = `[github ${key}]`;
+    const from = `From ${author}${subtask === null ? "" : `, on sub-task ${subtask}`}${where === null ? "" : ` (${where})`}:`;
+    return { marker, text: `${marker}\n${from}\n\n${text}` };
+  });
+  // Une fois chacun : la première ligne d'un commentaire déjà gardé.
+  const stored = new Set((await tickets.listComments({ ticket: id })).comments.map((c) => c.text.split("\n", 1)[0]));
+  let added = 0;
+  for (const item of items) {
+    if (stored.has(item.marker)) continue;
+    await tickets.addComment({ ticket: id, author: "peer", kind: "note", text: item.text });
+    stored.add(item.marker);
+    added++;
+  }
+  d.log(`peer-comments ${id}: ${added} added, ${items.length - added} already there`);
+  return { ok: true, added };
+}
 
 // `shipped` : les liens des pull requests d'un ticket relu, puis le ticket en
 // `pr-review`. Tout est vérifié avant la première écriture ; renvoyé, il ne
