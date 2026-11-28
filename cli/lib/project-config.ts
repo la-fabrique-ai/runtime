@@ -10,7 +10,9 @@ export type ProjectConfig = {
   // (`<specDir>/<ticket>.md`), null : pas de copie.
   repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null }>;
   executors: { count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null };
-  tickets: { base: string; prefix: string };
+  // `adapter` : un connecteur de tickets hors de ce dépôt (docs/connector.md),
+  // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
+  tickets: { base: string; prefix: string; adapter: { command: string; credential: string | null } | null };
   gitIdentity: { name: string; email: string } | null;
 };
 
@@ -70,7 +72,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     env: envPath(invalid, "project.executors.env", e.env),
   };
 
-  const t = fields(p.tickets ?? {}, "project.tickets", ["base", "prefix"]);
+  const t = fields(p.tickets ?? {}, "project.tickets", ["base", "prefix", "adapter"]);
   const base = t.base ?? DEFAULT_TICKETS_BASE;
   if (typeof base !== "string" || !(base.startsWith("/") || base.startsWith("~/"))) {
     throw invalid("project.tickets.base", "an absolute path (or ~/…)", t.base);
@@ -88,5 +90,17 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     gitIdentity = { name: g.name as string, email: g.email as string };
   }
-  return { repositories, executors, tickets: { base, prefix }, gitIdentity };
+  let adapter: ProjectConfig["tickets"]["adapter"] = null;
+  if (t.adapter !== undefined && t.adapter !== null) {
+    const a = fields(t.adapter, "project.tickets.adapter", ["command", "credential"]);
+    if (typeof a.command !== "string" || !a.command.startsWith("/") || a.command.includes("\0")) {
+      throw invalid("project.tickets.adapter.command", "the absolute path of an executable on the host", a.command);
+    }
+    const credential = a.credential ?? null;
+    if (credential !== null && (typeof credential !== "string" || !(credential.startsWith("/") || credential.startsWith("~/")) || credential.includes("\0"))) {
+      throw invalid("project.tickets.adapter.credential", "an absolute path (or ~/…) of a file on the host", a.credential);
+    }
+    adapter = { command: a.command, credential };
+  }
+  return { repositories, executors, tickets: { base, prefix, adapter }, gitIdentity };
 }

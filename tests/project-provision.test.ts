@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,9 +50,12 @@ const config = (repositories: Record<string, unknown> = { web: { repo: "o/web" }
 const member = (cfg: ForgeConfig, name: string) => projectMembers(cfg.project!).find((m) => m.name === name)!;
 const flat = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
 
+// Aucun adaptateur d'un converge d'avant dans le contrôle, par défaut.
+const NO_OLD_ADAPTER: ExecRule = { match: "test -d /var/lib/forge-orch/adapter", code: 1 };
+
 function setup(rules: ExecRule[] = []) {
   const fake = FakeIncus.withRuntime({ commit: "IMGSHA" });
-  const ctx = fakeContext({ incus: fake, rules: [...rules, ...IDENTITY] });
+  const ctx = fakeContext({ incus: fake, rules: [...rules, ...IDENTITY, NO_OLD_ADAPTER] });
   return { fake, ctx };
 }
 
@@ -327,7 +330,7 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   const unit = file(UNIT)!.content;
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
     "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
-    "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state --prefix Q" +
+    "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
       " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
@@ -422,4 +425,98 @@ test("Review Focus 3: converging a control of part 1 adds its workspace, its clo
   const second = flat(again);
   assert.ok(!second.some((c) => c.includes("config device add")), second.join("\n"));
   assert.ok(!second.some((c) => c.includes("git clone")), second.join("\n"));
+});
+
+// ---------------------------------------------------------------- un adaptateur de tickets
+
+const adapterConfig = (credential: boolean) => {
+  writeFileSync(join(home, "linear-adapter"), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+  writeFileSync(join(home, "linear-token"), "secret\n", { mode: 0o600 });
+  return parseConfig("/c.json", {
+    project: {
+      repositories: { web: { repo: "o/web" } }, executors: { count: 1 },
+      tickets: { adapter: { command: join(home, "linear-adapter"), ...(credential ? { credential: join(home, "linear-token") } : {}) } },
+    },
+  });
+};
+
+test("with an adapter, the control gets its executable and credential, forge-orch's, 0700 and 0600; no ticket base is created or mounted", async () => {
+  const cfg = adapterConfig(true);
+  const { fake, ctx } = setup(NO_CLONE);
+  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  assert.equal(fake.expandedDevices("agent-forge", CONTROL).tickets, undefined);
+  assert.equal(existsSync(join(home, ".local", "share", "agent-forge", "tickets")), false);
+  const file = (p: string) => fake.files.get(`agent-forge/${CONTROL}${p}`);
+  const exe = file("/var/lib/forge-orch/adapter/adapter")!;
+  const cred = file("/var/lib/forge-orch/adapter/credential")!;
+  assert.deepEqual([exe.uid, exe.gid, exe.mode, exe.content], ["1002", "1002", "700", "#!/bin/sh\necho '{}'\n"]);
+  assert.deepEqual([cred.uid, cred.gid, cred.mode], ["1002", "1002", "600"]);
+  assert.ok(flat(ctx).some((c) => c.endsWith("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch/adapter")), flat(ctx).join("\n"));
+  const exec = file(UNIT)!.content.split("\n").find((l) => l.startsWith("ExecStart="))!;
+  assert.ok(exec.includes(" --adapter /var/lib/forge-orch/adapter/adapter --adapter-credential /var/lib/forge-orch/adapter/credential "), exec);
+  assert.ok(!exec.includes("--base"), exec);
+});
+
+test("an adapter whose command is not a readable file on the host is refused before the control is launched", async () => {
+  const cfg = adapterConfig(false);
+  rmSync(join(home, "linear-adapter"));
+  const { fake, ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.command .* is not a readable file on the host/);
+  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+});
+
+// Relecture de la PR 211 : un contrôle qui change de source de tickets ne garde
+// rien de l'autre.
+test("converging to an adapter removes the ticket base's device from the control, keeps the host folder, and says so", async () => {
+  const cfg = adapterConfig(true);
+  const { fake, ctx } = setup();
+  const base = join(home, "tickets");
+  mkdirSync(base, { recursive: true });
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: base, path: TICKETS_MOUNT } },
+  });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  assert.equal(fake.expandedDevices("agent-forge", CONTROL).tickets, undefined);
+  assert.ok(existsSync(base), "the host folder stays");
+  // The orchestrator running on the old base stops before the base goes; the new unit restarts it.
+  const calls = flat(ctx);
+  const stop = calls.findIndex((c) => c.endsWith("-- systemctl stop forge-orchestrator"));
+  const unmount = calls.findIndex((c) => c.includes("config device remove agent-control tickets"));
+  assert.ok(stop >= 0 && stop < unmount, calls.join("\n"));
+  assert.ok(calls.findIndex((c) => c.endsWith("-- systemctl restart forge-orchestrator")) > unmount);
+  assert.ok(ctx.out_lines.some((l) => l.startsWith("The Markdown ticket base is no longer mounted in agent-control") && l.includes(base)),
+    ctx.out_lines.join("\n"));
+});
+
+test("converging without an adapter removes the adapter's folder from the control, its credential with it", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup([{ match: "test -d /var/lib/forge-orch/adapter", code: 0 }]);
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
+  });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  const calls = flat(ctx);
+  const rm = calls.findIndex((c) => c.endsWith(`exec ${CONTROL} -- rm -r -f /var/lib/forge-orch/adapter`));
+  const stop = calls.findIndex((c) => c.endsWith("-- systemctl stop forge-orchestrator"));
+  assert.ok(rm >= 0 && stop >= 0 && stop < rm, calls.join("\n"));
+  // Nothing to remove: the service is left alone.
+  const again = setup();
+  fake.instances.get("agent-forge")!.get(CONTROL)!.status = "Running";
+  again.fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
+  });
+  await convergeControl(again.ctx, cfg, member(cfg, CONTROL));
+  assert.ok(!flat(again.ctx).some((c) => c.endsWith("-- systemctl stop forge-orchestrator") || c.includes("rm -r -f /var/lib/forge-orch/adapter")));
+});
+
+test("an adapter credential that the forge user cannot read is refused before anything is touched", async () => {
+  const cfg = adapterConfig(true);
+  chmodSync(join(home, "linear-token"), 0o000);
+  const { fake, ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.credential .* is not a readable file on the host/);
+  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+  chmodSync(join(home, "linear-token"), 0o600);
 });

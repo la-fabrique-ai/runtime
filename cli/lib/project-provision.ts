@@ -5,14 +5,14 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError, mustSucceed } from "./context.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
-  configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, pullText, pushText, waitReady,
+  configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
@@ -43,6 +43,12 @@ export const cloneDir = (repo: string) => `/workspace/${repo}`;
 export const ORCH_USER = "forge-orch";
 export const ORCH_HOME = "/var/lib/forge-orch";
 export const TICKETS_MOUNT = `${ORCH_HOME}/tickets`;
+// Un adaptateur de tickets (project.tickets.adapter, docs/connector.md) : son
+// exécutable et son fichier d'identifiants, copiés de l'hôte sous la maison de
+// forge-orch (0700), hors de portée d'aiuser.
+export const ADAPTER_DIR = `${ORCH_HOME}/adapter`;
+export const ADAPTER_PATH = `${ADAPTER_DIR}/adapter`;
+export const ADAPTER_CREDENTIAL = `${ADAPTER_DIR}/credential`;
 export const TICKETS_DEVICE = "tickets";
 // Le groupe d'aiuser, dont forge-orch est membre ; l'humain sur l'hôte y est vu
 // sous l'uid 1001 (raw.idmap du profil).
@@ -101,6 +107,74 @@ export function ticketsBase(p: ProjectConfig): string {
     if (within(base, realPath(dir))) throw refuse(`lies inside ${what} (${dir})`);
   }
   return base;
+}
+
+// L'exécutable de l'adaptateur et son fichier d'identifiants, sur l'hôte,
+// `~/` résolu : des fichiers que l'utilisateur forge peut lire (converge les
+// pousse), vérifiés avant tout lancement.
+function adapterFiles(p: ProjectConfig): { command: string; credential: string | null } | null {
+  const a = p.tickets.adapter;
+  if (a === null) return null;
+  const file = (path: string, key: string): string => {
+    const real = hostPath(path);
+    let ok = false;
+    try {
+      ok = statSync(real).isFile();
+      accessSync(real, constants.R_OK);
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new ForgeError(`project.tickets.adapter.${key} (${path}) is not a readable file on the host`);
+    return real;
+  };
+  return { command: file(a.command, "command"), credential: a.credential === null ? null : file(a.credential, "credential") };
+}
+
+// La base des tickets ou l'adaptateur, vérifiés avant tout lancement.
+function requireTickets(p: ProjectConfig): void {
+  if (adapterFiles(p) === null) ticketsBase(p);
+}
+
+// L'adaptateur dans le contrôle : la maison de forge-orch, puis son dossier
+// 0700, l'exécutable (0700) et le fichier d'identifiants (0600) à forge-orch.
+// Sans fichier d'identifiants, celui d'un converge d'avant est retiré. La base
+// Markdown d'un converge d'avant n'est plus montée : son device part, le
+// dossier de l'hôte reste.
+async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+  const files = adapterFiles(p)!;
+  if ((await deviceNames(ctx, name)).includes(TICKETS_DEVICE)) {
+    // Le dossier vraiment monté, lu sur le device : la config ne le nomme plus.
+    const source = (await listInstances(ctx)).find((i) => i.name === name)?.devices[TICKETS_DEVICE]?.source ?? "";
+    await stopOrchestrator(ctx, name);
+    await mustSucceed("unmount the ticket base", ctx.exec(incus("config", "device", "remove", name, TICKETS_DEVICE)));
+    ctx.out(`The Markdown ticket base is no longer mounted in ${name}: its folder stays on the host${source ? ` (${source})` : ""}.`);
+  }
+  for (const dir of [ORCH_HOME, ADAPTER_DIR]) {
+    await mustSucceed(`prepare ${dir}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", dir]));
+  }
+  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, ctx.exec(incus("file", "push", src, `${name}${dest}`,
+    "--uid", String(ORCH_SOCKET.uid), "--gid", String(ORCH_SOCKET.gid), "--mode", mode)));
+  await push(files.command, ADAPTER_PATH, "700");
+  if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
+  else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
+}
+
+// Sans adaptateur dans la config, celui d'un converge d'avant quitte le
+// contrôle, son fichier d'identifiants avec lui : une credential qui n'est
+// plus dans la config ne reste pas dans le container.
+async function dropAdapter(ctx: Context, name: string): Promise<void> {
+  if ((await execArgv(ctx, name, ["test", "-d", ADAPTER_DIR])).code !== 0) return;
+  await stopOrchestrator(ctx, name);
+  await mustSucceed("remove the old ticket adapter", execArgv(ctx, name, ["rm", "-r", "-f", ADAPTER_DIR]));
+}
+
+// Quand la source des tickets change, l'orchestrateur qui tourne sur l'ancienne
+// s'arrête avant qu'elle parte : il ne lit ni n'écrit dans une base à moitié
+// retirée. installOrchestrator le relance ensuite sur la nouvelle unité. Un
+// service absent (code 5 : unité inconnue) n'a rien à arrêter.
+async function stopOrchestrator(ctx: Context, name: string): Promise<void> {
+  const r = await execArgv(ctx, name, ["systemctl", "stop", "forge-orchestrator"]);
+  if (r.code !== 0 && r.code !== 5) await mustSucceed("stop the orchestrator", Promise.resolve(r));
 }
 
 // Ce que les aides d'agent-files.ts lisent d'un container du projet : le kit
@@ -322,7 +396,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   requireClaudeToken();
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
-  ticketsBase(p);
+  requireTickets(p);
 
   await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control"], []);
   // L'utilisateur de l'orchestrateur et setfacl ne se voient que dans un
@@ -334,7 +408,8 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
     await deleteInstance(ctx, m.name);
     throw e;
   }
-  await ensureTicketBase(ctx, p, m.name);
+  if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
+  else await ensureTicketBase(ctx, p, m.name);
   await ensureControlWorkspace(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
@@ -350,10 +425,11 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
 // l'orchestrateur.
 export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
-  ticketsBase(p);
+  requireTickets(p);
   await ensureRunning(ctx, m.name);
   await requireOrchestratorImage(ctx, m.name);
-  await ensureTicketBase(ctx, p, m.name);
+  if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
+  else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
   await ensureControlWorkspace(ctx, p, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   const files = await installAgentFiles(ctx, agentFiles(p, m), ORCH_SOCKET);
@@ -442,7 +518,11 @@ const ORCH_LIBS = ["orchestrator", "tickets"];
 // SupplementaryGroups le redit. Jamais `incus exec --user`, qui les perd.
 // UMask 0007 : ce qu'il écrit dans la base reste inscriptible par le groupe.
 // Node vient de NodeSource (rôle forge_image), en /usr/bin/node.
-export function orchestratorUnit(prefix: string): string {
+export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
+  // La base Markdown, ou l'adaptateur et son fichier d'identifiants.
+  const source = tickets.adapter === null
+    ? `--base ${TICKETS_MOUNT} --prefix ${tickets.prefix}`
+    : `--adapter ${ADAPTER_PATH}${tickets.adapter.credential === null ? "" : ` --adapter-credential ${ADAPTER_CREDENTIAL}`}`;
   return [
     "[Unit]",
     "Description=forge orchestrator (ticket-driven project)",
@@ -456,7 +536,7 @@ export function orchestratorUnit(prefix: string): string {
     // vers la socket, qui seule est ouverte à son groupe).
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
-    `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts --base ${TICKETS_MOUNT} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE} --prefix ${prefix}` +
+    `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts ${source} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
       ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET}`,
     "Restart=always",
     "RestartSec=5",
@@ -470,7 +550,7 @@ export function orchestratorUnit(prefix: string): string {
 
 type OrchFile = { dest: string; content: string };
 
-function orchestratorFiles(prefix: string): OrchFile[] {
+function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
   const cli = join(repoRoot(), "cli");
   const read = (rel: string): OrchFile => {
     try {
@@ -481,7 +561,7 @@ function orchestratorFiles(prefix: string): OrchFile[] {
   };
   const libs = ORCH_LIBS.flatMap((d) => readdirSync(join(cli, "lib", d)).filter((f) => f.endsWith(".ts")).sort()
     .map((f) => read(`lib/${d}/${f}`)));
-  return [read("orchestrator.ts"), ...libs, { dest: ORCH_UNIT, content: orchestratorUnit(prefix) }];
+  return [read("orchestrator.ts"), ...libs, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
 }
 
 // Pose l'orchestrateur et son unité quand le manifeste (sha256 des fichiers et
@@ -492,7 +572,7 @@ function orchestratorFiles(prefix: string): OrchFile[] {
 export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<boolean> {
   const p = requireProject(cfg);
   // Tout est lu avant le moindre appel : un fichier manquant ne casse rien.
-  const files = orchestratorFiles(p.tickets.prefix);
+  const files = orchestratorFiles(p.tickets);
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;

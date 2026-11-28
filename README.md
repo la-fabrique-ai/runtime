@@ -322,6 +322,16 @@ and `specDir` (see [The spec in the repository](#the-spec-in-the-repository)).
 `gitIdentity` (`{"name": …, "email": …}`) is the commits' identity, the host's
 otherwise.
 
+#### Another ticket manager
+
+The tickets live in a folder of Markdown files by default. To keep them in
+another ticket manager, plug in its adapter (an executable that speaks a
+JSON-lines protocol, see [docs/connector.md](docs/connector.md)) with
+`project.tickets.adapter`: `{"command": <its absolute path on the host>,
+"credential": <a file holding its token, optional>}`. `forge team converge`
+copies both into the control container, readable by the orchestrator's user
+only; the Markdown base is then neither created nor mounted.
+
 #### Write tickets
 
 The ticket base is a folder on the host (`project.tickets.base`), mounted into
