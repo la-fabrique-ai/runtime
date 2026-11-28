@@ -789,10 +789,11 @@ container).
   call; forge keeps its own replay and signature either way. A stack lives in
   one repository, which fits one stack per repository.
 - **Merge**: the human, on GitHub (decision 28). After a bottom pull request
-  merges, GitHub rebases the rest of the stack itself; whether that rewrite
-  keeps the commits signed must be checked (GitHub's "Update branch" dropped a
-  signature on #107). If it does not, the human merges the whole stack at
-  once, or runs `forge ship <ticket>` again before merging the next layer.
+  merges, GitHub rebases the rest of the stack itself and signs the rewritten
+  commits with its own key (GitHub as committer), as seen in the recette of
+  part 3's second pull request. The maintainer accepts it. A new
+  `forge ship <ticket>` before merging the next layer would re-sign nothing:
+  the ship sees equivalent commits.
 - The ticket goes to PR review: the ship records the fact for the
   orchestrator (as the import command does).
 
@@ -998,8 +999,9 @@ Lean, as the repository's rule asks:
 - The orchestrator sees the human's answers only at its next poll.
 - Every execution container holds every repository and the heaviest Docker
   stack's memory.
-- GitHub's automatic rebase of a stack after a merge may drop signatures
-  (§6.11).
+- After a merge, GitHub rebases the rest of a stack and signs the rewritten
+  commits itself, GitHub as committer (§6.11): those commits no longer carry
+  the human's signature.
 - A question session can act as the Pilot if hijacked (decision 31).
 - Between the QA and the ship, the base may move again: the QA result is
   then one base behind.
@@ -1088,9 +1090,11 @@ And calls made only in this document:
   commits go on top of it.
 - Part 3, pull request 2: the spec is a signed commit on the top branch, set
   by `project.repositories.<name>.specDir` (the maintainer's choice).
-- Part 3, pull request 2: peer comments are imported from members only
-  (owner, member, collaborator, never a bot) and stored as comments of the
-  ticket; the import command is `forge comments`.
+- Part 3, pull request 2: peer comments are imported from the human and from
+  the accounts with write access or more on the repository (their role on the
+  repository, not `author_association`), never a bot; the rest is left out on
+  the human's machine. They are stored as comments of the ticket; the import
+  command is `forge comments` (changed after the recette of PR 206).
 - Part 3, pull request 2: forge links the stack with `gh stack link`, by the
   pull requests' URLs, and goes on without it.
 
