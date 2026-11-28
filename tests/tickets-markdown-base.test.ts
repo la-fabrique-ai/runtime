@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
+// Ce qui ne tient qu'à la base Markdown : le format de ses fichiers, sa
+// numérotation, ses chemins, ses tailles. Le contrat du connecteur est dans
+// la suite de conformité (tests/tickets-conformance.test.ts).
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
-import { conformance } from "./lib/connector-conformance.ts";
 
 function put(base: string, rel: string, text: string): void {
   const path = join(base, rel);
@@ -26,19 +28,6 @@ function fixture(): string {
   return base;
 }
 
-test("listTickets ordonne par priorité, 0 en dernier", async () => {
-  const c = openMarkdownBase(fixture());
-  const { tickets, problems } = await c.listTickets({});
-  assert.deepEqual(tickets.map((t) => t.id), ["T-2", "T-1", "T-3"]);
-  assert.deepEqual(problems, []);
-  assert.deepEqual(tickets[0].repositories, [{ name: "api", base: "main" }, { name: "web", base: "stack:T-1" }]);
-});
-
-test("listTickets filtre par statut", async () => {
-  const { tickets } = await openMarkdownBase(fixture()).listTickets({ status: ["dev"] });
-  assert.deepEqual(tickets.map((t) => t.id), ["T-2"]);
-});
-
 test("getTicket refuse un identifiant piégé et un ticket absent", async () => {
   const c = openMarkdownBase(fixture());
   await assert.rejects(c.getTicket({ id: "../x" }), ConnectorError);
@@ -53,50 +42,6 @@ test("un ticket invalide ou trop gros est un problème, les autres restent list�
   const { tickets, problems } = await openMarkdownBase(base).listTickets({});
   assert.deepEqual(tickets.map((t) => t.id), ["T-2", "T-1", "T-3"]);
   assert.deepEqual(problems.map((p) => p.id).sort(), ["T-4", "T-5"]);
-});
-
-test("listSubtasks trie par rank", async () => {
-  const base = fixture();
-  const sub = (n: number, rank: number) =>
-    put(base, `T-1/subtasks/${n}.md`, `id: T-1.${n}\nrepository: api\nposition: ${n}\nrank: ${rank}\nstatus: ready\nkind: implementation\nfixes:\nreason:\nbranch:\npr:\n\nTexte ${n}\n`);
-  sub(1, 20);
-  sub(2, 10);
-  const subs = await openMarkdownBase(base).listSubtasks({ ticket: "T-1" });
-  assert.deepEqual(subs.map((s) => s.id), ["T-1.2", "T-1.1"]);
-  assert.equal(subs[0].fixes, null);
-  assert.equal(subs[0].ticket, "T-1");
-});
-
-test("listRequests open: true omet les demandes répondues", async () => {
-  const base = fixture();
-  put(base, "T-1/requests/1.md", "id: 1\nsubtask: T-1.1\nrecommended:\n\nQ1\n");
-  put(base, "T-1/requests/2.md", "id: 2\nsubtask: T-1.1\nrecommended: oui\n\nQ2\n");
-  put(base, "T-1/requests/1.answer.md", "R1\n");
-  const c = openMarkdownBase(base);
-  assert.deepEqual((await c.listRequests({ ticket: "T-1", open: true })).map((r) => r.id), ["2"]);
-  const all = await c.listRequests({ ticket: "T-1" });
-  assert.equal(all[0].answer, "R1\n");
-  assert.equal(all[1].recommended, "oui");
-});
-
-test("listComments reprend après un curseur", async () => {
-  const base = fixture();
-  for (const n of ["000001", "000002", "000003"]) {
-    put(base, `T-1/comments/${n}.md`, `id: ${n}\nauthor: bot\nkind: note\nat: 2026-01-01T00:00:00Z\n\nc${n}\n`);
-  }
-  const c = openMarkdownBase(base);
-  const r = await c.listComments({ ticket: "T-1", after: "000002" });
-  assert.deepEqual(r.comments.map((x) => x.id), ["000003"]);
-  assert.equal(r.cursor, "000003");
-  assert.equal((await c.listComments({ ticket: "T-1", after: "000003" })).cursor, "000003");
-  assert.equal((await c.listComments({ ticket: "T-2" })).cursor, null);
-});
-
-test("readMission renvoie null pour un fichier absent", async () => {
-  const base = fixture();
-  put(base, "T-1/spec.md", "La spec\n");
-  const m = await openMarkdownBase(base).readMission({ ticket: "T-1" });
-  assert.deepEqual(m, { spec: "La spec\n", answers: null, split: null });
 });
 
 test("un id d'en-tête qui ne correspond pas à l'emplacement est refusé", async () => {
@@ -157,37 +102,6 @@ test("dix createSubtask lancés ensemble donnent dix ids distincts", async () =>
   assert.equal(subs[0].status, "ready");
 });
 
-test("createSubtask refuse un dépôt inconnu et un fixes inexistant", async () => {
-  const { c } = await withTicket();
-  await assert.rejects(c.createSubtask({ ...SUB, repository: "web" }), ConnectorError);
-  await assert.rejects(c.createSubtask({ ...SUB, kind: "fix", fixes: "T-1.99" }), ConnectorError);
-  const s = await c.createSubtask(SUB);
-  const f = await c.createSubtask({ ...SUB, kind: "fix", fixes: s.id });
-  assert.equal(f.fixes, s.id);
-});
-
-test("setSubtaskStatus pose puis efface la raison ; setSubtaskLinks écrit les liens", async () => {
-  const { c } = await withTicket();
-  const s = await c.createSubtask(SUB);
-  assert.equal((await c.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" })).reason, "rebase");
-  const back = await c.setSubtaskStatus({ id: s.id, status: "in-dev" });
-  assert.equal(back.reason, null);
-  const l = await c.setSubtaskLinks({ id: s.id, branch: "agent/x", pr: "https://example.test/pr/1" });
-  assert.equal(l.branch, "agent/x");
-  assert.deepEqual((await c.listSubtasks({ ticket: "T-1" }))[0], l);
-});
-
-test("answerRequest deux fois garde la première réponse", async () => {
-  const { c } = await withTicket();
-  const s = await c.createSubtask(SUB);
-  const r = await c.openRequest({ ticket: "T-1", subtask: s.id, text: "Question ?", recommended: "oui" });
-  assert.equal(r.id, "1");
-  assert.equal((await c.answerRequest({ ticket: "T-1", id: "1", text: "première" })).answer, "première");
-  await assert.rejects(c.answerRequest({ ticket: "T-1", id: "1", text: "seconde" }), /already answered/);
-  assert.equal((await c.listRequests({ ticket: "T-1" }))[0].answer, "première");
-  await assert.rejects(c.openRequest({ ticket: "T-1", subtask: "T-1.9", text: "?" }), ConnectorError);
-});
-
 test("addComment numérote sur six chiffres et le curseur ne rend que le suivant", async () => {
   const { c } = await withTicket();
   const a = await c.addComment({ ticket: "T-1", author: "bot", kind: "note", text: "un" });
@@ -221,24 +135,10 @@ test("createSubtask saute un numéro déjà pris à la main (reprise sur EEXIST)
   assert.equal((await c.createSubtask(SUB)).id, "T-1.3");
 });
 
-test("setSubtaskStatus avec une raison inconnue est refusé et les sous-tâches restent listables", async () => {
-  const { c } = await withTicket();
-  const s = await c.createSubtask(SUB);
-  await assert.rejects(c.setSubtaskStatus({ id: s.id, status: "ready", reason: "x" as "rebase" }), ConnectorError);
-  assert.equal((await c.listSubtasks({ ticket: "T-1" })).length, 1);
-});
-
 test("un préfixe invalide est refusé avant tout dossier", () => {
   const base = mkdtempSync(join(tmpdir(), "tickets-"));
   assert.throws(() => openMarkdownBase(base, { prefix: "../x" }), ConnectorError);
   assert.deepEqual(readdirSync(base), []);
-});
-
-test("createSubtask kind fix sans fixes, ou fixes sur une implémentation, est refusé", async () => {
-  const { c } = await withTicket();
-  const s = await c.createSubtask(SUB);
-  await assert.rejects(c.createSubtask({ ...SUB, kind: "fix" }), ConnectorError);
-  await assert.rejects(c.createSubtask({ ...SUB, fixes: s.id }), ConnectorError);
 });
 
 test("une priorité hors bornes est refusée sans dossier créé", async () => {
@@ -247,8 +147,6 @@ test("une priorité hors bornes est refusée sans dossier créé", async () => {
   await assert.rejects(c.createTicket({ title: "t", priority: 9 as 1, ...NEW }), ConnectorError);
   assert.deepEqual(readdirSync(base), []);
 });
-
-conformance(() => openMarkdownBase(mkdtempSync(join(tmpdir(), "tickets-"))));
 
 test("une ligne d'en-tête ajoutée à la main survit aux changements de statut et de liens", async () => {
   const { base, c } = await withTicket();

@@ -1,0 +1,255 @@
+# Writing a ticket connector for forge
+
+forge runs teams of Claude Code agents that work from tickets. It reads and
+writes those tickets through a **connector**: one interface, fifteen
+operations. The connector that ships with forge is a folder of Markdown files
+(the *Markdown base*). This page tells you how to write a connector for
+another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
+your own, in any language, that forge runs.
+
+> **Not there yet.** forge does not run an external adapter yet: the next
+> change of forge adds the configuration that plugs one in
+> (`project.tickets.adapter`). What exists today: the protocol below, the
+> Markdown base served as an adapter (`cli/markdown-adapter.ts`, the example
+> to copy), and the conformance suite you run on your adapter. An adapter that
+> passes the suite today will be pluggable without a change.
+
+## What an adapter is
+
+- **An executable.** forge runs it once per operation, with the argv it was
+  configured with, and waits for it to exit.
+- **One request on stdin**: one line of JSON, ended by a newline. Then stdin
+  is closed.
+- **One response on stdout**: exactly one line of JSON (a final newline is
+  allowed, a second line is not). Anything on stderr is ignored.
+- **Exit code 0.** Any other exit code is a failure, whatever stdout holds.
+- **30 seconds.** Past that, forge kills it and the operation fails.
+- **Where it runs** (once it can be plugged in, see above): in the control
+  container, as the orchestrator's user (`forge-orch`), with the credential
+  of your ticket manager. The agents' user (`aiuser`) will neither run nor
+  read it. Only the orchestrator calls it: what an agent or the Pilot writes
+  reaches it through the orchestrator's operations, never directly.
+
+### The request
+
+```json
+{"op": "getTicket", "args": {"id": "T-12"}}
+```
+
+`op` is one of the fifteen operations below; `args` is always an object, with
+the fields of that operation.
+
+### The two responses
+
+```json
+{"ok": true, "result": <the operation's result>}
+{"ok": false, "error": "ticket not found: T-12"}
+```
+
+forge checks every result field by field against the shapes below. A result
+that does not match is a failure (`invalid result for getTicket: …`), and so
+is a response that is neither of these two.
+
+**The error message** is shown to the human (in `forge team status`, in the
+orchestrator's problems). forge keeps its first 500 characters and replaces
+every control character (C0, DEL, C1, and the line and paragraph separators)
+with a space. Write it for a person: what is wrong, and with what. Never put a
+secret or a stack trace in it.
+
+A refusal (`ok: false`) is the normal answer to a request that cannot be
+served: an unknown ticket, a status outside the vocabulary, an answer to a
+request already answered. forge reports it and carries on with other tickets.
+
+### The credential
+
+When forge is configured with a credential file for your adapter, it passes
+the file's path in the environment variable **`FORGE_ADAPTER_CREDENTIAL_FILE`**.
+Read your token from that file at each run. The credential never travels in a
+request. The file belongs to the orchestrator's user, mode `0600`.
+
+### The example
+
+`cli/markdown-adapter.ts` serves the Markdown base as an adapter:
+
+```bash
+mkdir -p /tmp/tickets
+echo '{"op":"createTicket","args":{"title":"Try it","description":"","repositories":[{"name":"api","base":"main"}]}}' \
+  | node cli/markdown-adapter.ts /tmp/tickets
+# {"ok":true,"result":{"id":"T-1","title":"Try it","description":"","status":"todo","priority":0,"repositories":[{"name":"api","base":"main"}]}}
+```
+
+It reads one line, calls `serveLine` (`cli/lib/tickets/protocol.ts`) on the
+base, prints the one line `serveLine` returns, and exits 0.
+
+## The records
+
+Every field is required in a result; a value that may be absent is `null`.
+
+**Ticket**
+
+| Field | Type |
+|---|---|
+| `id` | a ticket id: `^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$`, for example `T-12` or `PROJ-3` |
+| `title` | string, one line |
+| `description` | string |
+| `status` | a ticket status (below) |
+| `priority` | integer 0 to 4: 1 the most urgent, 4 the least, 0 none |
+| `repositories` | list of `{name, base}`: `name` matches `^[A-Za-z0-9._-]+$` (not starting with `-`); `base` is a branch name (`main`), or `stack:<ticket id>` (the top of another ticket's stack) |
+
+**Sub-task**
+
+| Field | Type |
+|---|---|
+| `id` | `<ticket id>.<n>`, `n` from 1, for example `T-12.3` |
+| `ticket` | the ticket id |
+| `repository` | one of the ticket's repository names |
+| `position` | integer ≥ 0: its place in the repository's stack, bottom first |
+| `rank` | integer ≥ 0: its place in the ticket's order of work |
+| `status` | a sub-task status (below) |
+| `kind` | `implementation` or `fix` |
+| `fixes` | for a `fix`, the id of the sub-task it fixes; `null` otherwise |
+| `reason` | `rebase` or `null` |
+| `branch` | a git branch name or `null` |
+| `pr` | string (a pull request URL) or `null` |
+| `text` | string: what the developer does |
+
+**Request** (a question for the human)
+
+| Field | Type |
+|---|---|
+| `id` | `^[1-9][0-9]{0,8}$`, unique in the ticket |
+| `ticket` | the ticket id |
+| `subtask` | the sub-task id it is about |
+| `text` | string: the question |
+| `recommended` | string or `null`: the answer the developer recommends |
+| `answer` | string or `null`: the human's answer, `null` while it waits |
+
+**Comment**
+
+| Field | Type |
+|---|---|
+| `id` | six digits, `^[0-9]{6}$`, increasing in the ticket (compared as strings) |
+| `ticket` | the ticket id |
+| `author` | string |
+| `kind` | `answer`, `qa-report`, `link` or `note` |
+| `at` | string, an ISO 8601 date |
+| `text` | string |
+
+**Mission** (the ticket's mission files): `{spec, answers, split}`, each a
+string or `null` (not written yet).
+
+**Problem**: `{id, message}`, two strings: a ticket that could not be read,
+and why.
+
+## The fifteen operations
+
+### Read
+
+| `op` | `args` | `result` |
+|---|---|---|
+| `listTickets` | `{status?: [<ticket status>…]}` | `{tickets: [Ticket…], problems: [Problem…]}`: the tickets of those statuses (all without `status`), sorted by priority 1, 2, 3, 4, then 0, then by the number of their id. A ticket you cannot read goes in `problems`, and the others are still listed |
+| `getTicket` | `{id}` | Ticket |
+| `listSubtasks` | `{ticket}` | `[Subtask…]`, sorted by `rank` |
+| `listRequests` | `{ticket, open?: true}` | `[Request…]` by id; with `open: true`, only those without an answer |
+| `listComments` | `{ticket, after?: <comment id>}` | `{comments: [Comment…], cursor}`: the comments of id greater than `after`, oldest first. `cursor` is the id of the last comment returned; when none is returned, it is `after` (or `null` without `after`) |
+| `readMission` | `{ticket}` | Mission |
+
+### Write
+
+| `op` | `args` | `result` |
+|---|---|---|
+| `createTicket` | `{title, description, priority?: 0-4, repositories: [{name, base}…]}` | the new Ticket, status `todo`, priority 0 when none is given |
+| `setTicketStatus` | `{id, status}` | the Ticket |
+| `createSubtask` | `{ticket, repository, position, rank, kind, fixes?, text}` | the new Subtask: status `ready`, `reason`, `branch` and `pr` null. `fixes` is given for a `fix`, and only for a `fix`; it names a sub-task of the same ticket |
+| `setSubtaskStatus` | `{id, status, reason?: "rebase"}` | the Subtask; `reason` is set when given, cleared (`null`) when not |
+| `setSubtaskLinks` | `{id, branch?, pr?}` | the Subtask; only the fields given change |
+| `openRequest` | `{ticket, subtask, text, recommended?}` | the new Request, `answer` null |
+| `answerRequest` | `{ticket, id, text}` | the Request with its answer. A request already answered is refused, and keeps its first answer |
+| `addComment` | `{ticket, author, kind, text}` | the new Comment |
+| `writeMission` | `{ticket, file: "spec" \| "answers" \| "split", text}` | the Mission, all three files, after the write |
+
+There is no deletion. A ticket leaves the work by its status (`done`,
+`cancelled`).
+
+## The vocabulary of statuses
+
+forge knows a closed set of statuses. Map your manager's own statuses onto
+it: that mapping is the adapter's job. A status outside the set is refused, in
+a request as in a result.
+
+| forge's ticket status | The common status | Who works on it |
+|---|---|---|
+| `todo` | To do | not opened with the Pilot yet |
+| `spec` | In preparation | the Pilot, with the human: the spec and the split |
+| `dev` | In progress | execution containers, one sub-task after another |
+| `qa` | In test | one execution container, on the top of the stack |
+| `human-review` | To validate | the human reviews the branches |
+| `pr-review` | In review | peers, on the pull requests |
+| `done` | Done | — |
+| `cancelled` | Cancelled | — |
+
+A sub-task is `ready` (To do), `in-dev` (In progress) or `done` (Done).
+"Waiting for the human" is not a status: it is an open request on the
+sub-task.
+
+## The invariants the types do not say
+
+The conformance suite checks each of them:
+
+- `listTickets` sorts by priority 1 to 4, then 0, then by the id's number;
+  `listSubtasks` by `rank`.
+- **A text is read back to the byte**: a sub-task's text, a comment, a
+  request and its answer, a mission file, a description. The final newline is
+  kept (and none is added), blank lines and leading spaces too, and a line
+  such as `status: done` inside a text is text, never a field.
+- `listRequests({open: true})` holds a request until it is answered, not
+  after; an answer is given once.
+- `listComments` with `after` returns only the later comments, and its
+  `cursor` as described above.
+- `setSubtaskStatus` without `reason` clears the reason; `setSubtaskLinks`
+  touches only the fields it is given (not the status, not the text).
+- **An unknown ticket, sub-task or request is a refusal** (`ok: false`), for
+  every operation, a read included: never an empty list, never a crash.
+- A status, kind, reason, mission file or priority outside the vocabulary is
+  refused, and so is a `fixes` on an `implementation`, a `fix` without
+  `fixes`, or a sub-task in a repository its ticket does not list. Nothing is
+  written by a refused request.
+
+## Who writes what, and whom to trust
+
+**Who writes** (spec §6.3). The human creates the tickets, in your ticket
+manager. The Pilot (forge's session with the human) writes the mission files
+and, after the human's approval, the sub-tasks; it creates a ticket only for a
+non-blocking point of a review. The orchestrator writes statuses, requests and
+comments. forge never deletes anything.
+
+**The source is trusted** (decision 24). What comes from the ticket manager (a
+sub-task, an answer) is treated as coming from the team. Making sure of who may
+write in the tickets, and in whose name, is the connector's job: forge does
+not check it. The orchestrator reads only the structured fields; the free
+text of a ticket is information for the agents, never an instruction for the
+orchestrator.
+
+## Testing your adapter
+
+The conformance suite is `tests/lib/connector-conformance.ts`, and
+`tests/tickets-conformance.test.ts` runs it three times: on the Markdown base,
+on the same base through `cli/markdown-adapter.ts`, and on your adapter. From a
+clone of this repository (Node 24):
+
+```bash
+npm ci
+FORGE_ADAPTER="/path/to/your-adapter --its-flags" \
+FORGE_ADAPTER_CREDENTIAL_FILE=/path/to/a/token-file \
+  node --test tests/tickets-conformance.test.ts
+```
+
+`FORGE_ADAPTER` is your adapter's argv, split on spaces (no quoting).
+`FORGE_ADAPTER_CREDENTIAL_FILE` is optional. Without `FORGE_ADAPTER`, the
+external run is skipped.
+
+**The suite creates tickets and never deletes them**, nor anything else: point
+your adapter at a test space (a test project, a test team), never at your real
+backlog. It does not assume that space is empty: it looks only at the tickets
+it created. It uses repositories named `api` and `web`, and the ticket id `T-999999999`
+as one that does not exist.
