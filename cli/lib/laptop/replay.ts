@@ -19,6 +19,14 @@ import { shippedRef, shortRef, type TaskPlan } from "./ship-plan.ts";
 // the LFS write path is designed separately.
 const gitIn = (dir: string, ...args: string[]): string[] => ["git", "-C", dir, "-c", "core.hooksPath=/dev/null", ...args];
 
+// No git command of the replay needs the content of a Git LFS file: the
+// worktree, the cherry-picks and the push keep the pointers as they are. With
+// GIT_LFS_SKIP_SMUDGE=1, git-lfs fetches nothing, so a repository whose LFS
+// objects are not in the clone ships all the same (recette of PR 206).
+const LFS_ENV = { GIT_LFS_SKIP_SMUDGE: "1" };
+const gitExec = (ctx: Context, argv: string[]) => ctx.exec(argv, { env: LFS_ENV });
+const gitAttach = (ctx: Context, argv: string[]) => ctx.attach(argv, { env: LFS_ENV });
+
 // The spec the ship commits on the top branch: `path` in the repository,
 // `text` the file's whole content (the laptop holds it, from the ticket base).
 export type SpecFile = { ticket: string; path: string; text: string };
@@ -44,7 +52,7 @@ export async function replayAndPush(
   // back to a tag of that name.
   let start = plan.onto;
   if (!/^[0-9a-f]{40,64}$/.test(start)) {
-    const r = await ctx.exec(gitIn(root, "show-ref", "--verify", "--hash", plan.onto));
+    const r = await gitExec(ctx, gitIn(root, "show-ref", "--verify", "--hash", plan.onto));
     if (r.code !== 0) throw new ForgeError(`agent/${plan.task}: ${shortRef(plan.onto)} is not in this clone: nothing was pushed`);
     start = r.stdout.trim();
   }
@@ -58,7 +66,7 @@ export async function replayAndPush(
   const ignoreSigint = () => {};
   process.on("SIGINT", ignoreSigint);
   try {
-    await mustSucceed("git worktree add", ctx.exec(gitIn(root, "worktree", "add", "--detach", tmp, start)));
+    await mustSucceed("git worktree add", gitExec(ctx, gitIn(root, "worktree", "add", "--detach", tmp, start)));
 
     // attach, not exec: a signing key may need a terminal pinentry or a touch
     // on a hardware key, which only an inherited terminal can show.
@@ -66,7 +74,7 @@ export async function replayAndPush(
     // empty on `onto` still stops like a conflict.
     // The advice texts tell how to continue a pick in a worktree about to be deleted.
     if (plan.commits.length > 0) {
-      const code = await ctx.attach(gitIn(tmp,
+      const code = await gitAttach(ctx, gitIn(tmp,
         "-c", "advice.mergeConflict=false", "-c", "advice.resolveConflict=false",
         "cherry-pick", "--allow-empty", ...(opts.sign ? ["-S"] : []), ...plan.commits,
       ));
@@ -79,7 +87,7 @@ export async function replayAndPush(
     // goes under the lease, never a bare --force.
     ctx.out(`Pushing ${branch}${plan.rewrite ? " (rewritten)" : ""}…`);
     const lease = plan.rewrite ? [`--force-with-lease=refs/heads/${branch}:${plan.lease}`] : [];
-    const push = await ctx.exec(gitIn(tmp, "push", ...lease, "origin", `HEAD:refs/heads/${branch}`));
+    const push = await gitExec(ctx, gitIn(tmp, "push", ...lease, "origin", `HEAD:refs/heads/${branch}`));
     if (push.code !== 0) {
       if (plan.rewrite && /\[rejected\][^\n]*\((stale info|fetch first|non-fast-forward)\)/.test(push.stderr)) {
         throw new ForgeError(`GitHub's ${branch} moved since the last ship: nothing was overwritten. ` +
@@ -90,22 +98,22 @@ export async function replayAndPush(
         : `git push failed: ${push.stderr.trim() || push.stdout.trim()}`);
     }
     // What this clone pushed: the lease of the next rewrite.
-    const pushed = await mustSucceed("git rev-parse", ctx.exec(gitIn(tmp, "rev-parse", "HEAD")));
-    await mustSucceed("record the ship", ctx.exec(gitIn(root, "update-ref", shippedRef(plan.task), pushed.stdout.trim())));
+    const pushed = await mustSucceed("git rev-parse", gitExec(ctx, gitIn(tmp, "rev-parse", "HEAD")));
+    await mustSucceed("record the ship", gitExec(ctx, gitIn(root, "update-ref", shippedRef(plan.task), pushed.stdout.trim())));
     return "pushed";
   } finally {
     // --force only discards the temporary worktree, which may be mid cherry-pick.
-    const removed = await ctx.exec(gitIn(root, "worktree", "remove", "--force", tmp));
+    const removed = await gitExec(ctx, gitIn(root, "worktree", "remove", "--force", tmp));
     fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
     // Never a repository-wide prune: it would also drop the developer's other worktrees.
-    if (removed.code !== 0) await ctx.exec(gitIn(root, "worktree", "remove", "--force", tmp));
+    if (removed.code !== 0) await gitExec(ctx, gitIn(root, "worktree", "remove", "--force", tmp));
     process.off("SIGINT", ignoreSigint);
   }
 }
 
 // The spec file at `at` (a full ref or a commit) already holds `spec.text`.
 async function specUnchanged(ctx: Context, root: string, at: string, spec: SpecFile): Promise<boolean> {
-  const r = await ctx.exec(gitIn(root, "cat-file", "blob", `${at}:${spec.path}`));
+  const r = await gitExec(ctx, gitIn(root, "cat-file", "blob", `${at}:${spec.path}`));
   return r.code === 0 && r.stdout === spec.text;
 }
 
@@ -133,8 +141,8 @@ async function commitSpec(ctx: Context, tmp: string, branch: string, spec: SpecF
   if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === spec.text) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, spec.text);
-  await mustSucceed("git add", ctx.exec(gitIn(tmp, "add", "--", spec.path)));
-  const code = await ctx.attach(gitIn(tmp, "commit", "--no-verify", ...(sign ? ["-S"] : []),
+  await mustSucceed("git add", gitExec(ctx, gitIn(tmp, "add", "--", spec.path)));
+  const code = await gitAttach(ctx, gitIn(tmp, "commit", "--no-verify", ...(sign ? ["-S"] : []),
     "-m", `docs: spec of ${spec.ticket}`, "-m", `Forge-Spec: ${spec.ticket}`));
   if (code !== 0) throw new ForgeError(`${branch}: the commit of the spec stopped (the signing failed?): nothing was pushed`);
 }
@@ -144,13 +152,13 @@ async function commitSpec(ctx: Context, tmp: string, branch: string, spec: SpecF
 // name: only one of the commits being replayed is named. Its subject is the
 // agent's: no control character reaches the error message.
 async function stoppedAt(ctx: Context, tmp: string, plan: TaskPlan): Promise<string> {
-  const head = await ctx.exec(gitIn(tmp, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"));
+  const head = await gitExec(ctx, gitIn(tmp, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"));
   let what = "a commit";
   if (head.code === 0 && plan.commits.includes(head.stdout.trim())) {
     const sha = head.stdout.trim();
-    const subject = await ctx.exec(gitIn(tmp, "log", "-1", "--format=%h %s", sha));
+    const subject = await gitExec(ctx, gitIn(tmp, "log", "-1", "--format=%h %s", sha));
     if (subject.code === 0) what = printable(subject.stdout.trim());
   }
-  await ctx.exec(gitIn(tmp, "cherry-pick", "--abort"));
+  await gitExec(ctx, gitIn(tmp, "cherry-pick", "--abort"));
   return `agent/${plan.task}: replaying ${what} onto ${shortRef(plan.onto)} stopped (conflict, or the signing failed): nothing was pushed`;
 }

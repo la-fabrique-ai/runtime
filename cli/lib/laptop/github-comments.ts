@@ -1,18 +1,63 @@
 // The peer comments of one pull request, read with the human's GitHub access
 // (gh): the review comments (inline), the reviews that have a body, and the
-// conversation comments. Only a member of the repository writes to the Pilot:
-// a comment is kept when GitHub says its author is the repository's OWNER, a
-// MEMBER or a COLLABORATOR, and is not a bot. The others are counted, never
-// imported. A comment is outside text: capped here, never interpreted.
+// conversation comments. Who writes to the Pilot (recette of PR 206): the human
+// themself (the account gh is logged in with), and the accounts with write
+// access or more on this repository (their role on the repository, which
+// author_association does not say: it holds for the whole organization).
+// Bots and everyone else are left out, counted login by login, and nothing of
+// theirs leaves the human's machine. A comment is outside text: capped here,
+// never interpreted.
 import { ForgeError, type Context } from "../context.ts";
 
 export type PeerComment = {
-  key: string; author: string; subtask: string; where: string | null; text: string;
+  // author null: the human themself.
+  key: string; author: string | null; subtask: string; where: string | null; text: string;
   // When GitHub says it was written: the order of the import, oldest first.
   at: string;
 };
 
-const MEMBERS = ["OWNER", "MEMBER", "COLLABORATOR"];
+export type LeftOut = { login: string; why: "a bot" | "read access only" | "no access"; count: number };
+
+// A repository role reader: `admin`, `write`, `read` or `none` for a login
+// (GitHub maps maintain to write and triage to read), read once per login.
+export type RoleOf = (login: string) => Promise<string>;
+
+// The role of a login on `ownerRepo`, from GitHub's collaborator permission
+// (docs/superpowers/spikes/2026-11-28-gh-stack-link.md, "Repository roles").
+// An account GitHub does not know as a collaborator (404, or the permission
+// none) has none. Any other failure (the network, a rate limit, a right the
+// human lacks) stops the command, naming the account and the reason: a
+// colleague's comment is never left out because a call failed.
+export function repoRoles(ctx: Context, root: string, ownerRepo: string): RoleOf {
+  const known = new Map<string, Promise<string>>();
+  return (login) => {
+    let p = known.get(login);
+    if (!p) {
+      p = ctx.exec(["gh", "api", `repos/${ownerRepo}/collaborators/${login}/permission`, "--jq", ".permission"], { cwd: root })
+        .then((r) => {
+          const v = r.stdout.trim();
+          if (r.code === 0 && /^[a-z]+$/.test(v)) return v;
+          const why = r.stderr.trim().split("\n")[0] ?? "";
+          if (r.code !== 0 && /\(HTTP 404\)|\bNot Found\b/.test(why)) return "none";
+          const reason = why.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 300) ||
+            (r.code === 0 ? `an unreadable answer: ${v.slice(0, 60)}` : `exit code ${r.code}`);
+          throw new ForgeError(`cannot read the role of ${login} on ${ownerRepo}: ${reason}. Nothing was imported: run forge comments again`);
+        });
+      known.set(login, p);
+    }
+    return p;
+  };
+}
+
+// The login gh is logged in with: the human.
+export async function humanLogin(ctx: Context, root: string): Promise<string> {
+  const r = await ctx.exec(["gh", "api", "user", "--jq", ".login"], { cwd: root });
+  const login = r.stdout.trim();
+  if (r.code !== 0 || !LOGIN.test(login)) throw new ForgeError("cannot read the GitHub account the GitHub CLI is logged in with: gh auth status");
+  return login;
+}
+
+const WRITERS = ["admin", "write"];
 const TEXT_MAX = 16_384;
 const CUT = "\n\n[cut: read it on GitHub]";
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
@@ -47,8 +92,8 @@ function prNumber(url: string, ownerRepo: string): string {
 }
 
 export async function readPeerComments(
-  ctx: Context, root: string, ownerRepo: string, pr: { url: string; subtask: string },
-): Promise<{ comments: PeerComment[]; skipped: { strangers: number; bots: number } }> {
+  ctx: Context, root: string, ownerRepo: string, pr: { url: string; subtask: string }, who: { human: string; role: RoleOf },
+): Promise<{ comments: PeerComment[]; left: LeftOut[] }> {
   const n = prNumber(pr.url, ownerRepo);
   // One JSON object per line (@json), every page (--paginate), the repository always named.
   const read = async (path: string): Promise<Raw[]> => {
@@ -73,27 +118,36 @@ export async function readPeerComments(
     [`issues/${n}/comments`, "comment", () => null],
   ];
   const comments: PeerComment[] = [];
-  const skipped = { strangers: 0, bots: 0 };
+  const left = new Map<string, LeftOut>();
+  const leave = (login: string, why: LeftOut["why"]) => {
+    const l = left.get(login) ?? { login, why, count: 0 };
+    l.count++;
+    left.set(login, l);
+  };
   for (const [path, kind, where] of sources) {
     for (const c of await read(path)) {
       const body = typeof c.body === "string" ? c.body : "";
       // A review without a body (an approval, a request for changes alone) says nothing to sort.
       if (body.trim() === "") continue;
-      const login = typeof c.user?.login === "string" ? c.user.login : "";
-      if (c.user?.type === "Bot" || login.endsWith("[bot]")) { skipped.bots++; continue; }
-      if (typeof c.author_association !== "string" || !MEMBERS.includes(c.author_association) || !LOGIN.test(login)) {
-        skipped.strangers++;
-        continue;
+      const raw = typeof c.user?.login === "string" ? c.user.login : "";
+      // A login is printed in the report: no control character, a bounded length.
+      const login = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 60) || "unknown";
+      if (c.user?.type === "Bot" || raw.endsWith("[bot]")) { leave(login, "a bot"); continue; }
+      const human = raw === who.human;
+      if (!human) {
+        if (!LOGIN.test(raw)) { leave(login, "no access"); continue; }
+        const role = await who.role(raw);
+        if (!WRITERS.includes(role)) { leave(login, role === "read" ? "read access only" : "no access"); continue; }
       }
       if (typeof c.id !== "number" && typeof c.id !== "string") throw new ForgeError(`gh answered a comment without an id for ${pr.url}: nothing imported`);
       const w = where(c);
       comments.push({
-        key: `${pr.url}#${kind}-${c.id}`, author: login, subtask: pr.subtask,
+        key: `${pr.url}#${kind}-${c.id}`, author: human ? null : raw, subtask: pr.subtask,
         where: w !== null && w.length <= 500 && !/[\u0000-\u001f\u007f-\u009f]/.test(w) ? w : null,
         text: capBody(body),
         at: typeof c.created_at === "string" ? c.created_at : typeof c.submitted_at === "string" ? c.submitted_at : "",
       });
     }
   }
-  return { comments, skipped };
+  return { comments, left: [...left.values()] };
 }

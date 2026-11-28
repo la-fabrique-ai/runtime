@@ -134,6 +134,19 @@ test("every git command of the replay runs without hooks", async () => {
   assert.deepEqual(ctx.out_lines, ["Pushing agent/t…"]);
 });
 
+// Recette de la PR 206 : sur un dépôt LFS dont les objets ne sont pas dans le
+// clone, git worktree add voulait les télécharger. Le rejeu n'a jamais besoin
+// de leur contenu.
+test("every git command of the replay runs with GIT_LFS_SKIP_SMUDGE=1", async () => {
+  layout.commit(layout.container, "agent/t", "a");
+  const p = await plan();
+  const ctx = hybridContext();
+  assert.equal(await ship(p, false, ctx), "pushed");
+  const git = ctx.calls.map((c, i) => [c, ctx.execOptions[i]] as const).filter(([c]) => c[0] === "git");
+  assert.ok(git.some(([c]) => c.includes("worktree") && c.includes("add")) && git.some(([c]) => c.includes("cherry-pick")));
+  for (const [c, o] of git) assert.equal(o?.env?.GIT_LFS_SKIP_SMUDGE, "1", c.join(" "));
+});
+
 test("an onto ref missing from the clone stops before anything, whatever the tags", async () => {
   layout.commit(layout.container, "agent/t", "a");
   const p = await plan();

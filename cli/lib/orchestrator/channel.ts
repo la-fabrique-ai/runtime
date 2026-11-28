@@ -264,7 +264,10 @@ async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<C
       CONTROL.test(key) || /\s/.test(key)) {
       throw new ChannelError(`peer-comments: comment ${n}'s key must be an https:// URL of at most ${PR_URL_MAX} bytes, without spaces`);
     }
-    if (typeof author !== "string" || !GITHUB_LOGIN.test(author)) throw new ChannelError(`peer-comments: comment ${n}'s author must be a GitHub login`);
+    // null : l'humain lui-même, le compte GitHub de sa machine.
+    if (author !== null && (typeof author !== "string" || !GITHUB_LOGIN.test(author))) {
+      throw new ChannelError(`peer-comments: comment ${n}'s author must be a GitHub login, or null for the human`);
+    }
     if (subtask !== null && !(typeof subtask === "string" && subtasks.some((s) => s.id === subtask))) {
       throw new ChannelError(`peer-comments: comment ${n}'s subtask must be a sub-task of ${id}, or null`);
     }
@@ -276,7 +279,7 @@ async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<C
       throw new ChannelError(`peer-comments: comment ${n}'s text must be a non-empty text of at most ${PEER_TEXT_MAX} bytes`);
     }
     const marker = `[github ${key}]`;
-    const from = `From ${author}${subtask === null ? "" : `, on sub-task ${subtask}`}${where === null ? "" : ` (${where})`}:`;
+    const from = `From ${author === null ? "the human" : author}${subtask === null ? "" : `, on sub-task ${subtask}`}${where === null ? "" : ` (${where})`}:`;
     return { marker, text: `${marker}\n${from}\n\n${text}` };
   });
   // Une fois chacun : la première ligne d'un commentaire déjà gardé.

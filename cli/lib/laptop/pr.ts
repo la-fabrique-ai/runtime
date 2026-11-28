@@ -11,11 +11,18 @@ import { githubRef, resolveRef } from "./ship-plan.ts";
 // commits.
 export type PrAbout = { ticket: string; n: number; total: number; text: string };
 
-// A text from the ticket base on one line: no control character, at most 200 bytes.
-function oneLine(text: string): string {
-  let s = printable(text.split("\n", 1)[0] ?? "").trim();
-  while (Buffer.byteLength(s, "utf8") > 200) s = s.slice(0, -1);
-  return s;
+const TITLE_MAX = 100;
+
+// A pull request's title from a text of the ticket base: its first line, often
+// a paragraph, without control characters; at most 100 characters, cut on a
+// word boundary when there is one, with an ellipsis.
+export function prTitle(text: string): string {
+  const s = printable(text.split("\n", 1)[0] ?? "").trim();
+  const chars = [...s];
+  if (chars.length <= TITLE_MAX) return s;
+  const head = chars.slice(0, TITLE_MAX - 1).join("");
+  const space = head.lastIndexOf(" ");
+  return `${(space > 0 ? head.slice(0, space) : head).trimEnd()}…`;
 }
 
 // gh is a laptop prerequisite checked by ship itself, before any other call here.
@@ -55,7 +62,7 @@ export async function ensurePr(
   const described = await describe(ctx, root, branch, base);
   let { title, body } = described;
   if (about) {
-    const text = oneLine(about.text);
+    const text = prTitle(about.text);
     if (described.several && text !== "") title = text;
     body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, sub-task ${about.n} of ${about.total}.`;
   }

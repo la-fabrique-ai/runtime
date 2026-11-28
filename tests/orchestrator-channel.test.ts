@@ -378,3 +378,10 @@ test("peer-comments refuses a key with a newline, an author with a space, a sub-
   assert.deepEqual(await ask(d, { op: "peer-comments", id: "T-1", comments: [PEER(1)] }),
     { ok: false, error: "peer-comments is not a verb of the channel" });
 });
+
+// Recette de la PR 206 : le commentaire de l'humain lui-même arrive sans login.
+test("peer-comments: a comment of the human (author null) is stored From the human", async () => {
+  const { d, tickets } = await shippedTicket();
+  assert.deepEqual(await human(d, { op: "peer-comments", id: "T-1", comments: [PEER(1, { author: null, where: null })] }), { ok: true, added: 1 });
+  assert.equal((await peerNotes(tickets))[0]!.text, "[github https://github.com/o/web/pull/1#review-1]\nFrom the human, on sub-task T-1.1:\n\ncomment 1");
+});

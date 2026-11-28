@@ -165,6 +165,7 @@ test("a first ship of a stack of two pushes A then B, opens B's PR against agent
   assert.deepEqual(said(ctx), [
     `agent/T-1.1: pushed, created PR ${url(1)}`,
     `agent/T-1.2: pushed, created PR ${url(2)}`,
+    "The 2 pull requests are linked as a stack on GitHub.",
     "T-1: shipped, in pr-review. 2 pull requests.",
   ]);
   assert.deepEqual(signQuestions(ctx), [`${SIGN(3)}> [yes | no]`]);
