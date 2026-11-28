@@ -1,5 +1,5 @@
 // forge team converge | status | sync | assign | release | for-repo |
-// task-base | upload-pack | ticket | shipped | merged, du côté de l'hôte : un projet (forge à tickets),
+// task-base | upload-pack | ticket | shipped | merged | peer-comments, du côté de l'hôte : un projet (forge à tickets),
 // c'est-à-dire un container de contrôle, N exécuteurs, et par dépôt un miroir
 // d'origine et un miroir des agents. Les missions viennent de l'orchestrateur
 // du contrôle, par l'API ; `assign` et `release` sont la main de l'humain sur un
@@ -15,7 +15,7 @@ import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { provisioningMarker } from "../containers.ts";
 import { readEnvFile } from "../dotenv.ts";
-import { sessionState, type SessionState } from "../hc-session.ts";
+import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
 import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } from "../incus.ts";
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import type { HeldMission } from "../orchestrator/host.ts";
@@ -41,7 +41,8 @@ const USAGE = `Usage: forge team converge
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
-       forge team ticket <ticket> | shipped <ticket> | merged <ticket>   (read by forge fetch and forge ship; shipped reads a JSON array on stdin)`;
+       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
 export type TeamOptions = {
@@ -63,7 +64,9 @@ export type ProjectMemberStatus = {
 export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number };
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
-const SUBCOMMANDS = ["converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged"];
+const SUBCOMMANDS = [
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments",
+];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
   const [sub, a, b] = args;
@@ -91,6 +94,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
+    case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     default: return uploadPack(ctx, p, a);
   }
 }
@@ -503,14 +507,18 @@ function readPrs(text: string): unknown[] {
 // un argv. Son code de sortie et son message sont relayés.
 async function humanGesture(ctx: Context, raw: string | undefined, request: (id: string) => Promise<object>): Promise<number> {
   const id = requireTicketId(raw);
-  const req = await request(id);
+  return (await humanClient(ctx, await request(id))).code;
+}
+
+// Le client du canal réservé : son code (0, 1, 2) et sa ligne de réponse.
+async function humanClient(ctx: Context, req: object): Promise<{ code: number; reply: string }> {
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
     const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs: TICKET_MS });
     const n = r.stdout.trim();
     if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
       ctx.err(`cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
-      return 2;
+      return { code: 2, reply: "" };
     }
     ids.push(n);
   }
@@ -518,11 +526,52 @@ async function humanGesture(ctx: Context, raw: string | undefined, request: (id:
     "/usr/bin/node", `${ORCH_DIR}/lib/orchestrator/human-client.ts`), { input: JSON.stringify(req), timeoutMs: TICKET_MS });
   if (r.timedOut) {
     ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
-    return 2;
+    return { code: 2, reply: "" };
   }
   if (r.code !== 0) {
     ctx.err(printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`));
-    return r.code === 1 ? 1 : 2;
+    return { code: r.code === 1 ? 1 : 2, reply: "" };
   }
+  return { code: 0, reply: r.stdout.trim() };
+}
+
+// La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
+const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
+
+// `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
+// stdin, gardés par le canal réservé ; puis, s'il y en a de nouveaux, une ligne
+// dans la session du Pilote, le geste de l'humain (décision 31) : l'id du
+// ticket et un nombre, jamais un texte, un nom ni une URL. Une ligne JSON :
+// {"added", "pilot": "told" | "not running" | "nothing new"}.
+async function peerCommentsCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
+  const id = requireTicketId(raw);
+  let comments: unknown;
+  try {
+    comments = JSON.parse(await stdin());
+  } catch {
+    throw new ForgeError("forge team peer-comments reads a JSON array of comments on stdin");
+  }
+  if (!Array.isArray(comments)) throw new ForgeError("forge team peer-comments reads a JSON array of comments on stdin");
+  const r = await humanClient(ctx, { op: "peer-comments", id, comments });
+  if (r.code !== 0) return r.code;
+  let added: number;
+  try {
+    const v = JSON.parse(r.reply) as { added?: unknown };
+    if (!Number.isSafeInteger(v.added)) throw new Error("no added");
+    added = v.added as number;
+  } catch {
+    ctx.err("the reserved channel answered something unreadable");
+    return 2;
+  }
+  let pilot = "nothing new";
+  if (added > 0) {
+    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+      pilot = "not running";
+    } else {
+      await typeNotice(ctx, CONTROL, `[forge] ticket ${id}: ${added} new peer comment${added === 1 ? "" : "s"} on its pull requests (forge-team ticket ${id})`);
+      pilot = "told";
+    }
+  }
+  ctx.out(JSON.stringify({ added, pilot }));
   return 0;
 }

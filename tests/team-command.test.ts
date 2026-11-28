@@ -435,3 +435,32 @@ test("team shipped runs the reserved channel's client as the orchestrator's user
   assert.equal(await cmdTeam(refused, ["merged", "T-1"]), 1);
   assert.ok(refused.err_lines.some((l) => l.includes("T-1 is dev: only a reviewed ticket is shipped")), refused.err_lines.join("\n"));
 });
+
+// ------------------------------------------- les commentaires des pairs, côté hôte (plan 3e, tâche 2)
+
+const ORCH_IDS: ExecRule[] = [{ match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }];
+const CLIENT_RULE = (added: number): ExecRule => ({ match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: `{"ok":true,"added":${added}}\n` });
+const PEER_INPUT = async () => JSON.stringify([{ key: "https://github.com/o/web/pull/1#comment-1", author: "alice", subtask: "T-1.1", where: null, text: "Rename it." }]);
+const typed = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes(" hc send "));
+const SENT: ExecRule = { match: "-- hc send --json agent", stdout: '{"turn":1}' };
+
+test("team peer-comments types one line in the Pilot's session only when comments were added: the ticket id and a count", async () => {
+  const told = project(inControl(), [...ORCH_IDS, CLIENT_RULE(2), LIVE_IDLE, SENT]).ctx;
+  assert.equal(await cmdTeam(told, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
+  assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { added: 2, pilot: "told" });
+  const [line] = typed(told);
+  assert.ok(line?.endsWith("[forge] ticket T-1: 2 new peer comments on its pull requests (forge-team ticket T-1)"), line);
+  assert.ok(!line.includes("alice") && !line.includes("Rename") && !line.includes("https://"), line);
+  const none = project(inControl(), [...ORCH_IDS, CLIENT_RULE(0), LIVE_IDLE]).ctx;
+  assert.equal(await cmdTeam(none, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
+  assert.deepEqual([JSON.parse(none.out_lines.at(-1)!), typed(none)], [{ added: 0, pilot: "nothing new" }, []]);
+});
+
+test("team peer-comments with the Pilot's session exited types nothing, starts nothing, and says so", async () => {
+  const exited: ExecRule = { match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' };
+  const ctx = project(inControl(), [...ORCH_IDS, CLIENT_RULE(1), exited]).ctx;
+  assert.equal(await cmdTeam(ctx, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: 1, pilot: "not running" });
+  assert.deepEqual(typed(ctx), []);
+  assert.ok(!ctx.calls.some((c) => c.join(" ").includes(" hc run ")));
+});

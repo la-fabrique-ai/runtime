@@ -1,0 +1,101 @@
+// forge comments <ticket>: in the clone of the ticket's repository, read the
+// ticket's pull requests with the human's GitHub access. The peers' new
+// comments go into the ticket (through the host's reserved channel) and the
+// Pilot is told with one line; when every pull request of the stack is merged,
+// the ticket is done. It never merges, never comments on GitHub and never
+// changes a pull request.
+import { ForgeError, type Context } from "../context.ts";
+import { fetchAgents } from "./fetch.ts";
+import { printable } from "../printable.ts";
+import { readPeerComments, type PeerComment } from "../laptop/github-comments.ts";
+import { prState, requireGh } from "../laptop/pr.ts";
+import { remoteExec } from "../laptop/remote.ts";
+import { readTicket } from "../laptop/ticket.ts";
+import { isTicketId } from "../tickets/model.ts";
+
+const USAGE = "Usage: forge comments <ticket> [--host <name>]";
+// At most this many comments per call to the host, the oldest first.
+const BATCH = 100;
+
+type State = "open" | "merged" | "closed";
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export async function cmdComments(ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string } = {}): Promise<number> {
+  if (!isTicketId(ticket)) throw new ForgeError(USAGE);
+  await requireGh(ctx, opts.cwd ?? process.cwd());
+  const { root, ownerRepo, team, host } = await fetchAgents(ctx, { host: opts.host, cwd: opts.cwd });
+  const t = await readTicket(ctx, host, ticket, team);
+  if (t.subtasks.every((s) => s.pr === null)) throw new ForgeError(`${t.id} has no pull request yet: forge ship ${t.id}`);
+
+  // Bottom first: each pull request's state and its members' comments.
+  const rows: { branch: string; state: State | null; url: string | null; count: number }[] = [];
+  const found: PeerComment[] = [];
+  let strangers = 0;
+  let bots = 0;
+  for (const s of t.subtasks) {
+    if (s.pr === null) { rows.push({ branch: s.branch, state: null, url: null, count: 0 }); continue; }
+    const pr = await prState(ctx, root, ownerRepo, s.branch);
+    const state: State = pr.open !== undefined ? "open" : pr.merged ? "merged" : "closed";
+    const read = await readPeerComments(ctx, root, ownerRepo, { url: s.pr, subtask: s.id });
+    found.push(...read.comments);
+    strangers += read.skipped.strangers;
+    bots += read.skipped.bots;
+    rows.push({ branch: s.branch, state, url: s.pr, count: read.comments.length });
+  }
+
+  // The comments to the host, oldest first, a batch at a time, on stdin.
+  found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  let added = 0;
+  let pilot: "told" | "not running" | "nothing new" = "nothing new";
+  for (let i = 0; i < found.length; i += BATCH) {
+    const batch = found.slice(i, i + BATCH).map(({ key, author, subtask, where, text }) => ({ key, author, subtask, where, text }));
+    const r = await remoteExec(ctx, host, ["forge", "team", "peer-comments", t.id], JSON.stringify(batch));
+    if (r.code !== 0) throw new ForgeError(`forge team peer-comments ${t.id} failed on ${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
+    let v: { added?: unknown; pilot?: unknown };
+    try { v = JSON.parse(r.stdout) as typeof v; } catch { throw new ForgeError(`${host.name} answered something unreadable to forge team peer-comments`); }
+    if (Number.isSafeInteger(v.added)) added += v.added as number;
+    if (v.pilot === "told" || (v.pilot === "not running" && pilot !== "told")) pilot = v.pilot;
+  }
+
+  // Every pull request merged: the ticket is done.
+  const all = rows.filter((r) => r.state !== null);
+  let done = false;
+  if (all.length === t.subtasks.length && all.every((r) => r.state === "merged")) {
+    const r = await remoteExec(ctx, host, ["forge", "team", "merged", t.id]);
+    if (r.code !== 0) {
+      report(ctx, t.id, t.status, t.title, rows);
+      ctx.err(printable(r.stderr.trim()) || `forge team merged ${t.id} failed: exit code ${r.code}`);
+      return 1;
+    }
+    done = true;
+  }
+
+  report(ctx, t.id, done ? "done" : t.status, t.title, rows);
+  if (added > 0) {
+    if (pilot === "not running") {
+      ctx.out(`${plural(added, "new comment")} stored in the ticket.`);
+      ctx.out(`The Pilot's session is not running: forge pilot ${t.id}, then ask it to read the ticket's comments.`);
+    } else {
+      ctx.out(`${plural(added, "new comment")} handed to the Pilot: tell it what to do with them in its terminal.`);
+    }
+  } else {
+    ctx.out("No new comment.");
+  }
+  const left = strangers + bots;
+  if (left > 0) ctx.out(`${plural(left, "comment")} left out (not from a member of the repository).`);
+  for (const r of rows.filter((x) => x.state === "closed")) {
+    ctx.out(`${r.branch}'s pull request was closed without a merge: reopen it, or ship again.`);
+  }
+  if (done) ctx.out(`${t.id}: every pull request is merged, the ticket is done.`);
+  return 0;
+}
+
+function report(ctx: Context, id: string, status: string, title: string, rows: { branch: string; state: State | null; url: string | null; count: number }[]): void {
+  ctx.out(`${id}  ${printable(status)}  ${printable(title)}`);
+  const states = rows.map((r) => r.state === null ? "no pull request" : r.count > 0 ? `${r.state}, ${plural(r.count, "comment")}` : r.state);
+  const branchWidth = Math.max(...rows.map((r) => r.branch.length));
+  const stateWidth = Math.max(...states.map((s) => s.length));
+  for (const [i, r] of rows.entries()) {
+    ctx.out(`  ${r.branch.padEnd(branchWidth)}  ${states[i]!.padEnd(stateWidth)}  ${r.url ?? ""}`.trimEnd());
+  }
+}
