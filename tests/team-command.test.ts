@@ -362,6 +362,11 @@ test("status prints the tickets under way, by priority, and says when one waits 
   const at = out.indexOf("TICKETS");
   assert.ok(at > 0, out.join("\n"));
   assert.deepEqual(out.slice(at + 1, at + 3), ["T-2 human-review Spinner[31m", "T-1 dev Paginate (waits for 1 answer)"]);
+  // A ticket held for the human after two failed QAs says so.
+  const held = project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify([{ ...list[0], held: true }]) }, problems]).ctx;
+  assert.equal(await cmdTeam(held, ["status"]), 0);
+  const heldOut = held.out_lines.map((l) => l.split(/\s+/).join(" ").trim());
+  assert.ok(heldOut.includes("T-2 human-review Spinner[31m (waits for you after two failed QAs)"), heldOut.join("\n"));
   const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("forge-team tickets"))!;
   assert.ok(call.includes("exec agent-control --user 1001") && call.endsWith("tickets --json spec dev qa human-review pr-review"), call);
   const json = project(fake, [LIVE_IDLE, tickets, problems]).ctx;

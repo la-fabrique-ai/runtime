@@ -61,7 +61,7 @@ export type ProjectMemberStatus = {
 // `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
 // `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
 // être lus (ou avec --quick).
-export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number };
+export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number; held?: boolean };
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
@@ -324,7 +324,8 @@ async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: bool
     const idWidth = Math.max(...tickets.map((t) => t.id.length));
     const statusWidth = Math.max(...tickets.map((t) => t.status.length));
     for (const t of tickets) {
-      const waits = t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
+      const waits = t.held === true ? "  (waits for you after two failed QAs)"
+        : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
       ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}`));
     }
   }

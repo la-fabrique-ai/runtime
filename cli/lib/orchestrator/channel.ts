@@ -22,6 +22,7 @@ import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
+import { heldForHuman } from "./verdicts.ts";
 import { RuleError } from "./rule.ts";
 
 export type ChannelDeps = { tickets: Connector; problems: () => string[]; log: (line: string) => void };
@@ -149,9 +150,19 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           return 0;
         }
       }));
+      // `held` : en human-review après deux QA en échec (la borne de la boucle).
+      const held = await Promise.all(r.tickets.map(async (t) => {
+        if (t.status !== "human-review") return false;
+        try {
+          return heldForHuman(t, (await tickets.listComments({ ticket: t.id })).comments);
+        } catch (e) {
+          if (!(e instanceof ConnectorError)) throw e;
+          return false;
+        }
+      }));
       return {
         ok: true,
-        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i] })),
+        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], held: held[i] })),
         problems,
       };
     }
