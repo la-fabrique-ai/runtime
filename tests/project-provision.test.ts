@@ -327,7 +327,7 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   const unit = file(UNIT)!.content;
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
     "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
-    "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state --prefix Q" +
+    "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
       " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
@@ -422,4 +422,42 @@ test("Review Focus 3: converging a control of part 1 adds its workspace, its clo
   const second = flat(again);
   assert.ok(!second.some((c) => c.includes("config device add")), second.join("\n"));
   assert.ok(!second.some((c) => c.includes("git clone")), second.join("\n"));
+});
+
+// ---------------------------------------------------------------- un adaptateur de tickets
+
+const adapterConfig = (credential: boolean) => {
+  writeFileSync(join(home, "linear-adapter"), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+  writeFileSync(join(home, "linear-token"), "secret\n", { mode: 0o600 });
+  return parseConfig("/c.json", {
+    project: {
+      repositories: { web: { repo: "o/web" } }, executors: { count: 1 },
+      tickets: { adapter: { command: join(home, "linear-adapter"), ...(credential ? { credential: join(home, "linear-token") } : {}) } },
+    },
+  });
+};
+
+test("with an adapter, the control gets its executable and credential, forge-orch's, 0700 and 0600; no ticket base is created or mounted", async () => {
+  const cfg = adapterConfig(true);
+  const { fake, ctx } = setup(NO_CLONE);
+  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  assert.equal(fake.expandedDevices("agent-forge", CONTROL).tickets, undefined);
+  assert.equal(existsSync(join(home, ".local", "share", "agent-forge", "tickets")), false);
+  const file = (p: string) => fake.files.get(`agent-forge/${CONTROL}${p}`);
+  const exe = file("/var/lib/forge-orch/adapter/adapter")!;
+  const cred = file("/var/lib/forge-orch/adapter/credential")!;
+  assert.deepEqual([exe.uid, exe.gid, exe.mode, exe.content], ["1002", "1002", "700", "#!/bin/sh\necho '{}'\n"]);
+  assert.deepEqual([cred.uid, cred.gid, cred.mode], ["1002", "1002", "600"]);
+  assert.ok(flat(ctx).some((c) => c.endsWith("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch/adapter")), flat(ctx).join("\n"));
+  const exec = file(UNIT)!.content.split("\n").find((l) => l.startsWith("ExecStart="))!;
+  assert.ok(exec.includes(" --adapter /var/lib/forge-orch/adapter/adapter --adapter-credential /var/lib/forge-orch/adapter/credential "), exec);
+  assert.ok(!exec.includes("--base"), exec);
+});
+
+test("an adapter whose command is not a file on the host is refused before the control is launched", async () => {
+  const cfg = adapterConfig(false);
+  rmSync(join(home, "linear-adapter"));
+  const { fake, ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.command .* is not a file on the host/);
+  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
 });
