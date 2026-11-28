@@ -24,7 +24,10 @@ export type RoleOf = (login: string) => Promise<string>;
 
 // The role of a login on `ownerRepo`, from GitHub's collaborator permission
 // (docs/superpowers/spikes/2026-11-28-gh-stack-link.md, "Repository roles").
-// An account GitHub does not know as a collaborator (404) has none.
+// An account GitHub does not know as a collaborator (404, or the permission
+// none) has none. Any other failure (the network, a rate limit, a right the
+// human lacks) stops the command, naming the account and the reason: a
+// colleague's comment is never left out because a call failed.
 export function repoRoles(ctx: Context, root: string, ownerRepo: string): RoleOf {
   const known = new Map<string, Promise<string>>();
   return (login) => {
@@ -33,7 +36,12 @@ export function repoRoles(ctx: Context, root: string, ownerRepo: string): RoleOf
       p = ctx.exec(["gh", "api", `repos/${ownerRepo}/collaborators/${login}/permission`, "--jq", ".permission"], { cwd: root })
         .then((r) => {
           const v = r.stdout.trim();
-          return r.code === 0 && /^[a-z]+$/.test(v) ? v : "none";
+          if (r.code === 0 && /^[a-z]+$/.test(v)) return v;
+          const why = r.stderr.trim().split("\n")[0] ?? "";
+          if (r.code !== 0 && /\(HTTP 404\)|\bNot Found\b/.test(why)) return "none";
+          const reason = why.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 300) ||
+            (r.code === 0 ? `an unreadable answer: ${v.slice(0, 60)}` : `exit code ${r.code}`);
+          throw new ForgeError(`cannot read the role of ${login} on ${ownerRepo}: ${reason}. Nothing was imported: run forge comments again`);
         });
       known.set(login, p);
     }

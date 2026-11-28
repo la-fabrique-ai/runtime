@@ -92,8 +92,10 @@ access or more on the repository. Reading that role is not tried here either
   collaborator" needs push access), and bots or GitHub Apps.
 
 What forge does with it: `gh api repos/<owner>/<repo>/collaborators/<login>/permission --jq .permission`,
-once per login and per run; `admin` or `write` is imported, anything else (`read`,
-`none`, an error, a 404) is left out. `author_association` is no longer read: it
+once per login and per run; `admin` or `write` is imported; `read`, `none` or a
+404 (an account GitHub does not know as a collaborator) is left out. Any other
+failure (the network, a rate limit, a right the human lacks) stops the command,
+naming the account and the reason, and nothing is imported. `author_association` is no longer read: it
 holds for the whole organization, not for the repository. A bot (`type: Bot`, or
 a login ending in `[bot]`) is left out without asking its role.
 

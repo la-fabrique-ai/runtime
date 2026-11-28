@@ -52,3 +52,26 @@ test("a body of 20 000 bytes is cut on a character boundary and says so; an unre
   await assert.rejects(readPeerComments(ctx, "/clone", "acme/widgets", { url: "https://github.com/other/repo/pull/7", subtask: "T-3.2" }, who),
     /is not a pull request of acme\/widgets/);
 });
+
+// Relecture de la PR 210 : seul un compte que GitHub ne connaît pas comme
+// collaborateur n'a aucun rôle ; tout autre échec arrête la commande.
+test("repoRoles: a 404 or the permission none is no role; any other failure stops, naming the account and the reason", async () => {
+  const ctx = fakeContext({ rules: [
+    { match: "collaborators/stranger/permission", code: 1, stderr: "gh: Not Found (HTTP 404)\n" },
+    { match: "collaborators/nobody/permission", stdout: "none\n" },
+    { match: "collaborators/bob/permission", code: 1, stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n" },
+  ] });
+  const role = repoRoles(ctx, "/clone", "acme/widgets");
+  assert.equal(await role("stranger"), "none");
+  assert.equal(await role("nobody"), "none");
+  await assert.rejects(role("bob"), /cannot read the role of bob on acme\/widgets: gh: API rate limit exceeded for user ID 1\. \(HTTP 403\)/);
+});
+
+test("a role that cannot be read stops the import: nothing of the pull request is kept", async () => {
+  const ctx = fakeContext({ rules: [
+    { match: "repos/acme/widgets/pulls/7/comments", stdout: lines({ id: 31, user: user("bob"), author_association: "COLLABORATOR", body: "Rename it." }) },
+    { match: "collaborators/bob/permission", code: 1, stderr: "error connecting to api.github.com\n" },
+  ] });
+  await assert.rejects(readPeerComments(ctx, "/clone", "acme/widgets", PR, { human: "me", role: repoRoles(ctx, "/clone", "acme/widgets") }),
+    /cannot read the role of bob on acme\/widgets: error connecting to api\.github\.com/);
+});
