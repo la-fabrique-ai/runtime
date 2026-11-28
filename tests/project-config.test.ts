@@ -26,16 +26,28 @@ test("a minimal project gets its defaults", () => {
   assert.deepEqual(parse(proj()).project, {
     repositories: { web: { repo: "o/web", lfs: false, specDir: null } },
     executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
-    tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T" },
+    tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     gitIdentity: null,
   });
+});
+
+// Un connecteur de tickets hors de ce dépôt (docs/connector.md) : son
+// exécutable sur l'hôte, et le fichier d'identifiants s'il en faut un.
+test("tickets.adapter: an absolute command, an optional credential file; anything else is refused", () => {
+  const adapter = (a: unknown) => parse(proj({ tickets: { adapter: a } })).project!.tickets.adapter;
+  assert.deepEqual(adapter({ command: "/opt/tickets/linear-adapter" }), { command: "/opt/tickets/linear-adapter", credential: null });
+  assert.deepEqual(adapter({ command: "/opt/a", credential: "~/.config/agent-forge/linear-token" }),
+    { command: "/opt/a", credential: "~/.config/agent-forge/linear-token" });
+  for (const bad of [{ command: "linear-adapter" }, {}, { command: "/opt/a", credential: "token" }, { command: "/opt/a", args: ["x"] }, "/opt/a"]) {
+    rejects(proj({ tickets: { adapter: bad } }), /project\.tickets\.adapter/);
+  }
 });
 
 test("a full project round-trips", () => {
   const project = {
     repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs" }, "api-2": { repo: "o/api", lfs: false, specDir: null } },
     executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
-    tickets: { base: "/srv/tickets", prefix: "FG" },
+    tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     gitIdentity: { name: "N", email: "n@example.com" },
   };
   assert.deepEqual(parse({ project }).project, project);

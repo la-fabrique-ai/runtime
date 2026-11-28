@@ -13,13 +13,22 @@ const script = resolve(import.meta.dirname, "..", "cli", "orchestrator.ts");
 test("parseArgs lit toutes les options", () => {
   assert.deepEqual(
     parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--prefix", "X", "--poll-seconds", "5"]),
-    { base: "/b", socket: "/s", state: "/st", prefix: "X", pollSeconds: 5, channel: null, channelGroup: null, human: null },
+    { base: "/b", socket: "/s", state: "/st", prefix: "X", pollSeconds: 5, channel: null, channelGroup: null, human: null, adapter: null, adapterCredential: null },
   );
   assert.deepEqual(
     parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel", "/c.sock", "--channel-group", "1001", "--human", "/h.sock"]),
-    { base: "/b", socket: "/s", state: "/st", prefix: "T", pollSeconds: 10, channel: "/c.sock", channelGroup: 1001, human: "/h.sock" },
+    { base: "/b", socket: "/s", state: "/st", prefix: "T", pollSeconds: 10, channel: "/c.sock", channelGroup: 1001, human: "/h.sock", adapter: null, adapterCredential: null },
   );
   assert.throws(() => parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel-group", "1001"]));
+});
+
+// Un connecteur hors de ce dépôt : --adapter remplace --base, jamais les deux.
+test("parseArgs : --adapter et son fichier d'identifiants, à la place de --base", () => {
+  const a = parseArgs(["--adapter", "/var/lib/forge-orch/adapter/adapter", "--adapter-credential", "/var/lib/forge-orch/adapter/credential", "--socket", "/s", "--state", "/st"]);
+  assert.deepEqual([a.base, a.adapter, a.adapterCredential], [null, "/var/lib/forge-orch/adapter/adapter", "/var/lib/forge-orch/adapter/credential"]);
+  assert.throws(() => parseArgs(["--base", "/b", "--adapter", "/a", "--socket", "/s", "--state", "/st"]), /--base or --adapter/);
+  assert.throws(() => parseArgs(["--socket", "/s", "--state", "/st"]), /--base or --adapter/);
+  assert.throws(() => parseArgs(["--base", "/b", "--adapter-credential", "/c", "--socket", "/s", "--state", "/st"]), /--adapter-credential/);
 });
 
 test("parseArgs : valeurs par défaut", () => {
@@ -178,6 +187,70 @@ test("une base absente est fatale : sortie 1, [orchestrator] fatal: sur stderr",
     assert.equal(code, 1);
     assert.match(err, /^\[orchestrator\] fatal: /m);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+// La forge tourne un tour complet à travers cli/markdown-adapter.ts, branché
+// comme adaptateur : l'exécutable que l'orchestrateur lance à chaque appel,
+// le fichier d'identifiants passé par l'environnement.
+test("a full turn through cli/markdown-adapter.ts plugged in as the adapter", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-orch-adapter-"));
+  const base = join(dir, "base");
+  const state = join(dir, "state");
+  const sock = join(dir, "host.sock");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  mkdirSync(base);
+  const tickets = openMarkdownBase(base);
+  const t = await tickets.createTicket({ title: "t", description: "d", priority: 1, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  const credential = join(dir, "credential");
+  writeFileSync(credential, "token\n", { mode: 0o600 });
+  // The adapter, as the host would install it: one executable, no argument.
+  const adapter = join(dir, "adapter");
+  const markdown = resolve(import.meta.dirname, "..", "cli", "markdown-adapter.ts");
+  writeFileSync(adapter, `#!/bin/sh\n[ "$FORGE_ADAPTER_CREDENTIAL_FILE" = "${credential}" ] || exit 3\nexec "${process.execPath}" "${markdown}" "${base}"\n`, { mode: 0o700 });
+
+  let onAssign: () => void = () => {};
+  const assigned = new Promise<void>((r) => (onAssign = r));
+  const sockets: import("node:net").Socket[] = [];
+  const server = createServer((s) => {
+    sockets.push(s);
+    let buf = "";
+    s.on("error", () => {});
+    s.on("data", (d) => {
+      buf += d.toString();
+      if (!buf.includes("\n")) return;
+      const req = JSON.parse(buf.split("\n")[0]!);
+      buf = "";
+      if (req.op === "status") s.write(JSON.stringify({ ok: true, executors: [{ name: "ex-1", mission: null, session: "none" }] }) + "\n");
+      else if (req.op === "events") s.write(JSON.stringify({ ok: true, events: [], last: 0 }) + "\n");
+      else {
+        if (req.op === "assign") onAssign();
+        s.write(JSON.stringify({ ok: true }) + "\n");
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(sock, r));
+  const child = spawn(process.execPath, [script, "--adapter", adapter, "--adapter-credential", credential, "--socket", sock, "--state", state],
+    { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  const exited = new Promise<number | null>((r) => child.on("exit", (code) => r(code)));
+  try {
+    await Promise.race([assigned, exited.then(() => { throw new Error(`the orchestrator exited: ${out}`); })]);
+    child.kill("SIGTERM");
+    assert.equal(await exited, 0);
+    assert.match(out, /\[orchestrator\] assigned T-1\.1 to ex-1/);
+    // The status went through the adapter, into the base.
+    assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  } finally {
+    child.kill("SIGKILL");
+    sockets.forEach((s) => s.destroy());
+    await new Promise((r) => server.close(r));
     rmSync(dir, { recursive: true, force: true });
   }
 });
