@@ -489,9 +489,19 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
     unfinished: subtasks.filter((s) => s.status !== "done").map((s) => s.id),
     spec: mission.spec, answers: mission.answers,
     // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
-    lastQa: lastVerdict(Array.isArray((t as ReplyTicket).comments) ? (t as ReplyTicket).comments : [])?.verdict ?? null,
+    lastQa: lastVerdict(ticketComments(id, t))?.verdict ?? null,
   }));
   return 0;
+}
+
+// Les commentaires de la réponse de `forge-team ticket` : sans eux, le dernier
+// verdict de QA serait illisible, jamais « aucune QA ».
+function ticketComments(id: string, t: unknown): Comment[] {
+  const list = (t as { comments?: unknown }).comments;
+  const readable = Array.isArray(list) && list.every((c) => typeof c === "object" && c !== null &&
+    typeof (c as Comment).author === "string" && typeof (c as Comment).kind === "string" && typeof (c as Comment).text === "string");
+  if (!readable) throw new ForgeError(`${id}: the control's reply has no readable comments: its last QA cannot be read`);
+  return list as Comment[];
 }
 
 // Le tableau [{subtask, url}…] de `forge team shipped`, lu sur stdin.

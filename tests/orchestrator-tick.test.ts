@@ -617,7 +617,7 @@ test("QA ko : un correctif à la position de A, une sous-tâche en haut, le tick
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.deepEqual(comments.map((c) => [c.kind, c.author, c.text]), [
-    ["qa-report", "a", "ran the checks"], ["note", "orchestrator", "[forge qa] ko event 1: fixes\n"],
+    ["qa-report", "a", "ran the checks"], ["note", "orchestrator", "[forge qa] ko event 1: fixes\nSub-tasks done when decided: 2.\n"],
   ]);
   assert.ok(host.calls.includes("release a"));
   cursor.value = 0;
@@ -966,4 +966,67 @@ test("QA bound: a verdict read again does not count twice", async () => {
   host.qaDone("a", KO("two"));
   await turn({ tickets, host, cursor });
   assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes", "[forge qa] ko event 2: held for the human"]);
+});
+
+// Relecture de la PR 212 : le marqueur écrit, le statut échoue ; relu au tour
+// suivant, l'évènement reprend l'issue du marqueur, change le statut et libère
+// l'exécuteur, sans compter le verdict deux fois ni recréer de correctif.
+function failStatusOnce(tickets: Connector, to: string): Connector {
+  let failed = false;
+  return new Proxy(tickets, {
+    get(target, key, recv) {
+      if (key === "setTicketStatus") {
+        return async (a: { id: string; status: string }) => {
+          if (!failed && a.id === "T-2" && a.status === to) {
+            failed = true;
+            throw new ConnectorError("the base is busy");
+          }
+          return target.setTicketStatus(a as Parameters<Connector["setTicketStatus"]>[0]);
+        };
+      }
+      const v = Reflect.get(target, key, recv);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+for (const [name, first, second, status, verdict] of [
+  ["fixes", null, KO("empty list"), "dev", "[forge qa] ko event 1: fixes"],
+  ["held for the human", KO("one"), KO("two"), "human-review", "[forge qa] ko event 2: held for the human"],
+  ["to human review", null, { verdict: "ok" as const, defects: [] as QaReport["defects"] }, "human-review", "[forge qa] ok event 1: to human review"],
+] as const) {
+  test(`QA bound: a verdict whose status failed (${name}) finishes on the next turn, from its marker`, async () => {
+    const { tickets: base, host, cursor } = await inQa();
+    await base.setTicketStatus({ id: "T-1", status: "todo" });
+    if (first !== null) {
+      host.qaDone("a", first);
+      await turn({ tickets: base, host, cursor });
+      await backInQa(base, host);
+    }
+    const before = await verdicts(base);
+    const releases = () => host.calls.filter((c) => c === "release a").length;
+    const released = releases();
+    const tickets = failStatusOnce(base, status);
+    host.qaDone("a", second);
+    const r1 = await turn({ tickets, host, cursor });
+    assert.ok(r1.problems.some((p) => p.includes("the base is busy")), r1.problems.join("\n"));
+    assert.equal((await base.getTicket({ id: "T-2" })).status, "qa");
+    assert.equal(releases(), released, "not released yet");
+    const subtasks = (await base.listSubtasks({ ticket: "T-2" })).length;
+    await turn({ tickets, host, cursor });
+    assert.equal((await base.getTicket({ id: "T-2" })).status, status);
+    assert.deepEqual(await verdicts(base), [...before, verdict], "counted once");
+    assert.equal((await base.listSubtasks({ ticket: "T-2" })).length, subtasks, "no fix created twice");
+    assert.equal(releases(), released + 1, host.calls.join("\n"));
+  });
+}
+
+test("QA bound: a ko without a defect creates nothing and goes to the human", async () => {
+  const { tickets, host, cursor } = await inQa();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  host.qaDone("a", { verdict: "ko", defects: [] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 2);
+  assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: held for the human"]);
 });

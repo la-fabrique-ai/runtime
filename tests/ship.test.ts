@@ -71,7 +71,7 @@ const ticket = (over: Record<string, unknown> = {}): ExecRule => {
     stdout: JSON.stringify({
       id: "T-1", title: "Paginate", status: "human-review",
       stacks: [{ repository: T, base: "origin/main", specDir, subtasks }],
-      fixes: 0, unfinished: [], spec: null, answers: null, ...rest,
+      fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...rest,
     }),
   };
 };

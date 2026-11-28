@@ -412,6 +412,13 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
     ] }],
     fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n", lastQa: null,
   });
+  // Without its comments, the last QA is unreadable: a failure, never "no QA".
+  const { comments: _c, ...noComments } = TICKET_REPLY;
+  const blind = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(noComments) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]).ctx;
+  await assert.rejects(cmdTeam(blind, ["ticket", "T-1"]), /T-1: the control's reply has no readable comments: its last QA cannot be read/);
   const missing = project(inControl(), [{ match: "forge-team ticket T-7 --json", code: 1, stderr: "forge-team: ticket not found: T-7\n" }]).ctx;
   assert.equal(await cmdTeam(missing, ["ticket", "T-7"]), 1);
   assert.ok(missing.err_lines.some((l) => l.includes("ticket not found: T-7")), missing.err_lines.join("\n"));

@@ -380,8 +380,12 @@ Settled after the review and the reading of the console's last version:
     human that creates fixes starts the count again. The count is read in the
     ticket, never kept elsewhere: the orchestrator writes a comment at each
     verdict, whose first line `[forge qa] <ok|ko> event <id>: <outcome>` names
-    the event, so a verdict read again never counts twice. `forge ship` asks
-    the human before shipping a ticket whose last QA is KO.
+    the event, so a verdict read again never counts twice; its second line
+    gives the number of sub-tasks done at the decision, so an event read again
+    in the same pass through QA (a status that failed) finishes with the same
+    outcome, and one read again after another round does nothing. A KO without
+    a defect goes to the human. `forge ship` asks the human before shipping a
+    ticket whose last QA is KO.
 
 ## 4. Goals, non-goals, anti-goals
 

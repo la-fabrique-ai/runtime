@@ -36,7 +36,7 @@ const ticket = (prs: (string | null)[]): ExecRule => ({
   stdout: JSON.stringify({
     id: "T-3", title: "Paginate", status: "pr-review",
     stacks: [{ repository: T, base: "origin/main", specDir: null, subtasks: prs.map((pr, i) => ({ id: `T-3.${i + 1}`, branch: `agent/T-3.${i + 1}`, text: `s${i + 1}`, pr })) }],
-    fixes: 0, unfinished: [], spec: null, answers: null,
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null,
   }),
 });
 const state = (n: number, s: string): ExecRule => ({ match: `gh pr list --repo ${OR} --head agent/T-3.${n} --state`, stdout: JSON.stringify([{ url: url(n), state: s }]) });

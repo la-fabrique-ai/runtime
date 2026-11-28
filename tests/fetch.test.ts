@@ -300,7 +300,7 @@ const ticketReply = (over: Record<string, unknown> = {}) => ({
       { id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null },
       { id: "T-3.2", branch: "agent/T-3.2", text: "The list", pr: null },
     ] }],
-    fixes: 0, unfinished: [], spec: null, answers: null, ...over,
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...over,
   }),
 });
 

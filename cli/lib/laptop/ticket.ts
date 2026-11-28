@@ -36,6 +36,8 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (!isObj(raw) || !isStr(raw.id) || !TICKET_ID.test(raw.id) || !isStr(raw.title) || !isStr(raw.status)) return bad();
   if (!Array.isArray(raw.stacks) || !Number.isSafeInteger(raw.fixes) || !Array.isArray(raw.unfinished)) return bad();
   if (!raw.unfinished.every((u) => isStr(u) && SUBTASK_ID.test(u)) || !nullableStr(raw.spec) || !nullableStr(raw.answers)) return bad();
+  // Absent ou inconnu, le dernier verdict est illisible : jamais « aucune QA ».
+  if (raw.lastQa !== "ok" && raw.lastQa !== "ko" && raw.lastQa !== null) return bad();
   const id = raw.id;
   const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; subtasks: TicketStack["subtasks"] } => {
     if (!isObj(s) || !isStr(s.repository) || !isStr(s.base) || !SAFE_BASE.test(s.base) || s.base.includes("..")) return bad();
@@ -63,7 +65,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   return {
     id, title: raw.title, status: raw.status, repository, base: mine.base, subtasks: mine.subtasks, specDir: mine.specDir,
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
-    lastQa: raw.lastQa === "ok" || raw.lastQa === "ko" ? raw.lastQa : null,
+    lastQa: raw.lastQa as "ok" | "ko" | null,
   };
 }
 

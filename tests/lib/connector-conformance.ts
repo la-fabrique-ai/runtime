@@ -110,6 +110,18 @@ export function conformance(
     assert.equal((await c.listRequests({ ticket: t.id }))[0].answer, "B");
   });
 
+  it("addComment: the author, kind and text come back verbatim, a QA verdict marker included", async (c) => {
+    const t = await newTicket(c);
+    const marker = "[forge qa] ko event 7: fixes\nSub-tasks done when decided: 2.\n";
+    await c.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: marker });
+    await c.addComment({ ticket: t.id, author: "agent-executor-1", kind: "qa-report", text: "ran the checks" });
+    await c.addComment({ ticket: t.id, author: "peer", kind: "note", text: "From octo:\nlooks good" });
+    const { comments } = await c.listComments({ ticket: t.id });
+    assert.deepEqual(comments.map((x) => [x.author, x.kind, x.text]), [
+      ["orchestrator", "note", marker], ["agent-executor-1", "qa-report", "ran the checks"], ["peer", "note", "From octo:\nlooks good"],
+    ]);
+  });
+
   it("listComments: oldest first, after an id only the later ones, the cursor is the last id given", async (c) => {
     const t = await newTicket(c);
     assert.deepEqual(await c.listComments({ ticket: t.id }), { comments: [], cursor: null });
