@@ -14,7 +14,7 @@
     base_apt_repo_suites: [any]
     base_apt_repo_components: [main]
 
-- name: Install QEMU, OpenTofu, ansible-lint and jq
+- name: Install QEMU, OpenTofu, ansible-lint, jq and git-lfs
   ansible.builtin.apt:
     name: "{{ forge_contributor_apt_packages }}"
     state: present

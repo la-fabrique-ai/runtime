@@ -17,6 +17,9 @@ forge_contributor_apt_packages:
   # container/pre-bash.sh refuses every command without it (fail-closed), and
   # npm test runs its tests.
   - jq
+  # The tests of forge ship's replay on a repository with Git LFS files, and
+  # the LFS cases of the integration tests (lfs: true repositories).
+  - git-lfs
   # From OpenTofu's repository, below.
   - tofu
 
