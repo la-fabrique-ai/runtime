@@ -12,6 +12,7 @@ import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, Mission
 import { branchOf, candidates, missionBase, qaCandidates, RuleError } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
+import { decide, VERDICT_AUTHOR, verdictsOf, verdictText } from "./verdicts.ts";
 import { addFix } from "./fixes.ts";
 
 // Le curseur : `after`, le dernier évènement traité sans trou avant lui ; `seen`,
@@ -449,10 +450,19 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   if (!last || last.author !== ev.executor || last.text !== text) {
     await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", text });
   }
-  if (qa.verdict === "ko") {
+  // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) : relu, il
+  // ne compte pas deux fois et ne se rejoue pas.
+  const known = verdictsOf(comments);
+  if (known.some((v) => v.event === ev.id)) return;
+  const outcome = decide(qa, known);
+  if (outcome === "fixes") {
     for (const d of qa.defects) await addFix(tickets, ticket, { fixes: d.subtask, text: d.text });
   }
-  await tickets.setTicketStatus({ id: ev.ticket, status: qa.verdict === "ko" ? "dev" : "human-review" });
+  // Le marqueur après les correctifs, avant le statut : un échec entre les
+  // deux laisse un ticket en qa aux sous-tâches pas finies, que le tour
+  // renvoie en dev.
+  await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome) });
+  await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
