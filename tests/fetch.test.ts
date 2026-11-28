@@ -54,7 +54,7 @@ test("the first fetch adds the forge remote, says so, and lists the tasks", asyn
     `Added remote ${C} (forge-local:team-${T}) to this clone.`,
     `Fetching ${C}…`,
     "Fetching origin…",
-    "agent/docs  1 commits on origin/main",
+    "agent/docs  1 commit on origin/main",
     "agent/login  2 commits on origin/main",
   ]);
   // Fetched again, the remote is as it should be: nothing to say about it.
@@ -96,7 +96,7 @@ test("a task without a recorded base is assumed to start from main", async () =>
   layout.commit(layout.container, "agent/login", "a.txt");
   const ctx = teamContext({ rules: [taskBase("")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(listing(ctx), ["agent/login  1 commits on main (assumed)"]);
+  assert.deepEqual(listing(ctx), ["agent/login  1 commit on main (assumed)"]);
 });
 
 test("a tag or SHA base is listed as ship reads it: main, assumed", async () => {
@@ -106,8 +106,8 @@ test("a tag or SHA base is listed as ship reads it: main, assumed", async () => 
   const ctx = teamContext({ rules: [taskBase("docs\t0123abcd\nlogin\tv1.0\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.deepEqual(listing(ctx), [
-    "agent/docs  1 commits on main (assumed, started from 0123abcd)",
-    "agent/login  1 commits on main (assumed, started from v1.0)",
+    "agent/docs  1 commit on main (assumed, started from 0123abcd)",
+    "agent/login  1 commit on main (assumed, started from v1.0)",
   ]);
 });
 
@@ -129,8 +129,8 @@ test("a base that is another agent branch counts against that branch", async () 
   const ctx = teamContext({ rules: [taskBase("second\tagent/first\n")] });
   await cmdFetch(ctx, { cwd: layout.clone });
   assert.deepEqual(listing(ctx), [
-    "agent/first  1 commits on main (assumed)",
-    "agent/second  1 commits on agent/first",
+    "agent/first  1 commit on main (assumed)",
+    "agent/second  1 commit on agent/first",
   ]);
 });
 
@@ -146,7 +146,7 @@ test("a project's sub-task branches, T-1.2 stacked on T-1.1, list with their bas
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "config", `remote.${C}.uploadpack`), `forge team upload-pack ${T}`);
   assert.deepEqual(listing(ctx), [
-    "agent/T-1.1  1 commits on origin/main",
+    "agent/T-1.1  1 commit on origin/main",
     "agent/T-1.2  2 commits on agent/T-1.1",
   ]);
 });
@@ -173,7 +173,7 @@ test("a base that no longer exists is reported and the other tasks still list", 
   const ctx = teamContext({ rules: [taskBase("docs\torigin/main\nlogin\torigin/gone-branch\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.deepEqual(listing(ctx), [
-    "agent/docs  1 commits on origin/main",
+    "agent/docs  1 commit on origin/main",
     "agent/login  base origin/gone-branch is gone",
   ]);
 });
@@ -206,7 +206,7 @@ test("the container's tags stay out of the clone", async () => {
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "tag", "-l"), "");
   assert.equal(git(layout.clone, "config", `remote.${C}.tagOpt`), "--no-tags");
-  assert.deepEqual(listing(ctx), ["agent/login  1 commits on origin/main"]);
+  assert.deepEqual(listing(ctx), ["agent/login  1 commit on origin/main"]);
 });
 
 test("tags of the clone that hide the refs fetch reads are warned about, and change nothing", async () => {
@@ -222,7 +222,7 @@ test("tags of the clone that hide the refs fetch reads are warned about, and cha
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.deepEqual(ctx.err_lines.filter((l) => l.startsWith("WARNING")),
     [warning(`${C}/agent/login`), warning("main"), warning("origin/main"), warning("refs/remotes/origin/agent/login")]);
-  assert.deepEqual(listing(ctx), ["agent/login  1 commits on origin/main"]);
+  assert.deepEqual(listing(ctx), ["agent/login  1 commit on origin/main"]);
 });
 
 test("with the developer's fetch.pruneTags, no container tag arrives and the clone's own tags stay", async () => {
@@ -237,7 +237,7 @@ test("with the developer's fetch.pruneTags, no container tag arrives and the clo
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "tag", "-l"), "dev-own-tag");
   assert.equal(git(layout.clone, "config", `remote.${C}.pruneTags`), "false");
-  assert.deepEqual(listing(ctx), ["agent/login  1 commits on origin/main"]);
+  assert.deepEqual(listing(ctx), ["agent/login  1 commit on origin/main"]);
 });
 
 test("a container without agent branches says so", async () => {
@@ -258,7 +258,7 @@ test("a task name with a C1 control is not listed raw: it is reported once, filt
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.deepEqual(listing(ctx), [
     "skipped an agent branch whose task name is not [A-Za-z0-9._-]: agent/evil31m",
-    "agent/login  1 commits on origin/main",
+    "agent/login  1 commit on origin/main",
   ]);
   assert.ok(![...ctx.out_lines, ...ctx.err_lines].some((l) => l.includes(CSI)));
 });

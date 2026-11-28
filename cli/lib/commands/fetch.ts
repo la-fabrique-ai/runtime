@@ -21,6 +21,8 @@ const AGENT_BRANCHES = "+refs/heads/agent/*:refs/remotes/origin/agent/*";
 // becomes a git remote's name.
 const TEAM_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
+const commits = (n: number): string => `${n} commit${n === 1 ? "" : "s"}`;
+
 export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: string } = {}): Promise<Fetched> {
   const { root, ownerRepo } = await openClone(ctx, opts.cwd);
   // --host wins; else a host this clone's forge remotes already name, when
@@ -137,7 +139,7 @@ export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string
     const baseGone = !(await refExists(ctx, root, limit));
     let line = baseGone
       ? `agent/${task}  base ${label} is gone`
-      : `agent/${task}  ${(await git("rev-list", "--count", head, `^${limit}`)).trim()} commits on ${label}`;
+      : `agent/${task}  ${commits(Number((await git("rev-list", "--count", head, `^${limit}`)).trim()))} on ${label}`;
     // Shipped = a patch-equivalent commit is already on origin/agent/<task>.
     const shipped = githubRef(`agent/${task}`);
     if (await refExists(ctx, root, shipped)) {
@@ -169,7 +171,7 @@ async function showTicket(
     }
     const known = await refExists(ctx, root, below.ref);
     let line = known
-      ? `  ${s.branch}  ${(await git("rev-list", "--count", head, `^${below.ref}`)).trim()} commits on ${below.label}`
+      ? `  ${s.branch}  ${commits(Number((await git("rev-list", "--count", head, `^${below.ref}`)).trim()))} on ${below.label}`
       : `  ${s.branch}  ${below.label} is gone`;
     const shipped = githubRef(s.branch);
     if (await refExists(ctx, root, shipped)) {
