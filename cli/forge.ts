@@ -14,6 +14,7 @@ import { cmdCompletion } from "./lib/commands/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdOpen } from "./lib/commands/open.ts";
+import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
 import { cmdRelay } from "./lib/commands/relay.ts";
@@ -79,7 +80,7 @@ On your laptop:
   cloud rebuild-relay [--host <name>]
                                     Replace the relay with a new one: a new bot token, push key and
                                     signing key
-  fetch [--host <name>]             Fetch the agents' branches into this clone and list the sub-tasks
+  fetch [<ticket>] [--host <name>]  Fetch the agents' branches into this clone and list the sub-tasks (with a ticket, its stack)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
                                     (team assign, release, status and sync also work from here, over SSH)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
@@ -122,7 +123,11 @@ function dispatch(
     case "install": return cmdInstall(ctx, laptop);
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
     case "open": return cmdOpen(ctx, { host: laptop.host });
-    case "fetch": return cmdFetch(ctx, { host: laptop.host });
+    case "fetch": {
+      // Without an argument, every branch; with one, a ticket's stack.
+      if (a !== undefined && !isTicketId(a)) throw new ForgeError(`forge fetch takes a ticket id, such as T-3: forge fetch [<ticket>]\n${USAGE}`);
+      return cmdFetch(ctx, { host: laptop.host, ...(a === undefined ? {} : { ticket: a }) });
+    }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
     default: throw new ForgeError(`unknown command '${cmd}'\n${USAGE}`);
   }

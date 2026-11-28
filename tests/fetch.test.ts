@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdFetch } from "../cli/lib/commands/fetch.ts";
@@ -288,4 +288,56 @@ test("a single-agent remote from before teams stays in the clone and is said", a
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.ok(ctx.out_lines.includes("Remote agent-acme-widgets is a single-agent remote, no longer fetched: left in place."));
   assert.equal(git(layout.clone, "config", "remote.agent-acme-widgets.url"), "forge-local:agent-acme-widgets");
+});
+
+// ------------------------------------------------- forge fetch <ticket> (plan 3d, tâche 3)
+
+const ticketReply = (over: Record<string, unknown> = {}) => ({
+  match: "'forge' 'team' 'ticket' 'T-3'",
+  stdout: JSON.stringify({
+    id: "T-3", title: "Paginate", status: "human-review",
+    stacks: [{ repository: T, base: "origin/main", specDir: null, subtasks: [
+      { id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null },
+      { id: "T-3.2", branch: "agent/T-3.2", text: "The list", pr: null },
+    ] }],
+    fixes: 0, unfinished: [], spec: null, answers: null, ...over,
+  }),
+});
+
+test("forge fetch T-3 prints the ticket's stack, bottom first, and the command that reads it whole", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt", "b.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.2", "agent/T-3.1");
+  for (const f of ["c.txt", "d.txt", "e.txt"]) {
+    writeFileSync(join(layout.container, f), `${f}\n`);
+    git(layout.container, "add", f);
+    git(layout.container, "commit", "-q", "-m", f);
+  }
+  git(layout.container, "checkout", "-q", "main");
+  // agent/T-3.2's first commit reached GitHub.
+  git(layout.container, "push", "-q", layout.github, "agent/T-3.2~2:refs/heads/agent/T-3.2");
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), 0);
+  assert.deepEqual(listing(ctx), [
+    "T-3  human-review  Paginate",
+    "  agent/T-3.1  2 commits on origin/main",
+    "  agent/T-3.2  3 commits on agent/T-3.1, 2 not shipped",
+    `Review it: git log -p refs/remotes/origin/main..refs/remotes/${C}/agent/T-3.2`,
+  ]);
+});
+
+test("forge fetch T-3: a sub-task not done is said, a branch missing from the team mirror too", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt");
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply({ unfinished: ["T-3.2"] })] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), 0);
+  assert.ok(listing(ctx).includes("  agent/T-3.2  not in the team mirror"), listing(ctx).join("\n"));
+  assert.ok(listing(ctx).includes("T-3 is still moving: T-3.2 not done"), listing(ctx).join("\n"));
+});
+
+test("forge fetch T-3 in a clone of another repository refuses, naming the ticket's", async () => {
+  saveHost(host("forge-local"));
+  const other = { ...ticketReply(), stdout: ticketReply().stdout.replace(`"repository":"${T}"`, '"repository":"api"') };
+  const ctx = teamContext({ rules: [taskBase(""), other] });
+  await assert.rejects(cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), /T-3 has no sub-task in web: its stack is in api/);
 });
