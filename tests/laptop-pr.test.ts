@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { ForgeError } from "../cli/lib/context.ts";
-import { ensurePr, prState, requireGh } from "../cli/lib/laptop/pr.ts";
+import { ensurePr, prState, prTitle, requireGh } from "../cli/lib/laptop/pr.ts";
 import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
 import { fakeContext } from "./lib/fake-context.ts";
 
@@ -128,4 +128,17 @@ test("ensurePr: a failing create carries gh's stderr", async () => {
   ] });
   await assert.rejects(ensurePr(ctx, layout.clone, OR, "agent/t", "main"),
     (e: Error) => e instanceof ForgeError && /no commits between/.test(e.message));
+});
+
+// Le titre d'une PR vient de la première ligne de la sous-tâche, souvent un
+// paragraphe : 100 caractères au plus, coupé sur une frontière de mot.
+test("prTitle keeps a short line, and cuts a paragraph at 100 characters on a word boundary with an ellipsis", () => {
+  assert.equal(prTitle("Paginate the list"), "Paginate the list");
+  const long = "Paginate the list of orders on the account page, twenty per page, with a next and a previous link, and keep the filters across pages.";
+  const t = prTitle(long);
+  assert.ok([...t].length <= 100, t);
+  assert.ok(t.endsWith("…"), t);
+  assert.ok(long.startsWith(t.slice(0, -1)), t);
+  assert.equal(long[t.length - 1], " ", "cut on a word boundary");
+  assert.equal(prTitle("é".repeat(150)).length, 100);
 });
