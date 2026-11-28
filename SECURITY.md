@@ -53,6 +53,15 @@ What the shipping of a ticket is meant to guarantee:
   session gets one line that holds a ticket id and a count, never a comment's
   text, an author or a URL; the Pilot acts on a comment only with the human's
   agreement.
+- **A ticket adapter is third-party code with a credential.** With
+  `project.tickets.adapter`, an executable the human chose runs in the
+  control container as the orchestrator's user, at every operation on the
+  tickets, with the ticket manager's credential (its file, mode 600, passed by
+  `FORGE_ADAPTER_CREDENTIAL_FILE`). It reads and writes every ticket the
+  orchestrator can, and reaches the network as the control container does. The
+  agents' user can neither read nor run it. Choose it as you would any code you
+  give that credential to; whoever may write in the ticket manager is the
+  adapter's business (decision 24).
 - **The spec leaves the ticket base** for the repository when a repository of
   the project has a `specDir`: `forge ship` commits it, signed, on top of the
   stack, so it ends up in the pull request and on GitHub.
