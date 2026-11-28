@@ -85,8 +85,8 @@ On your laptop:
                                     (team assign, release, status and sync also work from here, over SSH)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
   pilot <ticket> [--fresh] [--host <name>]   Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot (--fresh: in a new session)
-  ship <task> [--host <name>]       Re-sign a task's new commits, push agent/<task> and open its PR
-                                    (a stacked task ships with the tasks under it, bottom first)
+  ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
+                                    sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
 
 A bracketed argument is asked for when you leave it out, as a numbered menu.
 With no terminal on stdin (scripts, CI) nothing is asked and the command
@@ -161,7 +161,7 @@ async function main(): Promise<number> {
     }
     if (values.host !== undefined && !["install", "open", "fetch", "ship", "cloud", "team", "pilot"].includes(cmd)) {
       throw new ForgeError("--host only goes with install, open, fetch, ship, cloud, team and pilot: forge install --host <name>, " +
-        "forge open --host <name>, forge fetch --host <name>, forge ship <task> --host <name>, forge cloud start --host <name>");
+        "forge open --host <name>, forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
     if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {

@@ -3,7 +3,20 @@
 // (origin and the forge one), and gh guessing between them can prompt or pick
 // the wrong one.
 import { ForgeError, type Context } from "../context.ts";
+import { printable } from "../printable.ts";
 import { githubRef, resolveRef } from "./ship-plan.ts";
+
+// What a pull request says of its ticket: the sub-task's place in the stack,
+// and its text (from the ticket base) as a title when the branch has several
+// commits.
+export type PrAbout = { ticket: string; n: number; total: number; text: string };
+
+// A text from the ticket base on one line: no control character, at most 200 bytes.
+function oneLine(text: string): string {
+  let s = printable(text.split("\n", 1)[0] ?? "").trim();
+  while (Buffer.byteLength(s, "utf8") > 200) s = s.slice(0, -1);
+  return s;
+}
 
 // gh is a laptop prerequisite checked by ship itself, before any other call here.
 export async function requireGh(ctx: Context, root: string): Promise<void> {
@@ -34,12 +47,18 @@ export async function prState(
 }
 
 export async function ensurePr(
-  ctx: Context, root: string, ownerRepo: string, branch: string, base: string,
+  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, about?: PrAbout,
 ): Promise<{ url: string; created: boolean }> {
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
-  const { title, body } = await describe(ctx, root, branch, base);
+  const described = await describe(ctx, root, branch, base);
+  let { title, body } = described;
+  if (about) {
+    const text = oneLine(about.text);
+    if (described.several && text !== "") title = text;
+    body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, sub-task ${about.n} of ${about.total}.`;
+  }
   // No --fill: with --head, gh derives its defaults from a LOCAL branch, which
   // the developer's clone does not have (only origin/<branch>).
   const r = await ctx.exec([
@@ -55,7 +74,7 @@ export async function ensurePr(
 // one line per commit, oldest first. Reads origin/<branch>, which ship fetched,
 // by its exact full name: a tag named origin/<base>, or refs/remotes/origin/<base>
 // when that ref is missing, must not change the range.
-async function describe(ctx: Context, root: string, branch: string, base: string): Promise<{ title: string; body: string }> {
+async function describe(ctx: Context, root: string, branch: string, base: string): Promise<{ title: string; body: string; several: boolean }> {
   const [from, to] = await Promise.all([base, branch].map(async (b) => {
     const sha = await resolveRef(ctx, root, githubRef(b));
     if (sha === null) throw new ForgeError(`origin/${b} is not in this clone: no PR opened`);
@@ -71,6 +90,20 @@ async function describe(ctx: Context, root: string, branch: string, base: string
     const [subject, body = ""] = c.split("\x1f");
     return { subject: subject.trim(), body: body.trim() };
   });
-  if (commits.length === 1) return { title: commits[0].subject, body: commits[0].body };
-  return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${c.subject}`).join("\n") };
+  if (commits.length === 1) return { title: printable(commits[0].subject), body: commits[0].body, several: false };
+  return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${printable(c.subject)}`).join("\n"), several: true };
+}
+
+// Links open pull requests as a GitHub stack, bottom first, with the optional
+// gh-stack extension (docs/superpowers/spikes/2026-11-28-gh-stack-link.md).
+// Their URLs, never branch names: a branch argument would make the extension
+// push it. null when linked; otherwise why not, and the ship goes on.
+export async function linkStack(ctx: Context, root: string, base: string, urls: string[]): Promise<string | null> {
+  if ((await ctx.exec(["gh", "stack", "--help"], { cwd: root })).code !== 0) {
+    return "the gh-stack extension is not installed (gh extension install github/gh-stack)";
+  }
+  const r = await ctx.exec(["gh", "stack", "link", "--base", base, ...urls], { cwd: root });
+  if (r.code === 0) return null;
+  const why = printable(r.stderr.trim().split("\n")[0] ?? "") || `exit code ${r.code}`;
+  return r.code === 9 ? `stacked pull requests are not enabled for this repository (${why})` : `gh stack link failed: ${why}`;
 }
