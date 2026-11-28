@@ -410,7 +410,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
     ] }],
-    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n",
+    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n", lastQa: null,
   });
   const missing = project(inControl(), [{ match: "forge-team ticket T-7 --json", code: 1, stderr: "forge-team: ticket not found: T-7\n" }]).ctx;
   assert.equal(await cmdTeam(missing, ["ticket", "T-7"]), 1);

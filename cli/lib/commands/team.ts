@@ -28,7 +28,8 @@ import {
   convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
-import { isTicketId } from "../tickets/model.ts";
+import { isTicketId, type Comment } from "../tickets/model.ts";
+import { lastVerdict } from "../orchestrator/verdicts.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -442,6 +443,7 @@ type ReplySubtask = { id: string; repository: string; position: number; status: 
 type ReplyTicket = {
   ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[] };
   subtasks: ReplySubtask[];
+  comments: Comment[];
 };
 
 // `forge team ticket <ticket>` : une ligne JSON, la pile de chaque dépôt du
@@ -486,6 +488,8 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
     fixes: subtasks.filter((s) => s.kind === "fix").length,
     unfinished: subtasks.filter((s) => s.status !== "done").map((s) => s.id),
     spec: mission.spec, answers: mission.answers,
+    // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
+    lastQa: lastVerdict(Array.isArray((t as ReplyTicket).comments) ? (t as ReplyTicket).comments : [])?.verdict ?? null,
   }));
   return 0;
 }

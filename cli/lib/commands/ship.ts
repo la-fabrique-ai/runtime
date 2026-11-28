@@ -37,6 +37,12 @@ export async function cmdShip(
     throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped`);
   }
   if (t.subtasks.length === 0) throw new ForgeError(`${t.id} has no sub-task in ${team}: nothing shipped`);
+  // The bound of the QA loop: a ticket held for the human after two failed
+  // QAs ships only once the human says so.
+  if (t.lastQa === "ko") {
+    const yes = await ctx.prompt.pick(`${t.id}'s last QA is ko (its defects are in the ticket): ship it anyway?`, ["yes", "no"]);
+    if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko, and shipping it was not confirmed`);
+  }
   for (const s of t.subtasks) {
     if (!(await refExists(ctx, root, agentRef(remote, s.branch.slice("agent/".length))))) {
       throw new ForgeError(`${s.branch} is not in the team mirror: nothing shipped (forge fetch ${t.id})`);
