@@ -40,7 +40,10 @@ forge uses the Markdown base, as before. A change of the executable or of the
 token on the host reaches the container at the next converge. Moving a project
 to an adapter unmounts its Markdown base from the control container (the folder
 stays on the host, and converge says so); removing the adapter from the config
-removes its folder from the container, the credential file with it.
+removes its folder from the container, the credential file with it. In both
+cases the orchestrator stops before the old source goes, and restarts on the
+new one at the end of the converge. Both files must be readable by the forge
+user on the host: converge refuses otherwise, before touching the container.
 
 ## What an adapter is
 

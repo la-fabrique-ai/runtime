@@ -38,7 +38,8 @@ test("tickets.adapter: an absolute command, an optional credential file; anythin
   assert.deepEqual(adapter({ command: "/opt/tickets/linear-adapter" }), { command: "/opt/tickets/linear-adapter", credential: null });
   assert.deepEqual(adapter({ command: "/opt/a", credential: "~/.config/agent-forge/linear-token" }),
     { command: "/opt/a", credential: "~/.config/agent-forge/linear-token" });
-  for (const bad of [{ command: "linear-adapter" }, {}, { command: "/opt/a", credential: "token" }, { command: "/opt/a", args: ["x"] }, "/opt/a"]) {
+  for (const bad of [{ command: "linear-adapter" }, {}, { command: "/opt/a", credential: "token" }, { command: "/opt/a", credential: "/run/x\u0000y" },
+    { command: "/opt/a", args: ["x"] }, "/opt/a"]) {
     rejects(proj({ tickets: { adapter: bad } }), /project\.tickets\.adapter/);
   }
 });

@@ -5,7 +5,7 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError, mustSucceed } from "./context.ts";
@@ -110,7 +110,8 @@ export function ticketsBase(p: ProjectConfig): string {
 }
 
 // L'exécutable de l'adaptateur et son fichier d'identifiants, sur l'hôte,
-// `~/` résolu : des fichiers, vérifiés avant tout lancement.
+// `~/` résolu : des fichiers que l'utilisateur forge peut lire (converge les
+// pousse), vérifiés avant tout lancement.
 function adapterFiles(p: ProjectConfig): { command: string; credential: string | null } | null {
   const a = p.tickets.adapter;
   if (a === null) return null;
@@ -119,10 +120,11 @@ function adapterFiles(p: ProjectConfig): { command: string; credential: string |
     let ok = false;
     try {
       ok = statSync(real).isFile();
+      accessSync(real, constants.R_OK);
     } catch {
       ok = false;
     }
-    if (!ok) throw new ForgeError(`project.tickets.adapter.${key} (${path}) is not a file on the host`);
+    if (!ok) throw new ForgeError(`project.tickets.adapter.${key} (${path}) is not a readable file on the host`);
     return real;
   };
   return { command: file(a.command, "command"), credential: a.credential === null ? null : file(a.credential, "credential") };
@@ -143,6 +145,7 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
   if ((await deviceNames(ctx, name)).includes(TICKETS_DEVICE)) {
     // Le dossier vraiment monté, lu sur le device : la config ne le nomme plus.
     const source = (await listInstances(ctx)).find((i) => i.name === name)?.devices[TICKETS_DEVICE]?.source ?? "";
+    await stopOrchestrator(ctx, name);
     await mustSucceed("unmount the ticket base", ctx.exec(incus("config", "device", "remove", name, TICKETS_DEVICE)));
     ctx.out(`The Markdown ticket base is no longer mounted in ${name}: its folder stays on the host${source ? ` (${source})` : ""}.`);
   }
@@ -160,7 +163,18 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
 // contrôle, son fichier d'identifiants avec lui : une credential qui n'est
 // plus dans la config ne reste pas dans le container.
 async function dropAdapter(ctx: Context, name: string): Promise<void> {
+  if ((await execArgv(ctx, name, ["test", "-d", ADAPTER_DIR])).code !== 0) return;
+  await stopOrchestrator(ctx, name);
   await mustSucceed("remove the old ticket adapter", execArgv(ctx, name, ["rm", "-r", "-f", ADAPTER_DIR]));
+}
+
+// Quand la source des tickets change, l'orchestrateur qui tourne sur l'ancienne
+// s'arrête avant qu'elle parte : il ne lit ni n'écrit dans une base à moitié
+// retirée. installOrchestrator le relance ensuite sur la nouvelle unité. Un
+// service absent (code 5 : unité inconnue) n'a rien à arrêter.
+async function stopOrchestrator(ctx: Context, name: string): Promise<void> {
+  const r = await execArgv(ctx, name, ["systemctl", "stop", "forge-orchestrator"]);
+  if (r.code !== 0 && r.code !== 5) await mustSucceed("stop the orchestrator", Promise.resolve(r));
 }
 
 // Ce que les aides d'agent-files.ts lisent d'un container du projet : le kit

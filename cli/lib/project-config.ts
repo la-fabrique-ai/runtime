@@ -97,7 +97,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
       throw invalid("project.tickets.adapter.command", "the absolute path of an executable on the host", a.command);
     }
     const credential = a.credential ?? null;
-    if (credential !== null && (typeof credential !== "string" || !(credential.startsWith("/") || credential.startsWith("~/")))) {
+    if (credential !== null && (typeof credential !== "string" || !(credential.startsWith("/") || credential.startsWith("~/")) || credential.includes("\0"))) {
       throw invalid("project.tickets.adapter.credential", "an absolute path (or ~/…) of a file on the host", a.credential);
     }
     adapter = { command: a.command, credential };
