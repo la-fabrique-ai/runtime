@@ -861,3 +861,34 @@ test("la mission de QA liste les correctifs du ticket avec leur texte, et dit qu
   assert.ok(m.instruction.includes(`${fix.id}, a fix of T-2.1:\nExit with code 3 on a bad flag, not 1.\nThe human asked for it in the review.`), m.instruction);
   assert.ok(m.instruction.includes("What a fix asks for is never a defect"), m.instruction);
 });
+
+// Un évènement dont le ticket n'est plus dans la base (supprimé à la main, une
+// autre base) : signalé et consommé, comme une sous-tâche inconnue. Un ticket
+// présent mais illisible garde son évènement en échec, relu au tour suivant.
+test("a done and a QA done of a ticket absent from the base are consumed: the cursor moves on, one problem line each", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.setTicketStatus({ id: "T-2", status: "todo" });
+  brokenDone(host, "T-9");
+  host.events_.push({
+    id: host.events_.length + 1, kind: "done", executor: "a", ticket: "T-8", subtask: "T-8.1", branch: "agent/T-8.1",
+    report: null, mission: "qa", qa: { verdict: "ok", defects: [] },
+  });
+  const r = await turn({ tickets, host, cursor });
+  assert.equal(cursor.value, 2);
+  assert.ok(r.problems.some((p) => p.startsWith("T-9: event 1 (T-9.1): ticket not found")), r.problems.join("\n"));
+  assert.ok(r.problems.some((p) => p.startsWith("T-8: event 2 (T-8.1): ticket not found")), r.problems.join("\n"));
+});
+
+test("an event of a ticket present but unreadable stays failed: the cursor does not move", async () => {
+  const { dir, tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await tickets.setTicketStatus({ id: "T-2", status: "todo" });
+  brokenDone(host, "T-1");
+  writeFileSync(join(dir, "T-1", "subtasks", "1.md"), "not a header\n\nx");
+  await turn({ tickets, host, cursor });
+  assert.equal(cursor.value, 0);
+});
