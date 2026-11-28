@@ -620,10 +620,12 @@ forge comments T-3
 ```
 
 `forge comments <ticket>` reads the ticket's pull requests with your GitHub
-access: their state, and the comments of the repository's members (owner,
-members, collaborators). A bot's or anyone else's comment is counted and left
-out: on a public repository, anyone can comment. The new ones are stored in the
-ticket, once each, and the Pilot's session gets one line naming the ticket and
+access: their state, and the comments that may reach the Pilot: yours (marked
+as the human's) and those of the accounts with write access or more on the
+repository (their role on the repository, not their place in the
+organization). A bot's or anyone else's comment is left out on your machine,
+and the command says how many, login by login: on a public repository, anyone
+can comment. The new ones are stored in the ticket, once each, and the Pilot's session gets one line naming the ticket and
 the count; tell the Pilot in its terminal what to do with them. It sorts them
 with you like a review, and creates fixes only once you agree. A fix sends the
 ticket through development, QA and your review again, then `forge ship <ticket>`
@@ -632,7 +634,9 @@ GitHub and never changes a pull request.
 
 #### Done
 
-You merge the pull requests on GitHub, bottom first. Then `forge comments
+You merge the pull requests on GitHub, bottom first. After each merge, GitHub
+rebases the rest of the stack and signs the rewritten commits itself (GitHub as
+committer). Then `forge comments
 <ticket>` sees every pull request merged and sets the ticket `done`. A pull
 request closed without a merge is said, and the ticket stays in `pr-review`.
 
@@ -960,7 +964,7 @@ Until `teams` and `pilot` are gone from the config, every host command
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge hc-exec` serves only the project's containers, from your SSH session, never from a container |
 | An agent abuses the channel to the host | An executor's socket answers three verbs, `ask`, `done` and `status` (`ask` and `done` hand the mission back, nothing more); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
 | An agent edits the tickets | The ticket base is mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |
-| A stranger writes to the Pilot through GitHub | `forge comments` imports only the comments of the repository's members, never a bot's, capped and stored as text in the ticket; the Pilot's session gets one line with a ticket id and a count, and the Pilot acts on a comment only with your agreement |
+| A stranger writes to the Pilot through GitHub | `forge comments` imports only your comments and those of accounts with write access to the repository, never a bot's, capped and stored as text in the ticket; what it leaves out never leaves your machine; the Pilot's session gets one line with a ticket id and a count, and the Pilot acts on a comment only with your agreement |
 | The Pilot marks a ticket shipped or merged | Those gestures go through a reserved channel only the orchestrator's user reaches, which the host uses for `forge ship` and `forge comments`; the Pilot's channel has no such verb |
 | An agent turns forge's own writes against it | A mission's writes never go as root into a folder the agent's user owns: a session's instruction is written by that user, from stdin; the mission files' copy is under `/etc/forge`, owned by root. (`incus file push` follows a symbolic link planted in the path and gives the target the owner it is asked for.) Not yet for `forge team converge`, which still pushes `CLAUDE.md`, the kit, `settings.json` and the credentials as root into the agent's home: la-fabrique-ai/runtime#196. |
 | An agent reads your Claude token | The token is a file in the agent's own container (mode 600, a directory only the agent can read) and in your host's home, exported to the agent's process alone; it covers model requests only and is revocable in claude.ai. An agent can use it, so treat it as the agent's |

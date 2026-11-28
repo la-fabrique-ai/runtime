@@ -47,8 +47,10 @@ What the shipping of a ticket is meant to guarantee:
   a bare `--force`. Without that record, it shows the commits it would replace
   and asks.
 - **Peer comments are text from outside.** `forge comments` imports a comment
-  only when GitHub says its author is the repository's owner, a member or a
-  collaborator, and not a bot; each is capped at 16 KiB, checked field by
+  only when its author is the human (the account `gh` is logged in with) or an
+  account with write access or more on the repository (its role on the
+  repository, read from GitHub), and not a bot; the others are left out on the
+  human's machine and never sent; each is capped at 16 KiB, checked field by
   field by the orchestrator, and stored as a comment of the ticket. The Pilot's
   session gets one line that holds a ticket id and a count, never a comment's
   text, an author or a URL; the Pilot acts on a comment only with the human's

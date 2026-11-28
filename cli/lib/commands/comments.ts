@@ -7,7 +7,7 @@
 import { ForgeError, type Context } from "../context.ts";
 import { fetchAgents } from "./fetch.ts";
 import { printable } from "../printable.ts";
-import { readPeerComments, type PeerComment } from "../laptop/github-comments.ts";
+import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../laptop/github-comments.ts";
 import { prState, requireGh } from "../laptop/pr.ts";
 import { remoteExec } from "../laptop/remote.ts";
 import { readTicket } from "../laptop/ticket.ts";
@@ -27,19 +27,23 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
   const t = await readTicket(ctx, host, ticket, team);
   if (t.subtasks.every((s) => s.pr === null)) throw new ForgeError(`${t.id} has no pull request yet: forge ship ${t.id}`);
 
-  // Bottom first: each pull request's state and its members' comments.
+  // Bottom first: each pull request's state and the comments to import. The
+  // sorting is done here: what is left out never leaves this machine.
+  const who = { human: await humanLogin(ctx, root), role: repoRoles(ctx, root, ownerRepo) };
   const rows: { branch: string; state: State | null; url: string | null; count: number }[] = [];
   const found: PeerComment[] = [];
-  let strangers = 0;
-  let bots = 0;
+  const left = new Map<string, LeftOut>();
   for (const s of t.subtasks) {
     if (s.pr === null) { rows.push({ branch: s.branch, state: null, url: null, count: 0 }); continue; }
     const pr = await prState(ctx, root, ownerRepo, s.branch);
     const state: State = pr.open !== undefined ? "open" : pr.merged ? "merged" : "closed";
-    const read = await readPeerComments(ctx, root, ownerRepo, { url: s.pr, subtask: s.id });
+    const read = await readPeerComments(ctx, root, ownerRepo, { url: s.pr, subtask: s.id }, who);
     found.push(...read.comments);
-    strangers += read.skipped.strangers;
-    bots += read.skipped.bots;
+    for (const l of read.left) {
+      const all = left.get(l.login);
+      if (all) all.count += l.count;
+      else left.set(l.login, { ...l });
+    }
     rows.push({ branch: s.branch, state, url: s.pr, count: read.comments.length });
   }
 
@@ -81,8 +85,13 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
   } else {
     ctx.out("No new comment.");
   }
-  const left = strangers + bots;
-  if (left > 0) ctx.out(`${plural(left, "comment")} left out (not from a member of the repository).`);
+  // Who was left out, login by login: neither the human nor an account with write access.
+  const out = [...left.values()];
+  const total = out.reduce((n, l) => n + l.count, 0);
+  if (total > 0) {
+    ctx.out(`${plural(total, "comment")} left out, neither yours nor from an account with write access: ` +
+      `${out.map((l) => `${printable(l.login)} (${l.count}, ${l.why})`).join(", ")}.`);
+  }
   for (const r of rows.filter((x) => x.state === "closed")) {
     ctx.out(`${r.branch}'s pull request was closed without a merge: reopen it, or ship again.`);
   }
