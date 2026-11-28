@@ -1,68 +1,226 @@
-// Suite de conformité d'un connecteur de tickets : le flux que l'orchestrateur
-// pilotera. Chaque cas appelle `make()` pour une base neuve et vide ; tout
-// futur adaptateur la réutilise telle quelle.
+// The conformance suite of a ticket connector: what the orchestrator and the
+// Pilot's channel rely on, not what the Markdown base does on top of it.
+// Reusable by any connector or adapter: `conformance(name, make)` registers the
+// cases; `make()` returns the connector to test (a new one or the same one,
+// each time). The suite creates its own tickets and never assumes an empty
+// base: it only looks at the tickets it created. It deletes nothing, so point
+// an external adapter at a test space.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Connector } from "../../cli/lib/tickets/connector.ts";
+import { ConnectorError, type Ticket } from "../../cli/lib/tickets/model.ts";
 
-export function conformance(make: () => Connector): void {
+// A text read back to the byte, final newline included, with a line that a
+// header-based store could mistake for a field.
+const TRICKY = "First line.\nstatus: done\n\n  indented, then a blank line above\nlast line\n";
+
+const isConnectorError = (e: unknown): boolean => e instanceof ConnectorError;
+
+// The number of a ticket id (`T-12` → 12), the second sort key of listTickets.
+const idNumber = (id: string): number => Number(id.slice(id.lastIndexOf("-") + 1));
+// Priority 1 to 4 first, then 0 (none).
+const priorityKey = (p: number): number => (p === 0 ? 5 : p);
+
+// `opts.skip`: a reason to skip every case (an adapter that is not configured).
+export function conformance(
+  name: string, make: () => Connector | Promise<Connector>, opts: { skip?: string | false } = {},
+): void {
   const repositories = [{ name: "api", base: "main" }];
+  const it = (title: string, fn: (c: Connector) => Promise<void>) =>
+    test(`conformance (${name}): ${title}`, { skip: opts.skip ?? false }, async () => fn(await make()));
+  const newTicket = (c: Connector, over: Partial<Parameters<Connector["createTicket"]>[0]> = {}): Promise<Ticket> =>
+    c.createTicket({ title: "Conformance ticket", description: "Created by the conformance suite.", repositories, ...over });
+  const newSubtask = (c: Connector, ticket: string, rank: number, text = `sub-task ${rank}`) =>
+    c.createSubtask({ ticket, repository: "api", position: rank, rank, kind: "implementation", text });
 
-  test("conformité : un ticket et deux sous-tâches, relus dans l'ordre", async () => {
-    const c = make();
-    const t = await c.createTicket({ title: "Titre", description: "Desc", priority: 2, repositories });
-    const a = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 1, kind: "implementation", text: "première" });
-    const b = await c.createSubtask({ ticket: t.id, repository: "api", position: 2, rank: 2, kind: "implementation", text: "seconde" });
+  it("createTicket gives a todo ticket, read back the same by getTicket", async (c) => {
+    const below = await newTicket(c);
+    const t = await newTicket(c, { priority: 2, repositories: [{ name: "api", base: "main" }, { name: "web", base: `stack:${below.id}` }] });
+    assert.equal(t.status, "todo");
+    assert.equal(t.priority, 2);
+    assert.deepEqual(t.repositories, [{ name: "api", base: "main" }, { name: "web", base: `stack:${below.id}` }]);
     assert.deepEqual(await c.getTicket({ id: t.id }), t);
-    assert.deepEqual((await c.listSubtasks({ ticket: t.id })).map((s) => s.id), [a.id, b.id]);
-    assert.equal((await c.listTickets({})).tickets.length, 1);
+    assert.equal(below.priority, 0, "no priority given is 0");
   });
 
-  test("conformité : une demande ouverte, répondue, relue comme répondue", async () => {
-    const c = make();
-    const t = await c.createTicket({ title: "T", description: "", repositories });
-    const s = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 1, kind: "implementation", text: "x" });
-    const r = await c.openRequest({ ticket: t.id, subtask: s.id, text: "Quelle option ?", recommended: "A" });
-    assert.equal((await c.listRequests({ ticket: t.id, open: true })).length, 1);
-    await c.answerRequest({ ticket: t.id, id: r.id, text: "B" });
-    assert.equal((await c.listRequests({ ticket: t.id, open: true })).length, 0);
+  it("listTickets: priority 1 to 4, then 0, then the id's number; a status filter keeps only those", async (c) => {
+    const made: Ticket[] = [];
+    for (const priority of [0, 3, 1, 3, 4, 0] as const) made.push(await newTicket(c, { priority }));
+    const ours = new Set(made.map((t) => t.id));
+    const listed = (await c.listTickets({})).tickets.filter((t) => ours.has(t.id)).map((t) => t.id);
+    const expected = [...made]
+      .sort((a, b) => priorityKey(a.priority) - priorityKey(b.priority) || idNumber(a.id) - idNumber(b.id))
+      .map((t) => t.id);
+    assert.deepEqual(listed, expected);
+    await c.setTicketStatus({ id: made[2].id, status: "dev" });
+    const dev = await c.listTickets({ status: ["dev"] });
+    assert.ok(dev.tickets.some((t) => t.id === made[2].id));
+    assert.ok(dev.tickets.every((t) => t.status === "dev"));
+    assert.ok(Array.isArray(dev.problems));
+  });
+
+  it("listSubtasks is sorted by rank; createSubtask gives a ready sub-task with no reason, branch or pr", async (c) => {
+    const t = await newTicket(c);
+    const third = await newSubtask(c, t.id, 30);
+    const first = await newSubtask(c, t.id, 10);
+    const second = await newSubtask(c, t.id, 20);
+    assert.deepEqual((await c.listSubtasks({ ticket: t.id })).map((s) => s.id), [first.id, second.id, third.id]);
+    assert.deepEqual([first.ticket, first.status, first.kind, first.fixes, first.reason, first.branch, first.pr],
+      [t.id, "ready", "implementation", null, null, null, null]);
+    const fix = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 40, kind: "fix", fixes: first.id, text: "fix it" });
+    assert.deepEqual([fix.kind, fix.fixes, fix.position], ["fix", first.id, 1]);
+  });
+
+  it("a text is read back to the byte, final newline included: sub-task, comment, request, answer, mission file, description", async (c) => {
+    const t = await newTicket(c, { description: TRICKY });
+    assert.equal((await c.getTicket({ id: t.id })).description, TRICKY);
+    const s = await newSubtask(c, t.id, 1, TRICKY);
+    assert.equal(s.text, TRICKY);
+    assert.equal((await c.listSubtasks({ ticket: t.id }))[0].text, TRICKY);
+    const comment = await c.addComment({ ticket: t.id, author: "pilot", kind: "note", text: TRICKY });
+    assert.equal(comment.text, TRICKY);
+    assert.equal((await c.listComments({ ticket: t.id })).comments[0].text, TRICKY);
+    const r = await c.openRequest({ ticket: t.id, subtask: s.id, text: TRICKY });
+    assert.equal(r.text, TRICKY);
+    await c.answerRequest({ ticket: t.id, id: r.id, text: TRICKY });
     const [back] = await c.listRequests({ ticket: t.id });
-    assert.equal(back.answer, "B");
-    assert.equal(back.recommended, "A");
+    assert.deepEqual([back.text, back.answer], [TRICKY, TRICKY]);
+    for (const file of ["spec", "answers", "split"] as const) await c.writeMission({ ticket: t.id, file, text: TRICKY });
+    assert.deepEqual(await c.readMission({ ticket: t.id }), { spec: TRICKY, answers: TRICKY, split: TRICKY });
+    // Without a final newline, none is added.
+    const bare = await newSubtask(c, t.id, 2, "no newline");
+    assert.equal((await c.listSubtasks({ ticket: t.id })).find((x) => x.id === bare.id)!.text, "no newline");
   });
 
-  test("conformité : deux commentaires lus au-delà d'un curseur", async () => {
-    const c = make();
-    const t = await c.createTicket({ title: "T", description: "", repositories });
-    const first = await c.addComment({ ticket: t.id, author: "pilote", kind: "note", text: "un" });
-    const second = await c.addComment({ ticket: t.id, author: "pilote", kind: "note", text: "deux" });
+  it("listRequests open: true holds the request before answerRequest and not after; the answer is kept once", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    const r = await c.openRequest({ ticket: t.id, subtask: s.id, text: "Which option?", recommended: "A" });
+    const plain = await c.openRequest({ ticket: t.id, subtask: s.id, text: "And this?" });
+    assert.deepEqual([r.subtask, r.recommended, r.answer], [s.id, "A", null]);
+    assert.equal(plain.recommended, null);
+    assert.deepEqual((await c.listRequests({ ticket: t.id, open: true })).map((x) => x.id), [r.id, plain.id]);
+    const answered = await c.answerRequest({ ticket: t.id, id: r.id, text: "B" });
+    assert.equal(answered.answer, "B");
+    assert.deepEqual((await c.listRequests({ ticket: t.id, open: true })).map((x) => x.id), [plain.id]);
+    assert.deepEqual((await c.listRequests({ ticket: t.id })).map((x) => [x.id, x.answer, x.recommended]),
+      [[r.id, "B", "A"], [plain.id, null, null]]);
+    // A second answer is refused, and the first one stays.
+    await assert.rejects(c.answerRequest({ ticket: t.id, id: r.id, text: "C" }), isConnectorError);
+    assert.equal((await c.listRequests({ ticket: t.id }))[0].answer, "B");
+  });
+
+  it("listComments: oldest first, after an id only the later ones, the cursor is the last id given", async (c) => {
+    const t = await newTicket(c);
+    assert.deepEqual(await c.listComments({ ticket: t.id }), { comments: [], cursor: null });
+    const one = await c.addComment({ ticket: t.id, author: "pilot", kind: "note", text: "one" });
+    const two = await c.addComment({ ticket: t.id, author: "executor", kind: "qa-report", text: "two" });
+    const three = await c.addComment({ ticket: t.id, author: "pilot", kind: "answer", text: "three" });
+    assert.deepEqual([one.ticket, one.author, one.kind], [t.id, "pilot", "note"]);
     const all = await c.listComments({ ticket: t.id });
-    assert.deepEqual(all.comments.map((m) => m.id), [first.id, second.id]);
-    const rest = await c.listComments({ ticket: t.id, after: first.id });
-    assert.deepEqual(rest.comments.map((m) => m.id), [second.id]);
-    assert.equal(rest.cursor, second.id);
+    assert.deepEqual(all.comments.map((m) => m.id), [one.id, two.id, three.id]);
+    assert.equal(all.cursor, three.id);
+    const rest = await c.listComments({ ticket: t.id, after: one.id });
+    assert.deepEqual(rest.comments.map((m) => m.id), [two.id, three.id]);
+    assert.equal(rest.cursor, three.id);
+    // Nothing new: no comment, and the cursor stays where it was.
+    assert.deepEqual(await c.listComments({ ticket: t.id, after: three.id }), { comments: [], cursor: three.id });
   });
 
-  test("conformité : les fichiers de mission s'écrivent et se relisent", async () => {
-    const c = make();
-    const t = await c.createTicket({ title: "T", description: "", repositories });
+  it("mission files: null until written, then read back; writeMission returns all three", async (c) => {
+    const t = await newTicket(c);
     assert.deepEqual(await c.readMission({ ticket: t.id }), { spec: null, answers: null, split: null });
-    await c.writeMission({ ticket: t.id, file: "spec", text: "la spec" });
-    const m = await c.writeMission({ ticket: t.id, file: "split", text: "le découpage" });
-    assert.deepEqual(m, { spec: "la spec", answers: null, split: "le découpage" });
+    await c.writeMission({ ticket: t.id, file: "spec", text: "the spec\n" });
+    const m = await c.writeMission({ ticket: t.id, file: "split", text: "the split\n" });
+    assert.deepEqual(m, { spec: "the spec\n", answers: null, split: "the split\n" });
     assert.deepEqual(await c.readMission({ ticket: t.id }), m);
+    assert.equal((await c.writeMission({ ticket: t.id, file: "spec", text: "v2\n" })).spec, "v2\n");
   });
 
-  test("conformité : les statuts d'un ticket et d'une sous-tâche, retour en ready pour rebase", async () => {
-    const c = make();
-    const t = await c.createTicket({ title: "T", description: "", repositories });
-    const s = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 1, kind: "implementation", text: "x" });
-    assert.equal((await c.setTicketStatus({ id: t.id, status: "dev" })).status, "dev");
-    assert.equal((await c.getTicket({ id: t.id })).status, "dev");
-    assert.equal((await c.setSubtaskStatus({ id: s.id, status: "in-dev" })).status, "in-dev");
-    const back = await c.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
-    assert.equal(back.status, "ready");
-    assert.equal(back.reason, "rebase");
-    assert.equal((await c.listSubtasks({ ticket: t.id }))[0].reason, "rebase");
+  it("setTicketStatus sets each status of the vocabulary", async (c) => {
+    const t = await newTicket(c);
+    for (const status of ["spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled", "todo"] as const) {
+      assert.equal((await c.setTicketStatus({ id: t.id, status })).status, status);
+      assert.equal((await c.getTicket({ id: t.id })).status, status);
+    }
   });
+
+  it("setSubtaskStatus with a reason sets it, without one clears it", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    assert.deepEqual(Object.values(await pick(c.setSubtaskStatus({ id: s.id, status: "in-dev" }))), ["in-dev", null]);
+    assert.deepEqual(Object.values(await pick(c.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" }))), ["ready", "rebase"]);
+    assert.equal((await c.listSubtasks({ ticket: t.id }))[0].reason, "rebase");
+    assert.deepEqual(Object.values(await pick(c.setSubtaskStatus({ id: s.id, status: "in-dev" }))), ["in-dev", null]);
+    assert.deepEqual(Object.values(await pick(c.setSubtaskStatus({ id: s.id, status: "done" }))), ["done", null]);
+  });
+
+  it("setSubtaskLinks changes only what it is given", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1, "keep this text\n");
+    await c.setSubtaskStatus({ id: s.id, status: "in-dev" });
+    const withBranch = await c.setSubtaskLinks({ id: s.id, branch: `agent/${s.id}` });
+    assert.deepEqual([withBranch.branch, withBranch.pr, withBranch.status, withBranch.text], [`agent/${s.id}`, null, "in-dev", "keep this text\n"]);
+    const withPr = await c.setSubtaskLinks({ id: s.id, pr: "https://example.com/pull/1" });
+    assert.deepEqual([withPr.branch, withPr.pr], [`agent/${s.id}`, "https://example.com/pull/1"]);
+    assert.deepEqual((await c.listSubtasks({ ticket: t.id }))[0], withPr);
+  });
+
+  it("an unknown ticket, sub-task or request is a ConnectorError, never another error", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    const ticket = "T-999999999";
+    const subtask = `${t.id}.999999999`;
+    const calls: [string, () => Promise<unknown>][] = [
+      ["getTicket", () => c.getTicket({ id: ticket })],
+      ["listSubtasks", () => c.listSubtasks({ ticket })],
+      ["listRequests", () => c.listRequests({ ticket })],
+      ["listComments", () => c.listComments({ ticket })],
+      ["readMission", () => c.readMission({ ticket })],
+      ["setTicketStatus", () => c.setTicketStatus({ id: ticket, status: "dev" })],
+      ["createSubtask", () => c.createSubtask({ ticket, repository: "api", position: 1, rank: 1, kind: "implementation", text: "x" })],
+      ["createSubtask, unknown fixes", () =>
+        c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "fix", fixes: subtask, text: "x" })],
+      ["setSubtaskStatus", () => c.setSubtaskStatus({ id: subtask, status: "done" })],
+      ["setSubtaskLinks", () => c.setSubtaskLinks({ id: subtask, branch: "agent/x" })],
+      ["openRequest, unknown ticket", () => c.openRequest({ ticket, subtask: `${ticket}.1`, text: "?" })],
+      ["openRequest, unknown sub-task", () => c.openRequest({ ticket: t.id, subtask, text: "?" })],
+      ["answerRequest", () => c.answerRequest({ ticket: t.id, id: "999999999", text: "x" })],
+      ["addComment", () => c.addComment({ ticket, author: "pilot", kind: "note", text: "x" })],
+      ["writeMission", () => c.writeMission({ ticket, file: "spec", text: "x" })],
+      ["getTicket, malformed id", () => c.getTicket({ id: "../x" })],
+    ];
+    for (const [what, call] of calls) await assert.rejects(call(), isConnectorError, what);
+    // Nothing of that touched the real ones.
+    assert.equal((await c.listSubtasks({ ticket: t.id })).length, 1);
+    assert.equal((await c.listSubtasks({ ticket: t.id }))[0].id, s.id);
+  });
+
+  it("a status, kind or reason outside the vocabulary is refused", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    const refused: [string, () => Promise<unknown>][] = [
+      ["setTicketStatus", () => c.setTicketStatus({ id: t.id, status: "bogus" as "dev" })],
+      ["setSubtaskStatus", () => c.setSubtaskStatus({ id: s.id, status: "bogus" as "done" })],
+      ["setSubtaskStatus reason", () => c.setSubtaskStatus({ id: s.id, status: "ready", reason: "bogus" as "rebase" })],
+      ["createSubtask kind", () => c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "bogus" as "fix", text: "x" })],
+      ["createSubtask fix without fixes", () => c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "fix", text: "x" })],
+      ["createSubtask fixes on an implementation", () =>
+        c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "implementation", fixes: s.id, text: "x" })],
+      ["createSubtask in a repository the ticket does not list", () =>
+        c.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 2, kind: "implementation", text: "x" })],
+      ["addComment kind", () => c.addComment({ ticket: t.id, author: "pilot", kind: "bogus" as "note", text: "x" })],
+      ["writeMission file", () => c.writeMission({ ticket: t.id, file: "bogus" as "spec", text: "x" })],
+      ["createTicket priority", () => newTicket(c, { priority: 9 as 1 })],
+    ];
+    for (const [what, call] of refused) await assert.rejects(call(), isConnectorError, what);
+    assert.equal((await c.getTicket({ id: t.id })).status, "todo");
+    assert.deepEqual([(await c.listSubtasks({ ticket: t.id }))[0].status, (await c.listSubtasks({ ticket: t.id })).length], ["ready", 1]);
+  });
+}
+
+// The status and the reason of a sub-task, in that order.
+async function pick(p: Promise<{ status: string; reason: string | null }>): Promise<{ status: string; reason: string | null }> {
+  const s = await p;
+  return { status: s.status, reason: s.reason };
 }

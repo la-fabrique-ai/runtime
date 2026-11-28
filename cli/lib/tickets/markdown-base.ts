@@ -135,9 +135,16 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     return record;
   }
 
+  // Un ticket inconnu est une ConnectorError pour toute opération, une lecture
+  // de ses sous-tâches, demandes, commentaires ou fichiers de mission comprise
+  // (le contrat, docs/connector.md) : jamais une liste vide.
+  function requireTicket(id: string): void {
+    if (!existsSync(join(ticketDir(id), "ticket.md"))) throw new ConnectorError(`ticket not found: ${id}`);
+  }
+
   function loadTicket(id: string): Ticket {
     const path = join(ticketDir(id), "ticket.md");
-    if (!existsSync(path)) throw new ConnectorError(`ticket not found: ${id}`);
+    requireTicket(id);
     const { fields, body } = readDocument(path);
     return same(parseTicket({
       id: fields.id,
@@ -274,17 +281,21 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return loadTicket(id);
     },
     async listSubtasks({ ticket }) {
+      requireTicket(ticket);
       return loadSubtasks(ticket);
     },
     async listRequests({ ticket, open }) {
+      requireTicket(ticket);
       const all = loadRequests(ticket);
       return open ? all.filter((r) => r.answer === null) : all;
     },
     async listComments({ ticket, after }) {
+      requireTicket(ticket);
       const all = loadComments(ticket).filter((c) => after === undefined || c.id > after);
       return { comments: all, cursor: all.length ? all[all.length - 1].id : (after ?? null) };
     },
     async readMission({ ticket }) {
+      requireTicket(ticket);
       const read = (file: string): string | null => {
         const path = join(ticketDir(ticket), `${file}.md`);
         return existsSync(path) ? readText(path) : null;
@@ -392,6 +403,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return loadRequest(ticketId, String(n));
     },
     async answerRequest({ ticket: ticketId, id, text }) {
+      requireTicket(ticketId);
       const folder = join(ticketDir(ticketId), "requests");
       if (!isSeq(id) || !existsSync(join(folder, `${id}.md`))) throw new ConnectorError(`request not found: ${id}`);
       try {

@@ -134,6 +134,21 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Les tickets dont un évènement a échoué ce tour : leur statut ne bouge pas
   // avant qu'il soit relu (une QA `ko` à moitié traitée garde le ticket en `qa`).
   const pending = new Set<string>();
+  // Les ids que la base connaît, lus une fois par tour au premier évènement en
+  // échec : tickets lisibles et problèmes ; null si la liste a échoué aussi.
+  let known: Set<string> | null | undefined;
+  const absent = async (ticket: string): Promise<boolean> => {
+    if (known === undefined) {
+      try {
+        const all = await tickets.listTickets({});
+        known = new Set([...all.tickets.map((t) => t.id), ...all.problems.map((p) => p.id)]);
+      } catch (e) {
+        if (!local(e)) throw e;
+        known = null;
+      }
+    }
+    return known !== null && !known.has(ticket);
+  };
   for (const ev of events) {
     let ok = true;
     if (!seen.has(ev.id)) {
@@ -143,9 +158,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         else await onDone(tickets, host, ev, report);
       } catch (e) {
         if (!local(e)) throw e;
-        report.problems.push(`${ev.ticket}: event ${ev.id} (${ev.subtask}): ${message(e)}`);
-        pending.add(ev.ticket);
-        ok = false;
+        // Une ConnectorError ne distingue pas « introuvable » d'une panne
+        // passagère : un ticket ni lisible ni en problème dans la base n'existe
+        // pas, son évènement est signalé et consommé ; sinon il reste en échec.
+        if (await absent(ev.ticket)) {
+          report.problems.push(`${ev.ticket}: event ${ev.id} (${ev.subtask}): ticket not found in the base, event dropped`);
+        } else {
+          report.problems.push(`${ev.ticket}: event ${ev.id} (${ev.subtask}): ${message(e)}`);
+          pending.add(ev.ticket);
+          ok = false;
+        }
       }
     }
     if (!ok) advance = false;
