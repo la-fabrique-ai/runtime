@@ -29,7 +29,7 @@ A ticket in `human-review` passed its QA and waits for the human's review; in `p
    - the fixes and the new sub-tasks, in one call: `forge-team create-fixes <id>`, with a JSON array on stdin, for example `[{"fixes": "T-1.2", "text": "…"}, {"fixes": null, "text": "…"}]` (`null`: a new sub-task on top of the stack). If the command is interrupted, run it again with the same list: it creates only what is missing;
    - each non-blocking point: `forge-team create-ticket <id>`, with `{"title": "…", "text": "…"}` on stdin. The new ticket starts in `todo`: it waits for the human like any other.
 6. Tell the human the ticket is back in development: the fixes are made, the sub-tasks above are rebased, and the ticket passes its QA again before it comes back to them. For a ticket already shipped, `forge ship <id>` then updates the same pull requests.
-7. When the human validates the ticket with no change, create nothing. Tell them how its stack is shipped: `forge fetch` then `forge ship <sub-task>` from their machine, one sub-task at a time, from the bottom of the stack.
+7. When the human validates the ticket with no change, create nothing. Tell them how it is shipped: `forge fetch <id>`, then `forge ship <id>` from their machine. It signs and pushes the whole stack, one pull request per sub-task, and the ticket goes to `pr-review`. Afterwards, `forge comments <id>` brings the peers' comments back to you, and sets the ticket `done` once every pull request is merged.
 8. Record what was decided in `/workspace/notes.md`.
 
 Never: create a fix the human did not agree to, put several unrelated points in one fix, answer a point by changing the spec without saying so, or create a fix that changes the spec before the mission files say it.

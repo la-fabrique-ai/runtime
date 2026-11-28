@@ -655,6 +655,20 @@ session (decision 31). Nothing in the channel writes into the Pilot's
 session: questions go to question sessions, then to the ticket manager,
 never to the Pilot.
 
+**The reserved channel** (control container, a second socket of the
+orchestrator, `/run/forge-orch/human.sock`, mode 600 to the orchestrator's
+user; the host reaches it by running `human-client.ts` as that user, for the
+human's gestures from their machine):
+
+| Caller | Verb | What it does |
+|---|---|---|
+| the human, through the host (`forge ship`) | `shipped` | the pull request of each sub-task of a reviewed ticket, then the ticket to PR review |
+| the human, through the host (`forge comments`) | `merged` | a ticket in PR review whose pull requests are all merged goes to Done |
+| the human, through the host (`forge comments`) | `peer-comments` | the comments of the repository's members on the ticket's pull requests, stored once each as comments of the ticket |
+
+The two channels share no verb: the Pilot cannot mark a ticket shipped or
+merged, and the reserved channel has none of the Pilot's verbs.
+
 **In the containers**, `forge-team` stays the command the agents use (`ask`,
 `done`, `status` in an execution container; the local verbs in the control
 container).
@@ -904,9 +918,10 @@ the old system kept on a LAN host.
    Waiting for human, the answer back to Ready. *End state: the human
    specifies a ticket with the Pilot and answers questions.* It ships without
    the screens' small slice (decision 34).
-3. **QA, fixes, cascade, ship.** *Its first half, QA missions and their report,
-   fix sub-tasks, rebase missions, the base check before QA and the review
-   with the Pilot, is delivered by part 3's first pull request.* QA missions
+3. **QA, fixes, cascade, ship.** *Delivered, in two pull requests: QA
+   missions and their report, fix sub-tasks, rebase missions, the base check
+   before QA and the review with the Pilot first; `forge fetch <ticket>`,
+   `forge ship <ticket>`, the peer comments and Done next.* QA missions
    and their report, fix sub-tasks,
    rebase missions and the base check before QA, `forge fetch <ticket>`,
    `forge ship <ticket>` with the lease and the GitHub stack, the import of
@@ -1062,6 +1077,22 @@ And calls made only in this document:
   `create-ticket`, on the local channel.
 - Part 3 is delivered in two pull requests: QA, fixes, cascade and review
   first; `forge fetch` and `forge ship` by ticket, peer comments and Done next.
+- Part 3, pull request 2: `forge ship` takes a ticket only; shipping one
+  sub-task's branch is gone.
+- Part 3, pull request 2: the reserved channel carries `shipped`, `merged` and
+  `peer-comments` (the maintainer's choice over the Pilot's channel).
+- Part 3, pull request 2: a rewrite is leased on the commit the last ship
+  pushed, recorded in the clone (`refs/forge/shipped/agent/<t>`); without that
+  record, the human sees the commits it would replace and is asked. A commit
+  someone else pushed on GitHub after the clone's ship is kept, and the next
+  commits go on top of it.
+- Part 3, pull request 2: the spec is a signed commit on the top branch, set
+  by `project.repositories.<name>.specDir` (the maintainer's choice).
+- Part 3, pull request 2: peer comments are imported from members only
+  (owner, member, collaborator, never a bot) and stored as comments of the
+  ticket; the import command is `forge comments`.
+- Part 3, pull request 2: forge links the stack with `gh stack link`, by the
+  pull requests' URLs, and goes on without it.
 
 ## 15. Next
 
