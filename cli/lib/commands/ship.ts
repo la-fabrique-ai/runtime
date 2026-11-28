@@ -112,7 +112,9 @@ export async function cmdShip(
   const open = steps.filter((s) => !s.merged && urls.has(s.subtask.id)).map((s) => urls.get(s.subtask.id)!);
   if (open.length >= 2) {
     const why = await linkStack(ctx, root, t.base.slice("origin/".length), open);
-    if (why !== null) ctx.out(`the pull requests are not linked as a stack: ${why}`);
+    ctx.out(why === null
+      ? `The ${open.length} pull requests are linked as a stack on GitHub.`
+      : `the pull requests are not linked as a stack: ${why}`);
   }
 
   // 7. The host marks the ticket shipped, with every pull request.
