@@ -49,4 +49,8 @@ export interface Connector {
   answerRequest(a: { ticket: string; id: string; text: string }): Promise<Request>;
   addComment(a: { ticket: string; author: string; kind: CommentKind; text: string }): Promise<Comment>;
   writeMission(a: { ticket: string; file: MissionFile; text: string }): Promise<Mission>;
+  // Facultative (spec des briefs, §6.4) : le Pilote a écrit un brief, son texte
+  // est donné au connecteur, qui en fait ce qu'il veut. La base Markdown ne la
+  // définit pas : le dossier des briefs tient déjà le fichier.
+  briefWritten?(a: { set: string; path: string; text: string }): Promise<void>;
 }

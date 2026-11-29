@@ -15,7 +15,8 @@
 // (`peer-comments`, plan 3e), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
 // en 600 à l'utilisateur de l'orchestrateur : seul l'hôte, qui lance le client
 // sous cet utilisateur, l'atteint. Aucun verbe ne pose un statut par son nom.
-import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
+import { chmodSync, chownSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
@@ -24,7 +25,10 @@ import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman } from "./verdicts.ts";
 import { RuleError } from "./rule.ts";
-import { hashBrief, readLinks, writeLinks, type BriefLink } from "./links.ts";
+import {
+  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, ticketsOf, writeAtomic, writeLinks,
+  writePilotMarks, type BriefLink,
+} from "./links.ts";
 
 // `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
 // les verbes des briefs répondent `no brief store`.
@@ -69,7 +73,11 @@ const VERBS: VerbSet = {
   "create-ticket": { need: ["from", "title", "text"] },
   "create-tickets": { need: ["tickets"] },
   "link-briefs": { need: ["id", "briefs"] },
+  "write-brief": { need: ["set", "path", "text"] },
 };
+// Les bornes d'un jeu (spec des briefs, §6.1), que l'écriture du Pilote respecte aussi.
+const SET_FILES_MAX = 5000;
+const SET_BYTES_MAX = 209_715_200;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
@@ -151,6 +159,54 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
 
 const samePaths = (a: BriefLink[], b: BriefLink[]) =>
   a.length === b.length && [...a].map((l) => l.path).sort().join("\0") === [...b].map((l) => l.path).sort().join("\0");
+
+// `write-brief` (spec des briefs, §6.4) : le texte, tel quel, dans le dossier des
+// briefs ; le fichier marqué comme écrit par le Pilote (un dépôt ne l'efface pas
+// avant que l'humain l'ait rapporté) ; les liens des tickets qui le tiennent
+// prennent le nouveau hash, sans demande : le Pilote l'a changé avec l'humain.
+// Le connecteur en est prévenu s'il le veut ; son échec ne fait pas échouer le verbe.
+async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
+  const dir = store(d);
+  if (!isSetName(req.set)) throw new ChannelError("write-brief: set must be a brief set name (lower-case words and dashes)");
+  if (!isBriefPath(req.path) || !req.path.endsWith(".md")) {
+    throw new ChannelError(`write-brief: path must be a path of a brief set ending in .md (at most ${BRIEF_PATH_BYTES} bytes, never under .forge)`);
+  }
+  const set = req.set;
+  const path = req.path;
+  const body = text(req.text, "write-brief: text", CHANNEL_FILE_MAX);
+  const bytes = Buffer.byteLength(body, "utf8");
+  // Aucun lien sur le chemin : chaque dossier existant en est un vrai.
+  const parts = [set, ...path.split("/")];
+  let at = dir;
+  for (const [i, name] of parts.entries()) {
+    at = join(at, name);
+    const st = lstatSync(at, { throwIfNoEntry: false });
+    if (st === undefined) break;
+    if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) throw new ChannelError(`write-brief: ${set}/${path} is not a file the Pilot can write`);
+  }
+  const target = join(dir, set, path);
+  const old = lstatSync(target, { throwIfNoEntry: false });
+  const totals = setTotals(dir, set);
+  if (totals.files + (old ? 0 : 1) > SET_FILES_MAX || totals.bytes - (old?.size ?? 0) + bytes > SET_BYTES_MAX) {
+    throw new ChannelError(`write-brief: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  writeAtomic(target, body);
+  const storePath = `${set}/${path}`;
+  const hash = hashBrief(dir, storePath)!;
+  writePilotMarks(dir, set, { ...readPilotMarks(dir, set), [path]: hash });
+  const tickets = ticketsOf(dir, storePath);
+  for (const t of tickets) writeLinks(dir, t, readLinks(dir, t).map((l) => (l.path === storePath ? { path: l.path, hash } : l)));
+  d.log(`write-brief ${storePath}: ${bytes} bytes`);
+  if (d.tickets.briefWritten !== undefined) {
+    try {
+      await d.tickets.briefWritten({ set, path, text: body });
+    } catch (e) {
+      d.log(`write-brief ${storePath}: the connector did not take it: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { ok: true, tickets };
+}
 
 // Les tickets d'une importation (spec des briefs, §6.3). Rejouée après une
 // interruption, elle ne crée que ce qui manque : un ticket du même titre et des
@@ -311,6 +367,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "create-tickets":
       return createTickets(d, newTickets(store(d), req.tickets));
+    case "write-brief":
+      return writeBrief(d, req);
     case "link-briefs": {
       const id = ticketId(req.id);
       const dir = store(d);

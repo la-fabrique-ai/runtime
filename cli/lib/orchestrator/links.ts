@@ -73,6 +73,25 @@ export function hashBrief(store: string, storePath: string): string | null {
   return createHash("sha256").update(readFileSync(at)).digest("hex");
 }
 
+// Les fichiers d'un jeu et leur taille, sans suivre de lien ni compter `.forge`.
+export function setTotals(store: string, set: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  const walk = (dir: string, top: boolean) => {
+    for (const name of readdirSync(dir)) {
+      if (top && name === ".forge") continue;
+      const st = lstatSync(join(dir, name));
+      if (st.isDirectory()) walk(join(dir, name), false);
+      else if (st.isFile()) {
+        files += 1;
+        bytes += st.size;
+      }
+    }
+  };
+  if (existsSync(join(store, set))) walk(join(store, set), true);
+  return { files, bytes };
+}
+
 // ------------------------------------------------------------------ les liens
 
 const linksDir = (store: string) => join(store, ".forge", "links");

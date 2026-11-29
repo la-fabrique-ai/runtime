@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
-import { hashBrief, linksPath, readLinks } from "../cli/lib/orchestrator/links.ts";
+import { hashBrief, linksPath, readLinks, readPilotMarks } from "../cli/lib/orchestrator/links.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "forge-channel-"));
@@ -459,4 +459,47 @@ test("link-briefs replaces a ticket's links; ticket returns them", async () => {
   assert.deepEqual(t.briefs.map((l) => l.path), ["shop/stories/s2.md"]);
   assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: [] }), { ok: true });
   assert.equal((await ask(d, { op: "link-briefs", id, briefs: ["shop/none.md"] })).ok, false);
+});
+
+// Plan b des briefs, tâche 3 : le Pilote écrit un brief.
+test("write-brief: a new brief lands in the store, marked as the Pilot's; on a file two tickets point to, their links follow", async () => {
+  const { d, logs } = await setup();
+  const store = briefStore();
+  d.briefs = store;
+  assert.deepEqual(await ask(d, { op: "write-brief", set: "notes", path: "tech/cache.md", text: "# Cache\n" }), { ok: true, tickets: [] });
+  assert.equal(readFileSync(join(store, "notes", "tech", "cache.md"), "utf8"), "# Cache\n");
+  assert.deepEqual(readPilotMarks(store, "notes"), { "tech/cache.md": hashBrief(store, "notes/tech/cache.md") });
+  assert.ok(logs.includes("write-brief notes/tech/cache.md: 8 bytes"), logs.join("\n"));
+  writeFileSync(join(store, "shop", "stories", "s1.md"), "story 1\n");
+  const { tickets: ids } = await ask(d, {
+    op: "create-tickets", tickets: [TWO[0], { ...TWO[1], briefs: ["shop/stories/s1.md"] }],
+  }) as unknown as { tickets: string[] };
+  writeFileSync(join(store, "shop", "stories", "s1.md"), "x");
+  const s1 = "shop/stories/s1.md";
+  const r = await ask(d, { op: "write-brief", set: "shop", path: "stories/s1.md", text: "story 1, updated\n" });
+  assert.deepEqual(r, { ok: true, tickets: ids });
+  for (const id of ids) assert.equal(readLinks(store, id).find((l) => l.path === s1)!.hash, hashBrief(store, s1));
+});
+
+test("write-brief refuses a path under .forge, one not ending in .md and a text past 1 MiB, writing nothing", async () => {
+  const { d } = await setup();
+  const store = briefStore();
+  d.briefs = store;
+  for (const [path, text] of [[".forge/x.md", "x"], ["stories/s9.txt", "x"], ["big.md", "x".repeat(1_048_577)], ["../out.md", "x"]] as const) {
+    const r = await ask(d, { op: "write-brief", set: "shop", path, text });
+    assert.equal(r.ok, false, path);
+  }
+  assert.deepEqual(readdirSync(join(store, "shop")).sort(), ["mock.pdf", "stories"]);
+});
+
+test("write-brief tells a connector that has briefWritten; one that throws does not fail the verb", async () => {
+  const { d, logs } = await setup();
+  d.briefs = briefStore();
+  const told: unknown[] = [];
+  d.tickets = Object.assign(Object.create(d.tickets), { briefWritten: async (a: unknown) => void told.push(a) });
+  await ask(d, { op: "write-brief", set: "notes", path: "a.md", text: "A\n" });
+  assert.deepEqual(told, [{ set: "notes", path: "a.md", text: "A\n" }]);
+  d.tickets = Object.assign(Object.create(d.tickets), { briefWritten: async () => { throw new ConnectorError("adapter x: down"); } });
+  assert.equal((await ask(d, { op: "write-brief", set: "notes", path: "b.md", text: "B\n" })).ok, true);
+  assert.ok(logs.some((l) => l.startsWith("write-brief notes/b.md: the connector did not take it")), logs.join("\n"));
 });
