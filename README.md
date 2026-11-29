@@ -341,7 +341,9 @@ resumes where it was and handles no event twice. The first `forge team
 converge` after an upgrade moves the state a control container already had
 into that folder, once; if both hold one, it stops and asks you to keep one.
 The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
-`drwxrwx---+`: no one else on the host gets in.
+`drwxrwx---+`: no one else on the host gets in. The cursor file itself belongs
+to a user of the container and is readable by all (`0644`): you read it, and
+back it up, with the folder.
 
 #### Write tickets
 
@@ -420,7 +422,9 @@ forge briefs pull ~/work/specs/checkout --name checkout   # bring back what the 
 tree, what `git ls-files` lists). The set's name is `--name`, or the folder's
 own name in lower case; it is a repository-like name (`checkout-v2`). A push
 replaces the set's files with the folder's, and says what was added, changed
-and removed. The host checks every entry before it replaces anything: no
+and removed. It writes nothing in your folder: what it sent is recorded in
+forge's data on your machine (`~/.local/share/agent-forge/briefs/<host>/<set>.json`),
+which `pull` reads. The host checks every entry before it replaces anything: no
 link, no path leaving the set, at most 5,000 files, 25 MiB per file, 200 MiB
 per set, paths of at most 400 bytes of letters, digits, spaces, `.`, `_` and
 `-`. The store is a folder of the host, `~/.local/share/agent-forge/briefs`

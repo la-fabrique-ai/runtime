@@ -1,7 +1,7 @@
 // Un tour de l'orchestrateur : lire les évènements de l'hôte, reprendre les
 // missions perdues, distribuer les sous-tâches prêtes aux exécuteurs libres.
 // Le tour ne journalise rien : il renvoie un compte rendu.
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
@@ -53,8 +53,12 @@ export function fileCursor(path: string): Cursor {
     },
     write(c) {
       // Temporaire du même dossier puis rename : jamais de curseur à moitié écrit.
+      // Lisible par tous (0644), quel que soit l'umask du service : sur l'hôte,
+      // l'utilisateur forge le lit pour le consulter et le sauvegarder ; dans le
+      // container, aiuser n'atteint pas le dossier (la maison 0700 de forge-orch).
       const tmp = join(dirname(path), `.${basename(path)}.tmp-${randomUUID()}`);
       writeFileSync(tmp, `${c.after}${c.seen.length > 0 ? ` ${c.seen.join(",")}` : ""}\n`, { flag: "wx" });
+      chmodSync(tmp, 0o644);
       try {
         renameSync(tmp, path);
       } catch (e) {

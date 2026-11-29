@@ -55,6 +55,8 @@ function received(opts: ExecOptions | undefined): string[] {
   walk(join(store, "got"), "");
   return out.sort();
 }
+// Le relevé de ce qu'un push a envoyé, dans les données de forge de cette machine.
+const recordOf = (host: string, set: string) => join(tmp, ".local", "share", "agent-forge", "briefs", host, `${set}.json`);
 const RECEIVED = JSON.stringify({ added: ["a.md"], changed: [], removed: [] });
 
 test("a push of a git work tree sends the tracked and untracked files, never an ignored one nor .git, and records what it sent", async () => {
@@ -68,8 +70,12 @@ test("a push of a git work tree sends the tracked and untracked files, never an 
   // No path in the ssh argv: the set's name only.
   const ssh = ctx.calls.find((c) => c[0] === "ssh")!;
   assert.ok(!ssh.join(" ").includes("a.md") && !ssh.join(" ").includes(dir), ssh.join(" "));
-  const record = JSON.parse(readFileSync(join(dir, ".forge-briefs.json"), "utf8"));
+  // The record of what was sent lives in forge's data on this machine, per host and set, never in the folder:
+  // a `git add .` there would commit it.
+  const record = JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8"));
   assert.deepEqual([record.set, record.host, Object.keys(record.files).sort()], ["specs", "forge-local", [".gitignore", "a.md", "epics/e1.md"]]);
+  assert.ok(!existsSync(join(dir, ".forge-briefs.json")));
+  assert.equal(git(dir, "status", "--porcelain", "--untracked-files=all").split("\n").filter((l) => l.includes(".forge")).length, 0);
   assert.ok(ctx.out_lines.some((l) => l.startsWith("specs: 1 added, 0 changed, 0 removed")), ctx.out_lines.join("\n"));
   // Pushed again: the record itself is never sent.
   const again = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
@@ -88,12 +94,16 @@ test("a folder that is not a set name needs --name; a file over 25 MiB is refuse
 
 test("a pull writes the Pilot's new file, then refuses one that changed here since the push, and writes nothing at all", async () => {
   const dir = folder("specs", { "a.md": "a" });
+  // A record left in the folder by an earlier forge: read, then moved to forge's data.
   writeFileSync(join(dir, ".forge-briefs.json"), JSON.stringify({ set: "specs", host: "forge-local", files: { "a.md": hashFile(join(dir, "a.md")) } }));
   // On the host: the Pilot wrote notes/new.md and rewrote a.md.
   const pilot = folder("pilot", { "notes/new.md": "new", "a.md": "a by the Pilot" });
   const sendArchive = (paths: string[]) => (o: ExecOptions | undefined) => writeArchive(o!.stdoutFile!, pilot, paths);
   const first = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: sendArchive(["a.md", "notes/new.md"]) }] });
   assert.equal(await cmdBriefs(first, ["pull", dir], { host: "forge-local" }), 0);
+  assert.ok(first.out_lines.includes("specs: 2 files written."), first.out_lines.join("\n"));
+  assert.ok(!existsSync(join(dir, ".forge-briefs.json")), "the old record left the folder");
+  assert.ok(existsSync(recordOf("forge-local", "specs")));
   assert.equal(readFileSync(join(dir, "notes", "new.md"), "utf8"), "new");
   assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "a by the Pilot");
   const confirm = first.calls.findIndex((c) => c.join(" ").includes("'briefs-sent' 'specs'"));
@@ -118,4 +128,13 @@ test("a pull refuses to write through a parent folder that is a link in the huma
   const ctx = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["notes/new.md"]) }] });
   await assert.rejects(cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), /notes\/new\.md: notes is a link in your folder: pull never writes through it/);
   assert.deepEqual(readdirSync(elsewhere), []);
+});
+
+// Recette des briefs : « 1 file written », au singulier.
+test("a pull of one file says 1 file written", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  const pilot = folder("pilot", { "one.md": "1" });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["one.md"]) }] });
+  assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0);
+  assert.ok(ctx.out_lines.includes("specs: 1 file written."), ctx.out_lines.join("\n"));
 });

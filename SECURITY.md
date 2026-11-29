@@ -61,7 +61,9 @@ What the shipping of a ticket is meant to guarantee:
   control container. Inside, an ACL opens it to the orchestrator's user; the
   folder sits under that user's 0700 home, which the agents' user cannot
   enter, so the Pilot can neither read the cursor nor move it back to replay
-  events. forge never chowns it: the host folder stays the forge user's.
+  events. forge never chowns it: the host folder stays the forge user's. The
+  cursor file is written readable by all (`0644`), so the forge user reads it
+  on the host; in the container, only the orchestrator's user reaches it.
 - **Briefs are the human's documents, checked at the door.** `forge briefs
   push` sends a folder as an archive on the SSH connection's standard input,
   never a path on a command line. The host reads the archive itself (no `tar`

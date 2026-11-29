@@ -207,6 +207,8 @@ test("the orchestrator's state survives the control: deleted and created again, 
   assert.equal(st.uid, process.getuid!());
   assert.equal(st.mode & 0o007, 0, `mode ${(st.mode & 0o777).toString(8)}`);
   const cursor = await cursorNow();
+  // The forge user reads it on the host, to look at it and back it up.
+  assert.equal(readFileSync(join(dir, "cursor"), "utf8").trim(), cursor);
   const after = Number(cursor.split(" ")[0]);
   assert.ok(after >= SUBTASKS.length, `cursor ${cursor}`);
   // aiuser neither reads nor writes it.

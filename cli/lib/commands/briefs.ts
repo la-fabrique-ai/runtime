@@ -11,13 +11,18 @@ import { receiveSet, writeArchive, type SetDiff, type SentFile } from "../briefs
 import { printable } from "../printable.ts";
 import { remoteExec, remoteExecFiles } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
+import { laptopDataDir } from "../paths.ts";
 
 const USAGE = `Usage: forge briefs [--host <name>]
        forge briefs push <folder> [--name <set>] [--host <name>]
        forge briefs pull <folder> [--name <set>] [--host <name>]`;
 
-// What a push sent, at the folder's root; never sent itself.
+// What a push sent, per host and set, in forge's data on this machine: never in
+// the human's folder, where a `git add .` would commit it. A record an earlier
+// forge left at the folder's root (RECORD) is read once, then removed; it is
+// never sent.
 export const RECORD = ".forge-briefs.json";
+const recordPath = (host: string, set: string) => join(laptopDataDir(), "briefs", host, `${set}.json`);
 type Record_ = { set: string; host: string; files: Record<string, string> };
 const MIB = 1024 * 1024;
 // Up to this many paths of each kind after a push.
@@ -45,16 +50,23 @@ function setName(dir: string, wanted: string | undefined): string {
   return name;
 }
 
-function readRecord(dir: string): Record_ | null {
-  const file = join(dir, RECORD);
-  if (!existsSync(file)) return null;
+function readRecord(dir: string, host: string, set: string): Record_ | null {
+  const own = recordPath(host, set);
+  const old = join(dir, RECORD);
+  const file = existsSync(own) ? own : existsSync(old) ? old : null;
+  if (file === null) return null;
   try {
     const v = JSON.parse(readFileSync(file, "utf8")) as Record_;
-    if (typeof v.files === "object" && v.files !== null) return v;
+    if (typeof v.files === "object" && v.files !== null) return file === own || v.set === set ? v : null;
   } catch {}
   throw new ForgeError(`${file} is damaged: remove it and push again`);
 }
-const writeRecord = (dir: string, r: Record_) => writeFileSync(join(dir, RECORD), `${JSON.stringify(r, null, 2)}\n`);
+function writeRecord(dir: string, r: Record_): void {
+  const file = recordPath(r.host, r.set);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(r, null, 2)}\n`);
+  rmSync(join(dir, RECORD), { force: true });
+}
 
 // ---------------------------------------------------------------- push
 
@@ -144,7 +156,7 @@ async function pull(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     mkdirSync(store);
     receiveSet(store, set, archive);
     const incoming = listSet(store, set);
-    const record = readRecord(dir);
+    const record = readRecord(dir, host.name, set);
     const known = record?.set === set ? record.files : {};
     // Everything decided before anything is written: one refusal writes nothing.
     for (const f of incoming) {
@@ -175,7 +187,8 @@ async function pull(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     writeRecord(dir, { set, host: host.name, files: { ...known, ...Object.fromEntries(sent.map((f) => [f.path, f.hash])) } });
     const c = await remoteExec(ctx, host, ["forge", "team", "briefs-sent", set], JSON.stringify(sent));
     if (c.code !== 0) throw new ForgeError(`the files are written, but ${host.name} did not record it: ${c.stderr.trim()}; pull again`);
-    ctx.out(incoming.length === 0 ? `${set}: nothing written by the Pilot since your last pull.` : `${set}: ${incoming.length} files written.`);
+    ctx.out(incoming.length === 0 ? `${set}: nothing written by the Pilot since your last pull.`
+      : `${set}: ${incoming.length} ${incoming.length === 1 ? "file" : "files"} written.`);
     return 0;
   } finally {
     rmSync(work, { recursive: true, force: true });

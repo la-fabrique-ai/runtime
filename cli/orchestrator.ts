@@ -1,7 +1,7 @@
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/orchestrator-imports.test.ts).
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openMarkdownBase } from "./lib/tickets/markdown-base.ts";
@@ -102,6 +102,10 @@ async function main(): Promise<number> {
       : openMarkdownBase(args.base!, { prefix: args.prefix });
     const host = socketHost(args.socket);
     const cursor = fileCursor(join(args.state, "cursor"));
+    // Un curseur d'avant (0660) devient lisible par l'utilisateur forge sur l'hôte.
+    try {
+      chmodSync(join(args.state, "cursor"), 0o644);
+    } catch {}
     // D'où reprend le service : après un contrôle recréé, l'état gardé sur l'hôte.
     const from = cursor.read();
     console.log(`[orchestrator] state: after event ${from.after}${from.seen.length > 0 ? `, seen ${from.seen.join(",")}` : ""}`);
