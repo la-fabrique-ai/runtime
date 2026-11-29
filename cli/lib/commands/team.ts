@@ -34,7 +34,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
-import { confirmSent, listSets, receiveSet, sendSet, type SentFile } from "../briefs-transfer.ts";
+import { confirmSent, listSets, receiveSet, sendSet, type Received, type SentFile } from "../briefs-transfer.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -49,7 +49,7 @@ const USAGE = `Usage: forge team converge
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
-       forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list
+       forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
@@ -76,7 +76,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -110,6 +110,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
     case "briefs-list": return void ctx.out(JSON.stringify(listSets(briefsDir(p)))), 0;
+    case "briefs-changed": return briefsChangedCommand(ctx, p, a);
     default: return uploadPack(ctx, p, a);
   }
 }
@@ -137,12 +138,64 @@ async function briefsReceive(ctx: Context, p: ProjectConfig, set: string | undef
   const store = briefsDir(p);
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   const archive = join(store, `.incoming-${randomUUID()}.tar`);
+  let received: Received;
   try {
     writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
-    ctx.out(JSON.stringify(receiveSet(store, set, archive)));
+    received = receiveSet(store, set, archive);
   } finally {
     rmSync(archive, { force: true });
   }
+  if (received.change === null) {
+    ctx.out(JSON.stringify(received));
+    return 0;
+  }
+  // Le jeu est en place : un orchestrateur muet ne défait pas le dépôt.
+  ctx.out(JSON.stringify({ ...received, ...await tellChange(ctx, store, received.change.number) }));
+  return 0;
+}
+
+// Un changement des briefs d'un ticket (briefs-changes.ts), dit à
+// l'orchestrateur ticket par ticket par le canal réservé, puis au Pilote par
+// une ligne : le jeu et un nombre, jamais un chemin ni un texte.
+async function tellChange(ctx: Context, store: string, n: number): Promise<{ tickets: { ticket: string; outcome: string }[]; pilot: string }> {
+  const file = join(store, ".forge", "changes", String(n), "change.json");
+  let record: { set: string; tickets: { ticket: string; paths: { path: string }[] }[] };
+  try {
+    record = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    throw new ForgeError(`change ${n} has no readable change.json in ${store}`);
+  }
+  const tickets: { ticket: string; outcome: string }[] = [];
+  for (const t of record.tickets) {
+    const r = await humanClient(ctx, { op: "brief-changed", id: t.ticket, change: n, paths: t.paths.map((x) => x.path) });
+    let outcome = "not told";
+    if (r.code === 0) {
+      try {
+        const v = JSON.parse(r.reply) as { outcome?: unknown };
+        if (typeof v.outcome === "string") outcome = v.outcome;
+      } catch {}
+    }
+    tickets.push({ ticket: t.ticket, outcome });
+  }
+  const untold = tickets.filter((t) => t.outcome === "not told").map((t) => t.ticket);
+  if (untold.length > 0) ctx.err(`the orchestrator was not told of ${untold.join(", ")}: forge team briefs-changed ${n} sends it again`);
+  const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted").length;
+  let pilot = "nothing";
+  if (touched > 0) {
+    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+      pilot = "not running";
+    } else {
+      await typeNotice(ctx, CONTROL, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
+      pilot = "told";
+    }
+  }
+  return { tickets, pilot };
+}
+
+// `forge team briefs-changed <n>` : le même changement, dit de nouveau.
+async function briefsChangedCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
+  if (raw === undefined || !/^[1-9][0-9]{0,8}$/.test(raw)) throw new ForgeError("forge team briefs-changed takes a change number");
+  ctx.out(JSON.stringify({ change: Number(raw), ...await tellChange(ctx, briefsDir(p), Number(raw)) }));
   return 0;
 }
 

@@ -498,3 +498,50 @@ test("team briefs-receive takes an archive on stdin and prints what changed; bri
   assert.equal(sent!.length, 1024, "no Pilot file: an empty archive");
   await assert.rejects(cmdTeam(project().ctx, ["briefs-receive", "Mes Specs"], { stdinBytes: async () => readFileSync(tar) }), /not a brief set name/);
 });
+
+// Plan c des briefs, tâche 3 : un dépôt qui change le brief d'un ticket le dit à l'orchestrateur, et au Pilote par une ligne.
+test("team briefs-receive tells the orchestrator of each touched ticket, then types the set and a count to the Pilot, no path", async () => {
+  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const src = join(home, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "story.md"), "v1");
+  const tar = join(home, "a.tar");
+  writeArchive(tar, src, ["story.md"]);
+  assert.equal(await cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
+  writeFileSync(join(src, "story.md"), "v2");
+  writeArchive(tar, src, ["story.md"]);
+  const client: ExecRule = { match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, SENT]);
+  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.change, out.tickets, out.pilot], [{ number: 1, tickets: ["T-3"] }, [{ ticket: "T-3", outcome: "stopped" }], "told"]);
+  const sent = ctx.execOptions[ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"))]!.input!;
+  assert.deepEqual(JSON.parse(sent), { op: "brief-changed", id: "T-3", change: 1, paths: ["shop/story.md"] });
+  const [line] = typed(ctx);
+  assert.ok(line?.endsWith("[forge] briefs shop: 1 tickets touched by a change (/workspace/briefs/.forge/changes/1/)"), line);
+  assert.ok(!line.includes("story.md"), line);
+});
+
+test("team briefs-receive with the Pilot's session exited types nothing", async () => {
+  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const src = join(home, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "story.md"), "v1");
+  const tar = join(home, "a.tar");
+  writeArchive(tar, src, ["story.md"]);
+  await cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) });
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
+  writeFileSync(join(src, "story.md"), "v2");
+  writeArchive(tar, src, ["story.md"]);
+  const exited: ExecRule = { match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' };
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"outcome":"noted"}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client, exited]);
+  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "not running");
+  assert.deepEqual(typed(ctx), []);
+});

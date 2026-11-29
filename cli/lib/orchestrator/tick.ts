@@ -10,6 +10,7 @@ import type { Request, Subtask, Ticket } from "../tickets/model.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
 import { readLinks } from "./links.ts";
+import { isBriefChange } from "./brief-change.ts";
 import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
@@ -601,7 +602,8 @@ async function launch(
     // Une sous-tâche qui a déjà une demande a été rendue en cours (ask) : sa
     // branche porte le travail d'avant, la mission dev reprend. Un rebase
     // arrêté par une question a été abandonné : il repart de zéro.
-    if (requests.length > 0 && c.kind === "dev") resumed = true;
+    // Une demande de brief changé n'a rendu aucun travail : elle ne fait pas une reprise.
+    if (requests.some((r) => !isBriefChange(r)) && c.kind === "dev") resumed = true;
     let instruction: string;
     if (c.kind === "rebase") {
       // Le commit sur lequel la branche était posée, que l'hôte a retenu.

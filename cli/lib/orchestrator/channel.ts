@@ -24,9 +24,10 @@ import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STA
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman } from "./verdicts.ts";
-import { RuleError } from "./rule.ts";
+import { activeSubtask, RuleError, stackOf } from "./rule.ts";
+import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import {
-  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, ticketsOf, writeAtomic, writeLinks,
+  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, splitStorePath, ticketsOf, writeAtomic, writeLinks,
   writePilotMarks, type BriefLink,
 } from "./links.ts";
 
@@ -56,6 +57,7 @@ const HUMAN_VERBS: VerbSet = {
   shipped: { need: ["id", "prs"] },
   merged: { need: ["id"] },
   "peer-comments": { need: ["id", "comments"] },
+  "brief-changed": { need: ["id", "change", "paths"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -388,6 +390,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return shipped(d, ticketId(req.id), req.prs);
     case "peer-comments":
       return peerComments(d, ticketId(req.id), req.comments);
+    case "brief-changed":
+      return briefChanged(d, ticketId(req.id), req.change, req.paths);
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
@@ -411,6 +415,39 @@ const PEER_STATUSES: TicketStatus[] = ["pr-review", "human-review", "dev", "qa"]
 const PEER_TEXT_MAX = 16_384;
 const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+// `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt : un
+// ticket `dev` ou `qa` sans demande de brief changé ouverte en reçoit une, sur
+// sa sous-tâche active (ou le haut de sa pile, toutes finies) : il s'arrête
+// (`stopped`). Sinon, un commentaire de l'orchestrateur (`noted`). Un ticket
+// `done` ou `cancelled` : rien (`ignored`). Renvoyé avec le même numéro, rien
+// de neuf : la même issue.
+async function briefChanged(d: ChannelDeps, id: string, change: unknown, paths: unknown): Promise<ChannelReply> {
+  if (typeof change !== "number" || !Number.isSafeInteger(change) || change < 1) throw new ChannelError("brief-changed: change must be a change number");
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > BRIEFS_MAX || !paths.every((p) => splitStorePath(p) !== null)) {
+    throw new ChannelError(`brief-changed: paths must be a list of 1 to ${BRIEFS_MAX} brief paths`);
+  }
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  if (t.status === "done" || t.status === "cancelled") return { ok: true, outcome: "ignored" };
+  const requests = await tickets.listRequests({ ticket: id });
+  if (requests.some((r) => briefChangeOf(r.text) === change)) return { ok: true, outcome: "stopped" };
+  const { comments } = await tickets.listComments({ ticket: id });
+  if (comments.some((c) => c.author === "orchestrator" && briefChangeOf(c.text) === change)) return { ok: true, outcome: "noted" };
+  const text = briefChangeText(change, paths as string[]);
+  if ((t.status === "dev" || t.status === "qa") && !requests.some((r) => r.answer === null && isBriefChange(r))) {
+    const subtasks = await tickets.listSubtasks({ ticket: id });
+    const on = activeSubtask(subtasks) ?? stackOf(subtasks, t.repositories[0]?.name ?? "").at(-1);
+    if (on !== undefined) {
+      await tickets.openRequest({ ticket: id, subtask: on.id, text });
+      d.log(`brief-changed ${id}: change ${change}, stopped on ${on.id}`);
+      return { ok: true, outcome: "stopped" };
+    }
+  }
+  await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text });
+  d.log(`brief-changed ${id}: change ${change}, noted`);
+  return { ok: true, outcome: "noted" };
+}
 
 async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
   const { tickets } = d;

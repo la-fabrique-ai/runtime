@@ -1065,3 +1065,20 @@ test("a ticket whose middle sub-task is cancelled and the others done goes to qa
   const r = await turn({ tickets, host: new FakeHost([]), cursor: memCursor() });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", r.problems.join("\n"));
 });
+
+// Plan c des briefs, tâche 3 : une demande de brief changé arrête le ticket ;
+// répondue, la sous-tâche part en mission neuve, la réponse parmi les questions répondues.
+test("a ticket with an open brief-change request gets no mission; answered, its sub-task is a new mission with the answer", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const r = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "[forge brief] change 1\nshop/s1.md\n" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.length, 0);
+  await tickets.answerRequest({ ticket: "T-2", id: r.id, text: "No impact: a typo." });
+  await turn({ tickets, host, cursor: memCursor() });
+  const m = host.assigned.at(-1)!.mission;
+  assert.equal(m.subtask, "T-2.1");
+  assert.ok(!m.instruction.includes("This mission resumes"), m.instruction);
+  assert.ok(m.instruction.includes("No impact: a typo."), m.instruction);
+});

@@ -109,11 +109,19 @@ async function push(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     ctx.out(`Sending ${paths.length} files to ${host.name} as ${set}…`);
     const r = await remoteExecFiles(ctx, host, ["forge", "team", "briefs-receive", set], { inputFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name} refused the set: ${r.stderr.trim() || `exit code ${r.code}`}`);
-    const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff;
+    const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {
+      tickets?: { ticket: string; outcome: string }[]; pilot?: string;
+    };
     ctx.out(`${set}: ${d.added.length} added, ${d.changed.length} changed, ${d.removed.length} removed`);
     for (const kind of ["added", "changed", "removed"] as const) {
       for (const p of d[kind].slice(0, SHOWN)) ctx.out(`  ${kind}: ${printable(p)}`);
       if (d[kind].length > SHOWN) ctx.out(`  … and ${d[kind].length - SHOWN} more ${kind}`);
+    }
+    // Les tickets que le changement touche, et si le Pilote l'a su.
+    if (d.tickets !== undefined && d.tickets.length > 0) {
+      ctx.out(`${d.tickets.length} tickets touched: ${d.tickets.map((t) => `${t.ticket} (${t.outcome})`).join(", ")}.`);
+      if (d.pilot === "told") ctx.out("The Pilot was told.");
+      else if (d.pilot === "not running") ctx.out("The Pilot's session is not running: tell it when you open it.");
     }
     writeRecord(dir, { set, host: host.name, files: hashes });
     return 0;

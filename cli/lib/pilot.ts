@@ -1,7 +1,9 @@
 // La session du Pilote : le terminal `agent` du container de contrôle, où
 // l'humain prépare ses tickets (spec §6.8). Seul l'humain y écrit (décision
 // 31) : `forge pilot` (son geste), `forge comments` (son geste : une ligne
-// avec un ticket et un nombre de commentaires des pairs) et `forge notify` (le
+// avec un ticket et un nombre de commentaires des pairs), `forge briefs push`
+// (son geste : une ligne avec un jeu de briefs et un nombre de tickets qu'un
+// changement touche, jamais un chemin ni un texte) et `forge notify` (le
 // surveillant de mémoire), rien d'autre ; aucune question de développeur,
 // aucun message de l'orchestrateur.
 import type { Context } from "./context.ts";
