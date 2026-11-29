@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
@@ -1143,6 +1143,19 @@ test("a developer's question that starts like a brief-change request is kept, bu
   const [r] = await tickets.listRequests({ ticket: "T-2", open: true });
   assert.ok(r!.text.includes("[forge brief] change 7"), r!.text);
   assert.equal(isBriefChange(r!), false, r!.text);
+});
+
+// Recette des briefs : l'utilisateur forge lit le curseur sur l'hôte (le
+// consulter, le sauvegarder) ; il y est « les autres » d'un fichier du container.
+test("fileCursor writes the cursor readable by all (0644), whatever the umask", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-cursor-"));
+  const old = process.umask(0o007);
+  try {
+    fileCursor(join(dir, "cursor")).write({ after: 3, seen: [] });
+  } finally {
+    process.umask(old);
+  }
+  assert.equal(statSync(join(dir, "cursor")).mode & 0o777, 0o644);
 });
 
 // Le marqueur du verdict garde ce que la QA a lancé : l'humain le lit dans le ticket.
