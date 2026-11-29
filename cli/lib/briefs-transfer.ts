@@ -123,17 +123,19 @@ function entries(fd: number, total: number): Entry[] {
   }
 }
 
-// Déballe les entrées vérifiées dans `dest` : des dossiers 0755, des fichiers
-// 0644 créés en exclusif (O_EXCL ne suit aucun lien).
+// Déballe les entrées vérifiées dans `dest` : des dossiers 0775, des fichiers
+// 0664 créés en exclusif (O_EXCL ne suit aucun lien). Le groupe, celui de
+// l'ACL du dossier des briefs dans le contrôle, laisse l'orchestrateur y
+// remplacer un fichier (write-brief, plan b).
 function unpack(fd: number, list: Entry[], dest: string): void {
   for (const e of list) {
     const target = join(dest, e.path);
     if (e.kind === "dir") {
-      mkdirSync(target, { recursive: true, mode: 0o755 });
+      mkdirSync(target, { recursive: true, mode: 0o775 });
       continue;
     }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
-    const out = openSync(target, "wx", 0o644);
+    mkdirSync(dirname(target), { recursive: true, mode: 0o775 });
+    const out = openSync(target, "wx", 0o664);
     try {
       for (let done = 0; done < e.size;) {
         const chunk = readAt(fd, Math.min(MIB, e.size - done), e.offset + done);
@@ -182,7 +184,8 @@ export function receiveSet(store: string, set: string, archive: string): SetDiff
   const fd = openSync(archive, "r");
   try {
     const list = entries(fd, statSync(archive).size);
-    mkdirSync(staging, { mode: 0o700 });
+    // Il devient le jeu : son groupe aussi (ses droits passent par le rename).
+    mkdirSync(staging, { mode: 0o770 });
     unpack(fd, list, staging);
     walkCheck(staging);
     const current = join(store, set);

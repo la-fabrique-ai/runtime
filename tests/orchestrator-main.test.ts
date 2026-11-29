@@ -13,11 +13,11 @@ const script = resolve(import.meta.dirname, "..", "cli", "orchestrator.ts");
 test("parseArgs lit toutes les options", () => {
   assert.deepEqual(
     parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--prefix", "X", "--poll-seconds", "5"]),
-    { base: "/b", socket: "/s", state: "/st", prefix: "X", pollSeconds: 5, channel: null, channelGroup: null, human: null, adapter: null, adapterCredential: null },
+    { base: "/b", socket: "/s", state: "/st", prefix: "X", pollSeconds: 5, briefs: null, channel: null, channelGroup: null, human: null, adapter: null, adapterCredential: null },
   );
   assert.deepEqual(
-    parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel", "/c.sock", "--channel-group", "1001", "--human", "/h.sock"]),
-    { base: "/b", socket: "/s", state: "/st", prefix: "T", pollSeconds: 10, channel: "/c.sock", channelGroup: 1001, human: "/h.sock", adapter: null, adapterCredential: null },
+    parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel", "/c.sock", "--channel-group", "1001", "--human", "/h.sock", "--briefs", "/br"]),
+    { base: "/b", socket: "/s", state: "/st", prefix: "T", pollSeconds: 10, briefs: "/br", channel: "/c.sock", channelGroup: 1001, human: "/h.sock", adapter: null, adapterCredential: null },
   );
   assert.throws(() => parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel-group", "1001"]));
 });

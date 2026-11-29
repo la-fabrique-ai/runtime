@@ -10,6 +10,7 @@ import { dirname, join, sep } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError, mustSucceed } from "./context.ts";
 import { hostPath, realPath, within } from "./host-paths.ts";
+import { briefsDir } from "./briefs.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
@@ -386,6 +387,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
   requireTickets(p);
+  briefsDir(p);
 
   await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control"], []);
   // L'utilisateur de l'orchestrateur et setfacl ne se voient que dans un
@@ -400,6 +402,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await ensureTicketBase(ctx, p, m.name);
   await ensureControlWorkspace(ctx, p, m.name);
+  await ensureBriefStore(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
@@ -420,6 +423,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
   await ensureControlWorkspace(ctx, p, m.name);
+  await ensureBriefStore(ctx, p, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   const files = await installAgentFiles(ctx, agentFiles(p, m), ORCH_SOCKET);
   await installOrchestrator(ctx, cfg, m);
@@ -483,6 +487,41 @@ async function ensureTicketBase(ctx: Context, p: ProjectConfig, name: string): P
   }
 }
 
+// Le dossier des briefs (spec des briefs, §6.1), monté deux fois dans le
+// contrôle sur le même dossier de l'hôte : en lecture seule sous /workspace,
+// où le Pilote le lit comme des fichiers ; inscriptible sous la maison de
+// forge-orch, pour ce que l'orchestrateur y écrit (plan b). Le second reçoit le
+// groupe, le setgid et l'ACL de la base des tickets : forge-orch (du groupe
+// 1001) y écrit, et ce qu'il écrit reste lisible par l'utilisateur forge sur
+// l'hôte. aiuser, du même groupe, n'atteint la copie inscriptible que par la
+// maison 0700 de forge-orch, qu'il ne traverse pas. Les exécuteurs ne le
+// montent pas.
+export const BRIEFS_MOUNT = "/workspace/briefs";
+export const BRIEFS_ORCH_MOUNT = `${ORCH_HOME}/briefs`;
+
+async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+  const store = briefsDir(p);
+  const present = new Set(await deviceNames(ctx, name));
+  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name,
+    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
+  if (!present.has("briefs-rw")) {
+    ctx.out(`Mounting the brief store ${store} in ${name}...`);
+    await mustSucceed("mount the brief store", ctx.exec(incus("config", "device", "add", name, "briefs-rw", "disk",
+      `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`)));
+  }
+  if (!present.has("briefs")) {
+    await mustSucceed("mount the brief store read-only", ctx.exec(incus("config", "device", "add", name, "briefs", "disk",
+      `source=${store}`, `path=${BRIEFS_MOUNT}`, "readonly=true")));
+  }
+  for (const argv of [
+    ["chgrp", "-R", AIUSER_GROUP, BRIEFS_ORCH_MOUNT],
+    ["chmod", "2770", BRIEFS_ORCH_MOUNT],
+    ["setfacl", "-R", "-m", `g:${AIUSER_GROUP}:rwX`, "-m", `d:g:${AIUSER_GROUP}:rwX`, BRIEFS_ORCH_MOUNT],
+  ]) {
+    await mustSucceed(`${argv[0]} the brief store`, execArgv(ctx, name, argv));
+  }
+}
+
 // ---------------------------------------------------------------- l'orchestrateur
 
 // Le code de l'orchestrateur dans le contrôle : orchestrator.ts et ses deux
@@ -526,7 +565,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
     `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts ${source} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
-      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET}`,
+      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
     "Restart=always",
     "RestartSec=5",
     "UMask=0007",

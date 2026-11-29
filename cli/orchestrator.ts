@@ -15,6 +15,8 @@ export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
   // fichier d'identifiants `adapterCredential`) : l'un ou l'autre.
   base: string | null; socket: string; state: string; prefix: string; pollSeconds: number;
+  // Le dossier des briefs (plan b) ; null sans lui.
+  briefs: string | null;
   channel: string | null; channelGroup: number | null;
   // Le canal réservé aux gestes de l'humain (plan 3d), en 600 ; null : aucun.
   human: string | null;
@@ -23,10 +25,10 @@ export type Args = {
 
 const USAGE =
   "usage: orchestrator.ts (--base <dir> | --adapter <executable> [--adapter-credential <file>]) --socket <path> --state <dir> " +
-  "[--prefix <p>] [--poll-seconds <n>] [--channel <path> [--channel-group <gid>]] [--human <path>]";
+  "[--prefix <p>] [--poll-seconds <n>] [--channel <path> [--channel-group <gid>]] [--human <path>] [--briefs <dir>]";
 
 export function parseArgs(argv: string[]): Args {
-  const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group", "--human",
+  const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group", "--human", "--briefs",
     "--adapter", "--adapter-credential"];
   const v = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 2) {
@@ -53,6 +55,7 @@ export function parseArgs(argv: string[]): Args {
   if (v.has("--adapter-credential") && !v.has("--adapter")) throw new Error(`--adapter-credential goes with --adapter\n${USAGE}`);
   return {
     base: v.get("--base") ?? null, socket: need("--socket"), state: need("--state"), prefix: v.get("--prefix") ?? "T", pollSeconds,
+    briefs: v.get("--briefs") ?? null,
     channel: v.get("--channel") ?? null, channelGroup: group === undefined ? null : Number(group),
     human: v.get("--human") ?? null,
     adapter: v.get("--adapter") ?? null, adapterCredential: v.get("--adapter-credential") ?? null,
