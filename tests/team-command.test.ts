@@ -201,7 +201,7 @@ test("without a project, every subcommand says to declare one; for-repo answers 
   assert.equal(await cmdTeam(ctx, ["for-repo", "o/web"]), 1);
   assert.deepEqual(ctx.out_lines, []);
   await assert.rejects(() => cmdTeam(fakeContext(), ["inbox"]), /Usage: forge team converge/);
-  await assert.rejects(() => cmdTeam(fakeContext(), ["answer", "1"]), /Usage: forge team converge/);
+  await assert.rejects(() => cmdTeam(fakeContext(), ["session", "1"]), /Usage: forge team converge/);
 });
 
 // Les limites promises (celle des exécuteurs, sinon celle du profil) contre la RAM moins la réserve de l'hôte.
@@ -614,4 +614,14 @@ test("with the control container stopped, tickets-read and ticket-read exit 2, n
     assert.deepEqual(ctx.out_lines, []);
     assert.ok(ctx.err_lines.some((l) => l.includes("agent-control is not running")), ctx.err_lines.join("\n"));
   }
+});
+
+// Plan d des briefs, tâche 3 : forge team answer passe par le canal réservé, la réponse sur stdin.
+test("team answer sends the answer read on stdin through the reserved channel, never in an argv", async () => {
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client]);
+  assert.equal(await cmdTeam(ctx, ["answer", "T-1", "2"], { stdin: async () => "100 per page\n" }), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "answer", id: "T-1", request: "2", text: "100 per page" });
+  assert.ok(!ctx.calls.some((c) => c.join(" ").includes("100 per page")));
 });

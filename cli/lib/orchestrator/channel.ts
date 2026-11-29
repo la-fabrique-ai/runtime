@@ -63,6 +63,7 @@ const HUMAN_VERBS: VerbSet = {
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
   cancel: { need: ["id"] },
+  answer: { need: ["id", "request", "text"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -449,6 +450,15 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return peerComments(d, ticketId(req.id), req.comments);
     case "brief-changed":
       return briefChanged(d, ticketId(req.id), req.change, req.paths);
+    case "answer": {
+      // La réponse de l'humain depuis sa machine (forge answer) ; les refus du
+      // connecteur (demande absente, déjà répondue) passent tels quels.
+      const id = ticketId(req.id);
+      if (!isSeq(req.request)) throw new ChannelError("answer: request must be a request number");
+      await tickets.answerRequest({ ticket: id, id: req.request, text: text(req.text, "answer: text") });
+      d.log(`answer ${id}: request ${req.request}`);
+      return { ok: true };
+    }
     case "cancel": {
       // Le geste de l'humain (forge cancel) : de tout statut sauf `done`. Ses
       // branches, ses pull requests et ses liens de brief restent.
