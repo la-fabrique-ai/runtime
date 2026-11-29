@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
 import type { HostApi } from "../cli/lib/orchestrator/host.ts";
+import { setLinksOnHost, writeBriefOnHost } from "../cli/lib/briefs-host.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../cli/lib/orchestrator/links.ts";
@@ -398,6 +399,16 @@ test("tickets says when a ticket in human-review is held for the human after two
 
 // ------------------------------------------------------------ les briefs (plan b des briefs, tâche 2)
 
+// Le dossier des briefs, et l'hôte qui seul y écrit (relecture de la PR 215) :
+// ses vraies fonctions, sur ce dossier, à la place de l'API.
+function useStore(d: ChannelDeps, store: string): void {
+  d.briefs = store;
+  d.host = {
+    writeBrief: async (set: string, path: string, text: string) => writeBriefOnHost(store, set, path, text),
+    setLinks: async (ticket: string, briefs: string[]) => setLinksOnHost(store, ticket, briefs),
+  } as unknown as HostApi;
+}
+
 // Un dossier des briefs : un jeu de deux histoires et une maquette.
 function briefStore(): string {
   const store = mkdtempSync(join(tmpdir(), "forge-channel-briefs-"));
@@ -415,7 +426,7 @@ const TWO = [
 test("create-tickets: todo tickets from brief files, their links hashed; the same request again creates nothing", async () => {
   const { d, tickets, logs } = await setup();
   const store = briefStore();
-  d.briefs = store;
+  useStore(d, store);
   const r = await ask(d, { op: "create-tickets", tickets: TWO });
   assert.equal(r.ok, true, JSON.stringify(r));
   const ids = (r as unknown as { tickets: string[] }).tickets;
@@ -438,7 +449,7 @@ test("create-tickets: todo tickets from brief files, their links hashed; the sam
 test("create-tickets: a list whose second item names a folder is refused and no ticket exists; no store: no brief store", async () => {
   const { d, tickets } = await setup();
   const before = (await tickets.listTickets({})).tickets.length;
-  d.briefs = briefStore();
+  useStore(d, briefStore());
   const bad = [TWO[0], { ...TWO[1], briefs: ["shop/stories"] }];
   const r = await ask(d, { op: "create-tickets", tickets: bad });
   assert.deepEqual(r, { ok: false, error: "create-tickets: ticket 2: shop/stories is not a file of the brief store" });
@@ -447,13 +458,14 @@ test("create-tickets: a list whose second item names a folder is refused and no 
     assert.equal((await ask(d, { op: "create-tickets", tickets: wrong })).ok, false, JSON.stringify(wrong));
   }
   d.briefs = null;
+  d.host = null;
   assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: false, error: "no brief store" });
 });
 
 test("link-briefs replaces a ticket's links; ticket returns them", async () => {
   const { d } = await setup();
   const store = briefStore();
-  d.briefs = store;
+  useStore(d, store);
   const { tickets: [id] } = await ask(d, { op: "create-tickets", tickets: [TWO[0]] }) as unknown as { tickets: string[] };
   assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: ["shop/stories/s2.md"] }), { ok: true });
   const t = await ask(d, { op: "ticket", id }) as unknown as { briefs: { path: string }[] };
@@ -466,7 +478,7 @@ test("link-briefs replaces a ticket's links; ticket returns them", async () => {
 test("write-brief: a new brief lands in the store, marked as the Pilot's; on a file two tickets point to, their links follow", async () => {
   const { d, logs } = await setup();
   const store = briefStore();
-  d.briefs = store;
+  useStore(d, store);
   assert.deepEqual(await ask(d, { op: "write-brief", set: "notes", path: "tech/cache.md", text: "# Cache\n" }), { ok: true, tickets: [] });
   assert.equal(readFileSync(join(store, "notes", "tech", "cache.md"), "utf8"), "# Cache\n");
   assert.deepEqual(readPilotMarks(store, "notes"), { "tech/cache.md": hashBrief(store, "notes/tech/cache.md") });
@@ -485,7 +497,7 @@ test("write-brief: a new brief lands in the store, marked as the Pilot's; on a f
 test("write-brief refuses a path under .forge, one not ending in .md and a text past 1 MiB, writing nothing", async () => {
   const { d } = await setup();
   const store = briefStore();
-  d.briefs = store;
+  useStore(d, store);
   for (const [path, text] of [[".forge/x.md", "x"], ["stories/s9.txt", "x"], ["big.md", "x".repeat(1_048_577)], ["../out.md", "x"]] as const) {
     const r = await ask(d, { op: "write-brief", set: "shop", path, text });
     assert.equal(r.ok, false, path);
@@ -495,7 +507,7 @@ test("write-brief refuses a path under .forge, one not ending in .md and a text 
 
 test("write-brief tells a connector that has briefWritten; one that throws does not fail the verb", async () => {
   const { d, logs } = await setup();
-  d.briefs = briefStore();
+  useStore(d, briefStore());
   const told: unknown[] = [];
   d.tickets = Object.assign(Object.create(d.tickets), { briefWritten: async (a: unknown) => void told.push(a) });
   await ask(d, { op: "write-brief", set: "notes", path: "a.md", text: "A\n" });
@@ -622,4 +634,18 @@ test("cancel-subtasks refuses a fix handed back with a question", async () => {
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.match((r as { error: string }).error, /handed back with a question/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === fix.id)!.status, "ready");
+});
+
+// Relecture de la PR 215, point 1 : sans l'hôte, rien n'est écrit dans le dossier des briefs.
+test("write-brief, create-tickets and link-briefs without the host answer that it does not answer, and write nothing", async () => {
+  const { d, tickets } = await setup();
+  const store = briefStore();
+  d.briefs = store;
+  d.host = null;
+  const before = (await tickets.listTickets({})).tickets.length;
+  for (const req of [{ op: "write-brief", set: "notes", path: "a.md", text: "x" }, { op: "create-tickets", tickets: TWO }, { op: "link-briefs", id: "T-1", briefs: [] }]) {
+    assert.deepEqual(await ask(d, req), { ok: false, error: "the host does not answer" }, req.op);
+  }
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+  assert.ok(!existsSync(join(store, "notes")));
 });

@@ -87,6 +87,13 @@ class FakeHost implements HostApi {
       report, mission: "qa", qa,
     });
   }
+  // Le dossier des briefs n'est pas écrit dans ces tests.
+  async writeBrief(): Promise<{ tickets: string[] }> {
+    return { tickets: [] };
+  }
+  async setLinks(): Promise<{ path: string; hash: string | null }[]> {
+    return [];
+  }
   // Aucune branche vue, par défaut (cancel-subtasks).
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
     return branches.map((b) => ({ branch: b.branch, seen: false }));

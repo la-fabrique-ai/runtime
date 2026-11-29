@@ -71,10 +71,10 @@ test("project.briefs.dir: absolute or ~/, the default under forge's data", () =>
   }
 });
 
-test("briefsDir creates the store 0700 and refuses one inside the ticket base, a mirror or a workspace", () => {
+test("briefsDir creates the store 0750 (its group reads it) and refuses one inside the ticket base, a mirror or a workspace", () => {
   const dir = briefsDir(project());
   assert.equal(dir, join(home, ".local", "share", "agent-forge", "briefs"));
-  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(dir).mode & 0o777, 0o750);
   assert.throws(() => briefsDir(project({ dir: "~/tickets/briefs" })), /project\.briefs\.dir .* lies inside the ticket base/);
   assert.throws(() => briefsDir(project({ dir: "~/mirrors/b" })), /lies inside forge's mirrors/);
   assert.throws(() => briefsDir(project({ dir: "~/workspaces/b" })), /lies inside forge's workspaces/);

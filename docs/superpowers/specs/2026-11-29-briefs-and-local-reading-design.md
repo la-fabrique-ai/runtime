@@ -119,10 +119,16 @@ repository: `~/.local/share/agent-forge/briefs/` (a `project.briefs.dir` key
 moves it). One sub-folder per brief set, named like a repository name
 (`[a-z][a-z0-9]*(-[a-z0-9]+)*`). It belongs to the forge user.
 
-It is mounted in the control container twice: read-only where the Pilot reads
-it as files, `/workspace/briefs/<set>/…` (the Pilot walks a BMad tree and
-opens a PDF with its ordinary tools, which no narrow verb would allow); and
-writable under the orchestrator's home, for the writes of §6.4. The execution
+It is mounted in the control container twice, read-only both times: where the
+Pilot reads it as files, `/workspace/briefs/<set>/…` (the Pilot walks a BMad
+tree and opens a PDF with its ordinary tools, which no narrow verb would
+allow), and under the orchestrator's home, where the orchestrator reads the
+links. **The host alone writes the store** (maintainer, review of
+la-fabrique-ai/runtime#215): a deposit, the previous version of a change, the
+links and the Pilot's marks are all written by the host; what the Pilot writes
+and the links of an import reach the host through its API (§6.4). The folder
+is `0750` on the host, its group being the forge user's, which the control
+container sees as the group the orchestrator's user belongs to. The execution
 containers do not mount it (§6.5).
 
 A set holds regular files and folders only: no symbolic link, no special file.
@@ -130,10 +136,13 @@ Bounds, refused at deposit: 5,000 files, 25 MiB per file, 200 MiB per set, a
 path of at most 400 bytes whose segments are `[A-Za-z0-9._ -]` and never `.`
 or `..`.
 
-Beside the sets, the forge keeps two things of its own, which the Pilot reads
+Beside the sets, the forge keeps three things of its own, which the Pilot reads
 too:
 - `.forge/links/<ticket>.json`: the brief files a ticket was made from, each
   with the hash it had when read (§6.3);
+- `.forge/pilot/<set>.json`: the files of a set the Pilot wrote and the human
+  has not pulled yet (§6.4), outside the set's folder, so that swapping a set
+  never touches them;
 - `.forge/changes/<n>/`: for each deposit that changed files tickets point
   to, the previous version of those files and a list (§6.3).
 
@@ -262,10 +271,18 @@ human's gesture, not the Pilot's.
 ### 6.4 The Pilot writes a brief
 
 `write-brief` on the Pilot's channel: `{set, path, text}`, text only (a
-Markdown file), at most 1 MiB, under the bounds of §6.1. It creates the set
-when it does not exist. The orchestrator writes the file in the store, marks
-it as written by the Pilot (so a push does not delete or overwrite it before
-a pull brought it back), and hands it to the connector.
+Markdown file), at most 1 MiB, under the bounds of §6.1 (and under what one
+request of the host's API carries once encoded: a text full of quotes or
+control characters is refused, and the refusal says so). It creates the set
+when it does not exist. The orchestrator checks it, then asks the host to
+write it, through a verb of the API that only the control container has,
+`brief-write`: the host checks everything again, writes the file, marks it as
+written by the Pilot (so a push does not delete or overwrite it before a pull
+brought it back), updates the links that point to it, and answers with those
+tickets. The host's journal keeps the brief's path and size, never its text.
+The orchestrator then hands the text to the connector. The links of an import
+(`create-tickets`) and of `link-briefs` are set the same way, by the verb
+`brief-links` (`{ticket, briefs}`), the host hashing each file.
 
 The Pilot may write a file the human deposited, or one tickets point to
 (decision 40). The links of those tickets take the new hash and no request is
@@ -325,10 +342,15 @@ keeps its table and its `TICKETS` section.
   paths and hashes.
 - **A deposited archive is checked before it replaces anything**: no link, no
   path leaving the set, the bounds of §6.1.
-- **The brief store is mounted read-only for the Pilot's user.** The Pilot
-  writes a brief only through `write-brief`, which the orchestrator checks
-  and bounds. It may replace a file the human deposited: the human sees it at
-  the next pull, which never overwrites a local file silently (§6.2).
+- **The host alone writes the brief store.** The control container mounts it
+  read-only, for the Pilot's user and for the orchestrator's: no user of the
+  container can plant a file or a link in it, so none of the host's writes
+  there can be turned. The Pilot writes a brief only through `write-brief`,
+  which the orchestrator checks and bounds, and which the host checks again
+  before it writes. It may replace a file the human deposited: the human sees
+  it at the next pull, which never overwrites a local file silently, nor writes
+  through a link of the human's folder (§6.2). The host still reads the store
+  without following any link.
 - **Briefs enter the execution containers**, as the mission files do: a
   ticket's own briefs only, read-only. They may hold a client's
   specifications; the containers already hold its code.

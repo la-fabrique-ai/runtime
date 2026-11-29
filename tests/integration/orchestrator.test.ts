@@ -15,7 +15,7 @@ import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { executorName } from "../../cli/lib/project.ts";
+import { CONTROL, executorName } from "../../cli/lib/project.ts";
 import { openMarkdownBase } from "../../cli/lib/tickets/markdown-base.ts";
 import { hashBrief, writeLinks } from "../../cli/lib/orchestrator/links.ts";
 import { ENABLED, must, raw, run } from "./lib.ts";
@@ -161,6 +161,11 @@ test("tickets in a Markdown base become stacked branches through the real orches
   }
   assert.deepEqual([...played].sort(), SUBTASKS);
   assert.ok(briefChecked, "a T-1 mission was seen with its brief");
+  // Le Pilote écrit un brief : par le canal, l'orchestrateur le demande à l'hôte, qui seul l'écrit.
+  must("forge-team write-brief", await h!.asAiuser(CONTROL, ["sh", "-c", "printf '# Tech\\n' | forge-team write-brief notes tech.md"]));
+  assert.equal(readFileSync(join(store, "notes", "tech.md"), "utf8"), "# Tech\n");
+  const marks = JSON.parse(readFileSync(join(store, ".forge", "pilot", "notes.json"), "utf8"));
+  assert.deepEqual(Object.keys(marks.files), ["tech.md"]);
   // Chaque branche au miroir des agents ; la sous-tâche 2 descend de la 1.
   const mirror = h!.teamMirror;
   for (const s of SUBTASKS) git(["--git-dir", mirror, "rev-parse", "--verify", `refs/heads/agent/${s}`], h!.root);

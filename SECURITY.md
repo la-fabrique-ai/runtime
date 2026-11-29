@@ -62,10 +62,14 @@ What the shipping of a ticket is meant to guarantee:
   regular file or a folder only (a link, a device or a hard link refuses the
   deposit), a path that stays in the set, and the bounds (5,000 files, 25 MiB
   per file, 200 MiB per set, 400-byte paths of `[A-Za-z0-9._ -]`). The set is
-  swapped in one move. The store is mounted read-only for the Pilot's user;
-  the Pilot writes a brief only through the orchestrator's `write-brief`,
-  bounded to 1 MiB of Markdown, and `forge briefs pull` never overwrites a file
-  the human changed. A brief is information for the agents, never an
+  swapped in one move. The host alone writes the store: the control container
+  mounts it read-only, for the Pilot's user and the orchestrator's, so no file
+  or link can be planted in it from a container. The Pilot writes a brief only
+  through the orchestrator's `write-brief`, bounded to 1 MiB of Markdown,
+  which the orchestrator asks the host to write through its API; the host
+  checks it again, and its journal keeps the brief's path and size, never its
+  text. `forge briefs pull` never overwrites a file the human changed, nor
+  writes through a link of the human's folder. A brief is information for the agents, never an
   instruction for forge's code, which reads only paths and hashes.
 - **Briefs enter the execution containers**, as the mission files do: the
   ticket's own brief files only, copied by the host from its store (nothing of

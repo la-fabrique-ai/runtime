@@ -414,7 +414,8 @@ link, no path leaving the set, at most 5,000 files, 25 MiB per file, 200 MiB
 per set, paths of at most 400 bytes of letters, digits, spaces, `.`, `_` and
 `-`. The store is a folder of the host, `~/.local/share/agent-forge/briefs`
 (`project.briefs.dir` moves it), mounted read-only for the Pilot under
-`/workspace/briefs/<set>/`.
+`/workspace/briefs/<set>/`: the host alone writes it, a brief the Pilot writes
+included.
 
 **Import.** Tell the Pilot which set to import. It reads the set as it is,
 proposes the tickets (a title, a few lines of text saying what the story asks

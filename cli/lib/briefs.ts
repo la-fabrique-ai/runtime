@@ -23,7 +23,9 @@ export const BRIEF_BOUNDS = { files: 5000, fileBytes: 26_214_400, setBytes: 209_
 // le dossier de l'orchestrateur, qui n'importe rien d'autre.
 export { isBriefPath, isSetName, pilotMarksPath, readPilotMarks, writePilotMarks } from "./orchestrator/links.ts";
 
-// Le dossier des briefs sur l'hôte, `~/` résolu, créé en 0700. Il ne se loge
+// Le dossier des briefs sur l'hôte, `~/` résolu, en 0750 : son groupe (celui
+// de l'utilisateur forge, 1001 dans le contrôle, dont forge-orch est) le lit ;
+// personne d'autre. L'hôte seul y écrit. Il ne se loge
 // ni dans la base des tickets, ni dans les miroirs, ni dans les workspaces :
 // il y serait monté ou réécrit avec eux.
 export function briefsDir(p: ProjectConfig): string {
@@ -36,10 +38,8 @@ export function briefsDir(p: ProjectConfig): string {
   for (const [d, what] of inside) {
     if (within(dir, realPath(d))) throw refuse(`lies inside ${what} (${d})`);
   }
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    chmodSync(dir, 0o700);
-  }
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o750 });
+  if ((lstatSync(dir).mode & 0o777) !== 0o750) chmodSync(dir, 0o750);
   return dir;
 }
 

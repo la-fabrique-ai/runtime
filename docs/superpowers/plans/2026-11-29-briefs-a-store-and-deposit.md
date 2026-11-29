@@ -4,7 +4,7 @@
 
 **Goal:** From a folder on their machine, the human deposits a brief set on the host with one command, gets back what the Pilot wrote with another, and the Pilot reads the sets as files in its container.
 
-**Architecture:** A brief set is a tree of files in a store on the host, beside the ticket base. The laptop sends an archive on standard input over SSH; the host unpacks it in a staging folder, checks every entry, then swaps the set in one move. The store is mounted read-only where the Pilot reads it, and writable under the orchestrator's home. Nothing here creates a ticket: that is plan b.
+**Architecture:** A brief set is a tree of files in a store on the host, beside the ticket base. The laptop sends an archive on standard input over SSH; the host unpacks it in a staging folder, checks every entry, then swaps the set in one move. The store is mounted read-only in the control container, where the Pilot reads it and under the orchestrator's home; the host alone writes it (amended after the review of la-fabrique-ai/runtime#215). Nothing here creates a ticket: that is plan b.
 
 **Tech Stack:** TypeScript run by Node 24, `node:test`. `tar` and `ssh` as external programs. No dependency.
 
@@ -97,12 +97,12 @@
 - Test: `tests/project-provision.test.ts`, `tests/integration/project.test.ts`
 
 **Interfaces — Produces:**
-- `BRIEFS_MOUNT = "/workspace/briefs"` (read-only, for the Pilot's user) and `BRIEFS_ORCH_MOUNT = "/var/lib/forge-orch/briefs"` (writable, for the orchestrator), two disk devices of the control container on the same host folder, `briefs` and `briefs-rw`. The first is added with `readonly=true`. The second gets the group and the default ACL the ticket base gets (`ensureTicketBase`), so the orchestrator's user writes it and what it writes stays readable by the host's forge user.
+- `BRIEFS_MOUNT = "/workspace/briefs"` (for the Pilot's user) and `BRIEFS_ORCH_MOUNT = "/var/lib/forge-orch/briefs"` (for the orchestrator), two disk devices of the control container on the same host folder, `briefs` and `briefs-orch`, both added with `readonly=true`. **The host alone writes the store** (amended after the review of la-fabrique-ai/runtime#215): no group, mode or ACL is set from the container; the host folder is `0750`, its group read by the orchestrator's user (group 1001 in the container), and a deposit unpacks in `0755` and `0644`. A control container that has the writable device of an earlier converge (`briefs-rw`) loses it at the next converge.
 - `provisionControl` and `convergeControl` create the store and both devices; a control container that already exists gets them at the next converge.
 - The orchestrator's unit passes `--briefs /var/lib/forge-orch/briefs` (the argument is read in plan b; `parseArgs` accepts it here and keeps it).
 - The execution containers get neither device.
 
-- [ ] **Step 1: Write the failing tests**: converge adds the two devices to a control container that lacks them, the first read-only; an executor gets none; the unit holds `--briefs`. Integration: in the control container, `aiuser` reads a file of the store under `/workspace/briefs` and cannot create one there nor under `/var/lib/forge-orch/briefs`; the orchestrator's user creates one under the second.
+- [ ] **Step 1: Write the failing tests**: converge adds the two read-only devices to a control container that lacks them, and removes a `briefs-rw`; an executor gets none; the unit holds `--briefs`. Integration: in the control container, `aiuser` and the orchestrator's user read a file of the store and neither can create one under `/workspace/briefs` nor under `/var/lib/forge-orch/briefs`.
 - [ ] **Step 2: Run** `node --test tests/project-provision.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the same, then `npm run test:unit`. Expected: PASS.

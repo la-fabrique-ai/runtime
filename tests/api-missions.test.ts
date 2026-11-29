@@ -976,3 +976,41 @@ test("seen: a branch in the team mirror or named by a branch record is seen; ano
   assert.deepEqual(await call(E1, { op: "seen", branches }), { ok: false, error: "seen is not a verb of the executor container" });
   await withHost(async (host) => assert.deepEqual((await host.seen(branches)).map((b) => b.seen), [true, true, false]));
 });
+
+// Relecture de la PR 215, point 1 : l'orchestrateur demande à l'hôte d'écrire
+// un brief et de poser des liens ; l'hôte seul écrit dans le dossier des briefs.
+const briefStore = () => join(home, ".local", "share", "agent-forge", "briefs");
+
+test("brief-write: the host writes the brief, marks it as the Pilot's, updates the links pointing to it; the journal keeps its path and size, never its text", async () => {
+  brief("shop/story.md", "v1");
+  const { hashBrief, readLinks, readPilotMarks, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  writeLinks(briefStore(), "T-1", [{ path: "shop/story.md", hash: hashBrief(briefStore(), "shop/story.md") }]);
+  setup();
+  const r = await call(CONTROL, { op: "brief-write", set: "shop", path: "story.md", text: "v2, with the human\n" });
+  assert.deepEqual(r, { ok: true, tickets: ["T-1"], bytes: 19 });
+  assert.equal(readFileSync(join(briefStore(), "shop", "story.md"), "utf8"), "v2, with the human\n");
+  assert.equal(readPilotMarks(briefStore(), "shop")["story.md"], hashBrief(briefStore(), "shop/story.md"));
+  assert.equal(readLinks(briefStore(), "T-1")[0]!.hash, hashBrief(briefStore(), "shop/story.md"));
+  const [entry] = d.journal.entries();
+  assert.deepEqual([entry!.op, entry!.summary, entry!.text], ["brief-write", "shop/story.md: 19 bytes", null]);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("with the human"));
+  for (const bad of [{ path: ".forge/x.md" }, { path: "a.txt" }, { set: "Bad Set" }, { text: "x".repeat(1_048_577) }]) {
+    const no = await call(CONTROL, { op: "brief-write", set: "shop", path: "n.md", text: "x", ...bad });
+    assert.equal(no.ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(await call(E1, { op: "brief-write", set: "shop", path: "n.md", text: "x" }), { ok: false, error: "brief-write is not a verb of the executor container" });
+});
+
+test("brief-links: the host sets a ticket's links with the hashes of now; a path that is not a file of the store refuses the whole list", async () => {
+  brief("shop/a.md", "a");
+  brief("shop/b.md", "b");
+  const { hashBrief, readLinks } = await import("../cli/lib/orchestrator/links.ts");
+  setup();
+  const r = await call(CONTROL, { op: "brief-links", ticket: "T-1", briefs: ["shop/a.md", "shop/b.md"] });
+  assert.deepEqual(r, { ok: true, links: [{ path: "shop/a.md", hash: hashBrief(briefStore(), "shop/a.md") }, { path: "shop/b.md", hash: hashBrief(briefStore(), "shop/b.md") }] });
+  assert.deepEqual(readLinks(briefStore(), "T-1").map((l) => l.path), ["shop/a.md", "shop/b.md"]);
+  const no = await call(CONTROL, { op: "brief-links", ticket: "T-1", briefs: ["shop/a.md", "shop"] });
+  assert.deepEqual(no, { ok: false, error: "brief-links: shop is not a file of the brief store" });
+  assert.deepEqual(readLinks(briefStore(), "T-1").map((l) => l.path), ["shop/a.md", "shop/b.md"]);
+  await withHost(async (host) => assert.deepEqual((await host.setLinks("T-2", ["shop/b.md"])).map((l) => l.path), ["shop/b.md"]));
+});

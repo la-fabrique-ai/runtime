@@ -488,14 +488,13 @@ async function ensureTicketBase(ctx: Context, p: ProjectConfig, name: string): P
 }
 
 // Le dossier des briefs (spec des briefs, §6.1), monté deux fois dans le
-// contrôle sur le même dossier de l'hôte : en lecture seule sous /workspace,
-// où le Pilote le lit comme des fichiers ; inscriptible sous la maison de
-// forge-orch, pour ce que l'orchestrateur y écrit (plan b). Le second reçoit le
-// groupe, le setgid et l'ACL de la base des tickets : forge-orch (du groupe
-// 1001) y écrit, et ce qu'il écrit reste lisible par l'utilisateur forge sur
-// l'hôte. aiuser, du même groupe, n'atteint la copie inscriptible que par la
-// maison 0700 de forge-orch, qu'il ne traverse pas. Les exécuteurs ne le
-// montent pas.
+// contrôle, en lecture seule les deux fois : sous /workspace, où le Pilote le
+// lit comme des fichiers, et sous la maison de forge-orch, pour l'orchestrateur.
+// L'hôte est le seul à y écrire : l'orchestrateur lui demande d'écrire un brief
+// ou de poser des liens par l'API (brief-write, brief-links). Le dossier est en
+// 0750 sur l'hôte, à son groupe, qui est 1001 dans le contrôle : forge-orch, de
+// ce groupe, le lit. Le device inscriptible d'un contrôle d'avant (briefs-rw)
+// est retiré. Les exécuteurs ne le montent pas.
 export const BRIEFS_MOUNT = "/workspace/briefs";
 export const BRIEFS_ORCH_MOUNT = `${ORCH_HOME}/briefs`;
 
@@ -504,10 +503,13 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
   const present = new Set(await deviceNames(ctx, name));
   await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name,
     ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
-  if (!present.has("briefs-rw")) {
-    ctx.out(`Mounting the brief store ${store} in ${name}...`);
-    await mustSucceed("mount the brief store", ctx.exec(incus("config", "device", "add", name, "briefs-rw", "disk",
-      `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`)));
+  if (present.has("briefs-rw")) {
+    await mustSucceed("unmount the writable brief store", ctx.exec(incus("config", "device", "remove", name, "briefs-rw")));
+  }
+  if (!present.has("briefs-orch")) {
+    ctx.out(`Mounting the brief store ${store} in ${name}, read-only...`);
+    await mustSucceed("mount the brief store read-only for the orchestrator", ctx.exec(incus("config", "device", "add", name, "briefs-orch", "disk",
+      `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`, "readonly=true")));
   }
   if (!present.has("briefs")) {
     // Le point de montage, dans le workspace de l'hôte : créé ici par
@@ -516,13 +518,6 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
     mkdirSync(join(workspacesDir(), name, "briefs"), { recursive: true });
     await mustSucceed("mount the brief store read-only", ctx.exec(incus("config", "device", "add", name, "briefs", "disk",
       `source=${store}`, `path=${BRIEFS_MOUNT}`, "readonly=true")));
-  }
-  for (const argv of [
-    ["chgrp", "-R", AIUSER_GROUP, BRIEFS_ORCH_MOUNT],
-    ["chmod", "2770", BRIEFS_ORCH_MOUNT],
-    ["setfacl", "-R", "-m", `g:${AIUSER_GROUP}:rwX`, "-m", `d:g:${AIUSER_GROUP}:rwX`, BRIEFS_ORCH_MOUNT],
-  ]) {
-    await mustSucceed(`${argv[0]} the brief store`, execArgv(ctx, name, argv));
   }
 }
 

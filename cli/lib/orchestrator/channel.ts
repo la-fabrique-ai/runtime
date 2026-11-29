@@ -15,8 +15,8 @@
 // (`peer-comments`, plan 3e), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
 // en 600 à l'utilisateur de l'orchestrateur : seul l'hôte, qui lance le client
 // sous cet utilisateur, l'atteint. Aucun verbe ne pose un statut par son nom.
-import { chmodSync, chownSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
@@ -28,8 +28,7 @@ import { heldForHuman } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import {
-  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, splitStorePath, ticketsOf, writeAtomic, writeLinks,
-  writePilotMarks, type BriefLink,
+  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, setTotals, splitStorePath, type BriefLink,
 } from "./links.ts";
 
 // `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
@@ -87,6 +86,9 @@ const VERBS: VerbSet = {
 // Les bornes d'un jeu (spec des briefs, §6.1), que l'écriture du Pilote respecte aussi.
 const SET_FILES_MAX = 5000;
 const SET_BYTES_MAX = 209_715_200;
+// Le plafond d'une requête de l'API de l'hôte (cli/lib/api/protocol.ts, REQUEST_MAX) :
+// ce dossier n'importe pas l'API.
+const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
@@ -131,6 +133,21 @@ function stackItems(v: unknown): StackItem[] {
     }
     return { repository: x.repository, text: text(x.text, `create-stack: the text of sub-task ${i + 1}`) };
   });
+}
+
+// L'hôte, seul à écrire dans le dossier des briefs ; sans lui, rien n'y est écrit.
+function hostOf(d: ChannelDeps): HostApi {
+  if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer");
+  return d.host;
+}
+
+// Les liens d'un ticket, posés par l'hôte (il revérifie chaque chemin).
+async function writeLinksBy(host: HostApi, ticket: string, links: BriefLink[]): Promise<void> {
+  try {
+    await host.setLinks(ticket, links.map((l) => l.path));
+  } catch (e) {
+    throw new ChannelError(`the host did not set the brief links of ${ticket}: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 function store(d: ChannelDeps): string {
@@ -208,13 +225,21 @@ async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   if (totals.files + (old ? 0 : 1) > SET_FILES_MAX || totals.bytes - (old?.size ?? 0) + bytes > SET_BYTES_MAX) {
     throw new ChannelError(`write-brief: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
   }
-  mkdirSync(dirname(target), { recursive: true });
-  writeAtomic(target, body);
+  // L'API de l'hôte porte une requête d'au plus HOST_REQUEST_MAX octets : un
+  // texte qui, une fois encodé, la dépasserait est refusé ici, en le disant.
+  const request = Buffer.byteLength(JSON.stringify({ op: "brief-write", set, path, text: body }), "utf8");
+  if (request > HOST_REQUEST_MAX) {
+    throw new ChannelError(`write-brief: the brief is too large to send to the host (${request} bytes once encoded, at most ${HOST_REQUEST_MAX}): ` +
+      "fewer quotes, backslashes or control characters, or a shorter text");
+  }
+  const host = hostOf(d);
   const storePath = `${set}/${path}`;
-  const hash = hashBrief(dir, storePath)!;
-  writePilotMarks(dir, set, { ...readPilotMarks(dir, set), [path]: hash });
-  const tickets = ticketsOf(dir, storePath);
-  for (const t of tickets) writeLinks(dir, t, readLinks(dir, t).map((l) => (l.path === storePath ? { path: l.path, hash } : l)));
+  let tickets: string[];
+  try {
+    ({ tickets } = await host.writeBrief(set, path, body));
+  } catch (e) {
+    throw new ChannelError(`write-brief: the host did not write ${storePath}: ${e instanceof Error ? e.message : String(e)}`);
+  }
   d.log(`write-brief ${storePath}: ${bytes} bytes`);
   if (d.tickets.briefWritten !== undefined) {
     try {
@@ -233,6 +258,7 @@ async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 // ses liens.
 async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<ChannelReply> {
   const dir = store(d);
+  const host = hostOf(d);
   const all = (await d.tickets.listTickets({})).tickets;
   const ids: string[] = [];
   let created = 0;
@@ -242,14 +268,14 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
     const orphan = linked ?? sameTitle.find((t) => readLinks(dir, t.id).length === 0 && t.status === "todo" &&
       t.description === it.text && t.repositories.length === 1 && t.repositories[0]!.name === it.repository);
     if (orphan !== undefined) {
-      if (linked === undefined) writeLinks(dir, orphan.id, it.links);
+      if (linked === undefined) await writeLinksBy(host, orphan.id, it.links);
       ids.push(orphan.id);
       continue;
     }
     const t = await d.tickets.createTicket({
       title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: it.base }],
     });
-    writeLinks(dir, t.id, it.links);
+    await writeLinksBy(host, t.id, it.links);
     all.push(t);
     ids.push(t.id);
     created += 1;
@@ -383,8 +409,11 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`create-ticket ${t.id} from ${from.id}`);
       return { ok: true, id: t.id };
     }
-    case "create-tickets":
-      return createTickets(d, newTickets(store(d), req.tickets));
+    case "create-tickets": {
+      const dir = store(d);
+      hostOf(d);
+      return createTickets(d, newTickets(dir, req.tickets));
+    }
     case "write-brief":
       return writeBrief(d, req);
     case "cancel-subtasks":
@@ -392,9 +421,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "link-briefs": {
       const id = ticketId(req.id);
       const dir = store(d);
+      const host = hostOf(d);
       const links = briefLinks(dir, req.briefs, "link-briefs", 0);
       await tickets.getTicket({ id });
-      writeLinks(dir, id, links);
+      await writeLinksBy(host, id, links);
       d.log(`link-briefs ${id}: ${links.length} files`);
       return { ok: true };
     }

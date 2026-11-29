@@ -1,4 +1,5 @@
 import { connect } from "node:net";
+import type { BriefLink } from "./links.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
 // L'hôte l'implémente (plan 1c) sur un socket ; `socketHost` en est le client.
@@ -102,6 +103,10 @@ export interface HostApi {
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
+  // L'hôte seul écrit dans le dossier des briefs : un brief du Pilote (les
+  // tickets qui pointent vers lui), et les liens d'un ticket.
+  writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
+  setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
 }
 
 export class HostError extends Error {}
@@ -193,6 +198,19 @@ function parseStack(r: Obj, asked: number): StackState[] {
   });
 }
 
+function parseWritten(r: Obj): { tickets: string[] } {
+  if (!exact(r, ["ok", "tickets", "bytes"]) || !Array.isArray(r.tickets) || !r.tickets.every(isStr)) throw new Error("réponse brief-write invalide");
+  return { tickets: r.tickets as string[] };
+}
+
+function parseLinksReply(r: Obj): BriefLink[] {
+  if (!exact(r, ["ok", "links"]) || !Array.isArray(r.links)) throw new Error("réponse brief-links invalide");
+  return (r.links as unknown[]).map((l) => {
+    if (!exact(l, ["path", "hash"]) || !isStr(l.path) || !(l.hash === null || isStr(l.hash))) throw new Error("lien invalide");
+    return { path: l.path, hash: l.hash as string | null };
+  });
+}
+
 function parseSeen(r: Obj, asked: number): { branch: string; seen: boolean }[] {
   if (!exact(r, ["ok", "branches"]) || !Array.isArray(r.branches) || r.branches.length !== asked) throw new Error("réponse seen invalide");
   return (r.branches as unknown[]).map((b) => {
@@ -275,5 +293,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
+    writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
+    setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
   };
 }

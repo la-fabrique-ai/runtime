@@ -35,6 +35,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
 import { confirmSent, listSets, receiveSet, sendSet, type Received, type SentFile } from "../briefs-transfer.ts";
+import { readable } from "../briefs-host.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -142,7 +143,7 @@ async function briefsReceive(ctx: Context, p: ProjectConfig, set: string | undef
   let received: Received;
   try {
     writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
-    received = receiveSet(store, set, archive);
+    received = readable(() => receiveSet(store, set, archive));
   } finally {
     rmSync(archive, { force: true });
   }
@@ -226,7 +227,7 @@ async function briefsSent(p: ProjectConfig, set: string | undefined, read: () =>
     typeof (f as SentFile).hash === "string")) {
     throw new ForgeError("briefs-sent reads a JSON array of {path, hash} on stdin");
   }
-  confirmSent(briefsDir(p), set ?? "", v as SentFile[]);
+  readable(() => confirmSent(briefsDir(p), set ?? "", v as SentFile[]));
   return 0;
 }
 
