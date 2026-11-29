@@ -547,3 +547,71 @@ test("team briefs-receive with the Pilot's session exited types nothing", async 
   assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "not running");
   assert.deepEqual(typed(ctx), []);
 });
+
+// Plan d des briefs, tâche 1 : l'hôte rend la liste des tickets, un ticket entier et un brief, en JSON.
+const TICKETS_FULL = {
+  tickets: [
+    { id: "T-3", title: "Cart", status: "dev", priority: 1, waiting: 1, held: false, lastQa: null, prs: [], subtasks: { ready: 1, inDev: 1, done: 0, cancelled: 0 } },
+    { id: "T-4", title: "Pay", status: "human-review", priority: 2, waiting: 0, held: true, lastQa: "ko", prs: ["https://github.com/o/web/pull/9"], subtasks: { ready: 0, inDev: 0, done: 2, cancelled: 0 } },
+  ],
+  problems: ["T-9: header line 1 is not \"key: value\""],
+};
+
+test("team tickets-read lists the tickets under way, as the channel reads them, as a version 1 line", async () => {
+  const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(TICKETS_FULL) }]);
+  assert.equal(await cmdTeam(ctx, ["tickets-read"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { version: 1, ...TICKETS_FULL });
+  // Without a status, every ticket that is not done or cancelled.
+  const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("forge-team tickets"))!;
+  for (const s of ["todo", "spec", "dev", "qa", "human-review", "pr-review"]) assert.ok(call.includes(` ${s}`), call);
+  assert.ok(!call.includes(" done") && !call.includes(" cancelled"), call);
+});
+
+test("team ticket-read holds the ticket, its briefs with whether they are present, sub-tasks, requests, comments and the three mission files", async () => {
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "s");
+  const reply = { ...TICKET_REPLY, briefs: [{ path: "shop/story.md", hash: "h" }, { path: "shop/gone.md", hash: null }] };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission"]);
+  assert.equal(out.version, 1);
+  assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
+  assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
+  assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "text"]);
+  assert.deepEqual([out.held, out.lastQa, out.requests, out.comments], [false, null, [], []]);
+});
+
+test("team brief-read gives a set's files, or one file whose text is null when it is not text; ../x is refused", async () => {
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "a story\n");
+  writeFileSync(join(store, "shop", "mock.pdf"), Buffer.from([0x25, 0x50, 0x00, 0x01]));
+  const set = project().ctx;
+  assert.equal(await cmdTeam(set, ["brief-read", "shop"]), 0);
+  assert.deepEqual(JSON.parse(set.out_lines.at(-1)!), { version: 1, set: "shop", files: [
+    { path: "mock.pdf", bytes: 4, text: false }, { path: "story.md", bytes: 8, text: true },
+  ] });
+  const text = project().ctx;
+  assert.equal(await cmdTeam(text, ["brief-read", "shop/story.md"]), 0);
+  assert.deepEqual(JSON.parse(text.out_lines.at(-1)!), { version: 1, path: "shop/story.md", bytes: 8, text: "a story\n" });
+  const bin = project().ctx;
+  assert.equal(await cmdTeam(bin, ["brief-read", "shop/mock.pdf"]), 0);
+  assert.equal(JSON.parse(bin.out_lines.at(-1)!).text, null);
+  await assert.rejects(cmdTeam(project().ctx, ["brief-read", "../x"]), /not a brief set nor a file of one/);
+});
+
+test("with the control container stopped, tickets-read and ticket-read exit 2, name it, and print nothing on stdout", async () => {
+  const stopped = FakeIncus.withRuntime();
+  stopped.addInstance("agent-forge", "agent-control", { status: "Stopped", config: { "user.forge.role": "control" } });
+  for (const args of [["tickets-read"], ["ticket-read", "T-1"]]) {
+    const { ctx } = project(stopped);
+    assert.equal(await cmdTeam(ctx, args), 2, args.join(" "));
+    assert.deepEqual(ctx.out_lines, []);
+    assert.ok(ctx.err_lines.some((l) => l.includes("agent-control is not running")), ctx.err_lines.join("\n"));
+  }
+});

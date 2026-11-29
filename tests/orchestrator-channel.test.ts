@@ -649,3 +649,17 @@ test("write-brief, create-tickets and link-briefs without the host answer that i
   assert.equal((await tickets.listTickets({})).tickets.length, before);
   assert.ok(!existsSync(join(store, "notes")));
 });
+
+// Plan d des briefs, tâche 1 : la liste des tickets dit tout d'un coup (la dernière QA, les PR, les sous-tâches).
+test("tickets: each ticket carries its last QA, its pull requests and its sub-task counts", async () => {
+  const { d, tickets } = await setup();
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", text: "s2" });
+  await tickets.setSubtaskStatus({ id: s2.id, status: "done" });
+  await tickets.setSubtaskLinks({ id: s2.id, branch: "agent/T-1.2", pr: "https://github.com/o/web/pull/7" });
+  const s3 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.setSubtaskStatus({ id: s3.id, status: "cancelled" });
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge qa] ko event 4: fixes\nSub-tasks done when decided: 1.\n" });
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: Record<string, unknown>[] };
+  const t1 = r.tickets.find((t) => t.id === "T-1")!;
+  assert.deepEqual([t1.lastQa, t1.prs, t1.subtasks], ["ko", ["https://github.com/o/web/pull/7"], { ready: 1, inDev: 0, done: 1, cancelled: 1 }]);
+});

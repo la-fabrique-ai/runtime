@@ -28,12 +28,13 @@ import {
   convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
-import { isTicketId, type Comment } from "../tickets/model.ts";
-import { lastVerdict } from "../orchestrator/verdicts.ts";
+import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Subtask, type Ticket } from "../tickets/model.ts";
+import { heldForHuman, lastVerdict } from "../orchestrator/verdicts.ts";
+import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
+import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetFolder, isSetName, listSet, readStoreFile } from "../briefs.ts";
 import { confirmSent, listSets, receiveSet, sendSet, type Received, type SentFile } from "../briefs-transfer.ts";
 import { readable } from "../briefs-host.ts";
 import { columnWidths, formatRow } from "../table.ts";
@@ -51,6 +52,8 @@ const USAGE = `Usage: forge team converge
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+       forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>]
+         (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
@@ -77,7 +80,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -113,6 +116,9 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
     case "briefs-list": return void ctx.out(JSON.stringify(listSets(briefsDir(p)))), 0;
     case "briefs-changed": return briefsChangedCommand(ctx, p, a);
+    case "tickets-read": return ticketsRead(ctx, args.slice(1));
+    case "ticket-read": return ticketRead(ctx, p, a);
+    case "brief-read": return briefRead(ctx, p, a);
     default: return uploadPack(ctx, p, a);
   }
 }
@@ -635,6 +641,106 @@ function ticketComments(id: string, t: unknown): Comment[] {
     typeof (c as Comment).author === "string" && typeof (c as Comment).kind === "string" && typeof (c as Comment).text === "string");
   if (!readable) throw new ForgeError(`${id}: the control's reply has no readable comments: its last QA cannot be read`);
   return list as Comment[];
+}
+
+// ---------------------------------------------------------------- les lectures de la machine de l'humain (plan d)
+
+// Le canal du Pilote, lu en aiuser dans le contrôle. Un contrôle arrêté, ou qui
+// ne répond pas : 2, nommé, rien sur stdout ; un refus du canal : 1.
+async function readControl(ctx: Context, argv: string[]): Promise<unknown | number> {
+  const control = (await listInstances(ctx)).find((i) => i.name === CONTROL);
+  if (control?.status !== "Running") {
+    ctx.err(`${CONTROL} is not running: forge team up`);
+    return 2;
+  }
+  const r = await execAsAgentArgv(ctx, CONTROL, argv, { timeoutMs: TICKET_MS });
+  if (r.timedOut) {
+    ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
+    return 2;
+  }
+  if (r.code !== 0) {
+    ctx.err(printableText(r.stderr.trim().replace(/^forge-team: /, "") || `forge-team exited with code ${r.code}`));
+    return r.code === 1 ? 1 : 2;
+  }
+  try {
+    return JSON.parse(r.stdout) as unknown;
+  } catch {
+    ctx.err(`${CONTROL} answered something that is not JSON`);
+    return 2;
+  }
+}
+
+// `forge team tickets-read [<status>…]` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
+async function ticketsRead(ctx: Context, raw: string[]): Promise<number> {
+  for (const s of raw) {
+    if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${printableText(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
+  }
+  const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
+  const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
+  if (typeof r === "number") return r;
+  const { tickets, problems } = r as { tickets: unknown[]; problems: unknown[] };
+  ctx.out(JSON.stringify({ version: 1, tickets, problems }));
+  return 0;
+}
+
+// `forge team ticket-read <ticket>` : le ticket entier, ses briefs (présents ou
+// non dans le dossier des briefs, que l'hôte lit lui-même) et ses fichiers de mission.
+async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
+  const id = requireTicketId(raw);
+  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
+  if (typeof t === "number") return t;
+  const m = await readControl(ctx, ["forge-team", "mission", id, "--json"]);
+  if (typeof m === "number") return m;
+  const reply = t as { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; briefs?: { path: string; hash: string | null }[] };
+  const mission = m as { spec: string | null; answers: string | null; split: string | null };
+  const comments = ticketComments(id, t);
+  const store = briefsDir(p);
+  const tk = reply.ticket;
+  ctx.out(JSON.stringify({
+    version: 1,
+    ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
+      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })) },
+    held: heldForHuman(tk, comments),
+    lastQa: lastVerdict(comments)?.verdict ?? null,
+    briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
+    subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
+      kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, text: s.text })),
+    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
+    comments: comments.map((c) => ({ id: c.id, author: c.author, kind: c.kind, at: c.at, text: c.text })),
+    mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
+  }));
+  return 0;
+}
+
+// Un fichier de brief est du texte : de l'UTF-8 valide, sans octet nul, 1 Mio au plus.
+const BRIEF_SHOW_MAX = 1_048_576;
+function asText(b: Buffer): string | null {
+  if (b.length > BRIEF_SHOW_MAX || b.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(b);
+  } catch {
+    return null;
+  }
+}
+
+// `forge team brief-read <set>[/<path>]` : les fichiers d'un jeu, ou un fichier,
+// lus par l'hôte dans son dossier des briefs, sans suivre de lien.
+function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): number {
+  const store = briefsDir(p);
+  if (isSetName(raw)) {
+    if (!isSetFolder(store, raw)) throw new ForgeError(`no brief set ${raw}`);
+    const files = listSet(store, raw).map((f) => ({
+      path: f.path, bytes: f.bytes, text: f.bytes <= BRIEF_SHOW_MAX && asText(readStoreFile(store, `${raw}/${f.path}`)) !== null,
+    }));
+    ctx.out(JSON.stringify({ version: 1, set: raw, files }));
+    return 0;
+  }
+  if (splitStorePath(raw) === null) throw new ForgeError(`${printableText(String(raw ?? ""))} is not a brief set nor a file of one (<set> or <set>/<path>)`);
+  const f = briefFile(store, raw!);
+  if (f === null) throw new ForgeError(`${printableText(raw!)} is not a file of the brief store`);
+  const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw!));
+  ctx.out(JSON.stringify({ version: 1, path: raw, bytes: f.bytes, text }));
+  return 0;
 }
 
 // Le tableau [{subtask, url}…] de `forge team shipped`, lu sur stdin.

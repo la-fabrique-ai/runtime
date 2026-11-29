@@ -74,7 +74,7 @@ function controlRequest(command, args) {
   };
   switch (command) {
     case "tickets": {
-      const statuses = args.filter((a) => a !== "--json");
+      const statuses = args.filter((a) => a !== "--json" && a !== "--full");
       return statuses.length === 0 ? { op: "tickets" } : { op: "tickets", status: statuses };
     }
     case "ticket":
@@ -279,6 +279,10 @@ function printControl(req, reply) {
   const w = (s) => process.stdout.write(`${s}\n`);
   switch (req.op) {
     case "tickets":
+      // --full : la réponse entière, ses problèmes compris (lue par forge team tickets-read).
+      if (process.argv.includes("--json") && process.argv.includes("--full")) {
+        return w(JSON.stringify({ tickets: reply.tickets, problems: reply.problems }));
+      }
       if (process.argv.includes("--json")) return w(JSON.stringify(reply.tickets));
       for (const t of reply.tickets) {
         const note = t.held ? "\t(held after two failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";

@@ -24,7 +24,7 @@ import type { HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
-import { heldForHuman } from "./verdicts.ts";
+import { heldForHuman, lastVerdict } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import {
@@ -334,19 +334,28 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           return 0;
         }
       }));
-      // `held` : en human-review après deux QA en échec (la borne de la boucle).
-      const held = await Promise.all(r.tickets.map(async (t) => {
-        if (t.status !== "human-review") return false;
+      // `held` : en human-review après deux QA en échec (la borne de la boucle) ;
+      // `lastQa` : le dernier verdict ; `prs` et les comptes de sous-tâches, pour
+      // qu'une lecture depuis la machine de l'humain se fasse en un appel (plan d).
+      const more = await Promise.all(r.tickets.map(async (t) => {
+        const none = { held: false, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 } };
         try {
-          return heldForHuman(t, (await tickets.listComments({ ticket: t.id })).comments);
+          const comments = (await tickets.listComments({ ticket: t.id })).comments;
+          const subs = await tickets.listSubtasks({ ticket: t.id });
+          const count = (s: string) => subs.filter((x) => x.status === s).length;
+          return {
+            held: heldForHuman(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
+            subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
+          };
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
-          return false;
+          return none;
         }
       }));
       return {
         ok: true,
-        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], held: held[i] })),
+        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i] })),
         problems,
       };
     }
