@@ -5,10 +5,11 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError, mustSucceed } from "./context.ts";
+import { hostPath, realPath, within } from "./host-paths.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
@@ -71,18 +72,6 @@ function requireProject(cfg: ForgeConfig): ProjectConfig {
   return cfg.project;
 }
 
-const hostPath = (p: string): string => (p.startsWith("~/") ? join(forgeHome(), p.slice(2)) : p);
-
-// Un chemin absolu sans `..` ni lien symbolique : la partie qui existe passe
-// par realpath, le reste (pas encore créé) s'y ajoute tel quel.
-function realPath(p: string): string {
-  const abs = resolve(p);
-  if (existsSync(abs)) return realpathSync(abs);
-  const parent = dirname(abs);
-  return parent === abs ? abs : join(realPath(parent), basename(abs));
-}
-
-const within = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 
 // Le dossier de la base des tickets sur l'hôte, `~/` résolu. forge le monte en
 // lecture-écriture dans le contrôle et y repose, en root et récursivement, le

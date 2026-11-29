@@ -13,6 +13,8 @@ export type ProjectConfig = {
   // `adapter` : un connecteur de tickets hors de ce dépôt (docs/connector.md),
   // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
   tickets: { base: string; prefix: string; adapter: { command: string; credential: string | null } | null };
+  // Le dossier des briefs sur l'hôte (spec des briefs, §6.1), `~/` permis.
+  briefs: { dir: string };
   gitIdentity: { name: string; email: string } | null;
 };
 
@@ -21,6 +23,7 @@ export type ProjectConfig = {
 // motif pour la config, l'API (missions.ts) et `forge upload-pack`.
 export const REPO_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 export const DEFAULT_TICKETS_BASE = "~/.local/share/agent-forge/tickets";
+export const DEFAULT_BRIEFS_DIR = "~/.local/share/agent-forge/briefs";
 
 // Un dossier relatif d'un dépôt : des segments de [A-Za-z0-9._-], ni « / » en
 // tête, ni « . » ni « .. », ni segment vide ; 200 octets au plus.
@@ -32,7 +35,7 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "gitIdentity"]);
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "gitIdentity"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
@@ -102,5 +105,10 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     adapter = { command: a.command, credential };
   }
-  return { repositories, executors, tickets: { base, prefix, adapter }, gitIdentity };
+  const b = fields(p.briefs ?? {}, "project.briefs", ["dir"]);
+  const dir = b.dir ?? DEFAULT_BRIEFS_DIR;
+  if (typeof dir !== "string" || !(dir.startsWith("/") || dir.startsWith("~/")) || dir.includes("\0")) {
+    throw invalid("project.briefs.dir", "an absolute path (or ~/…)", b.dir);
+  }
+  return { repositories, executors, tickets: { base, prefix, adapter }, briefs: { dir }, gitIdentity };
 }

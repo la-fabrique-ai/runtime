@@ -27,6 +27,7 @@ test("a minimal project gets its defaults", () => {
     repositories: { web: { repo: "o/web", lfs: false, specDir: null } },
     executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
+    briefs: { dir: "~/.local/share/agent-forge/briefs" },
     gitIdentity: null,
   });
 });
@@ -49,6 +50,7 @@ test("a full project round-trips", () => {
     repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs" }, "api-2": { repo: "o/api", lfs: false, specDir: null } },
     executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
+    briefs: { dir: "/srv/briefs" },
     gitIdentity: { name: "N", email: "n@example.com" },
   };
   assert.deepEqual(parse({ project }).project, project);
