@@ -410,7 +410,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
     ] }],
-    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n", lastQa: null,
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 0, spec: "# Spec\n", answers: "A1\n", lastQa: null,
   });
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;

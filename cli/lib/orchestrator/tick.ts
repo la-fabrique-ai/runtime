@@ -10,7 +10,7 @@ import type { Request, Subtask, Ticket } from "../tickets/model.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
 import { readLinks } from "./links.ts";
-import { branchOf, candidates, missionBase, qaCandidates, RuleError } from "./rule.ts";
+import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
@@ -206,7 +206,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
   // crash entre les deux écritures du marquage d'un rebase, plus bas).
   for (const { ticket, subtasks } of picture) {
-    if (ticket.status !== "qa" || subtasks.every((x) => x.status === "done") || pending.has(ticket.id)) continue;
+    if (ticket.status !== "qa" || finished(subtasks) || pending.has(ticket.id)) continue;
     try {
       await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
       ticket.status = "dev";
@@ -270,7 +270,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un ticket dont toutes les sous-tâches (au moins une) sont `done` passe `qa`.
   for (const { ticket, subtasks } of picture) {
     if (ticket.status !== "dev") continue;
-    if (subtasks.length === 0 || !subtasks.every((x) => x.status === "done") || waiting.has(ticket.id)) continue;
+    if (!finished(subtasks) || waiting.has(ticket.id)) continue;
     try {
       await tickets.setTicketStatus({ id: ticket.id, status: "qa" });
       ticket.status = "qa";
@@ -428,7 +428,7 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   report.completed.push(s.id);
   if (holds) await host.release(ev.executor);
   // Pas de `qa` tant qu'une demande du ticket attend l'humain.
-  if (subtasks.length > 0 && subtasks.every((x) => x.status === "done")) {
+  if (finished(subtasks)) {
     const ticket = await tickets.getTicket({ id: ev.ticket });
     const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).length > 0;
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });

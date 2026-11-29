@@ -3,7 +3,7 @@
 // quel, jamais interprété.
 import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../tickets/model.ts";
-import { RuleError, stackOf } from "./rule.ts";
+import { RuleError } from "./rule.ts";
 
 // La sous-tâche d'implémentation à laquelle un défaut appartient : `id`
 // lui-même, ou celle qu'il corrige quand `id` est un correctif (un correctif
@@ -12,8 +12,9 @@ export function resolveFixed(subtasks: Subtask[], id: string | null): Subtask | 
   if (id === null) return null;
   const s = subtasks.find((x) => x.id === id);
   if (!s) return null;
-  if (s.kind === "implementation") return s;
-  return subtasks.find((x) => x.id === s.fixes && x.kind === "implementation") ?? null;
+  // Une sous-tâche annulée n'est jamais corrigée (décision 46).
+  const fixed = s.kind === "implementation" ? s : subtasks.find((x) => x.id === s.fixes && x.kind === "implementation");
+  return fixed === undefined || fixed.status === "cancelled" ? null : fixed;
 }
 
 // Un correctif à la position de la sous-tâche corrigée, ou, transverse, une
@@ -30,7 +31,7 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
   const fixes = fixed?.id ?? null;
   const bare = (t: string) => t.replace(/\n+$/, "");
   const text = `${bare(a.text)}\n`;
-  const same = subtasks.find((s) => s.status !== "done" && s.kind === kind && s.fixes === fixes && bare(s.text) === bare(text));
+  const same = subtasks.find((s) => s.status !== "done" && s.status !== "cancelled" && s.kind === kind && s.fixes === fixes && bare(s.text) === bare(text));
   if (same) return same;
   const rank = subtasks.reduce((max, s) => Math.max(max, s.rank), 0) + 1;
   if (fixed) {
@@ -40,6 +41,8 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
   }
   const repository = ticket.repositories[0]?.name;
   if (repository === undefined) throw new RuleError(`${ticket.id} lists no repository`);
-  const position = stackOf(subtasks, repository).reduce((max, s) => Math.max(max, s.position), 0) + 1;
+  // En haut de la pile, au-dessus des annulées aussi : jamais deux à une position.
+  const position = subtasks.filter((s) => s.kind === "implementation" && s.repository === repository)
+    .reduce((max, s) => Math.max(max, s.position), 0) + 1;
   return tickets.createSubtask({ ticket: ticket.id, repository, position, rank, kind: "implementation", text });
 }

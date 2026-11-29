@@ -18,10 +18,22 @@ export type QaCandidate = {
   ticket: Ticket; top: Subtask; base: string; stack: StackBranch[]; subtasks: Subtask[]; fixes: Subtask[];
 };
 
-// La pile d'un dépôt : ses sous-tâches d'implémentation, par position. Un
-// correctif partage la position de celle qu'il corrige : il n'y est pas.
+// Les sous-tâches vivantes : celles qui ne sont pas annulées. Une sous-tâche
+// annulée sort de tout : sa pile, la sous-tâche active, la QA (décision 46).
+export function live(subtasks: Subtask[]): Subtask[] {
+  return subtasks.filter((s) => s.status !== "cancelled");
+}
+
+// Un ticket fini : toutes ses sous-tâches vivantes sont `done`, et au moins une.
+export function finished(subtasks: Subtask[]): boolean {
+  const l = live(subtasks);
+  return l.length > 0 && l.every((s) => s.status === "done");
+}
+
+// La pile d'un dépôt : ses sous-tâches d'implémentation vivantes, par
+// position. Un correctif partage la position de celle qu'il corrige : il n'y est pas.
 export function stackOf(subtasks: Subtask[], repository: string): Subtask[] {
-  return subtasks
+  return live(subtasks)
     .filter((s) => s.kind === "implementation" && s.repository === repository)
     .sort((a, b) => a.position - b.position);
 }
@@ -30,6 +42,7 @@ export function stackOf(subtasks: Subtask[], repository: string): Subtask[] {
 function fixedBy(subtasks: Subtask[], fix: Subtask): Subtask {
   const fixed = subtasks.find((x) => x.id === fix.fixes && x.kind === "implementation");
   if (!fixed) throw new RuleError(`${fix.id} fixes ${fix.fixes ?? "nothing"}, which is not an implementation sub-task of the ticket`);
+  if (fixed.status === "cancelled") throw new RuleError(`${fix.id} fixes ${fixed.id}, which is cancelled`);
   return fixed;
 }
 
@@ -38,30 +51,28 @@ export function branchOf(subtasks: Subtask[], s: Subtask): string {
   return s.kind === "fix" ? `agent/${fixedBy(subtasks, s).id}` : `agent/${s.id}`;
 }
 
-// La sous-tâche active : le plus petit rang parmi celles qui ne sont pas `done`.
+// La sous-tâche active : le plus petit rang parmi les vivantes qui ne sont pas `done`.
 export function activeSubtask(subtasks: Subtask[]): Subtask | null {
   let best: Subtask | null = null;
-  for (const s of subtasks) {
+  for (const s of live(subtasks)) {
     if (s.status === "done") continue;
     if (best === null || s.rank < best.rank) best = s;
   }
   return best;
 }
 
-// La base de la branche d'une mission : celle du ticket pour la première
-// sous-tâche d'un dépôt, sinon la branche de la précédente de sa pile ; pour un
-// correctif, la base de la sous-tâche qu'il corrige.
+// La base de la branche d'une mission : la branche de la sous-tâche vivante la
+// plus proche en dessous dans sa pile, ou celle du ticket quand il n'y en a
+// aucune ; pour un correctif, la base de la sous-tâche qu'il corrige. Les
+// positions gardent leurs trous : rien n'est renuméroté.
 export function missionBase(ticket: Ticket, subtasks: Subtask[], s: Subtask): string {
   if (s.kind === "fix") return missionBase(ticket, subtasks, fixedBy(subtasks, s));
-  if (s.position === 1) {
-    const repo = ticket.repositories.find((r) => r.name === s.repository);
-    if (!repo) throw new RuleError(`repository ${s.repository} is not declared on the ticket`);
-    if (repo.base.startsWith("stack:")) throw new RuleError(`base ${repo.base} of ${s.repository} is a stack, not supported yet`);
-    return `origin/${repo.base}`;
-  }
-  const prev = stackOf(subtasks, s.repository).find((x) => x.position === s.position - 1);
-  if (!prev) throw new RuleError(`no sub-task at position ${s.position - 1} in ${s.repository}`);
-  return `agent/${prev.id}`;
+  const below = stackOf(subtasks, s.repository).filter((x) => x.position < s.position).at(-1);
+  if (below !== undefined) return `agent/${below.id}`;
+  const repo = ticket.repositories.find((r) => r.name === s.repository);
+  if (!repo) throw new RuleError(`repository ${s.repository} is not declared on the ticket`);
+  if (repo.base.startsWith("stack:")) throw new RuleError(`base ${repo.base} of ${s.repository} is a stack, not supported yet`);
+  return `origin/${repo.base}`;
 }
 
 // Un candidat par ticket dont la sous-tâche active est `ready` et non tenue ;
@@ -76,6 +87,10 @@ export function candidates(
   const problems: string[] = [];
   for (const { ticket, subtasks } of tickets) {
     if (waiting.has(ticket.id)) continue;
+    if (subtasks.length > 0 && live(subtasks).length === 0) {
+      problems.push(`${ticket.id}: every sub-task is cancelled: cancel the ticket or add sub-tasks`);
+      continue;
+    }
     const subtask = activeSubtask(subtasks);
     if (!subtask || subtask.status !== "ready" || held.has(subtask.id)) continue;
     try {
@@ -100,7 +115,7 @@ export function qaCandidates(
   const out: QaCandidate[] = [];
   const problems: string[] = [];
   for (const { ticket, subtasks } of tickets) {
-    if (subtasks.length === 0 || subtasks.some((s) => s.status !== "done")) continue;
+    if (!finished(subtasks)) continue;
     if (ticket.repositories.length > 1) {
       problems.push(`${ticket.id}: several repositories: QA comes with part 4`);
       continue;
@@ -111,7 +126,7 @@ export function qaCandidates(
     try {
       const branches = stack.map((s) => ({ repository: s.repository, branch: `agent/${s.id}`, base: missionBase(ticket, subtasks, s) }));
       const top = stack[stack.length - 1]!;
-      const fixes = subtasks.filter((s) => s.kind === "fix" && s.repository === repository).sort((a, b) => a.rank - b.rank);
+      const fixes = live(subtasks).filter((s) => s.kind === "fix" && s.repository === repository).sort((a, b) => a.rank - b.rank);
       out.push({ ticket, top, base: branches[branches.length - 1]!.base, stack: branches, subtasks: stack, fixes });
     } catch (e) {
       if (!(e instanceof RuleError)) throw e;

@@ -7,7 +7,8 @@ export class ConnectorError extends Error {}
 export const TICKET_STATUSES = ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
-export const SUBTASK_STATUSES = ["ready", "in-dev", "done"] as const;
+// `cancelled` (spec des briefs, décision 46) : une sous-tâche jamais lancée, qui sort de sa pile.
+export const SUBTASK_STATUSES = ["ready", "in-dev", "done", "cancelled"] as const;
 export type SubtaskStatus = (typeof SUBTASK_STATUSES)[number];
 
 export type SubtaskKind = "implementation" | "fix";

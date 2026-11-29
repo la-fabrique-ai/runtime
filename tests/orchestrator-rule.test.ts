@@ -43,7 +43,8 @@ test("missionBase", () => {
   assert.equal(missionBase(t, subs, subs[0]), "origin/main");
   assert.equal(missionBase(t, subs, subs[1]), "agent/T-1.1");
   assert.throws(() => missionBase(ticket("T-1", 2, "stack:T-2"), subs, subs[0]), RuleError);
-  assert.throws(() => missionBase(t, [subs[1]], subs[1]), RuleError);
+  // Nothing live below (a gap, or every one below cancelled): the ticket's base.
+  assert.equal(missionBase(t, [subs[1]], subs[1]), "origin/main");
   assert.throws(() => missionBase({ ...t, repositories: [] }, subs, subs[0]), RuleError);
 });
 
@@ -228,4 +229,35 @@ test("qaInstruction : la pile de bas en haut, toutes les réponses, une descript
   assert.ok(text.includes("Which limit?\nAnswer:\n50"));
   assert.ok(text.includes("/etc/forge/mission/spec.md"));
   assert.ok(text.includes("Change no file and commit nothing. Write your report as the qa skill says, then run: forge-team done --qa-report-file <file>"));
+});
+
+// Plan c des briefs, tâche 1 : une sous-tâche annulée sort de sa pile.
+test("a cancelled sub-task in the middle: the one above stands on the last live one below, the stack skips it", () => {
+  const t = ticket("T-1");
+  const subs = [sub("T-1", 1, { status: "done" }), sub("T-1", 2, { status: "cancelled" }), sub("T-1", 3)];
+  assert.equal(missionBase(t, subs, subs[2]!), "agent/T-1.1");
+  assert.deepEqual(stackOf(subs, "web").map((s) => s.id), ["T-1.1", "T-1.3"]);
+  assert.equal(activeSubtask(subs)?.id, "T-1.3");
+  // The first sub-task cancelled: the next one stands on the ticket's base.
+  assert.equal(missionBase(t, [sub("T-1", 1, { status: "cancelled" }), sub("T-1", 2)], sub("T-1", 2)), "origin/main");
+});
+
+test("with A and C done and B cancelled, the ticket is a QA candidate whose stack is A, C; every sub-task cancelled: no candidate and a problem", () => {
+  const t = ticket("T-1");
+  const done = [sub("T-1", 1, { status: "done" }), sub("T-1", 2, { status: "cancelled" }), sub("T-1", 3, { status: "done" })];
+  const { candidates: qa } = qaCandidates([{ ticket: t, subtasks: done }]);
+  assert.deepEqual(qa[0]!.stack.map((b) => [b.branch, b.base]), [["agent/T-1.1", "origin/main"], ["agent/T-1.3", "agent/T-1.1"]]);
+  const all = [sub("T-1", 1, { status: "cancelled" }), sub("T-1", 2, { status: "cancelled" })];
+  assert.deepEqual(qaCandidates([{ ticket: t, subtasks: all }]).candidates, []);
+  assert.deepEqual(candidates([{ ticket: t, subtasks: all }], new Set()),
+    { candidates: [], problems: ["T-1: every sub-task is cancelled: cancel the ticket or add sub-tasks"] });
+});
+
+test("a fix of a cancelled sub-task is not handed out and is a problem", () => {
+  const t = ticket("T-1");
+  const subs = [sub("T-1", 1, { status: "done" }), sub("T-1", 2, { status: "cancelled" }),
+    sub("T-1", 3, { kind: "fix", fixes: "T-1.2", position: 2, rank: 3 })];
+  const r = candidates([{ ticket: t, subtasks: subs }], new Set());
+  assert.deepEqual(r.candidates, []);
+  assert.deepEqual(r.problems, ["T-1: T-1.3 fixes T-1.2, which is cancelled"]);
 });

@@ -234,7 +234,11 @@ a request as in a result.
 | `done` | Done | — |
 | `cancelled` | Cancelled | — |
 
-A sub-task is `ready` (To do), `in-dev` (In progress) or `done` (Done).
+A sub-task is `ready` (To do), `in-dev` (In progress), `done` (Done) or
+`cancelled` (Cancelled): a sub-task that never started and no longer holds,
+after a brief changed. forge leaves a cancelled sub-task out of its stack, of
+the QA and of what it ships; your tool only needs to store and return the
+status.
 "Waiting for the human" is not a status: it is an open request on the
 sub-task.
 

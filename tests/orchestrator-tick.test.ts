@@ -1053,3 +1053,15 @@ test("a dev mission of a ticket with two linked files carries their paths and li
   assert.deepEqual(byTicket["T-1"]!.briefs, []);
   assert.ok(!byTicket["T-1"]!.instruction.includes("Briefs (read-only)"));
 });
+
+// Plan c des briefs, tâche 1 : une sous-tâche annulée au milieu n'empêche pas la QA.
+test("a ticket whose middle sub-task is cancelled and the others done goes to qa", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
+  await tickets.setSubtaskStatus({ id: "T-2.2", status: "cancelled" });
+  await tickets.setSubtaskStatus({ id: "T-2.3", status: "done" });
+  const r = await turn({ tickets, host: new FakeHost([]), cursor: memCursor() });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", r.problems.join("\n"));
+});

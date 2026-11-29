@@ -553,7 +553,8 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   const mission = m as { spec: string | null; answers: string | null };
   const stacks = ticket.repositories.map((r) => {
     if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${r.name} is based on another ticket's stack, which comes with part 4`);
-    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name).sort((a, b) => a.position - b.position);
+    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled")
+      .sort((a, b) => a.position - b.position);
     return {
       repository: r.name, base: `origin/${r.base}`, specDir: p.repositories[r.name]?.specDir ?? null,
       subtasks: own.map((s) => ({ id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr })),
@@ -562,7 +563,8 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix").length,
-    unfinished: subtasks.filter((s) => s.status !== "done").map((s) => s.id),
+    unfinished: subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id),
+    cancelled: subtasks.filter((s) => s.status === "cancelled").length,
     spec: mission.spec, answers: mission.answers,
     // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
     lastQa: lastVerdict(ticketComments(id, t))?.verdict ?? null,
