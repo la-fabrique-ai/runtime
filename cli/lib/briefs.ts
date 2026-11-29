@@ -6,35 +6,19 @@
 // tickets, les changements, plans b et c), et dans chaque jeu `.forge/pilot.json` :
 // les fichiers que le Pilote a écrits et que l'humain n'a pas encore rapportés.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ForgeError } from "./context.ts";
 import { hostPath, realPath, within } from "./host-paths.ts";
 import { mirrorsDir, workspacesDir } from "./paths.ts";
-import { REPO_NAME, type ProjectConfig } from "./project-config.ts";
+import type { ProjectConfig } from "./project-config.ts";
 
 // Les bornes d'un jeu, refusées au dépôt.
 export const BRIEF_BOUNDS = { files: 5000, fileBytes: 26_214_400, setBytes: 209_715_200, pathBytes: 400 };
 
-// Les fichiers que le Pilote a écrits, dans le dossier d'un jeu.
-export const PILOT_MARKS = ".forge/pilot.json";
-
-const SEGMENT = /^[A-Za-z0-9._ -]+$/;
-
-// Le nom d'un jeu : celui d'un dépôt (web, api-2).
-export function isSetName(s: unknown): s is string {
-  return typeof s === "string" && REPO_NAME.test(s);
-}
-
-// Un chemin dans un jeu : relatif, des segments de [A-Za-z0-9._ -], ni « . »
-// ni « .. », jamais sous `.forge`, 400 octets au plus.
-export function isBriefPath(s: unknown): s is string {
-  if (typeof s !== "string" || s === "" || Buffer.byteLength(s, "utf8") > BRIEF_BOUNDS.pathBytes) return false;
-  const segments = s.split("/");
-  if (segments[0]!.startsWith(".forge")) return false;
-  return segments.every((x) => SEGMENT.test(x) && x !== "." && x !== "..");
-}
+// Les règles d'un jeu et d'un chemin, et les marques du Pilote : écrites dans
+// le dossier de l'orchestrateur, qui n'importe rien d'autre.
+export { isBriefPath, isSetName, PILOT_MARKS, readPilotMarks, writePilotMarks } from "./orchestrator/links.ts";
 
 // Le dossier des briefs sur l'hôte, `~/` résolu, créé en 0700. Il ne se loge
 // ni dans la base des tickets, ni dans les miroirs, ni dans les workspaces :
@@ -76,33 +60,4 @@ export function listSet(store: string, set: string): { path: string; bytes: numb
   };
   walk(join(store, set), "");
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-}
-
-// Les marques du Pilote d'un jeu : chemin → hash quand il l'a écrit.
-export function readPilotMarks(store: string, set: string): Record<string, string> {
-  const file = join(store, set, PILOT_MARKS);
-  if (!existsSync(file)) return {};
-  const v = JSON.parse(readFileSync(file, "utf8")) as unknown;
-  const files = (v as { version?: unknown; files?: unknown })?.files;
-  if ((v as { version?: unknown })?.version !== 1 || typeof files !== "object" || files === null || Array.isArray(files) ||
-    !Object.entries(files).every(([k, h]) => isBriefPath(k) && typeof h === "string")) {
-    throw new ForgeError(`${file} is damaged`);
-  }
-  return files as Record<string, string>;
-}
-
-// Écrites par un temporaire puis un rename : jamais à moitié.
-export function writePilotMarks(store: string, set: string, files: Record<string, string>): void {
-  const file = join(store, set, PILOT_MARKS);
-  mkdirSync(join(store, set, ".forge"), { recursive: true });
-  const tmp = `${file}.tmp-${randomUUID()}`;
-  writeFileSync(tmp, `${JSON.stringify({ version: 1, files }, null, 2)}\n`, { flag: "wx" });
-  try {
-    renameSync(tmp, file);
-  } catch (e) {
-    try {
-      unlinkSync(tmp);
-    } catch {}
-    throw e;
-  }
 }
