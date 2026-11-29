@@ -128,7 +128,14 @@ test("tickets in a Markdown base become stacked branches through the real orches
       const clone = `/workspace/${REPO}`;
       if (s.startsWith("T-1.") && !briefChecked) {
         const brief = "/etc/forge/mission/briefs/shop/story.md";
-        assert.equal(must(`${name} reads its ticket's brief`, await h!.asAiuser(name, ["cat", brief])).stdout, "the story of T-1\n");
+        // The host records the mission before it copies the mission's files: the
+        // brief may land a moment after the mission is seen held.
+        let read = await h!.asAiuser(name, ["cat", brief]);
+        for (let i = 0; i < 30 && read.status !== 0; i++) {
+          await pause(500);
+          read = await h!.asAiuser(name, ["cat", brief]);
+        }
+        assert.equal(must(`${name} reads its ticket's brief`, read).stdout, "the story of T-1\n");
         const write = await h!.asAiuser(name, ["sh", "-c", `echo x >> '${brief}'`]);
         assert.notEqual(write.status, 0, raw(`${name} wrote its brief`, write));
         briefChecked = true;
