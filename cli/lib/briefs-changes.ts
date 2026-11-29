@@ -12,7 +12,8 @@ import { readLinks, ticketsOf, writeAtomic, writeLinks } from "./orchestrator/li
 import { readStoreFile } from "./briefs.ts";
 
 export type ChangeRecord = { change: number; tickets: { ticket: string; paths: string[] }[] };
-type What = "changed" | "removed";
+// `added` : un fichier lié qui avait quitté le jeu, remis par ce dépôt.
+type What = "changed" | "removed" | "added";
 
 const changesDir = (store: string) => join(store, ".forge", "changes");
 
@@ -26,17 +27,21 @@ function nextChange(store: string): number {
 // `before` : le dossier du jeu tel qu'il est encore ; `after` : le hash de
 // chaque fichier du jeu nouveau. Rien de lié n'a changé : null, rien n'est écrit.
 export function recordChange(
-  store: string, set: string, before: string, diff: { changed: string[]; removed: string[] }, after: Map<string, string>,
+  store: string, set: string, before: string, diff: { changed: string[]; removed: string[]; added?: string[] }, after: Map<string, string>,
 ): ChangeRecord | null {
   const touched = new Map<string, { path: string; what: What }[]>();
-  const candidates: [string, What][] = [...diff.changed.map((p) => [p, "changed"] as [string, What]), ...diff.removed.map((p) => [p, "removed"] as [string, What])];
+  const candidates: [string, What][] = [
+    ...diff.changed.map((p) => [p, "changed"] as [string, What]), ...diff.removed.map((p) => [p, "removed"] as [string, What]),
+    ...(diff.added ?? []).map((p) => [p, "added"] as [string, What]),
+  ];
   for (const [p, what] of candidates.sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const storePath = `${set}/${p}`;
     const now = what === "removed" ? null : after.get(p) ?? null;
     for (const ticket of ticketsOf(store, storePath)) {
-      // Un lien qui a déjà ce hash (le même dépôt renvoyé) ne compte pas.
+      // Un lien qui a déjà ce hash (le même dépôt renvoyé) ne compte pas ; un
+      // fichier ajouté ne compte que pour un lien qui l'avait perdu (null).
       const link = readLinks(store, ticket).find((l) => l.path === storePath);
-      if (link === undefined || link.hash === now) continue;
+      if (link === undefined || link.hash === now || (what === "added" && link.hash !== null)) continue;
       touched.set(ticket, [...(touched.get(ticket) ?? []), { path: storePath, what }]);
     }
   }
@@ -47,8 +52,9 @@ export function recordChange(
   mkdirSync(dir);
   const kept = new Set<string>();
   for (const paths of touched.values()) {
-    for (const { path } of paths) {
-      if (kept.has(path)) continue;
+    for (const { path, what } of paths) {
+      // Un fichier remis n'a pas d'avant.
+      if (what === "added" || kept.has(path)) continue;
       kept.add(path);
       const inSet = path.slice(set.length + 1);
       const to = join(dir, "before", set, inSet);

@@ -388,6 +388,8 @@ const TICKET_REPLY = {
     { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, text: "The list\nmore" },
     { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", text: "The API" },
     { id: "T-1.3", ticket: "T-1", repository: "web", position: 1, rank: 3, status: "ready", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Fix it" },
+    // Annulé : ni dans le compte des correctifs, ni dans les sous-tâches à finir.
+    { id: "T-1.4", ticket: "T-1", repository: "web", position: 1, rank: 4, status: "cancelled", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Dropped" },
   ],
   requests: [], comments: [],
 };
@@ -410,7 +412,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
     ] }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 0, spec: "# Spec\n", answers: "A1\n", lastQa: null,
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null,
   });
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;

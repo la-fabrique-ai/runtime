@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isTicketId } from "../tickets/model.ts";
+import { ConnectorError, isTicketId } from "../tickets/model.ts";
 
 export type BriefLink = { path: string; hash: string | null };
 
@@ -106,19 +106,22 @@ export function setTotals(store: string, set: string): { files: number; bytes: n
 const linksDir = (store: string) => join(store, ".forge", "links");
 export const linksPath = (store: string, ticket: string): string => join(linksDir(store), `${ticket}.json`);
 
+// Un fichier de liens abîmé est un refus qui nomme le fichier dans le dossier
+// des briefs, jamais un chemin de l'hôte : le message va jusqu'au Pilote.
 export function readLinks(store: string, ticket: string): BriefLink[] {
   const file = linksPath(store, ticket);
   if (!existsSync(file)) return [];
+  const damaged = () => new ConnectorError(`the brief links of ${ticket} (.forge/links/${ticket}.json) are damaged`);
   let v: unknown;
   try {
     v = JSON.parse(readFileSync(file, "utf8"));
   } catch {
-    throw new Error(`${file} is damaged`);
+    throw damaged();
   }
   const links = (v as { version?: unknown; links?: unknown })?.links;
   if ((v as { version?: unknown })?.version !== 1 || !Array.isArray(links) ||
     !links.every((l) => splitStorePath((l as BriefLink)?.path) !== null && ((l as BriefLink).hash === null || typeof (l as BriefLink).hash === "string"))) {
-    throw new Error(`${file} is damaged`);
+    throw damaged();
   }
   return (links as BriefLink[]).map((l) => ({ path: l.path, hash: l.hash }));
 }
@@ -141,28 +144,30 @@ export function ticketsOf(store: string, storePath: string): string[] {
 
 // ------------------------------------------------------------------ les marques du Pilote
 
-// Dans le dossier d'un jeu : les fichiers que le Pilote a écrits et que
-// l'humain n'a pas encore rapportés, chacun avec son hash quand il l'a écrit.
-export const PILOT_MARKS = ".forge/pilot.json";
+// Les fichiers que le Pilote a écrits et que l'humain n'a pas encore rapportés,
+// chacun avec son hash quand il l'a écrit : un fichier par jeu, hors du dossier
+// du jeu (`.forge/pilot/<jeu>.json`), qu'un dépôt échange sans jamais y toucher.
+export const pilotMarksPath = (store: string, set: string): string => join(store, ".forge", "pilot", `${set}.json`);
 
 export function readPilotMarks(store: string, set: string): Record<string, string> {
-  const file = join(store, set, PILOT_MARKS);
+  const file = pilotMarksPath(store, set);
   if (!existsSync(file)) return {};
+  const damaged = () => new ConnectorError(`the Pilot's marks of ${set} (.forge/pilot/${set}.json) are damaged`);
   let v: unknown;
   try {
     v = JSON.parse(readFileSync(file, "utf8"));
   } catch {
-    throw new Error(`${file} is damaged`);
+    throw damaged();
   }
   const files = (v as { files?: unknown })?.files;
   if ((v as { version?: unknown })?.version !== 1 || typeof files !== "object" || files === null || Array.isArray(files) ||
     !Object.entries(files).every(([k, h]) => isBriefPath(k) && typeof h === "string")) {
-    throw new Error(`${file} is damaged`);
+    throw damaged();
   }
   return { ...(files as Record<string, string>) };
 }
 
 export function writePilotMarks(store: string, set: string, files: Record<string, string>): void {
-  mkdirSync(join(store, set, ".forge"), { recursive: true });
-  writeAtomic(join(store, set, PILOT_MARKS), `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
+  mkdirSync(join(store, ".forge", "pilot"), { recursive: true });
+  writeAtomic(pilotMarksPath(store, set), `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
 }

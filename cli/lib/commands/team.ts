@@ -616,7 +616,7 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   }).filter((s) => s.subtasks.length > 0);
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
-    fixes: subtasks.filter((s) => s.kind === "fix").length,
+    fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
     unfinished: subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id),
     cancelled: subtasks.filter((s) => s.status === "cancelled").length,
     spec: mission.spec, answers: mission.answers,

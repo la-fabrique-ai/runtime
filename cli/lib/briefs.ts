@@ -3,8 +3,8 @@
 // jamais le contenu d'un brief, sinon pour le hacher ou le copier.
 //
 // À côté des jeux, forge garde ce qui est à lui sous `.forge/` (les liens des
-// tickets, les changements, plans b et c), et dans chaque jeu `.forge/pilot.json` :
-// les fichiers que le Pilote a écrits et que l'humain n'a pas encore rapportés.
+// tickets, les changements, plans b et c, et `.forge/pilot/<jeu>.json` : les
+// fichiers que le Pilote a écrits et que l'humain n'a pas encore rapportés).
 import { createHash } from "node:crypto";
 import {
   chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync,
@@ -21,7 +21,7 @@ export const BRIEF_BOUNDS = { files: 5000, fileBytes: 26_214_400, setBytes: 209_
 
 // Les règles d'un jeu et d'un chemin, et les marques du Pilote : écrites dans
 // le dossier de l'orchestrateur, qui n'importe rien d'autre.
-export { isBriefPath, isSetName, PILOT_MARKS, readPilotMarks, writePilotMarks } from "./orchestrator/links.ts";
+export { isBriefPath, isSetName, pilotMarksPath, readPilotMarks, writePilotMarks } from "./orchestrator/links.ts";
 
 // Le dossier des briefs sur l'hôte, `~/` résolu, créé en 0700. Il ne se loge
 // ni dans la base des tickets, ni dans les miroirs, ni dans les workspaces :

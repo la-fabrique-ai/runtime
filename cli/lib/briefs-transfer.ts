@@ -83,6 +83,8 @@ function readAt(fd: number, length: number, position: number): Buffer {
 function entries(fd: number, total: number): Entry[] {
   const out: Entry[] = [];
   const seen = new Set<string>();
+  const fileSet = new Set<string>();
+  const dirSet = new Set<string>();
   let files = 0;
   let bytes = 0;
   let at = 0;
@@ -117,6 +119,14 @@ function entries(fd: number, total: number): Entry[] {
     if (!isBriefPath(path)) throw refuse(`${name} is not a path of a brief set`);
     if (seen.has(path)) throw refuse(`${path} is in the archive twice`);
     seen.add(path);
+    // Un chemin est un fichier ou un dossier, jamais les deux.
+    const parents = path.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
+    const asFile = [...parents].find((q) => fileSet.has(q));
+    if (asFile !== undefined) throw refuse(`${asFile} is both a file and a folder`);
+    if (!isDir && dirSet.has(path)) throw refuse(`${path} is both a file and a folder`);
+    for (const q of parents) dirSet.add(q);
+    if (isDir) dirSet.add(path);
+    else fileSet.add(path);
     if (!isDir) {
       if (size > BRIEF_BOUNDS.fileBytes) throw refuse(`${path} is larger than ${BRIEF_BOUNDS.fileBytes / MIB} MiB`);
       files += 1;
@@ -129,19 +139,18 @@ function entries(fd: number, total: number): Entry[] {
   }
 }
 
-// Déballe les entrées vérifiées dans `dest` : des dossiers 0775, des fichiers
-// 0664 créés en exclusif (O_EXCL ne suit aucun lien). Le groupe, celui de
-// l'ACL du dossier des briefs dans le contrôle, laisse l'orchestrateur y
-// remplacer un fichier (write-brief, plan b).
+// Déballe les entrées vérifiées dans `dest` : des dossiers 0755, des fichiers
+// 0644 créés en exclusif (O_EXCL ne suit aucun lien). L'hôte est le seul à
+// écrire dans le dossier des briefs ; le contrôle le lit.
 function unpack(fd: number, list: Entry[], dest: string): void {
   for (const e of list) {
     const target = join(dest, e.path);
     if (e.kind === "dir") {
-      mkdirSync(target, { recursive: true, mode: 0o775 });
+      mkdirSync(target, { recursive: true, mode: 0o755 });
       continue;
     }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o775 });
-    const out = openSync(target, "wx", 0o664);
+    mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
+    const out = openSync(target, "wx", 0o644);
     try {
       for (let done = 0; done < e.size;) {
         const chunk = readAt(fd, Math.min(MIB, e.size - done), e.offset + done);
@@ -187,16 +196,25 @@ function diff(before: { path: string; hash: string }[], after: { path: string; h
   };
 }
 
+// Un échange interrompu entre ses deux renames (un processus tué) laisse le
+// jeu de côté, sans dossier à sa place : il y revient, le plus récent d'abord.
+function restoreAside(store: string, set: string): void {
+  if (lstatSync(join(store, set), { throwIfNoEntry: false }) !== undefined) return;
+  const aside = readdirSync(store).filter((n) => n.startsWith(`.old-${set}-`))
+    .map((n) => ({ n, at: lstatSync(join(store, n)).mtimeMs })).sort((a, b) => b.at - a.at);
+  if (aside.length > 0) renameSync(join(store, aside[0]!.n), join(store, set));
+}
+
 // `forge team briefs-receive <set>` : l'archive `archive` remplace le jeu.
 export function receiveSet(store: string, set: string, archive: string): Received {
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   dropLeftovers(store, archive);
-  const staging = join(store, `.staging-${randomUUID()}`);
+  restoreAside(store, set);
+  const staging = join(store, `.staging-${set}-${randomUUID()}`);
   const fd = openSync(archive, "r");
   try {
     const list = entries(fd, statSync(archive).size);
-    // Il devient le jeu : son groupe aussi (ses droits passent par le rename).
-    mkdirSync(staging, { mode: 0o770 });
+    mkdirSync(staging, { mode: 0o755 });
     unpack(fd, list, staging);
     walkCheck(staging);
     const current = join(store, set);
@@ -208,31 +226,23 @@ export function receiveSet(store: string, set: string, archive: string): Receive
     const before = exists ? listSet(store, set) : [];
     const after = listSet(store, staging.slice(store.length + 1));
     // Ce que le Pilote a écrit et que personne n'a rapporté ne se perd pas.
-    if (exists) {
-      const now = new Map(after.map((f) => [f.path, f.hash]));
-      for (const [path, hash] of Object.entries(readPilotMarks(store, set))) {
-        if (now.get(path) !== hash) throw refuse(`${path} was written by the Pilot and never pulled: forge briefs pull first`);
-      }
+    // Ses marques vivent hors du dossier du jeu : l'échange n'y touche jamais.
+    const now = new Map(after.map((f) => [f.path, f.hash]));
+    for (const [path, hash] of Object.entries(readPilotMarks(store, set))) {
+      if (now.get(path) !== hash) throw refuse(`${path} was written by the Pilot and never pulled: forge briefs pull first`);
     }
     // Avant l'échange, le jeu encore là : l'avant de ce qui change dans les briefs d'un ticket.
     const d = diff(before, after);
-    const record = exists ? recordChange(store, set, current, d, new Map(after.map((f) => [f.path, f.hash]))) : null;
-    if (exists && existsSync(join(current, ".forge"))) renameSync(join(current, ".forge"), join(staging, ".forge"));
-    try {
-      if (exists) {
-        const old = join(store, `.old-${randomUUID()}`);
-        renameSync(current, old);
-        renameSync(staging, current);
-        rmSync(old, { recursive: true, force: true });
-      } else {
-        renameSync(staging, current);
-      }
-    } catch (e) {
-      // Le `.forge` du jeu revient à sa place si l'échange n'a pas eu lieu.
-      if (existsSync(join(staging, ".forge")) && existsSync(current) && !existsSync(join(current, ".forge"))) {
-        renameSync(join(staging, ".forge"), join(current, ".forge"));
-      }
-      throw e;
+    const record = exists ? recordChange(store, set, current, d, now) : null;
+    if (exists) {
+      // Mis de côté sous un nom qui dit son jeu : un échange interrompu entre
+      // les deux renames est repris par le dépôt suivant (restoreAside).
+      const old = join(store, `.old-${set}-${randomUUID()}`);
+      renameSync(current, old);
+      renameSync(staging, current);
+      rmSync(old, { recursive: true, force: true });
+    } else {
+      renameSync(staging, current);
     }
     return { ...d, change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) } };
   } finally {

@@ -55,3 +55,16 @@ test("a deposit that changes only unlinked files records nothing; the same depos
   assert.equal(deposit({ "s1.md": "two", "free.md": "y" }).change, null);
   assert.equal(deposit({ "s1.md": "three", "free.md": "y" }).change?.number, 2);
 });
+
+// Relecture de la PR 215, point 3 : un fichier lié retiré, puis remis, compte comme un changement.
+test("a linked file removed, then put back, takes its hash again at the next deposit and counts as a change", () => {
+  deposit({ "s1.md": "one", "free.md": "x" });
+  writeLinks(store, "T-1", [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }]);
+  assert.equal(deposit({ "free.md": "x" }).change?.number, 1);
+  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/s1.md", hash: null }]);
+  const back = deposit({ "s1.md": "one again", "free.md": "x" });
+  assert.deepEqual(back.change, { number: 2, tickets: ["T-1"] });
+  const c = JSON.parse(readFileSync(join(changeDir(2), "change.json"), "utf8"));
+  assert.deepEqual(c.tickets, [{ ticket: "T-1", paths: [{ path: "shop/s1.md", what: "added" }] }]);
+  assert.equal(readLinks(store, "T-1")[0]!.hash, hashBrief(store, "shop/s1.md"));
+});

@@ -148,6 +148,14 @@ async function pull(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     const known = record?.set === set ? record.files : {};
     // Everything decided before anything is written: one refusal writes nothing.
     for (const f of incoming) {
+      // Never through a link of the human's folder, nor onto one.
+      const parts = f.path.split("/");
+      for (let i = 1; i <= parts.length; i++) {
+        const rel = parts.slice(0, i).join("/");
+        if (lstatSync(join(dir, rel), { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+          throw new ForgeError(`${printable(f.path)}: ${printable(rel)} is a link in your folder: pull never writes through it`);
+        }
+      }
       const local = join(dir, f.path);
       if (!existsSync(local)) continue;
       const now = hashFile(local);

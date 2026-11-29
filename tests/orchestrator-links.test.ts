@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashBrief, linksPath, readLinks, ticketsOf, writeLinks } from "../cli/lib/orchestrator/links.ts";
+import { ConnectorError } from "../cli/lib/tickets/model.ts";
 
 let store: string;
 beforeEach(() => {
@@ -22,7 +23,9 @@ test("links are written then read back; none is an empty list; a damaged file na
   assert.deepEqual(readLinks(store, "T-1"), links);
   assert.equal(linksPath(store, "T-1"), join(store, ".forge", "links", "T-1.json"));
   writeFileSync(linksPath(store, "T-2"), "{");
-  assert.throws(() => readLinks(store, "T-2"), new RegExp(`${linksPath(store, "T-2").replace(/[.]/g, "\\.")} is damaged`));
+  // A refusal of the connector (its message reaches the Pilot), naming the file inside the store, never a host path.
+  assert.throws(() => readLinks(store, "T-2"),
+    (e: Error) => e instanceof ConnectorError && e.message === "the brief links of T-2 (.forge/links/T-2.json) are damaged");
 });
 
 test("hashBrief: a regular file of the store; null for a folder, a symbolic link, ../x and a path under .forge", () => {

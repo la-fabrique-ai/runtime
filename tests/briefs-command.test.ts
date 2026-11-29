@@ -2,7 +2,7 @@
 // faux hôte (ssh scripté), git réel.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
@@ -107,4 +107,15 @@ test("a pull writes the Pilot's new file, then refuses one that changed here sin
   assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "mine");
   assert.ok(!existsSync(join(dir, "other.md")), "nothing written");
   assert.ok(!second.calls.some((c) => c.join(" ").includes("briefs-sent")));
+});
+
+// Relecture de la PR 215, point 3 : jamais d'écriture à travers un lien du dossier de l'humain.
+test("a pull refuses to write through a parent folder that is a link in the human's folder", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  const elsewhere = folder("elsewhere", {});
+  symlinkSync(elsewhere, join(dir, "notes"));
+  const pilot = folder("pilot", { "notes/new.md": "new" });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["notes/new.md"]) }] });
+  await assert.rejects(cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), /notes\/new\.md: notes is a link in your folder: pull never writes through it/);
+  assert.deepEqual(readdirSync(elsewhere), []);
 });

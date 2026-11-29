@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashFile, readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
@@ -168,4 +168,29 @@ test("briefs-send and a deposit never follow a set folder replaced by a link", (
   symlinkSync(join(root, "outside"), join(store, "other"));
   assert.throws(() => receiveSet(store, "other", archive(v1, ["a.md"])), /other is not a folder of the brief store/);
   assert.deepEqual(listSets(store).map((s) => s.set), ["shop"]);
+});
+
+// Relecture de la PR 215, point 3.
+test("a crash between the two renames of a swap loses neither the Pilot's marks nor the set", () => {
+  const v1 = folder("v1", { "a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["a.md"]));
+  writeFileSync(join(store, "shop", "pilot.md"), "from the Pilot");
+  writePilotMarks(store, "shop", { "pilot.md": hashFile(join(store, "shop", "pilot.md")) });
+  // The swap stopped between its two renames: the set is aside, the new tree in staging.
+  renameSync(join(store, "shop"), join(store, ".old-shop-crashed"));
+  mkdirSync(join(store, ".staging-shop-crashed"));
+  // The next deposit drops the Pilot's file: refused, the marks still there; the set is back.
+  assert.throws(() => receiveSet(store, "shop", archive(v1, ["a.md"])), /pilot\.md was written by the Pilot and never pulled/);
+  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["pilot.md"]);
+  assert.equal(readFileSync(join(store, "shop", "pilot.md"), "utf8"), "from the Pilot");
+});
+
+test("an archive holding a file and then a folder of the same name is refused as a deposit", () => {
+  const one = folder("one", { "a": "x" });
+  const two = folder("two", { "a/b.md": "y" });
+  const tar = join(root, "both.tar");
+  const r = spawnSync("tar", ["-cf", tar, "-C", one, "a", "-C", two, "a/b.md"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.throws(() => receiveSet(store, "shop", tar), /the deposit is refused: a is both a file and a folder/);
+  assert.deepEqual(leftovers(), []);
 });
