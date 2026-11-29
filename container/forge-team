@@ -138,7 +138,7 @@ function controlRequest(command, args) {
       return { op: "cancel-subtasks", id: args[0], subtasks: args.slice(1) };
     case "write-brief":
       exactly(2, "a brief set and a path ending in .md");
-      return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief") };
+      return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief", true) };
     case "create-tickets": {
       exactly(0, "no argument");
       const shape = "create-tickets reads a JSON array of {title, text, repository, base?, briefs} on stdin";
@@ -168,8 +168,9 @@ function controlRequest(command, args) {
   }
 }
 
-// Tout stdin, ses sauts de ligne finaux retirés (\r compris) ; un terminal n'est pas un texte.
-function readStdin(what) {
+// Tout stdin, ses sauts de ligne finaux retirés (\r compris), sauf `verbatim`
+// (un brief, copié tel quel) ; un terminal n'est pas un texte.
+function readStdin(what, verbatim = false) {
   if (process.stdin.isTTY) usage(`${what} is read from stdin, not from a terminal`);
   let text;
   try {
@@ -177,7 +178,7 @@ function readStdin(what) {
   } catch {
     usage(`cannot read the ${what} from stdin`);
   }
-  text = text.replace(/[\r\n]+$/, "");
+  if (!verbatim) text = text.replace(/[\r\n]+$/, "");
   if (text.trim() === "") usage(`the ${what} on stdin is empty`);
   return text;
 }

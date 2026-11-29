@@ -233,3 +233,11 @@ test("control: cancel-subtasks sends the ticket and the sub-tasks; without a sub
   assert.equal(received[0], JSON.stringify({ op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }));
   assert.equal((await control(["cancel-subtasks", "T-1"])).code, 64);
 });
+
+// Un brief s'écrit tel quel : son saut de ligne final compris.
+test("control: write-brief sends its stdin verbatim, the final newline kept", async () => {
+  answer = '{"ok":true,"tickets":[]}';
+  const r = await control(["write-brief", "notes", "tech.md"], "# Tech\n\n");
+  assert.deepEqual([r.code, r.stdout], [0, "ok\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "write-brief", set: "notes", path: "tech.md", text: "# Tech\n\n" }));
+});
