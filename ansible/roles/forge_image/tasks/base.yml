@@ -24,4 +24,6 @@
       - ca-certificates
       - acl  # setfacl: the ticket base's default ACL (the orchestrator's user and aiuser share it)
       - jq  # for the agent's own scripts (container/pre-bash.sh no longer runs in containers)
+      # Claude Code renders a PDF's pages with pdftoppm: a mockup among a ticket's briefs (la-fabrique-ai/runtime#208)
+      - poppler-utils
     state: present
