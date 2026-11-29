@@ -56,11 +56,11 @@ const setFiles = (set: string) => {
 test("a clean deposit replaces the set and says what was added, changed and removed", () => {
   const v1 = folder("v1", { "a.md": "a", "epics/e 1/tickets.toml": "t", "gone.md": "g" });
   assert.deepEqual(receiveSet(store, "shop", archive(v1, ["a.md", "epics/e 1/tickets.toml", "gone.md"])),
-    { added: ["a.md", "epics/e 1/tickets.toml", "gone.md"], changed: [], removed: [] });
+    { added: ["a.md", "epics/e 1/tickets.toml", "gone.md"], changed: [], removed: [], change: null });
   const long = `${"d".repeat(150)}/${"f".repeat(200)}.md`;
   const v2 = folder("v2", { "a.md": "a2", "epics/e 1/tickets.toml": "t", [long]: "long" });
   assert.deepEqual(receiveSet(store, "shop", archive(v2, ["a.md", "epics/e 1/tickets.toml", long])),
-    { added: [long], changed: ["a.md"], removed: ["gone.md"] });
+    { added: [long], changed: ["a.md"], removed: ["gone.md"], change: null });
   assert.deepEqual(setFiles("shop"), { "a.md": "a2", "epics/e 1/tickets.toml": "t", [long]: "long" });
   assert.deepEqual(leftovers(), []);
 });

@@ -488,7 +488,7 @@ test("team briefs-receive takes an archive on stdin and prints what changed; bri
   writeArchive(tar, src, ["a.md"]);
   const { ctx } = project();
   assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
-  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: ["a.md"], changed: [], removed: [] });
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: ["a.md"], changed: [], removed: [], change: null });
   assert.ok(existsSync(join(home, ".local", "share", "agent-forge", "briefs", "shop", "a.md")));
   const listed = project().ctx;
   assert.equal(await cmdTeam(listed, ["briefs-list"]), 0);

@@ -16,6 +16,7 @@ import {
 import { dirname, join } from "node:path";
 import { ForgeError } from "./context.ts";
 import { BRIEF_BOUNDS, hashFile, isBriefPath, isSetName, listSet, readPilotMarks, writePilotMarks } from "./briefs.ts";
+import { recordChange } from "./briefs-changes.ts";
 
 const BLOCK = 512;
 const MIB = 1024 * 1024;
@@ -23,6 +24,10 @@ const MIB = 1024 * 1024;
 const META_MAX = 64 * 1024;
 
 export type SetDiff = { added: string[]; changed: string[]; removed: string[] };
+// `change` : le changement que le dépôt a enregistré dans les briefs d'un
+// ticket (briefs-changes.ts), null sans.
+// Les chemins de chaque ticket se relisent dans `change.json` du changement.
+export type Received = SetDiff & { change: { number: number; tickets: string[] } | null };
 export type SentFile = { path: string; hash: string };
 
 const refuse = (why: string) => new ForgeError(`the deposit is refused: ${why}`);
@@ -177,7 +182,7 @@ function diff(before: { path: string; hash: string }[], after: { path: string; h
 }
 
 // `forge team briefs-receive <set>` : l'archive `archive` remplace le jeu.
-export function receiveSet(store: string, set: string, archive: string): SetDiff {
+export function receiveSet(store: string, set: string, archive: string): Received {
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   dropLeftovers(store, archive);
   const staging = join(store, `.staging-${randomUUID()}`);
@@ -198,8 +203,11 @@ export function receiveSet(store: string, set: string, archive: string): SetDiff
       for (const [path, hash] of Object.entries(readPilotMarks(store, set))) {
         if (now.get(path) !== hash) throw refuse(`${path} was written by the Pilot and never pulled: forge briefs pull first`);
       }
-      if (existsSync(join(current, ".forge"))) renameSync(join(current, ".forge"), join(staging, ".forge"));
     }
+    // Avant l'échange, le jeu encore là : l'avant de ce qui change dans les briefs d'un ticket.
+    const d = diff(before, after);
+    const record = exists ? recordChange(store, set, current, d, new Map(after.map((f) => [f.path, f.hash]))) : null;
+    if (exists && existsSync(join(current, ".forge"))) renameSync(join(current, ".forge"), join(staging, ".forge"));
     try {
       if (exists) {
         const old = join(store, `.old-${randomUUID()}`);
@@ -216,7 +224,7 @@ export function receiveSet(store: string, set: string, archive: string): SetDiff
       }
       throw e;
     }
-    return diff(before, after);
+    return { ...d, change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) } };
   } finally {
     closeSync(fd);
     rmSync(staging, { recursive: true, force: true });
