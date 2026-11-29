@@ -108,7 +108,7 @@ async function main(): Promise<number> {
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
       channel = serveChannel({
-        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs,
+        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host,
       }, { path: args.channel, group: args.channelGroup }, stopChannel.signal);
       // Un canal qui ne s'ouvre pas arrête le processus : systemd le relance.
       channel.catch((e) => {

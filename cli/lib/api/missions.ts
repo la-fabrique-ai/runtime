@@ -64,20 +64,21 @@ export type MissionRequest =
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
   | { op: "done"; report: string | null; qa: unknown }
   | { op: "ask"; text: string; recommended: string | null }
-  | { op: "stack"; branches: StackBranch[] };
+  | { op: "stack"; branches: StackBranch[] }
+  | { op: "seen"; branches: { repository: string; branch: string }[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack"],
+  control: ["status", "assign", "release", "events", "stack", "seen"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"],
+  stack: ["branches"], seen: ["branches"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -126,6 +127,23 @@ function parseStack(v: unknown): StackBranch[] {
     if (typeof base !== "string") throw new ForgeError(`${where}.base must be a string`);
     checkBase(base, branch.slice("agent/".length), "stack");
     return { repository, branch, base };
+  });
+}
+
+// Les branches d'un `seen` : au plus STACK_MAX, chacune exactement
+// `repository` et `branch` (agent/<sous-tâche>).
+function parseSeenBranches(v: unknown): { repository: string; branch: string }[] {
+  if (!Array.isArray(v) || v.length > STACK_MAX) throw new ForgeError(`seen: branches must be a list of at most ${STACK_MAX}`);
+  return v.map((b, i) => {
+    const where = `seen: branches[${i}]`;
+    if (!isObj(b)) throw new ForgeError(`${where} must be an object`);
+    unknownFields(where, b, ["repository", "branch"]);
+    const { repository, branch } = b;
+    if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError(`${where}.repository is not a repository name`);
+    if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
+      throw new ForgeError(`${where}.branch must be agent/<sub-task>`);
+    }
+    return { repository, branch };
   });
 }
 
@@ -290,6 +308,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
+    case "seen":
+      return { op: "seen", branches: parseSeenBranches(json.branches) };
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -467,6 +487,17 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       const states = await stack(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "seen": {
+      for (const b of req.branches) {
+        if (!Object.hasOwn(p.repositories, b.repository)) throw new ForgeError(`repository ${b.repository} is not declared in the project`);
+      }
+      const out: { branch: string; seen: boolean }[] = [];
+      for (const b of req.branches) {
+        const inMirror = (await mirrorTip(d.ctx, repoTeamMirror(b.repository), `refs/heads/${b.branch}`)) !== null;
+        out.push({ branch: b.branch, seen: inMirror || branchRecord(b.repository, b.branch) !== null });
+      }
+      return { reply: () => ({ ok: true, branches: out }), quiet: true };
     }
     case "done":
     case "ask": {

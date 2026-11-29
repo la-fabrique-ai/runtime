@@ -962,3 +962,17 @@ test("a brief that is a folder, one gone from the store, and briefs over 50 MiB 
     assert.equal(keys(E1)[MISSION_KEY], undefined, "nothing recorded");
   }
 });
+
+// Plan c des briefs, tâche 4 : l'hôte dit quelles branches il a déjà vues (cancel-subtasks).
+test("seen: a branch in the team mirror or named by a branch record is seen; another is not; an executor may not ask", async () => {
+  recordBranch({ branch: "agent/T-1.3", repository: "web", ticket: "T-1", subtask: "T-1.3", base: "origin/main", executor: E1 });
+  setup([tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", "abc"), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.3", null),
+    tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.4", null)]);
+  const branches = ["agent/T-1.2", "agent/T-1.3", "agent/T-1.4"].map((branch) => ({ repository: "web", branch }));
+  assert.deepEqual(await call(CONTROL, { op: "seen", branches }), { ok: true, branches: [
+    { branch: "agent/T-1.2", seen: true }, { branch: "agent/T-1.3", seen: true }, { branch: "agent/T-1.4", seen: false },
+  ] });
+  assert.deepEqual(d.journal.entries(), []);
+  assert.deepEqual(await call(E1, { op: "seen", branches }), { ok: false, error: "seen is not a verb of the executor container" });
+  await withHost(async (host) => assert.deepEqual((await host.seen(branches)).map((b) => b.seen), [true, true, false]));
+});

@@ -99,6 +99,9 @@ export interface HostApi {
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
+  // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
+  seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
 }
 
 export class HostError extends Error {}
@@ -190,6 +193,14 @@ function parseStack(r: Obj, asked: number): StackState[] {
   });
 }
 
+function parseSeen(r: Obj, asked: number): { branch: string; seen: boolean }[] {
+  if (!exact(r, ["ok", "branches"]) || !Array.isArray(r.branches) || r.branches.length !== asked) throw new Error("réponse seen invalide");
+  return (r.branches as unknown[]).map((b) => {
+    if (!exact(b, ["branch", "seen"]) || !isStr(b.branch) || typeof b.seen !== "boolean") throw new Error("état de branche invalide");
+    return { branch: b.branch, seen: b.seen };
+  });
+}
+
 // La réponse entière : ses clés sont exactement `ok`, `events` et `last`.
 function parseEvents(r: Obj): { events: HostEvent[]; last: number } {
   if (!exact(r, ["ok", "events", "last"])) throw new Error("réponse events invalide");
@@ -263,5 +274,6 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
   };
 }

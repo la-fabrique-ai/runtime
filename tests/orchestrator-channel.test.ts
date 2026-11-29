@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
+import type { HostApi } from "../cli/lib/orchestrator/host.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../cli/lib/orchestrator/links.ts";
@@ -101,7 +102,7 @@ test("Review Focus 3: write-mission on a spec ticket is read back by mission; on
   assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: "# Spec\n", answers: null, split: null } });
   const r = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /^T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review$/);
+  assert.match((r as { error: string }).error, /^T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief$/);
   // En revue : le Pilote met la spec à jour avant les correctifs qui la changent.
   await tickets.setTicketStatus({ id, status: "human-review" });
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec, exit code 3\n" }), { ok: true });
@@ -188,7 +189,7 @@ test("create-fixes: refused on a ticket not in review, and as a whole when one i
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, text: "x" }] }),
-    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review" });
+    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review, or stopped by a changed brief" });
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
@@ -536,4 +537,66 @@ test("brief-changed: a ticket in human-review gets a comment, a done one nothing
   await tickets.setTicketStatus({ id: "T-1", status: "done" });
   assert.deepEqual(await human(d, CHANGED("T-1", 3)), { ok: true, outcome: "ignored" });
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
+});
+
+// Plan c des briefs, tâche 4 : sur un ticket arrêté par un brief, le Pilote met
+// la spec à jour, crée des correctifs, annule et redécoupe.
+function hostSeeing(seen: string[], held: { name: string; subtask: string }[] = []): HostApi {
+  return {
+    status: async () => held.map((h) => ({ name: h.name, mission: { kind: "dev", ticket: h.subtask.split(".")[0]!, subtask: h.subtask, repository: "web", branch: `agent/${h.subtask}`, base: "origin/main" }, session: "working" })),
+    seen: async (bs: { branch: string }[]) => bs.map((b) => ({ branch: b.branch, seen: seen.includes(b.branch) })),
+  } as unknown as HostApi;
+}
+async function stopped(): Promise<{ d: ChannelDeps; tickets: Connector }> {
+  const { d, tickets } = await setup();
+  for (const n of [2, 3]) await tickets.createSubtask({ ticket: "T-1", repository: "web", position: n, rank: n, kind: "implementation", text: `s${n}` });
+  await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge brief] change 1\nshop/s1.md\n" });
+  d.host = hostSeeing([]);
+  return { d, tickets };
+}
+
+test("on a ticket in dev stopped by a changed brief, write-mission and create-fixes succeed and the ticket stays dev", async () => {
+  const { d, tickets } = await stopped();
+  assert.deepEqual(await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "# New spec\n" }), { ok: true });
+  const r = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, text: "the new part" }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
+});
+
+test("on a ticket in dev with no brief-change request, write-mission and create-fixes are refused as today", async () => {
+  const { d } = await setup();
+  const w = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
+  assert.deepEqual(w, { ok: false, error: "T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief" });
+  const f = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, text: "x" }] });
+  assert.equal(f.ok, false);
+  assert.match((f as { error: string }).error, /or stopped by a changed brief/);
+});
+
+test("cancel-subtasks cancels ready sub-tasks never handed out; one in-dev, held, or whose branch the host saw refuses the whole list", async () => {
+  const { d, tickets } = await stopped();
+  assert.deepEqual(await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }), { ok: true, cancelled: ["T-1.2", "T-1.3"] });
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.status), ["ready", "cancelled", "cancelled"]);
+  // Already cancelled: accepted, unchanged.
+  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] })).ok, true);
+  for (const n of [4, 5]) await tickets.createSubtask({ ticket: "T-1", repository: "web", position: n, rank: n, kind: "implementation", text: `s${n}` });
+  await tickets.setSubtaskStatus({ id: "T-1.4", status: "in-dev" });
+  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5", "T-1.4"] })).ok, false);
+  d.host = hostSeeing(["agent/T-1.5"]);
+  const seen = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5"] });
+  assert.equal(seen.ok, false);
+  d.host = hostSeeing([], [{ name: "agent-executor-1", subtask: "T-1.5" }]);
+  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5"] })).ok, false);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === "T-1.5")!.status, "ready");
+});
+
+test("cancel-subtasks on a ticket that is not stopped by a changed brief is refused", async () => {
+  const { d } = await setup();
+  d.host = hostSeeing([]);
+  const r = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.1"] });
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, /stopped by a changed brief/);
+  d.host = null;
+  const { d: s } = await stopped();
+  s.host = null;
+  assert.deepEqual(await ask(s, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] }), { ok: false, error: "the host does not answer" });
 });

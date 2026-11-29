@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
+import type { HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
@@ -33,7 +34,11 @@ import {
 
 // `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
 // les verbes des briefs répondent `no brief store`.
-export type ChannelDeps = { tickets: Connector; problems: () => string[]; log: (line: string) => void; briefs?: string | null };
+// `host` : l'API de l'hôte, pour `cancel-subtasks` (quelles branches il a vues,
+// qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
+export type ChannelDeps = {
+  tickets: Connector; problems: () => string[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
+};
 export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
 // Des plafonds contre un client emballé : une ligne, un fichier de mission (la
@@ -76,6 +81,7 @@ const VERBS: VerbSet = {
   "create-tickets": { need: ["tickets"] },
   "link-briefs": { need: ["id", "briefs"] },
   "write-brief": { need: ["set", "path", "text"] },
+  "cancel-subtasks": { need: ["id", "subtasks"] },
 };
 // Les bornes d'un jeu (spec des briefs, §6.1), que l'écriture du Pilote respecte aussi.
 const SET_FILES_MAX = 5000;
@@ -93,14 +99,23 @@ function text(v: unknown, what: string, max = CHANNEL_TEXT_MAX): string {
   return v;
 }
 
-async function inSpec(tickets: Connector, id: string, what: string, also: TicketStatus[] = []): Promise<Ticket> {
+// `stopped` : un ticket arrêté par un brief changé est accepté aussi.
+async function inSpec(tickets: Connector, id: string, what: string, also: TicketStatus[] = [], stopped = false): Promise<Ticket> {
   const t = await tickets.getTicket({ id });
   const allowed: TicketStatus[] = ["spec", ...also];
-  if (!allowed.includes(t.status)) {
+  if (!allowed.includes(t.status) && !(stopped && await stoppedByBrief(tickets, t))) {
     const list = allowed.length === 1 ? allowed[0] : `${allowed.slice(0, -1).join(", ")} or ${allowed.at(-1)}`;
-    throw new ChannelError(`${id} is ${t.status}: ${what} only while the ticket is in ${list}`);
+    throw new ChannelError(`${id} is ${t.status}: ${what} only while the ticket is in ${list}${stopped ? ", or stopped by a changed brief" : ""}`);
   }
   return t;
+}
+
+// Un ticket `dev` ou `qa` qu'une demande de brief changé ouverte arrête (spec
+// des briefs, §6.3) : le Pilote peut y mettre la spec à jour, créer des
+// correctifs et annuler des sous-tâches, comme pour un ticket en revue.
+export async function stoppedByBrief(tickets: Connector, t: Ticket): Promise<boolean> {
+  if (t.status !== "dev" && t.status !== "qa") return false;
+  return (await tickets.listRequests({ ticket: t.id, open: true })).some(isBriefChange);
 }
 
 type StackItem = { repository: string; text: string };
@@ -337,7 +352,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const body = text(req.text, "write-mission: text", CHANNEL_FILE_MAX);
       // En revue aussi : un correctif qui change la spec la met d'abord à jour
       // (skill review), pour que la QA d'après teste contre la bonne.
-      await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"]);
+      await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"], true);
       await tickets.writeMission({ ticket: id, file: file as MissionFile, text: body });
       d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true };
@@ -371,6 +386,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return createTickets(d, newTickets(store(d), req.tickets));
     case "write-brief":
       return writeBrief(d, req);
+    case "cancel-subtasks":
+      return cancelSubtasks(d, ticketId(req.id), req.subtasks);
     case "link-briefs": {
       const id = ticketId(req.id);
       const dir = store(d);
@@ -415,6 +432,52 @@ const PEER_STATUSES: TicketStatus[] = ["pr-review", "human-review", "dev", "qa"]
 const PEER_TEXT_MAX = 16_384;
 const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+// `cancel-subtasks` (décision 46) : seulement sur un ticket arrêté par un brief
+// changé, et seulement des sous-tâches jamais lancées : `ready` (une déjà
+// annulée est acceptée), tenues par aucun exécuteur, dont l'hôte n'a jamais vu
+// la branche (une sous-tâche rendue avec une question a du travail sur sa
+// branche). Tout est vérifié avant le moindre changement.
+const CANCEL_MAX = 50;
+async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > CANCEL_MAX || !raw.every((x) => typeof x === "string")) {
+    throw new ChannelError(`cancel-subtasks: subtasks must be a list of 1 to ${CANCEL_MAX} sub-task ids`);
+  }
+  const ticket = await tickets.getTicket({ id });
+  if (!await stoppedByBrief(tickets, ticket)) {
+    throw new ChannelError(`${id} is ${ticket.status}: sub-tasks are cancelled only while the ticket is stopped by a changed brief`);
+  }
+  if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer");
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const named = (s: unknown) => (typeof s === "string" && /^[A-Za-z0-9.-]{1,40}$/.test(s) ? s : "something");
+  const list = (raw as string[]).map((sid) => {
+    const s = subtasks.find((x) => x.id === sid);
+    if (!s) throw new ChannelError(`cancel-subtasks: ${named(sid)} is not a sub-task of ${id}`);
+    if (s.status !== "ready" && s.status !== "cancelled") throw new ChannelError(`cancel-subtasks: ${s.id} is ${s.status}: what is built or under way is never cancelled`);
+    return s;
+  });
+  let held: Set<string>;
+  let seen: Map<string, boolean>;
+  try {
+    held = new Set((await d.host.status()).map((e) => e.mission?.subtask).filter((x): x is string => x !== undefined));
+    // Un correctif n'a pas de branche à lui : il n'est pas demandé.
+    const own = list.filter((s) => s.kind === "implementation" && s.status === "ready");
+    seen = new Map((await d.host.seen(own.map((s) => ({ repository: s.repository, branch: `agent/${s.id}` })))).map((b) => [b.branch, b.seen]));
+  } catch (e) {
+    throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  for (const s of list) {
+    if (s.status === "cancelled") continue;
+    if (held.has(s.id)) throw new ChannelError(`cancel-subtasks: ${s.id} is held by an executor`);
+    if (s.kind === "implementation" && seen.get(`agent/${s.id}`) === true) {
+      throw new ChannelError(`cancel-subtasks: ${s.id} was handed out before (its branch exists): fix it instead`);
+    }
+  }
+  for (const s of list) if (s.status !== "cancelled") await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
+  d.log(`cancel-subtasks ${id}: ${list.filter((s) => s.status !== "cancelled").length} cancelled`);
+  return { ok: true, cancelled: list.map((s) => s.id) };
+}
 
 // `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt : un
 // ticket `dev` ou `qa` sans demande de brief changé ouverte en reçoit une, sur
@@ -572,8 +635,9 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
 async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
   const { tickets } = d;
   const ticket = await tickets.getTicket({ id });
-  if (ticket.status !== "human-review" && ticket.status !== "pr-review") {
-    throw new ChannelError(`${id} is ${ticket.status}: fixes are created only for a ticket in review`);
+  const stopped = await stoppedByBrief(tickets, ticket);
+  if (ticket.status !== "human-review" && ticket.status !== "pr-review" && !stopped) {
+    throw new ChannelError(`${id} is ${ticket.status}: fixes are created only for a ticket in review, or stopped by a changed brief`);
   }
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > FIXES_MAX) {
     throw new ChannelError(`create-fixes: fixes must be a list of 1 to ${FIXES_MAX} fixes`);
@@ -592,7 +656,8 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   });
   const ids: string[] = [];
   for (const item of items) ids.push((await addFix(tickets, ticket, item)).id);
-  await tickets.setTicketStatus({ id, status: "dev" });
+  // Arrêté en `dev`, il y reste ; en `qa` ou en revue, il repasse `dev`.
+  if (ticket.status !== "dev") await tickets.setTicketStatus({ id, status: "dev" });
   d.log(`create-fixes ${id}: ${items.length} sub-tasks, ticket to dev`);
   return { ok: true, subtasks: ids };
 }

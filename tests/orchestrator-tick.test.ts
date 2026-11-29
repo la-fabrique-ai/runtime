@@ -86,6 +86,10 @@ class FakeHost implements HostApi {
       report, mission: "qa", qa,
     });
   }
+  // Aucune branche vue, par défaut (cancel-subtasks).
+  async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
+    return branches.map((b) => ({ branch: b.branch, seen: false }));
+  }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
     return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, ...this.stackStates.get(b.branch) }));
@@ -1081,4 +1085,19 @@ test("a ticket with an open brief-change request gets no mission; answered, its 
   assert.equal(m.subtask, "T-2.1");
   assert.ok(!m.instruction.includes("This mission resumes"), m.instruction);
   assert.ok(m.instruction.includes("No impact: a typo."), m.instruction);
+});
+
+// Plan c des briefs, tâche 4 : redécoupé, le ticket repart sur la dernière sous-tâche vivante d'en dessous.
+test("once the brief-change request is answered, the next live sub-task is handed out on the branch of the last live one below", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
+  await tickets.setSubtaskStatus({ id: "T-2.2", status: "cancelled" });
+  const r = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.3", text: "[forge brief] change 1\nshop/s.md\n" });
+  await tickets.answerRequest({ ticket: "T-2", id: r.id, text: "Cancel T-2.2, keep T-2.3." });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  const m = host.assigned.at(-1)!.mission;
+  assert.deepEqual([m.subtask, m.base], ["T-2.3", "agent/T-2.1"]);
 });

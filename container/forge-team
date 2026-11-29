@@ -45,7 +45,8 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team create-ticket <from>                      (a JSON object {title, text} on stdin)
        forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs} on stdin)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
-       forge-team write-brief <set> <path>                  (the Markdown text on stdin)`;
+       forge-team write-brief <set> <path>                  (the Markdown text on stdin)
+       forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)`;
 const USAGE = CONTROL ? CONTROL_USAGE : EXECUTOR_USAGE;
 
 function usage(message) {
@@ -132,6 +133,9 @@ function controlRequest(command, args) {
       if (typeof t !== "object" || t === null || Array.isArray(t)) usage(shape);
       return { op: "create-ticket", from: args[0], title: t.title, text: t.text };
     }
+    case "cancel-subtasks":
+      if (args.length < 2) usage("cancel-subtasks takes a ticket id and the sub-tasks to cancel");
+      return { op: "cancel-subtasks", id: args[0], subtasks: args.slice(1) };
     case "write-brief":
       exactly(2, "a brief set and a path ending in .md");
       return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief") };
@@ -318,6 +322,9 @@ function printControl(req, reply) {
       return;
     case "create-tickets":
       w(`ok ${reply.tickets.join(" ")}`);
+      return;
+    case "cancel-subtasks":
+      w(`ok ${reply.cancelled.join(" ")}`);
       return;
     case "write-brief":
       // Les tickets qui pointent vers ce fichier : le Pilote s'en occupe dans la même conversation.
