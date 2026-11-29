@@ -140,7 +140,7 @@ test("control: ticket prints a request without answer as WAITING", async () => {
 test("control: ticket --json prints the reply's ticket, sub-tasks, requests and comments; mission --json the three files", async () => {
   const reply = {
     ticket: { id: "T-1", title: "Paginate", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
-    subtasks: [], requests: [], comments: [],
+    subtasks: [], requests: [], comments: [], briefs: [{ path: "shop/s1.md", hash: "h" }],
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
@@ -206,5 +206,21 @@ test("control: create-fixes sends the stdin array, create-ticket the stdin objec
   assert.deepEqual([t.code, t.stdout], [0, "ok T-2\n"]);
   assert.equal(received[1], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Spinner", text: "Show it." }));
   assert.equal((await control(["create-ticket", "T-1"], "[]")).code, 64);
+  assert.equal(received.length, 2);
+});
+
+// Plan b des briefs, tâche 2 : l'importation et les liens, par stdin.
+test("control: create-tickets sends the stdin array, link-briefs the stdin paths; anything else on stdin exits 64", async () => {
+  answer = '{"ok":true,"tickets":["T-4","T-5"]}';
+  const list = [{ title: "Cart", text: "t", repository: "web", briefs: ["shop/s1.md"] }];
+  const r = await control(["create-tickets"], JSON.stringify(list));
+  assert.deepEqual([r.code, r.stdout], [0, "ok T-4 T-5\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "create-tickets", tickets: list }));
+  assert.equal((await control(["create-tickets"], "{}")).code, 64);
+  answer = '{"ok":true}';
+  const l = await control(["link-briefs", "T-4"], JSON.stringify(["shop/s2.md"]));
+  assert.deepEqual([l.code, l.stdout], [0, "ok\n"]);
+  assert.equal(received[1], JSON.stringify({ op: "link-briefs", id: "T-4", briefs: ["shop/s2.md"] }));
+  assert.equal((await control(["link-briefs"], "[]")).code, 64);
   assert.equal(received.length, 2);
 });

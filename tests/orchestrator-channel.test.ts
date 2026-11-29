@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
+import { hashBrief, linksPath, readLinks } from "../cli/lib/orchestrator/links.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "forge-channel-"));
@@ -392,4 +393,70 @@ test("tickets says when a ticket in human-review is held for the human after two
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge qa] ko event 4: held for the human\n\n- T-1.1: x\n" });
   const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; held: boolean }[] };
   assert.equal(r.tickets.find((t) => t.id === "T-1")?.held, true);
+});
+
+// ------------------------------------------------------------ les briefs (plan b des briefs, tâche 2)
+
+// Un dossier des briefs : un jeu de deux histoires et une maquette.
+function briefStore(): string {
+  const store = mkdtempSync(join(tmpdir(), "forge-channel-briefs-"));
+  mkdirSync(join(store, "shop", "stories"), { recursive: true });
+  writeFileSync(join(store, "shop", "stories", "s1.md"), "story 1\n");
+  writeFileSync(join(store, "shop", "stories", "s2.md"), "story 2\n");
+  writeFileSync(join(store, "shop", "mock.pdf"), "%PDF");
+  return store;
+}
+const TWO = [
+  { title: "Cart", text: "The cart, stories/s1.md.", repository: "web", briefs: ["shop/stories/s1.md", "shop/mock.pdf"] },
+  { title: "Pay", text: "Payment, stories/s2.md.", repository: "api", base: "release", briefs: ["shop/stories/s2.md"] },
+];
+
+test("create-tickets: todo tickets from brief files, their links hashed; the same request again creates nothing", async () => {
+  const { d, tickets, logs } = await setup();
+  const store = briefStore();
+  d.briefs = store;
+  const r = await ask(d, { op: "create-tickets", tickets: TWO });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const ids = (r as unknown as { tickets: string[] }).tickets;
+  assert.equal(ids.length, 2);
+  const [cart, pay] = await Promise.all(ids.map((id) => tickets.getTicket({ id })));
+  assert.deepEqual([cart.status, cart.title, cart.description, cart.repositories], ["todo", "Cart", "The cart, stories/s1.md.", [{ name: "web", base: "main" }]]);
+  assert.deepEqual(pay.repositories, [{ name: "api", base: "release" }]);
+  assert.deepEqual(readLinks(store, ids[0]!).map((l) => l.path), ["shop/stories/s1.md", "shop/mock.pdf"]);
+  assert.equal(readLinks(store, ids[0]!)[0]!.hash, hashBrief(store, "shop/stories/s1.md"));
+  assert.ok(logs.includes("create-tickets: 2 created, 0 already there"), logs.join("\n"));
+  const again = await ask(d, { op: "create-tickets", tickets: TWO });
+  assert.deepEqual(again, { ok: true, tickets: ids });
+  assert.ok(logs.includes("create-tickets: 0 created, 2 already there"));
+  // A ticket created but whose links were not written (an interruption): given its links, not created twice.
+  rmSync(linksPath(store, ids[1]!));
+  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: true, tickets: ids });
+  assert.deepEqual(readLinks(store, ids[1]!).map((l) => l.path), ["shop/stories/s2.md"]);
+});
+
+test("create-tickets: a list whose second item names a folder is refused and no ticket exists; no store: no brief store", async () => {
+  const { d, tickets } = await setup();
+  const before = (await tickets.listTickets({})).tickets.length;
+  d.briefs = briefStore();
+  const bad = [TWO[0], { ...TWO[1], briefs: ["shop/stories"] }];
+  const r = await ask(d, { op: "create-tickets", tickets: bad });
+  assert.deepEqual(r, { ok: false, error: "create-tickets: ticket 2: shop/stories is not a file of the brief store" });
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+  for (const wrong of [[], [{ ...TWO[0], briefs: [] }], [{ ...TWO[0], title: "two\nlines" }], [{ ...TWO[0], base: "stack:T-1" }]]) {
+    assert.equal((await ask(d, { op: "create-tickets", tickets: wrong })).ok, false, JSON.stringify(wrong));
+  }
+  d.briefs = null;
+  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: false, error: "no brief store" });
+});
+
+test("link-briefs replaces a ticket's links; ticket returns them", async () => {
+  const { d } = await setup();
+  const store = briefStore();
+  d.briefs = store;
+  const { tickets: [id] } = await ask(d, { op: "create-tickets", tickets: [TWO[0]] }) as unknown as { tickets: string[] };
+  assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: ["shop/stories/s2.md"] }), { ok: true });
+  const t = await ask(d, { op: "ticket", id }) as unknown as { briefs: { path: string }[] };
+  assert.deepEqual(t.briefs.map((l) => l.path), ["shop/stories/s2.md"]);
+  assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: [] }), { ok: true });
+  assert.equal((await ask(d, { op: "link-briefs", id, briefs: ["shop/none.md"] })).ok, false);
 });

@@ -19,13 +19,16 @@ import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
-import { ConnectorError, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
+import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman } from "./verdicts.ts";
 import { RuleError } from "./rule.ts";
+import { hashBrief, readLinks, writeLinks, type BriefLink } from "./links.ts";
 
-export type ChannelDeps = { tickets: Connector; problems: () => string[]; log: (line: string) => void };
+// `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
+// les verbes des briefs répondent `no brief store`.
+export type ChannelDeps = { tickets: Connector; problems: () => string[]; log: (line: string) => void; briefs?: string | null };
 export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
 // Des plafonds contre un client emballé : une ligne, un fichier de mission (la
@@ -64,7 +67,11 @@ const VERBS: VerbSet = {
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
   "create-ticket": { need: ["from", "title", "text"] },
+  "create-tickets": { need: ["tickets"] },
+  "link-briefs": { need: ["id", "briefs"] },
 };
+const TICKETS_MAX = 50;
+const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
 const FIXES_MAX = 20;
 const TITLE_MAX = 200;
@@ -98,6 +105,83 @@ function stackItems(v: unknown): StackItem[] {
     }
     return { repository: x.repository, text: text(x.text, `create-stack: the text of sub-task ${i + 1}`) };
   });
+}
+
+function store(d: ChannelDeps): string {
+  if (d.briefs === undefined || d.briefs === null) throw new ChannelError("no brief store");
+  return d.briefs;
+}
+
+// Des chemins du dossier des briefs (`<jeu>/<chemin>`), chacun un fichier, avec
+// leur hash de maintenant.
+function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLink[] {
+  if (!Array.isArray(v) || v.length < min || v.length > BRIEFS_MAX) {
+    throw new ChannelError(`${what}: briefs must be a list of ${min} to ${BRIEFS_MAX} paths of the brief store`);
+  }
+  const seen = new Set<string>();
+  return v.map((p) => {
+    const hash = hashBrief(dir, p);
+    if (hash === null) throw new ChannelError(`${what}: ${typeof p === "string" && p.length <= 400 ? p : "a path"} is not a file of the brief store`);
+    if (seen.has(p as string)) throw new ChannelError(`${what}: ${p} is listed twice`);
+    seen.add(p as string);
+    return { path: p as string, hash };
+  });
+}
+
+type NewTicket = { title: string; text: string; repository: string; base: string; links: BriefLink[] };
+
+function newTickets(dir: string, v: unknown): NewTicket[] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > TICKETS_MAX) {
+    throw new ChannelError(`create-tickets: tickets must be a list of 1 to ${TICKETS_MAX} tickets`);
+  }
+  return v.map((x, i) => {
+    const at = `create-tickets: ticket ${i + 1}`;
+    const keys = ["title", "text", "repository", "base", "briefs"];
+    if (!isObj(x) || Object.keys(x).some((k) => !keys.includes(k))) throw new ChannelError(`${at} must be {title, text, repository, base?, briefs}`);
+    if (typeof x.title !== "string" || x.title.trim() === "" || /[\r\n]/.test(x.title) || Buffer.byteLength(x.title, "utf8") > TITLE_MAX) {
+      throw new ChannelError(`${at}: title must be one line of at most ${TITLE_MAX} bytes`);
+    }
+    if (!isRepoName(x.repository)) throw new ChannelError(`${at}: repository must be a repository name`);
+    const base = x.base ?? "main";
+    // Une pile d'un autre ticket (stack:) vient avec la partie 4.
+    if (!isBranchBase(base) || base.startsWith("stack:")) throw new ChannelError(`${at}: base must be a branch name`);
+    return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, links: briefLinks(dir, x.briefs, at, 1) };
+  });
+}
+
+const samePaths = (a: BriefLink[], b: BriefLink[]) =>
+  a.length === b.length && [...a].map((l) => l.path).sort().join("\0") === [...b].map((l) => l.path).sort().join("\0");
+
+// Les tickets d'une importation (spec des briefs, §6.3). Rejouée après une
+// interruption, elle ne crée que ce qui manque : un ticket du même titre et des
+// mêmes liens est repris ; un ticket `todo` du même titre, du même texte et du
+// même dépôt, sans fichier de liens (créé, ses liens pas encore écrits), reçoit
+// ses liens.
+async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<ChannelReply> {
+  const dir = store(d);
+  const all = (await d.tickets.listTickets({})).tickets;
+  const ids: string[] = [];
+  let created = 0;
+  for (const it of items) {
+    const sameTitle = all.filter((t) => t.title === it.title && !ids.includes(t.id));
+    const linked = sameTitle.find((t) => samePaths(readLinks(dir, t.id), it.links));
+    const orphan = linked ?? sameTitle.find((t) => readLinks(dir, t.id).length === 0 && t.status === "todo" &&
+      t.description === it.text && t.repositories.length === 1 && t.repositories[0]!.name === it.repository);
+    if (orphan !== undefined) {
+      if (linked === undefined) writeLinks(dir, orphan.id, it.links);
+      ids.push(orphan.id);
+      continue;
+    }
+    const t = await d.tickets.createTicket({
+      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: it.base }],
+    });
+    writeLinks(dir, t.id, it.links);
+    all.push(t);
+    ids.push(t.id);
+    created += 1;
+  }
+  d.log(`create-tickets: ${created} created, ${ids.length - created} already there`);
+  return { ok: true, tickets: ids };
 }
 
 function ticketId(v: unknown): string {
@@ -172,7 +256,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const [subtasks, requests, comments] = await Promise.all([
         tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }),
       ]);
-      return { ok: true, ticket, subtasks, requests, comments: comments.comments };
+      const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
+      return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
@@ -223,6 +308,17 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       });
       d.log(`create-ticket ${t.id} from ${from.id}`);
       return { ok: true, id: t.id };
+    }
+    case "create-tickets":
+      return createTickets(d, newTickets(store(d), req.tickets));
+    case "link-briefs": {
+      const id = ticketId(req.id);
+      const dir = store(d);
+      const links = briefLinks(dir, req.briefs, "link-briefs", 0);
+      await tickets.getTicket({ id });
+      writeLinks(dir, id, links);
+      d.log(`link-briefs ${id}: ${links.length} files`);
+      return { ok: true };
     }
     case "comment": {
       const id = ticketId(req.id);

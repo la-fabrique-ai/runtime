@@ -42,7 +42,9 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team answer-request <id> <n>                   (the answer on stdin)
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, text} on stdin)
-       forge-team create-ticket <from>                      (a JSON object {title, text} on stdin)`;
+       forge-team create-ticket <from>                      (a JSON object {title, text} on stdin)
+       forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs} on stdin)
+       forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)`;
 const USAGE = CONTROL ? CONTROL_USAGE : EXECUTOR_USAGE;
 
 function usage(message) {
@@ -128,6 +130,30 @@ function controlRequest(command, args) {
       }
       if (typeof t !== "object" || t === null || Array.isArray(t)) usage(shape);
       return { op: "create-ticket", from: args[0], title: t.title, text: t.text };
+    }
+    case "create-tickets": {
+      exactly(0, "no argument");
+      const shape = "create-tickets reads a JSON array of {title, text, repository, base?, briefs} on stdin";
+      let list;
+      try {
+        list = JSON.parse(readStdin("list of tickets"));
+      } catch {
+        usage(shape);
+      }
+      if (!Array.isArray(list)) usage(shape);
+      return { op: "create-tickets", tickets: list };
+    }
+    case "link-briefs": {
+      exactly(1, "a ticket id");
+      const shape = "link-briefs reads a JSON array of brief paths (<set>/<path>) on stdin";
+      let briefs;
+      try {
+        briefs = JSON.parse(readStdin("list of brief paths"));
+      } catch {
+        usage(shape);
+      }
+      if (!Array.isArray(briefs)) usage(shape);
+      return { op: "link-briefs", id: args[0], briefs };
     }
     default:
       usage(command === undefined ? "a command is required" : `unknown command ${command}`);
@@ -227,7 +253,9 @@ function printControl(req, reply) {
     case "ticket": {
       // --json : ce que l'hôte lit (forge team ticket).
       if (process.argv.includes("--json")) {
-        return w(JSON.stringify({ ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments }));
+        return w(JSON.stringify({
+          ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
+        }));
       }
       const t = reply.ticket;
       w(`${t.id} [${t.status}] P${t.priority} ${t.title}`);
@@ -235,6 +263,12 @@ function printControl(req, reply) {
       w("");
       w(t.description);
       w("");
+      // Les fichiers de brief dont le ticket vient, sous /workspace/briefs.
+      if ((reply.briefs ?? []).length > 0) {
+        w("## Briefs");
+        for (const b of reply.briefs) w(`/workspace/briefs/${b.path}${b.hash === null ? "  (gone from the store)" : ""}`);
+        w("");
+      }
       w("## Sub-tasks");
       for (const s of reply.subtasks) {
         w(`${s.id} ${s.repository} #${s.position} [${s.status}]${s.branch ? ` ${s.branch}` : ""}`);
@@ -277,6 +311,9 @@ function printControl(req, reply) {
       return;
     case "create-ticket":
       w(`ok ${reply.id}`);
+      return;
+    case "create-tickets":
+      w(`ok ${reply.tickets.join(" ")}`);
       return;
     default:
       w("ok");
