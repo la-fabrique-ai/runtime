@@ -313,12 +313,12 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   await handBack(EX1, job("qa", "T-2.2", B, A));
   assert.equal(must("ex-1 detached", await gitIn(EX1, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim(), "HEAD");
   assert.equal(must("ex-1 on B's tip", await gitIn(EX1, ["rev-parse", "HEAD"])).stdout.trim(), b2);
-  const qa = { verdict: "ko", defects: [{ subtask: "T-2.1", text: "a1.txt says a1" }] };
+  const qa = { ticket: "T-2", verdict: "ko", defects: [{ subtask: "T-2.1", text: "a1.txt says a1" }] };
   must("write the QA report", await asAiuser(EX1, ["sh", "-c", "cat > /tmp/qa.json"], JSON.stringify(qa)));
   must("done the QA", await asAiuser(EX1, ["forge-team", "done", "--qa-report-file", "/tmp/qa.json"]));
   r = await orch({ op: "events", after: 0 });
   const last = (r.events as { mission: string; qa: unknown; subtask: string }[]).at(-1)!;
   // A ko without `ran` is accepted: the event carries an empty list.
-  assert.deepEqual([last.mission, last.subtask, last.qa], ["qa", "T-2.2", { ...qa, ran: [] }]);
+  assert.deepEqual([last.mission, last.subtask, last.qa], ["qa", "T-2.2", { verdict: qa.verdict, defects: qa.defects, ran: [] }]);
   assert.equal((await orch({ op: "release", to: EX1 })).ok, true);
 });

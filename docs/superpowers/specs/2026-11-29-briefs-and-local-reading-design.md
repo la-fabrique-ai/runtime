@@ -81,7 +81,12 @@ list.
     prevented it. The structured report gains `ran`, 1 to 20 one-line entries
     of what was run and exercised; the host refuses an OK whose `ran` is
     empty, a KO may leave it empty, and the orchestrator's verdict marker
-    keeps it. This is the missions' contract; the connector's does not change.
+    keeps it. The report names its ticket (`ticket`), and the host refuses a
+    verdict whose ticket is not the mission's (on T-21, a QA handed in the
+    verdict and the report a QA of T-20 had left in `/tmp`); `forge-team done`
+    refuses a report file last written before the current mission started, and
+    reports are written in a fresh folder of the mission, then read again. This
+    is the missions' contract; the connector's does not change.
 
 ## 4. Goals, non-goals, anti-goals
 

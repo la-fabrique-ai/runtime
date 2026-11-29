@@ -27,6 +27,9 @@ const net = require("node:net");
 
 const API_SOCKET = process.env.FORGE_API_SOCKET || "/var/lib/forge/api.sock";
 const CHANNEL_SOCKET = process.env.FORGE_CHANNEL_SOCKET || "/run/forge-orch/channel.sock";
+// Le dossier des fichiers de mission, que l'hôte recrée à chaque assign : sa
+// date est le début de la mission en cours.
+const MISSION_DIR = process.env.FORGE_MISSION_DIR || "/etc/forge/mission";
 const CONTROL = fs.existsSync(CHANNEL_SOCKET);
 const SOCKET = CONTROL ? CHANNEL_SOCKET : API_SOCKET;
 const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file>]
@@ -168,6 +171,28 @@ function controlRequest(command, args) {
   }
 }
 
+// Un compte rendu écrit avant le début de la mission en cours est celui d'une
+// autre (T-21 a rendu celui de T-20, resté dans /tmp) : refusé. Sans dossier
+// de mission, rien à comparer.
+function freshForMission(file) {
+  let started;
+  try {
+    started = fs.statSync(MISSION_DIR).mtimeMs;
+  } catch {
+    return;
+  }
+  let written;
+  try {
+    written = fs.statSync(file).mtimeMs;
+  } catch {
+    return;
+  }
+  if (written < started) {
+    usage(`done: ${file} was last written before this mission started: write this mission's reports in a fresh folder ` +
+      "(mktemp -d), read them again, then run done");
+  }
+}
+
 // Tout stdin, ses sauts de ligne finaux retirés (\r compris), sauf `verbatim`
 // (un brief, copié tel quel) ; un terminal n'est pas un texte.
 function readStdin(what, verbatim = false) {
@@ -204,9 +229,11 @@ function request() {
       let qa;
       for (let i = 0; i < args.length; i++) {
         if (args[i] === "--report-file" && report === null && args[i + 1] !== undefined) {
+          freshForMission(args[i + 1]);
           report = readFile(args[++i], "report file");
         } else if (args[i] === "--qa-report-file" && qa === undefined && args[i + 1] !== undefined) {
           const file = args[++i];
+          freshForMission(file);
           const text = readFile(file, "QA report file");
           try {
             qa = JSON.parse(text);

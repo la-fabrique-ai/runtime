@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,10 +50,10 @@ afterEach(async () => {
 // Lance forge-team contre la socket de test, `stdin` sur son entrée standard.
 // `channel` : la socket du canal local (le container de contrôle) ; absente par défaut.
 function run(
-  args: string[], stdin: string, socket = join(dir, "api.sock"), channel = join(dir, "no-channel.sock"),
+  args: string[], stdin: string, socket = join(dir, "api.sock"), channel = join(dir, "no-channel.sock"), env: Record<string, string> = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn("node", [forgeTeam, ...args], { env: { ...process.env, FORGE_API_SOCKET: socket, FORGE_CHANNEL_SOCKET: channel } });
+    const child = spawn("node", [forgeTeam, ...args], { env: { ...process.env, FORGE_API_SOCKET: socket, FORGE_CHANNEL_SOCKET: channel, ...env } });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => (stdout += c));
@@ -240,4 +240,31 @@ test("control: write-brief sends its stdin verbatim, the final newline kept", as
   const r = await control(["write-brief", "notes", "tech.md"], "# Tech\n\n");
   assert.deepEqual([r.code, r.stdout], [0, "ok\n"]);
   assert.equal(received[0], JSON.stringify({ op: "write-brief", set: "notes", path: "tech.md", text: "# Tech\n\n" }));
+});
+
+// Après T-21 : un compte rendu laissé par une mission d'avant n'est jamais rendu
+// pour celle-ci. Le dossier de mission, que l'hôte recrée à chaque assign, date
+// le début de la mission.
+test("done refuses a report or QA report file modified before the current mission started", async () => {
+  const mission = join(dir, "mission");
+  mkdirSync(mission);
+  const env = { FORGE_MISSION_DIR: mission };
+  const old = join(dir, "old.md");
+  writeFileSync(old, "the QA of T-20\n");
+  const hourAgo = new Date(Date.now() - 3600 * 1000);
+  utimesSync(old, hourAgo, hourAgo);
+  const oldQa = join(dir, "old.json");
+  writeFileSync(oldQa, JSON.stringify({ ticket: "T-20", verdict: "ok", defects: [], ran: ["x"] }));
+  utimesSync(oldQa, hourAgo, hourAgo);
+  for (const args of [["done", "--report-file", old], ["done", "--qa-report-file", oldQa]]) {
+    const r = await run(args, "", join(dir, "api.sock"), join(dir, "no-channel.sock"), env);
+    assert.equal(r.code, 64, args.join(" "));
+    assert.match(r.stderr, /was last written before this mission started: write this mission's reports in a fresh folder/, r.stderr);
+  }
+  assert.deepEqual(received, []);
+  const fresh = join(dir, "fresh.md");
+  writeFileSync(fresh, "this mission\n");
+  const ok = await run(["done", "--report-file", fresh], "", join(dir, "api.sock"), join(dir, "no-channel.sock"), env);
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(received[0], JSON.stringify({ op: "done", report: "this mission\n" }));
 });

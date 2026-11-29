@@ -15,13 +15,14 @@ Your clone is on the top of the ticket's stack, on a detached commit: it holds e
 4. A defect is something the spec asks for and the stack does not do, or something the stack breaks that worked before. Never a preference, a style, or a choice the spec leaves open. Never what a fix asks for: the mission's "Fixes" lists them, made after an earlier QA or the human's review. When a fix and the spec disagree, it is a question, not a defect: ask it as below. When the spec does not settle whether something is right, it is not a defect, and you do not guess: ask the `spec-reader` sub-agent first, one precise question (what you saw, what must be settled). If it settles it, follow its answer and note the question in your report. If it does not, run `forge-team ask` with the question for the human on stdin (`--recommended-file <file>` for the answer you recommend), as a dev mission does. Your clone must be clean; nothing is handed over. The QA stops there and runs again later, with the human's answer under "Questions already answered".
 5. Give each defect to the sub-task whose commits introduced it. A sub-task's own commits are `git log team/agent/<sub-task below>..team/agent/<sub-task>` (for the bottom one, from the stack's base); run `git fetch team` first. When a defect belongs to no single sub-task (it comes from how they fit together, or from nothing any of them did), it is transverse: its sub-task is `null`.
 6. Write each defect so that it stands alone: what is wrong, how to see it (the command, the page, the input), and what the spec says instead (quote it). The developer of the fix gets only that text and the mission files.
-7. Write two files outside the clone (for example under `/tmp`):
+7. Write two files in a fresh folder of this mission, outside the clone: `dir=$(mktemp -d)`, never a fixed path of `/tmp` (a file a previous mission left there is not yours; `forge-team done` refuses a file older than the mission):
    - the free report, in Markdown: what you ran and what you saw, check by check; what stays open;
    - the structured report, JSON, exactly one of:
-     - `{"verdict":"ok","defects":[],"ran":["<what you ran and exercised, one line>", …]}`
-     - `{"verdict":"ko","defects":[{"subtask":"<sub-task id or null>","text":"<the defect, standing alone>"}],"ran":[…]}`
+     - `{"ticket":"<this mission's ticket>","verdict":"ok","defects":[],"ran":["<what you ran and exercised, one line>", …]}`
+     - `{"ticket":"<this mission's ticket>","verdict":"ko","defects":[{"subtask":"<sub-task id or null>","text":"<the defect, standing alone>"}],"ran":[…]}`
 
      At most 50 defects; one defect per problem, never several unrelated problems in one. `ran` holds 1 to 20 lines, each one line (for example `npm run dev, then the cart page in Chrome: added two items, removed one`); the host refuses an ok without it. A ko may leave it empty, but says what you ran when you did.
-8. Then run: `forge-team done --qa-report-file <the JSON file> --report-file <the Markdown file>`. The host checks the JSON field by field; read its refusal, fix the file, run it again.
+     `ticket` is the id of the ticket this mission tests (the first line of the mission names it); the host refuses another one.
+8. Read both files again: they must hold what you ran and saw in this mission, for this ticket. Then run: `forge-team done --qa-report-file "$dir/qa.json" --report-file "$dir/qa.md"`. The host checks the JSON field by field; read its refusal, fix the file, run it again.
 
 Never: change or commit a file of the clone, report a defect you did not see yourself, fix the code yourself, or report ok for what you did not run.

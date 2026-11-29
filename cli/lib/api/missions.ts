@@ -375,7 +375,14 @@ const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["verdict", "defects", "ran"]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran"]);
+  // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
+  // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
+  if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
+  if (v.ticket !== ticket) {
+    const named = typeof v.ticket === "string" && /^[A-Za-z0-9.-]{1,40}$/.test(v.ticket) ? v.ticket : "another ticket";
+    throw new ForgeError(`done: qa.ticket is ${named}: this mission is the QA of ${ticket}`);
+  }
   if (v.verdict !== "ok" && v.verdict !== "ko") throw new ForgeError('done: qa.verdict must be "ok" or "ko"');
   if (!Array.isArray(v.defects)) throw new ForgeError("done: qa.defects must be a list");
   const list = v.defects as unknown[];
