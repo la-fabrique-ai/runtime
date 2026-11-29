@@ -153,7 +153,8 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
 
   // Le dossier des briefs (plan a des briefs) : le Pilote le lit sous
   // /workspace/briefs sans pouvoir y écrire ; forge-orch y écrit sous sa maison.
-  const store = join(root, "data", "agent-forge", "briefs");
+  // Le défaut, ~/.local/share/agent-forge/briefs, sous le FORGE_HOME du harnais.
+  const store = join(root, "home", ".local", "share", "agent-forge", "briefs");
   mkdirSync(join(store, "shop"), { recursive: true });
   writeFileSync(join(store, "shop", "story.md"), "a story\n");
   assert.equal(must("aiuser reads a brief", await asAiuser(CONTROL, ["cat", "/workspace/briefs/shop/story.md"])).stdout, "a story\n");

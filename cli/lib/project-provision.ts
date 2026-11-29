@@ -510,6 +510,10 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
       `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`)));
   }
   if (!present.has("briefs")) {
+    // Le point de montage, dans le workspace de l'hôte : créé ici par
+    // l'utilisateur forge, sinon Incus le créerait en root du container, un
+    // dossier que l'utilisateur forge ne pourrait plus retirer.
+    mkdirSync(join(workspacesDir(), name, "briefs"), { recursive: true });
     await mustSucceed("mount the brief store read-only", ctx.exec(incus("config", "device", "add", name, "briefs", "disk",
       `source=${store}`, `path=${BRIEFS_MOUNT}`, "readonly=true")));
   }
