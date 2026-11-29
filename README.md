@@ -468,6 +468,28 @@ attachments included, read-only under `/etc/forge/mission/briefs/` (at most
 50 MiB per ticket): a QA checks a screen against its mockup. The image renders
 PDF pages (`poppler-utils`).
 
+#### Follow your tickets
+
+From your machine, with no session on the host:
+
+```bash
+forge tickets                  # the tickets under way, and what waits for you
+forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
+forge ticket T-3 --spec        # one of its mission files (--answers, --split)
+forge briefs show shop         # a brief set's files; shop/<path> prints a text file
+forge answer T-3 2 < answer.md # answer request 2 of T-3, without the Pilot
+```
+
+What waits for you, in this order: a ticket held after two failed QAs, a
+question to answer, a review (`human-review`), a merge (`pr-review`).
+`forge ticket` prints each open request with the command that answers it;
+`forge answer` at a terminal shows the request, reads your answer until
+Ctrl-D, and asks before sending it. Each reading command has `--json`, one
+line whose fields are described in [docs/reading.md](docs/reading.md): the
+contract the Herdr App screens are built on. Nothing is cached: each call
+reads the host as it is. `forge answer` and `forge cancel` are the only ones
+that change a ticket.
+
 #### Open a ticket with the Pilot
 
 You create a ticket by writing its `ticket.md` (or the Pilot creates it from
@@ -536,8 +558,7 @@ commit on `main`) is rebased first. A clean QA sends the ticket to
 `human-review`. The QA's report is kept in the ticket. The loop has a bound:
 at the second QA in a row that finds defects, no fix is created; the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
-`human-review` (`forge team status` says it waits for you after two failed
-QAs). Sort them with the Pilot like a review. A review that creates fixes
+`human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
 starts the count again, and `forge ship` asks you before shipping a ticket
 whose last QA failed. A QA with a doubt the
 spec does not settle asks like a developer, `spec-reader` first, then you: the
@@ -546,8 +567,8 @@ it.
 
 #### Your review
 
-`forge team status` lists the tickets under way and says which wait for an
-answer; a ticket in `human-review` waits for you. `forge fetch <ticket>` brings
+`forge tickets` lists the tickets under way and says which wait for you
+(an answer, a review); `forge ticket <id>` reads one whole. `forge fetch <ticket>` brings
 its branches to your clone and shows its stack with the command that reads it
 (see [Get the work back](#4-get-the-work-back)). Tell the Pilot your review (`forge pilot <ticket>`):
 it sorts each point with you (a fix of a sub-task, a new sub-task, or a new
@@ -814,6 +835,10 @@ link):
 | `forge briefs push <folder> [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched |
 | `forge briefs pull <folder> [--name <set>] [--host <name>]` | Bring back the briefs the Pilot wrote, never over a file you changed since your last push |
 | `forge briefs [--host <name>]` | The brief sets on the host: files, size, date, and what the Pilot wrote that you have not pulled |
+| `forge briefs show <set>[/<path>] [--json] [--host <name>]` | A set's files with their size, or one text file |
+| `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
+| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
+| `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
 | `forge cancel <ticket> [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay |
 
 Run on the host, over `ssh`:

@@ -1,0 +1,129 @@
+# Reading the tickets from your machine
+
+This page is for whoever builds screens on forge (the Herdr App screens, a
+script, a status bar). From the human's machine, five commands read
+everything about the tickets and the briefs, and one writes the human's
+answer to a question. None needs a session on the host: each runs one command
+on it over the SSH connection `forge install` set up.
+
+## The commands
+
+| Command | Reads |
+|---|---|
+| `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human |
+| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole |
+| `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file |
+| `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) |
+
+`<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
+`pr-review`, `done`, `cancelled`. Without one, `forge tickets` lists every
+ticket that is not `done` or `cancelled`. `--host` picks one of the installed
+hosts; without it, the only one, or a menu.
+
+### Exit codes
+
+- `0`: done.
+- `1`: refused: an unknown ticket, a request already answered, a bad argument.
+  The reason is on standard error.
+- `2`: the host, or its control container, does not answer. The message names
+  which (`agent-control is not running: forge team up`). Nothing is printed on
+  standard output, so a screen never mistakes an error for data.
+
+## The JSON
+
+With `--json`, a command prints one line: an object whose `version` is `1`.
+Every field below is always present; a value that may be absent is `null`, a
+list may be empty. A field is never renamed or removed without changing the
+version: a reader that meets another version should say that forge must be
+updated, on the machine or on the host, and show nothing else. Texts (titles,
+descriptions, comments, briefs) are carried as they are, JSON-escaped; they
+may hold anything, escape sequences included, so a screen must not write them
+raw to a terminal.
+
+### `forge tickets --json`
+
+```json
+{"version": 1,
+ "tickets": [{"id": "T-3", "title": "Cart", "status": "dev", "priority": 2,
+              "waiting": 1, "held": false, "lastQa": null,
+              "prs": ["https://github.com/o/web/pull/12"],
+              "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0}}],
+ "problems": ["T-9: header line 1 is not \"key: value\""]}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id`, `title`, `status` | string | the ticket |
+| `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
+| `waiting` | integer | its requests (questions) without an answer |
+| `held` | boolean | in `human-review` after two failed QAs: its defects wait for the human |
+| `lastQa` | `"ok"`, `"ko"` or `null` | the last QA verdict, `null` before any |
+| `prs` | strings | the pull requests of its sub-tasks |
+| `subtasks` | object of integers | its sub-tasks by status |
+| `problems` | strings | tickets the base could not read, one line each |
+
+The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
+
+### `forge ticket <id> --json`
+
+```json
+{"version": 1,
+ "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
+            "repositories": [{"name": "web", "base": "main"}]},
+ "held": false, "lastQa": null,
+ "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
+ "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
+               "kind": "implementation", "fixes": null, "reason": null,
+               "branch": "agent/T-3.1", "pr": null, "text": "…"}],
+ "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
+ "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note",
+               "at": "2026-11-29T10:00:00Z", "text": "…"}],
+ "mission": {"spec": "…", "answers": null, "split": "…"}}
+```
+
+- `briefs`: the brief files the ticket comes from; `hash` is `null` and
+  `present` is `false` for a file gone from the store.
+- `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
+  `implementation` or `fix` (then `fixes` names the sub-task it fixes);
+  `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
+- `requests`: `answer` is `null` while the human has not answered.
+- `comments`, oldest first: `kind` is `note`, `answer` or `qa-report`; the
+  orchestrator's QA verdicts are notes whose first line starts with
+  `[forge qa]`, followed by what the QA ran.
+- `mission`: the ticket's three mission files, `null` when not written.
+
+### `forge briefs show <set> --json` and `<set>/<path> --json`
+
+```json
+{"version": 1, "set": "shop", "files": [{"path": "mockups/cart.pdf", "bytes": 48213, "text": false}]}
+{"version": 1, "path": "shop/stories/1.2.md", "bytes": 912, "text": "…"}
+```
+
+A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most
+1 MiB, and `null` otherwise (a PDF, an image, a large file): `forge briefs
+pull` brings it to the machine.
+
+## What "waits for the human" means
+
+In this order of precedence, the first that holds:
+
+1. `held` is true: a ticket in `human-review` after two failed QAs, its
+   defects in the ticket.
+2. `waiting` is more than 0: a question waits for an answer (`forge answer`,
+   or the Pilot).
+3. `status` is `human-review`: the ticket waits for the human's review.
+4. `status` is `pr-review`: its pull requests wait to be merged.
+
+## Freshness and cost
+
+Nothing is cached: each call reads the ticket base, the host and the brief
+store as they are. Each call opens one command on the host over the shared SSH
+connection, and reads several files of the ticket base: a screen that polls
+should not ask more often than every few seconds.
+
+## The only writes
+
+`forge answer` (a request's answer, through the orchestrator's reserved
+channel) and `forge cancel` (a whole ticket) are the only commands of the
+machine that change a ticket. No status is set from the machine, and nothing
+here writes to a session: talking with the Pilot stays in its terminal.
