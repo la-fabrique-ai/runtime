@@ -1,5 +1,6 @@
 // Le seam injecté : tout ce que le CLI fait au monde extérieur passe par ici,
 // ce qui permet aux tests de le remplacer sans pty ni stub sur le PATH.
+import { createReadStream, createWriteStream } from "node:fs";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { createPrompt } from "./prompt.ts";
@@ -8,7 +9,12 @@ import { createPrompt } from "./prompt.ts";
 export type ExecResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };
 // `cwd` absent : le répertoire courant de forge, hérité. `timeoutMs` : au-delà,
 // la commande est tuée (voir run).
-export type ExecOptions = { input?: string; env?: Record<string, string>; cwd?: string; timeoutMs?: number };
+// `inputFile` : l'entrée lue d'un fichier ; `stdoutFile` : la sortie écrite dans
+// un fichier (stdout reste alors vide). Pour des octets, une archive par exemple,
+// qui ne passent jamais par une chaîne.
+export type ExecOptions = {
+  input?: string; env?: Record<string, string>; cwd?: string; timeoutMs?: number; inputFile?: string; stdoutFile?: string;
+};
 export type AttachOptions = { env?: Record<string, string>; cwd?: string };
 
 export type Prompt = {
@@ -106,9 +112,17 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     // caractère multi-octets à cheval sur une frontière de chunk (messages de
     // commit accentués remontés par wip.ts) et corrompt un `incus list -f json`
     // de plus de 64 Ko — JSON.parse échouerait alors en silence.
-    child.stdout.setEncoding("utf8");
+    const written = opts.stdoutFile === undefined ? null : createWriteStream(opts.stdoutFile, { mode: 0o600 });
+    const flushed = written === null ? Promise.resolve() : new Promise<void>((done) => {
+      written.on("close", () => done());
+      written.on("error", (e) => { stderr += String(e); done(); });
+    });
+    if (written !== null) child.stdout.pipe(written);
+    else {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (c) => (stdout += c));
+    }
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (c) => (stdout += c));
     child.stderr.on("data", (c) => (stderr += c));
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -116,9 +130,12 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolve(timedOut ? { code: 124, stdout, stderr, timedOut } : { code: exitCode(code, signal), stdout, stderr });
+      void flushed.then(() => resolve(timedOut ? { code: 124, stdout, stderr, timedOut } : { code: exitCode(code, signal), stdout, stderr }));
     });
-    if (opts.input !== undefined) child.stdin.end(opts.input);
+    // Un enfant qui sort sans lire son entrée : son code dit déjà l'échec.
+    child.stdin.on("error", () => {});
+    if (opts.inputFile !== undefined) createReadStream(opts.inputFile).on("error", (e) => { stderr += String(e); child.stdin.end(); }).pipe(child.stdin);
+    else if (opts.input !== undefined) child.stdin.end(opts.input);
     else child.stdin.end();
   });
 }
