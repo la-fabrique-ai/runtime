@@ -78,7 +78,9 @@ class FakeHost implements HostApi {
     });
   }
   // L'agent de QA rend son compte rendu.
-  qaDone(name: string, qa: QaReport, report: string | null = "ran the checks"): void {
+  // `ran` absent d'un cas de test : une liste vide.
+  qaDone(name: string, given: Omit<QaReport, "ran"> & { ran?: string[] }, report: string | null = "ran the checks"): void {
+    const qa: QaReport = { ...given, ran: given.ran ?? [] };
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;
     e.session = "done";
@@ -889,7 +891,7 @@ test("a done and a QA done of a ticket absent from the base are consumed: the cu
   brokenDone(host, "T-9");
   host.events_.push({
     id: host.events_.length + 1, kind: "done", executor: "a", ticket: "T-8", subtask: "T-8.1", branch: "agent/T-8.1",
-    report: null, mission: "qa", qa: { verdict: "ok", defects: [] },
+    report: null, mission: "qa", qa: { verdict: "ok", defects: [], ran: ["npm start"] },
   });
   const r = await turn({ tickets, host, cursor });
   assert.equal(cursor.value, 2);
@@ -1141,4 +1143,15 @@ test("a developer's question that starts like a brief-change request is kept, bu
   const [r] = await tickets.listRequests({ ticket: "T-2", open: true });
   assert.ok(r!.text.includes("[forge brief] change 7"), r!.text);
   assert.equal(isBriefChange(r!), false, r!.text);
+});
+
+// Le marqueur du verdict garde ce que la QA a lancé : l'humain le lit dans le ticket.
+test("the verdict marker carries what the QA ran", async () => {
+  const { tickets, host, cursor } = await inQa();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  host.qaDone("a", { verdict: "ok", defects: [], ran: ["npm start, then the list page in Chrome", "curl /api/list: 200"] });
+  await turn({ tickets, host, cursor });
+  const marker = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.author === "orchestrator")!.text;
+  assert.ok(marker.startsWith("[forge qa] ok event 1: to human review\nSub-tasks done when decided: 2.\n"), marker);
+  assert.ok(marker.includes("\nRan:\n- npm start, then the list page in Chrome\n- curl /api/list: 200\n"), marker);
 });

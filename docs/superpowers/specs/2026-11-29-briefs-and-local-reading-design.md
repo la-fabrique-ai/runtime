@@ -66,6 +66,27 @@ list.
     makes it pointless or calls for another split. A cancelled sub-task leaves
     the stack; new ones take its place on top. What is already built is never
     cancelled: it is fixed, or the whole ticket is cancelled.
+47. **A QA does not return OK without running what the ticket changes**
+    (maintainer, after the recette of the briefs: on T-20, a QA returned OK
+    after reading the code and the tests, without opening the application).
+    An OK means the QA started the project and exercised what the ticket
+    changes as a user would: the page in the browser, the API through calls,
+    the command in a terminal. Reading the code and running the tests is the
+    developer's reviewer's work, not a QA. What cannot be played live (a
+    two-hour cycle) is exercised as far as it can be (start, the first
+    transition when the project can shorten its durations, the display), and
+    the report says what only the tests cover. When nothing can be run (no
+    browser, a service that does not start), it is not an OK: it is a
+    question for the human (`spec-reader`, then `forge-team ask`), saying what
+    prevented it. The structured report gains `ran`, 1 to 20 one-line entries
+    of what was run and exercised; the host refuses an OK whose `ran` is
+    empty, a KO may leave it empty, and the orchestrator's verdict marker
+    keeps it. The report names its ticket (`ticket`), and the host refuses a
+    verdict whose ticket is not the mission's (on T-21, a QA handed in the
+    verdict and the report a QA of T-20 had left in `/tmp`); `forge-team done`
+    refuses a report file last written before the current mission started, and
+    reports are written in a fresh folder of the mission, then read again. This
+    is the missions' contract; the connector's does not change.
 
 ## 4. Goals, non-goals, anti-goals
 

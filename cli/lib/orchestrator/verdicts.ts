@@ -57,12 +57,17 @@ export function decide(qa: QaReport, verdicts: Verdict[]): Outcome {
 // Le commentaire d'un verdict. Retenu, il garde chaque défaut avec sa
 // sous-tâche, tel que la QA l'a écrit : aucun n'est perdu faute d'être devenu
 // un correctif.
+// Après les deux premières lignes, ce que la QA a lancé (« Ran: »), que
+// l'humain lit dans le ticket sans chercher le compte rendu.
 export function verdictText(ev: number, qa: QaReport, outcome: Outcome, done: number): string {
   const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.`;
-  if (outcome !== "held for the human") return `${head}\n`;
-  if (qa.defects.length === 0) return `${head}\n\nThe QA said ko without naming a defect: no fix was created, the human decides with the Pilot.\n`;
+  const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${r}`).join("\n")}\n`;
+  if (outcome !== "held for the human") return `${head}\n${ran}`;
+  if (qa.defects.length === 0) {
+    return `${head}\n${ran}\nThe QA said ko without naming a defect: no fix was created, the human decides with the Pilot.\n`;
+  }
   const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.text}`).join("\n");
-  return `${head}\n\nA second QA in a row found defects: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;
+  return `${head}\n${ran}\nA second QA in a row found defects: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;
 }
 
 // Le dernier verdict du ticket, pour forge ship et forge team status : null
