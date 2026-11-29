@@ -55,6 +55,13 @@ What the shipping of a ticket is meant to guarantee:
   session gets one line that holds a ticket id and a count, never a comment's
   text, an author or a URL; the Pilot acts on a comment only with the human's
   agreement.
+- **The orchestrator's state stays the orchestrator's.** Its cursor lives in
+  a host folder of the project (`~/.local/share/agent-forge/orchestrator/<project>`,
+  the forge user's, mode 0700), mounted on `/var/lib/forge-orch/state` in the
+  control container. Inside, an ACL opens it to the orchestrator's user; the
+  folder sits under that user's 0700 home, which the agents' user cannot
+  enter, so the Pilot can neither read the cursor nor move it back to replay
+  events. forge never chowns it: the host folder stays the forge user's.
 - **A ticket adapter is third-party code with a credential.** With
   `project.tickets.adapter`, an executable the human chose runs in the
   control container as the orchestrator's user, at every operation on the
