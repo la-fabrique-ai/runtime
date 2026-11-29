@@ -6,9 +6,10 @@
 // nouveau hash tout de suite (null pour un fichier retiré). Prévenir
 // l'orchestrateur est l'affaire de l'appelant. forge ne retire jamais un
 // dossier de changement.
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readLinks, ticketsOf, writeAtomic, writeLinks } from "./orchestrator/links.ts";
+import { readStoreFile } from "./briefs.ts";
 
 export type ChangeRecord = { change: number; tickets: { ticket: string; paths: string[] }[] };
 type What = "changed" | "removed";
@@ -52,7 +53,8 @@ export function recordChange(
       const inSet = path.slice(set.length + 1);
       const to = join(dir, "before", set, inSet);
       mkdirSync(dirname(to), { recursive: true });
-      copyFileSync(join(before, inSet), to);
+      // Sans suivre de lien : le Pilote lit ce dossier.
+      writeFileSync(to, readStoreFile(store, path));
     }
   }
   const tickets = [...touched.entries()].sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true }))

@@ -15,7 +15,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { ForgeError } from "./context.ts";
-import { BRIEF_BOUNDS, hashFile, isBriefPath, isSetName, listSet, readPilotMarks, writePilotMarks } from "./briefs.ts";
+import { BRIEF_BOUNDS, isBriefPath, isSetFolder, isSetName, listSet, readPilotMarks, readStoreFile, writePilotMarks } from "./briefs.ts";
+import { createHash } from "node:crypto";
 import { recordChange } from "./briefs-changes.ts";
 
 const BLOCK = 512;
@@ -163,10 +164,15 @@ function walkCheck(dir: string): void {
 }
 
 // Les restes d'un dépôt interrompu (une connexion coupée, un processus tué),
-// sauf l'archive qu'on lit.
+// d'au moins une heure : un dépôt ou un envoi en cours en même temps garde son
+// dossier de travail et son archive.
+const LEFTOVER_MS = 3600 * 1000;
 function dropLeftovers(store: string, keep: string): void {
+  const now = Date.now();
   for (const name of readdirSync(store)) {
     if (!/^\.(staging|old|incoming|outgoing)-/.test(name) || join(store, name) === keep) continue;
+    const st = lstatSync(join(store, name), { throwIfNoEntry: false });
+    if (st === undefined || now - st.mtimeMs < LEFTOVER_MS) continue;
     rmSync(join(store, name), { recursive: true, force: true });
   }
 }
@@ -194,7 +200,11 @@ export function receiveSet(store: string, set: string, archive: string): Receive
     unpack(fd, list, staging);
     walkCheck(staging);
     const current = join(store, set);
-    const exists = existsSync(current);
+    // Un jeu remplacé par un lien n'est ni lu ni remplacé.
+    if (lstatSync(current, { throwIfNoEntry: false }) !== undefined && !isSetFolder(store, set)) {
+      throw new ForgeError(`${set} is not a folder of the brief store: remove it on the host first`);
+    }
+    const exists = isSetFolder(store, set);
     const before = exists ? listSet(store, set) : [];
     const after = listSet(store, staging.slice(store.length + 1));
     // Ce que le Pilote a écrit et que personne n'a rapporté ne se perd pas.
@@ -261,12 +271,13 @@ function paxRecord(key: string, value: string): Buffer {
 const pad = (n: number) => Buffer.alloc((BLOCK - (n % BLOCK)) % BLOCK);
 
 // Une archive des fichiers `paths` de `root` (des chemins de brief), dans `out`.
-export function writeArchive(out: string, root: string, paths: string[]): void {
+// `read` : comment lire un fichier (l'hôte lit son dossier des briefs sans suivre de lien).
+export function writeArchive(out: string, root: string, paths: string[], read: (path: string) => Buffer = (p) => readFileSync(join(root, p))): void {
   const fd = openSync(out, "w", 0o600);
   try {
     for (const path of paths) {
       if (!isBriefPath(path)) throw new ForgeError(`${path} is not a path of a brief set`);
-      const data = readFileSync(join(root, path));
+      const data = read(path);
       if (Buffer.byteLength(path) > 100) {
         const pax = paxRecord("path", path);
         writeSync(fd, header("pax", "x", pax.length));
@@ -283,18 +294,22 @@ export function writeArchive(out: string, root: string, paths: string[]): void {
 
 // `forge team briefs-send <set>` : les fichiers que le Pilote a écrits, dans `out`.
 export function sendSet(store: string, set: string, out: string): SentFile[] {
-  if (!isSetName(set) || !existsSync(join(store, set))) throw new ForgeError(`no brief set ${set}`);
-  const files = Object.keys(readPilotMarks(store, set)).sort()
-    .filter((p) => lstatSync(join(store, set, p), { throwIfNoEntry: false })?.isFile() === true)
-    .map((path) => ({ path, hash: hashFile(join(store, set, path)) }));
-  writeArchive(out, join(store, set), files.map((f) => f.path));
+  if (!isSetName(set) || !isSetFolder(store, set)) throw new ForgeError(`no brief set ${set}`);
+  // Lus une fois, sans suivre de lien : ce qui part est ce qui est haché.
+  const data = new Map<string, Buffer>();
+  for (const path of Object.keys(readPilotMarks(store, set)).sort()) {
+    if (lstatSync(join(store, set, path), { throwIfNoEntry: false }) === undefined) continue;
+    data.set(path, readStoreFile(store, `${set}/${path}`));
+  }
+  const files = [...data.entries()].map(([path, b]) => ({ path, hash: createHash("sha256").update(b).digest("hex") }));
+  writeArchive(out, join(store, set), files.map((f) => f.path), (p) => data.get(p)!);
   return files;
 }
 
 // `forge team briefs-sent <set>` : la machine de l'humain a écrit ces fichiers ;
 // une marque dont le hash a changé depuis (le Pilote a réécrit) reste.
 export function confirmSent(store: string, set: string, sent: SentFile[]): void {
-  if (!isSetName(set) || !existsSync(join(store, set))) throw new ForgeError(`no brief set ${set}`);
+  if (!isSetName(set) || !isSetFolder(store, set)) throw new ForgeError(`no brief set ${set}`);
   const marks = readPilotMarks(store, set);
   for (const f of sent) if (marks[f.path] === f.hash) delete marks[f.path];
   writePilotMarks(store, set, marks);
@@ -303,7 +318,7 @@ export function confirmSent(store: string, set: string, sent: SentFile[]): void 
 // `forge team briefs-list` : chaque jeu, ses fichiers, sa taille, sa date.
 export function listSets(store: string): { set: string; files: number; bytes: number; modified: string; pilot: number }[] {
   if (!existsSync(store)) return [];
-  return readdirSync(store).filter((n) => isSetName(n) && statSync(join(store, n)).isDirectory()).sort().map((set) => {
+  return readdirSync(store).filter((n) => isSetName(n) && isSetFolder(store, n)).sort().map((set) => {
     const files = listSet(store, set);
     return {
       set, files: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0),

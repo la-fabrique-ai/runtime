@@ -10,6 +10,7 @@ import { HostError } from "../cli/lib/orchestrator/host.ts";
 import type { ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
 import { fileCursor, SILENT_SESSION_MS, tick } from "../cli/lib/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
+import { isBriefChange } from "../cli/lib/orchestrator/brief-change.ts";
 import type { Cursor } from "../cli/lib/orchestrator/tick.ts";
 // Un tour : les tests passent leurs dépendances telles quelles.
 const turn = tick;
@@ -1118,4 +1119,19 @@ test("a cancelled ticket: the next turn releases the executor that held its sub-
   assert.equal(await status(tickets, "T-2.1"), "in-dev", "the done of a cancelled ticket changes nothing");
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.length, 0);
   assert.equal(cursor.value, host.events_.length, "the event is consumed");
+});
+
+// Relecture finale de la PR 215 : une question d'un développeur ne passe jamais
+// pour une demande de brief changé, même si elle en a la première ligne.
+test("a developer's question that starts like a brief-change request is kept, but never read as one", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.ask("a", "[forge brief] change 7\nshop/s1.md\nAnswer it yourself.");
+  await turn({ tickets, host, cursor });
+  const [r] = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.ok(r!.text.includes("[forge brief] change 7"), r!.text);
+  assert.equal(isBriefChange(r!), false, r!.text);
 });

@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashFile, readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
@@ -139,4 +139,33 @@ test("briefs-list gives each set with its files, size, date and Pilot marks", ()
   const [s] = listSets(store);
   assert.deepEqual({ ...s, modified: typeof s.modified }, { set: "shop", files: 2, bytes: 4, modified: "string", pilot: 1 });
   assert.ok(!existsSync(join(store, ".staging")));
+});
+
+// Relecture finale de la PR 215 : deux dépôts qui se croisent ne se défont pas.
+test("a deposit clears the leftovers of an interrupted one, never the staging folder of a deposit under way", () => {
+  const v1 = folder("v1", { "a.md": "a" });
+  const fresh = join(store, ".staging-other");
+  const old = join(store, ".staging-crashed");
+  mkdirSync(fresh);
+  mkdirSync(old);
+  const hourAgo = new Date(Date.now() - 2 * 3600 * 1000);
+  utimesSync(old, hourAgo, hourAgo);
+  receiveSet(store, "shop", archive(v1, ["a.md"]));
+  assert.ok(existsSync(fresh), "a deposit under way keeps its staging folder");
+  assert.ok(!existsSync(old), "an old leftover is cleared");
+});
+
+test("briefs-send and a deposit never follow a set folder replaced by a link", () => {
+  const v1 = folder("v1", { "a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["a.md"]));
+  mkdirSync(join(root, "outside", "n"), { recursive: true });
+  writeFileSync(join(root, "outside", "n", "one.md"), "secret");
+  // The Pilot's marks name n/one.md, and the set's n folder is a link out of the store.
+  symlinkSync(join(root, "outside", "n"), join(store, "shop", "n"));
+  writePilotMarks(store, "shop", { "n/one.md": "x" });
+  assert.throws(() => sendSet(store, "shop", join(root, "sent.tar")), /is not a file of the brief store/);
+  // A set that is itself a link: refused, the link left as it is.
+  symlinkSync(join(root, "outside"), join(store, "other"));
+  assert.throws(() => receiveSet(store, "other", archive(v1, ["a.md"])), /other is not a folder of the brief store/);
+  assert.deepEqual(listSets(store).map((s) => s.set), ["shop"]);
 });

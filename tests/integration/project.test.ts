@@ -61,7 +61,7 @@ async function statusRows(): Promise<Record<string, Row>> {
 
 const mission = (subtask: string, base: string) => ({
   kind: "dev", ticket: "T-1", subtask, repository: REPO, branch: `agent/${subtask}`, base, instruction: `Fais ${subtask}.`,
-  files: { spec: `# Spec de ${subtask}\n`, answers: null, split: null },
+  files: { spec: `# Spec de ${subtask}\n`, answers: null, split: null }, briefs: [],
 });
 const hc = (name: string, args: string[]) => run("incus", hcArgv(name, args).slice(1));
 
@@ -248,7 +248,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   assert.equal((await orch({ op: "release", to: EX1 })).ok, true);
   const job = (kind: string, subtask: string, branch: string, base: string) => ({
     kind, ticket: "T-2", subtask, repository: REPO, branch, base, instruction: `${kind} ${subtask}.`,
-    files: { spec: "# Spec de T-2\n", answers: null, split: null },
+    files: { spec: "# Spec de T-2\n", answers: null, split: null }, briefs: [],
   });
   const A = "agent/T-2.1";
   const B = "agent/T-2.2";

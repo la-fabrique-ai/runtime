@@ -6,8 +6,11 @@
 // tickets, les changements, plans b et c), et dans chaque jeu `.forge/pilot.json` :
 // les fichiers que le Pilote a écrits et que l'humain n'a pas encore rapportés.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync,
+} from "node:fs";
+import { join, sep } from "node:path";
+import { briefFile } from "./orchestrator/links.ts";
 import { ForgeError } from "./context.ts";
 import { hostPath, realPath, within } from "./host-paths.ts";
 import { mirrorsDir, workspacesDir } from "./paths.ts";
@@ -60,4 +63,38 @@ export function listSet(store: string, set: string): { path: string; bytes: numb
   };
   walk(join(store, set), "");
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+// Le contenu d'un fichier du dossier des briefs, lu par l'hôte. Le contrôle
+// peut écrire ce dossier (son montage inscriptible) : aucun lien n'y est suivi.
+// Chaque dossier du chemin est vérifié sans le suivre, le fichier est ouvert
+// avec O_NOFOLLOW, et le fichier ouvert lui-même (/proc/self/fd) doit être
+// dans le dossier des briefs : un dossier remplacé par un lien entre la
+// vérification et l'ouverture ne fait pas lire un fichier de l'hôte.
+export function readStoreFile(store: string, storePath: string): Buffer {
+  const refuse = () => new ForgeError(`${storePath} is not a file of the brief store`);
+  if (briefFile(store, storePath) === null) throw refuse();
+  let fd: number;
+  try {
+    fd = openSync(join(store, storePath), constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    throw refuse();
+  }
+  try {
+    let opened: string;
+    try {
+      opened = readlinkSync(`/proc/self/fd/${fd}`);
+    } catch {
+      throw refuse();
+    }
+    if (!fstatSync(fd).isFile() || !opened.startsWith(realpathSync(store) + sep)) throw refuse();
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Un jeu est un vrai dossier du dossier des briefs, jamais un lien.
+export function isSetFolder(store: string, set: string): boolean {
+  return lstatSync(join(store, set), { throwIfNoEntry: false })?.isDirectory() === true;
 }

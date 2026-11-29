@@ -478,9 +478,15 @@ async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise
   } catch (e) {
     throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`);
   }
+  // Une sous-tâche rendue avec une question (une demande d'un développeur) a du
+  // travail sur sa branche, un correctif compris : elle n'est jamais annulée.
+  const requests = await tickets.listRequests({ ticket: id });
   for (const s of list) {
     if (s.status === "cancelled") continue;
     if (held.has(s.id)) throw new ChannelError(`cancel-subtasks: ${s.id} is held by an executor`);
+    if (requests.some((r) => r.subtask === s.id && !isBriefChange(r))) {
+      throw new ChannelError(`cancel-subtasks: ${s.id} was handed back with a question (its work is on its branch): fix it instead`);
+    }
     if (s.kind === "implementation" && seen.get(`agent/${s.id}`) === true) {
       throw new ChannelError(`cancel-subtasks: ${s.id} was handed out before (its branch exists): fix it instead`);
     }

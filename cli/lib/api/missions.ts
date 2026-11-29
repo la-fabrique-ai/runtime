@@ -10,7 +10,9 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { dirname } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn } from "../branch-records.ts";
@@ -24,7 +26,7 @@ import { forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
-import { briefsDir } from "../briefs.ts";
+import { briefsDir, readStoreFile } from "../briefs.ts";
 import { printable } from "../printable.ts";
 import { briefFile } from "../orchestrator/links.ts";
 import { ensureRunning } from "../session.ts";
@@ -197,7 +199,7 @@ function parseBriefs(v: unknown): string[] {
 // vérifiés avant que rien ne soit fait : chacun un fichier ordinaire (aucun
 // lien suivi), 50 Mio au plus en tout.
 export const MISSION_BRIEFS_BYTES = 52_428_800;
-function missionBriefs(p: ProjectConfig, m: MissionSpec): { path: string; file: string }[] {
+function missionBriefs(p: ProjectConfig, m: MissionSpec): { path: string; file: string; store: string }[] {
   if (m.briefs.length === 0) return [];
   const store = briefsDir(p);
   let total = 0;
@@ -205,23 +207,34 @@ function missionBriefs(p: ProjectConfig, m: MissionSpec): { path: string; file: 
     const f = briefFile(store, path);
     if (f === null) throw new ForgeError(`assign: brief ${printable(path)} is not in the store`);
     total += f.bytes;
-    return { path, file: f.file };
+    return { path, file: f.file, store };
   });
   if (total > MISSION_BRIEFS_BYTES) throw new ForgeError(`assign: the briefs of ${m.ticket} are over ${MISSION_BRIEFS_BYTES / 1_048_576} MiB`);
   return out;
 }
 
 // Après les fichiers de mission : les dossiers à root (755), puis chaque fichier
-// à root (444), sous MISSION_FILES_DIR/briefs/<jeu>/<chemin>.
-async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file: string }[]): Promise<void> {
+// à root (444), sous MISSION_FILES_DIR/briefs/<jeu>/<chemin>. Chaque fichier est
+// relu sans suivre de lien (readStoreFile), dans une copie privée de l'hôte qui
+// seule est poussée : un lien planté dans le dossier des briefs entre la
+// vérification et la copie ne fait pas pousser un fichier de l'hôte.
+async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file: string; store: string }[]): Promise<void> {
   if (briefs.length === 0) return;
   const root = `${MISSION_FILES_DIR}/briefs`;
   const dirs = [...new Set(briefs.map((b) => `${root}/${dirname(b.path)}`))].sort();
   await mustSucceed("create the briefs folders", inTime(`create the briefs folders in ${to}`, INCUS_MS,
     ctx.exec(incus("exec", to, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", ...dirs), { timeoutMs: INCUS_MS })));
-  for (const b of briefs) {
-    await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
-      ctx.exec(incus("file", "push", b.file, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"), { timeoutMs: INCUS_MS })));
+  const copies = mkdtempSync(join(tmpdir(), "forge-briefs-"));
+  try {
+    for (const [n, b] of briefs.entries()) {
+      const copy = join(copies, String(n));
+      writeFileSync(copy, readStoreFile(b.store, b.path), { mode: 0o600 });
+      await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
+        ctx.exec(incus("file", "push", copy, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"), { timeoutMs: INCUS_MS })));
+      rmSync(copy, { force: true });
+    }
+  } finally {
+    rmSync(copies, { recursive: true, force: true });
   }
 }
 

@@ -79,3 +79,21 @@ test("briefsDir creates the store 0700 and refuses one inside the ticket base, a
   assert.throws(() => briefsDir(project({ dir: "~/mirrors/b" })), /lies inside forge's mirrors/);
   assert.throws(() => briefsDir(project({ dir: "~/workspaces/b" })), /lies inside forge's workspaces/);
 });
+
+// Relecture finale de la PR 215 : l'hôte ne suit jamais un lien planté dans le
+// dossier des briefs (le contrôle peut l'écrire).
+test("readStoreFile reads a file of the store; a link, or a link among its folders, is refused", async () => {
+  const { readStoreFile } = await import("../cli/lib/briefs.ts");
+  const store = join(home, "store");
+  mkdirSync(join(store, "s", "d"), { recursive: true });
+  writeFileSync(join(store, "s", "d", "a.md"), "in the store");
+  writeFileSync(join(home, "secret"), "the token");
+  mkdirSync(join(home, "outside"));
+  writeFileSync(join(home, "outside", "a.md"), "outside");
+  symlinkSync(join(home, "secret"), join(store, "s", "link.md"));
+  symlinkSync(join(home, "outside"), join(store, "s", "via"));
+  assert.equal(readStoreFile(store, "s/d/a.md").toString(), "in the store");
+  for (const bad of ["s/link.md", "s/via/a.md", "s/none.md", "../secret"]) {
+    assert.throws(() => readStoreFile(store, bad), /is not a file of the brief store/, bad);
+  }
+});

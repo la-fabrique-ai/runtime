@@ -612,3 +612,14 @@ test("cancel sets a ticket in dev cancelled, accepts one already cancelled, refu
   assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: false, error: "T-1 is done" });
   assert.equal((await ask(d, { op: "cancel", id: "T-1" })).ok, false);
 });
+
+// Relecture finale de la PR 215 : un correctif rendu avec une question a du travail sur sa branche.
+test("cancel-subtasks refuses a fix handed back with a question", async () => {
+  const { d, tickets } = await stopped();
+  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", text: "a fix" });
+  await tickets.openRequest({ ticket: "T-1", subtask: fix.id, text: "Which limit?" });
+  const r = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: [fix.id] });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.match((r as { error: string }).error, /handed back with a question/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === fix.id)!.status, "ready");
+});
