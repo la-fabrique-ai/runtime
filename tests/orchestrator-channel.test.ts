@@ -600,3 +600,15 @@ test("cancel-subtasks on a ticket that is not stopped by a changed brief is refu
   s.host = null;
   assert.deepEqual(await ask(s, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] }), { ok: false, error: "the host does not answer" });
 });
+
+// Plan c des briefs, tâche 5 : l'humain annule un ticket (canal réservé).
+test("cancel sets a ticket in dev cancelled, accepts one already cancelled, refuses a done one; the Pilot's channel has no cancel", async () => {
+  const { d, tickets, logs } = await setup();
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "cancelled");
+  assert.ok(logs.includes("cancel T-1"));
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true });
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: false, error: "T-1 is done" });
+  assert.equal((await ask(d, { op: "cancel", id: "T-1" })).ok, false);
+});

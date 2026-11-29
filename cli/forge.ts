@@ -18,6 +18,7 @@ import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
 import { cmdBriefs } from "./lib/commands/briefs.ts";
+import { cmdCancel } from "./lib/commands/cancel.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
 import { cmdRelay } from "./lib/commands/relay.ts";
 import { cmdApi } from "./lib/commands/api.ts";
@@ -90,6 +91,7 @@ On your laptop:
   ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
                                     sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
   comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
+  cancel <ticket> [--host <name>]   Cancel a ticket (asks first): its executor is released, its branches stay
   briefs [--host <name>]            The brief sets on the host
   briefs push <folder> [--name <set>] [--host <name>]
                                     Deposit a folder as a brief set (without .git nor what .gitignore ignores)
@@ -139,6 +141,7 @@ function dispatch(
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name });
+    case "cancel": return cmdCancel(ctx, a, { host: laptop.host });
     default: throw new ForgeError(`unknown command '${cmd}'\n${USAGE}`);
   }
 }
@@ -169,8 +172,8 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "open", "fetch", "ship", "comments", "briefs", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, open, fetch, ship, comments, briefs, cloud, team and pilot: forge install --host <name>, " +
+    if (values.host !== undefined && !["install", "open", "fetch", "ship", "comments", "briefs", "cancel", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, open, fetch, ship, comments, briefs, cancel, cloud, team and pilot: forge install --host <name>, " +
         "forge open --host <name>, forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");

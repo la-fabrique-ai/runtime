@@ -47,7 +47,7 @@ const USAGE = `Usage: forge team converge
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
-       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
@@ -75,7 +75,7 @@ export type TicketLine = { id: string; title: string; status: string; priority: 
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments",
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed",
 ];
 
@@ -105,6 +105,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
+    case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
     case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));

@@ -238,6 +238,22 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null);
   }
   watchSessions(executors, silent, now(), report);
+  // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
+  // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
+  // tenu qui n'y est pas se demande.
+  for (const ex of executors) {
+    const m = ex.mission;
+    if (!m || unreadable.has(m.ticket) || picture.some((p) => p.ticket.id === m.ticket)) continue;
+    try {
+      if ((await tickets.getTicket({ id: m.ticket })).status !== "cancelled") continue;
+    } catch (e) {
+      if (!local(e)) throw e;
+      continue;
+    }
+    await host.release(ex.name);
+    report.problems.push(`${m.ticket}: cancelled, ${ex.name} released`);
+    ex.mission = null;
+  }
   for (const ex of executors) {
     const m = ex.mission;
     if (!m) continue;
@@ -408,6 +424,8 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
 async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
+  // Le ticket annulé (forge cancel) : l'évènement est consommé, sans effet.
+  if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
   // Un évènement qui ne correspond à rien est signalé mais consommé : le relire
@@ -488,6 +506,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
 // rouvre pas une demande déjà là, et ne touche pas à une sous-tâche qu'un autre
 // exécuteur tient.
 async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: TickReport): Promise<void> {
+  if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
   if (ev.mission === "qa") return onQaAsk(tickets, host, ev);
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);

@@ -63,6 +63,7 @@ const HUMAN_VERBS: VerbSet = {
   merged: { need: ["id"] },
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
+  cancel: { need: ["id"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -409,6 +410,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return peerComments(d, ticketId(req.id), req.comments);
     case "brief-changed":
       return briefChanged(d, ticketId(req.id), req.change, req.paths);
+    case "cancel": {
+      // Le geste de l'humain (forge cancel) : de tout statut sauf `done`. Ses
+      // branches, ses pull requests et ses liens de brief restent.
+      const id = ticketId(req.id);
+      const t = await tickets.getTicket({ id });
+      if (t.status === "done") throw new ChannelError(`${id} is done`);
+      if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
+      d.log(`cancel ${id}`);
+      return { ok: true };
+    }
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
