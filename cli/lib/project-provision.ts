@@ -22,7 +22,7 @@ import {
   requireClaudeToken, requireHostLfs, requireRuntime,
 } from "./commands/provision.ts";
 import { egressNames, PROFILE } from "./objects.ts";
-import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, repoRoot, workspacesDir } from "./paths.ts";
+import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "./paths.ts";
 import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "./strict.ts";
@@ -89,6 +89,7 @@ export function ticketsBase(p: ProjectConfig): string {
   const guarded: [string, string][] = [
     [forgeHome(), "your home"], [dirname(configPath()), "forge's config folder"], [mirrorsDir(), "forge's mirrors"],
     [workspacesDir(), "forge's workspaces"], [memoriesDir(), "forge's memories"], [apiDataDir(), "forge's API data"],
+    [orchestratorDataDir(), "forge's orchestrator state"],
   ];
   for (const [dir, what] of guarded) {
     if (within(realPath(dir), base)) throw refuse(`holds ${what} (${dir})`);
@@ -407,6 +408,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   await installAgentFiles(ctx, member, ORCH_SOCKET);
+  await ensureOrchestratorState(ctx, m.name);
   await installOrchestrator(ctx, cfg, m);
   await finish(ctx, member, false);
 }
@@ -426,6 +428,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await ensureBriefStore(ctx, p, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   const files = await installAgentFiles(ctx, agentFiles(p, m), ORCH_SOCKET);
+  await ensureOrchestratorState(ctx, m.name);
   await installOrchestrator(ctx, cfg, m);
   return files;
 }
@@ -538,6 +541,65 @@ export const CHANNEL_SOCKET = "/run/forge-orch/channel.sock";
 export const HUMAN_SOCKET = HUMAN_SOCKET_PATH;
 const ORCH_MANIFEST = `${ORCH_DIR}/.manifest`;
 const ORCH_STATE = `${ORCH_HOME}/state`;
+const ORCH_STATE_ASIDE = `${ORCH_STATE}.moving`;
+const STATE_DEVICE = "orch-state";
+
+// Le dossier de l'état de l'orchestrateur sur l'hôte : un par projet Incus.
+export function orchestratorStateDir(): string {
+  return join(orchestratorDataDir(), forgeProject());
+}
+
+// L'état de l'orchestrateur (son curseur et ses ids vus, issue 201) : un
+// dossier de l'hôte, à l'utilisateur forge, 0700, monté sur ORCH_STATE. Il
+// survit à la recréation du contrôle. Dans le container, ce dossier appartient
+// à aiuser (raw.idmap) : une ACL nommée l'ouvre à forge-orch, et la maison 0700
+// de forge-orch, qu'aiuser ne traverse pas, le garde d'aiuser, comme la base
+// des tickets. Jamais de chown : le dossier de l'hôte resterait à un uid du
+// container.
+//
+// Un contrôle d'avant a son état dans un dossier local : il est mis de côté
+// (le service arrêté), le dossier de l'hôte monté à sa place, l'état recopié,
+// puis la copie retirée. Chaque étape se reprend : un converge interrompu
+// retrouve l'état mis de côté. Un état des deux côtés est refusé, rien n'est
+// touché : l'humain garde l'un des deux.
+async function ensureOrchestratorState(ctx: Context, name: string): Promise<void> {
+  const dir = orchestratorStateDir();
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+  }
+  // Avant le device : Incus créerait en root un parent manquant du point de montage.
+  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name,
+    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
+  // `find` dit ce qui existe par sa sortie (un chemin absent : rien).
+  const found = async (argv: string[]) => (await execArgv(ctx, name, ["find", ...argv, "-print", "-quit"])).stdout.trim() !== "";
+  if (!(await deviceNames(ctx, name)).includes(STATE_DEVICE)) {
+    if (await found([ORCH_STATE, "-mindepth", "1", "-maxdepth", "1"])) {
+      if (readdirSync(dir).length > 0) {
+        throw new ForgeError(`${name} keeps an orchestrator state in ${ORCH_STATE}, and ${dir} holds one too: ` +
+          `keep one of them (remove the other), then converge again`);
+      }
+      await stopOrchestrator(ctx, name);
+      await mustSucceed("set the orchestrator's state aside", execArgv(ctx, name, ["mv", "-T", ORCH_STATE, ORCH_STATE_ASIDE]));
+    }
+    ctx.out(`Mounting the orchestrator's state ${dir} in ${name}...`);
+    await mustSucceed("mount the orchestrator's state", ctx.exec(incus("config", "device", "add", name, STATE_DEVICE, "disk",
+      `source=${dir}`, `path=${ORCH_STATE}`)));
+  }
+  await mustSucceed("open the orchestrator's state to forge-orch", execArgv(ctx, name,
+    ["setfacl", "-R", "-m", `u:${ORCH_USER}:rwX`, "-m", `d:u:${ORCH_USER}:rwX`, ORCH_STATE]));
+  if (await found([ORCH_STATE_ASIDE, "-maxdepth", "0"])) {
+    await stopOrchestrator(ctx, name);
+    // En root, les propriétaires gardés : le curseur reste à forge-orch. Les
+    // entrées seulement, jamais le dossier : `cp -a <dir>/.` poserait aussi son
+    // propriétaire et son mode sur le point de montage, et le dossier de l'hôte
+    // passerait à un uid du container.
+    await mustSucceed("move the orchestrator's state to the host", execArgv(ctx, name,
+      ["find", ORCH_STATE_ASIDE, "-mindepth", "1", "-maxdepth", "1", "-exec", "cp", "-a", "-t", ORCH_STATE, "{}", "+"]));
+    await mustSucceed("remove the old orchestrator state", execArgv(ctx, name, ["rm", "-r", "-f", ORCH_STATE_ASIDE]));
+    ctx.out(`The orchestrator's state of ${name} now lives on the host, in ${dir}.`);
+  }
+}
 const ORCH_LIBS = ["orchestrator", "tickets"];
 
 // L'unité : forge-orch, que systemd lance avec ses groupes supplémentaires
@@ -603,8 +665,6 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: Pro
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;
-  await mustSucceed(`prepare ${ORCH_STATE}`, execArgv(ctx, m.name,
-    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_STATE]));
   const svc = (...argv: string[]) => mustSucceed(`systemctl ${argv[0]} ${ORCH_SERVICE}`, execArgv(ctx, m.name, ["systemctl", ...argv]));
 
   if ((await pullText(ctx, m.name, ORCH_MANIFEST)) === manifest) {

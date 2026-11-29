@@ -102,6 +102,9 @@ async function main(): Promise<number> {
       : openMarkdownBase(args.base!, { prefix: args.prefix });
     const host = socketHost(args.socket);
     const cursor = fileCursor(join(args.state, "cursor"));
+    // D'où reprend le service : après un contrôle recréé, l'état gardé sur l'hôte.
+    const from = cursor.read();
+    console.log(`[orchestrator] state: after event ${from.after}${from.seen.length > 0 ? `, seen ${from.seen.join(",")}` : ""}`);
     // Les problèmes du dernier tour, que le canal local sert.
     let lastProblems: string[] = [];
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
