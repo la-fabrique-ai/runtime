@@ -318,6 +318,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   must("done the QA", await asAiuser(EX1, ["forge-team", "done", "--qa-report-file", "/tmp/qa.json"]));
   r = await orch({ op: "events", after: 0 });
   const last = (r.events as { mission: string; qa: unknown; subtask: string }[]).at(-1)!;
-  assert.deepEqual([last.mission, last.subtask, last.qa], ["qa", "T-2.2", qa]);
+  // A ko without `ran` is accepted: the event carries an empty list.
+  assert.deepEqual([last.mission, last.subtask, last.qa], ["qa", "T-2.2", { ...qa, ran: [] }]);
   assert.equal((await orch({ op: "release", to: EX1 })).ok, true);
 });
