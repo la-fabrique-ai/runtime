@@ -332,6 +332,17 @@ JSON-lines protocol, see [docs/connector.md](docs/connector.md)) with
 copies both into the control container, readable by the orchestrator's user
 only; the Markdown base is then neither created nor mounted.
 
+The orchestrator remembers which events of the host it has handled (its
+cursor) in a folder of the host, one per project:
+`~/.local/share/agent-forge/orchestrator/<project>` (mode 0700, yours),
+mounted in the control container under the orchestrator's user's home. It
+survives the control container: deleted and created again, the orchestrator
+resumes where it was and handles no event twice. The first `forge team
+converge` after an upgrade moves the state a control container already had
+into that folder, once; if both hold one, it stops and asks you to keep one.
+The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
+`drwxrwx---+`: no one else on the host gets in.
+
 #### Write tickets
 
 The ticket base is a folder on the host (`project.tickets.base`), mounted into
@@ -979,7 +990,7 @@ Until `teams` and `pilot` are gone from the config, every host command
 | An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge hc-exec` serves only the project's containers, from your SSH session, never from a container |
 | An agent abuses the channel to the host | An executor's socket answers three verbs, `ask`, `done` and `status` (`ask` and `done` hand the mission back, nothing more); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
-| An agent edits the tickets | The ticket base is mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |
+| An agent edits the tickets | The ticket base and the orchestrator's state (its cursor) are mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |
 | A stranger writes to the Pilot through GitHub | `forge comments` imports only your comments and those of accounts with write access to the repository, never a bot's, capped and stored as text in the ticket; what it leaves out never leaves your machine; the Pilot's session gets one line with a ticket id and a count, and the Pilot acts on a comment only with your agreement |
 | The Pilot marks a ticket shipped or merged | Those gestures go through a reserved channel only the orchestrator's user reaches, which the host uses for `forge ship` and `forge comments`; the Pilot's channel has no such verb |
 | An agent turns forge's own writes against it | A mission's writes never go as root into a folder the agent's user owns: a session's instruction is written by that user, from stdin; the mission files' copy is under `/etc/forge`, owned by root. (`incus file push` follows a symbolic link planted in the path and gives the target the owner it is asked for.) Not yet for `forge team converge`, which still pushes `CLAUDE.md`, the kit, `settings.json` and the credentials as root into the agent's home: la-fabrique-ai/runtime#196. |

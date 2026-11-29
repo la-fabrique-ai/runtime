@@ -336,7 +336,8 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   }
   const calls = flat(ctx);
   const at = (s: string) => calls.findIndex((c) => c.endsWith(`-- ${s}`));
-  assert.ok(at("install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch/state") >= 0, calls.join("\n"));
+  // The state is the host's folder, mounted before the service starts (issue 201).
+  assert.ok(at("setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX /var/lib/forge-orch/state") >= 0, calls.join("\n"));
   const reload = at("systemctl daemon-reload");
   const enable = at("systemctl enable forge-orchestrator");
   const restart = at("systemctl restart forge-orchestrator");
@@ -519,4 +520,98 @@ test("an adapter credential that the forge user cannot read is refused before an
   await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.credential .* is not a readable file on the host/);
   assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
   chmodSync(join(home, "linear-token"), 0o600);
+});
+
+// Issue 201 : l'état de l'orchestrateur (son curseur) vit dans un dossier de
+// l'hôte, monté dans le contrôle : il survit à la recréation du container.
+const STATE = "/var/lib/forge-orch/state";
+const stateDir = () => join(home, ".local", "share", "agent-forge", "orchestrator", "agent-forge");
+const ROOT = `incus --project agent-forge exec ${CONTROL} -- `;
+// Ce que le contrôle a déjà dans son dossier d'état local, ou rien.
+const localState = (files: string): ExecRule => ({ match: `find ${STATE} -mindepth 1 -maxdepth 1`, stdout: files });
+const settingAside = (found: boolean): ExecRule => ({ match: `find ${STATE}.moving -maxdepth 0`, stdout: found ? `${STATE}.moving\n` : "" });
+const existingControl = (fake: FakeIncus, devices: Record<string, Record<string, string>> = {}) =>
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT }, ...devices },
+  });
+
+test("the control: the orchestrator's state is a host folder of the project, 0700, mounted under forge-orch's home, open to forge-orch by an ACL", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup(NO_CLONE);
+  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  const dir = stateDir();
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.deepEqual(fake.expandedDevices("agent-forge", CONTROL)["orch-state"], { type: "disk", source: dir, path: STATE });
+  const calls = flat(ctx);
+  const mount = calls.findIndex((c) => c.includes("config device add agent-control orch-state"));
+  const acl = calls.indexOf(`${ROOT}setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX ${STATE}`);
+  assert.ok(mount >= 0 && acl > mount, calls.join("\n"));
+  // Never chowned to forge-orch: the host folder stays the forge user's.
+  assert.ok(!calls.some((c) => c.includes(`-o forge-orch -g forge-orch -m 0700 ${STATE}`)), calls.join("\n"));
+  assert.ok(calls.findIndex((c) => c.endsWith("-- systemctl restart forge-orchestrator")) > acl);
+});
+
+test("converging a control of before: its local state is set aside, the service stopped, the folder mounted, the state copied in, then the copy removed", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup([localState(`${STATE}/cursor\n`), settingAside(true)]);
+  existingControl(fake);
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  const calls = flat(ctx);
+  const at = (cmd: string) => calls.indexOf(`${ROOT}${cmd}`);
+  const steps = [
+    at("systemctl stop forge-orchestrator"),
+    at(`mv -T ${STATE} ${STATE}.moving`),
+    calls.findIndex((c) => c.includes("config device add agent-control orch-state")),
+    at(`find ${STATE}.moving -mindepth 1 -maxdepth 1 -exec cp -a -t ${STATE} {} +`),
+    at(`rm -r -f ${STATE}.moving`),
+    calls.findIndex((c) => c.endsWith("-- systemctl restart forge-orchestrator")),
+  ];
+  assert.ok(steps.every((s, i) => s >= 0 && (i === 0 || s > steps[i - 1])), `${steps}\n${calls.join("\n")}`);
+});
+
+test("a control whose state was set aside by an interrupted converge gets it back, mounted or not yet", async () => {
+  const cfg = config();
+  for (const mounted of [false, true]) {
+    const { fake, ctx } = setup([settingAside(true)]);
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    existingControl(fake, mounted ? { "orch-state": { type: "disk", source: stateDir(), path: STATE } } : {});
+    await convergeControl(ctx, cfg, member(cfg, CONTROL));
+    const calls = flat(ctx);
+    assert.ok(calls.includes(`${ROOT}find ${STATE}.moving -mindepth 1 -maxdepth 1 -exec cp -a -t ${STATE} {} +`), calls.join("\n"));
+    assert.ok(!calls.includes(`${ROOT}mv -T ${STATE} ${STATE}.moving`));
+    assert.equal(fake.expandedDevices("agent-forge", CONTROL)["orch-state"]?.source, stateDir());
+    rmSync(stateDir(), { recursive: true, force: true });
+  }
+});
+
+test("a control with its own state while the host folder holds one too: refused, nothing moved nor mounted", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup([localState(`${STATE}/cursor\n`)]);
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(stateDir(), "cursor"), "12\n");
+  existingControl(fake);
+  await assert.rejects(convergeControl(ctx, cfg, member(cfg, CONTROL)),
+    /agent-control keeps an orchestrator state in \/var\/lib\/forge-orch\/state, and .* holds one too/);
+  const calls = flat(ctx);
+  assert.ok(!calls.some((c) => c.includes(`mv -T ${STATE}`) || c.includes("device add agent-control orch-state")), calls.join("\n"));
+  assert.equal(readFileSync(join(stateDir(), "cursor"), "utf8"), "12\n");
+});
+
+test("a control already mounted: nothing moved, the service not stopped, the ACL set again", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  existingControl(fake, { "orch-state": { type: "disk", source: stateDir(), path: STATE } });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  const calls = flat(ctx);
+  assert.ok(!calls.some((c) => c.endsWith("-- systemctl stop forge-orchestrator") || c.includes(`mv -T ${STATE}`) || c.includes("device add agent-control orch-state")),
+    calls.join("\n"));
+  assert.ok(calls.includes(`${ROOT}setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX ${STATE}`));
+});
+
+test("a ticket base that holds the orchestrator's state is refused", () => {
+  const cfg = parseConfig("/c.json", { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 },
+    tickets: { base: "~/.local/share/agent-forge/orchestrator" } } });
+  assert.throws(() => ticketsBase(cfg.project!), /holds forge's orchestrator state/);
 });

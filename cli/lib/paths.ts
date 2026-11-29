@@ -94,6 +94,12 @@ function dataDir(): string {
   return join(base, "agent-forge");
 }
 
+// L'état de l'orchestrateur de chaque projet (son curseur), un dossier par
+// projet Incus, monté dans le contrôle : il survit à la recréation du container.
+export function orchestratorDataDir(): string {
+  return join(dataDir(), "orchestrator");
+}
+
 // Le journal de l'API, les fiches des branches et le verrou des missions y vivent.
 export function apiDataDir(): string {
   return join(dataDir(), "api");
