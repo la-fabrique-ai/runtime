@@ -369,9 +369,13 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
 // `text` (non vide, au plus QA_DEFECT_MAX octets, sans secret).
 const QA_DEFECTS_MAX = 50;
 const QA_DEFECT_MAX = 8_192;
+// `ran` : ce que la QA a lancé et exercé comme un utilisateur ; un ok en tient
+// au moins une ligne (décision du mainteneur), un ko peut n'en tenir aucune.
+const QA_RAN_MAX = 20;
+const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["verdict", "defects"]);
+  unknownFields("done: qa", v, ["verdict", "defects", "ran"]);
   if (v.verdict !== "ok" && v.verdict !== "ko") throw new ForgeError('done: qa.verdict must be "ok" or "ko"');
   if (!Array.isArray(v.defects)) throw new ForgeError("done: qa.defects must be a list");
   const list = v.defects as unknown[];
@@ -391,7 +395,19 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     checkText(d.text, QA_DEFECT_MAX, `${where}.text`, secrets);
     return { subtask: sub as string | null, text: d.text };
   });
-  return { verdict: v.verdict, defects };
+  const rawRan = v.ran ?? [];
+  if (!Array.isArray(rawRan)) throw new ForgeError("done: qa.ran must be a list of one-line entries");
+  if (rawRan.length > QA_RAN_MAX) throw new ForgeError(`done: qa.ran holds at most ${QA_RAN_MAX} entries`);
+  const ran = rawRan.map((line, i) => {
+    if (typeof line !== "string" || line.trim() === "" || /[\r\n]/.test(line)) throw new ForgeError(`done: qa.ran[${i}] must be one line of text`);
+    checkText(line, QA_RAN_LINE_MAX, `qa.ran[${i}]`, secrets);
+    return line;
+  });
+  if (v.verdict === "ok" && ran.length === 0) {
+    throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
+      "if nothing could be run, it is a question for the human (forge-team ask)");
+  }
+  return { verdict: v.verdict, defects, ran };
 }
 
 // ---------------------------------------------------------------- l'état tenu

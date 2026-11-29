@@ -1067,7 +1067,10 @@ And calls made only in this document:
   orchestrator's request, so the orchestrator needs no access to `aiuser`'s
   hc core.
 - The QA report is structured (a list of defects, each under a sub-task or
-  transverse), its text copied, never interpreted (§6.4).
+  transverse, and `ran`, what the QA ran and exercised as a user, one line
+  each: an OK lists at least one, decision 47 of the briefs design), its text
+  copied, never interpreted (§6.4). The orchestrator's verdict marker keeps
+  `ran`, so the human reads it in the ticket.
 - `forge team assign` and `forge team release` stay as the human's escape
   hatch (§6.10).
 - The import command also detects the merge and sets the ticket to Done; the

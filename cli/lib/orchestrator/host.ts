@@ -69,7 +69,9 @@ export type ExecutorStatus = { name: string; mission: HeldMission | null; sessio
 
 // Le compte rendu structuré d'une QA ; `subtask` null : un défaut transverse.
 export type QaDefect = { subtask: string | null; text: string };
-export type QaReport = { verdict: "ok" | "ko"; defects: QaDefect[] };
+// `ran` : ce que la QA a lancé et exercé, une ligne chacun (décision du
+// mainteneur après la recette des briefs : pas d'ok sans).
+export type QaReport = { verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[] };
 
 // `report` : le compte rendu final de l'agent, tel quel ; `mission` : le genre
 // de la mission rendue ; `qa` : null sauf pour une mission `qa`.
@@ -174,15 +176,19 @@ const bad = (): never => {
   throw new Error("évènement invalide");
 };
 
+// Un `done` journalisé avant `ran` n'en a pas : une liste vide, jamais un
+// évènement invalide (qui bloquerait le tour).
 function parseQa(v: unknown): QaReport {
-  if (!exact(v, ["verdict", "defects"]) || (v.verdict !== "ok" && v.verdict !== "ko") || !Array.isArray(v.defects)) bad();
+  const keys = isObj(v) && "ran" in v ? ["verdict", "defects", "ran"] : ["verdict", "defects"];
+  if (!exact(v, keys) || (v.verdict !== "ok" && v.verdict !== "ko") || !Array.isArray(v.defects)) bad();
   const r = v as Obj;
+  const ran = r.ran === undefined ? [] : Array.isArray(r.ran) && r.ran.every(isStr) ? (r.ran as string[]) : bad();
   const defects = (r.defects as unknown[]).map((d) => {
     if (!exact(d, ["subtask", "text"]) || !(d.subtask === null || isStr(d.subtask)) || !isStr(d.text)) bad();
     const o = d as Obj;
     return { subtask: o.subtask as string | null, text: o.text as string };
   });
-  return { verdict: r.verdict as "ok" | "ko", defects };
+  return { verdict: r.verdict as "ok" | "ko", defects, ran };
 }
 
 function parseStack(r: Obj, asked: number): StackState[] {

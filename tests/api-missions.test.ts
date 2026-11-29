@@ -796,7 +796,22 @@ test("a QA report is checked field by field, each refusal naming its field", () 
   assert.throws(qa({ verdict: "ko", defects: Array.from({ length: 51 }, () => defect()) }), /qa\.defects: a ko report has 1 to 50 defects/);
   assert.throws(qa({ verdict: "maybe", defects: [] }), /qa\.verdict must be "ok" or "ko"/);
   assert.deepEqual(parseQaReport({ verdict: "ko", defects: [defect(), defect({ subtask: null })] }, "T-1", []),
-    { verdict: "ko", defects: [defect(), defect({ subtask: null })] });
+    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [] });
+});
+
+// Décision du mainteneur, après la recette des briefs : une QA ne rend pas ok
+// sans avoir lancé ce que le ticket change.
+test("a QA report's ran: an ok needs 1 to 20 one-line entries; a ko may leave it empty", () => {
+  const qa = (v: unknown) => () => parseQaReport(v, "T-1", ["tok-123"]);
+  for (const ok of [{ verdict: "ok", defects: [] }, { verdict: "ok", defects: [], ran: [] }]) {
+    assert.throws(qa(ok), /done: qa\.ran: an ok verdict lists what the QA ran and exercised \(the qa skill\): an ok without it is not accepted/);
+  }
+  const ran = ["npm run dev, then the cart page in Chrome: added two items, removed one", "curl POST /api/cart: 201"];
+  assert.deepEqual(parseQaReport({ verdict: "ok", defects: [], ran }, "T-1", []), { verdict: "ok", defects: [], ran });
+  assert.deepEqual(parseQaReport({ verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran: [] }, "T-1", []).ran, []);
+  assert.throws(qa({ verdict: "ok", defects: [], ran: ["two\nlines"] }), /qa\.ran\[0\] must be one line/);
+  assert.throws(qa({ verdict: "ok", defects: [], ran: Array.from({ length: 21 }, () => "x") }), /qa\.ran holds at most 20 entries/);
+  assert.throws(qa({ verdict: "ok", defects: [], ran: ["ran with tok-123"] }), /qa\.ran\[0\].*secret/);
 });
 
 const qaHeld = () => held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });
@@ -809,7 +824,7 @@ test("a QA done with a valid ko report copies nothing, and its event carries the
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
   const ev = await call(CONTROL, { op: "events", after: 0 });
   assert.deepEqual(ev, { ok: true, last: 1, events: [{
-    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: KO,
+    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { ...KO, ran: [] },
   }] });
   await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0], (ev as { events: unknown[] }).events[0]));
 });
