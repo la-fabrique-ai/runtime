@@ -1,0 +1,119 @@
+// `forge tickets` and `forge ticket <id>`, on the human's machine (briefs
+// spec, §6.6): read the tickets from the host, never from a session on it.
+// `--json` prints the host's line as it is (docs/reading.md); otherwise a
+// readable form, every text from the ticket base passed through printableText.
+import { ForgeError, type Context } from "../context.ts";
+import { printableText } from "../printable.ts";
+import { readTicketWhole, readTickets, Unreachable, type TicketLine } from "../laptop/reading.ts";
+import { selectHost } from "../laptop/state.ts";
+import { isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
+
+export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split" };
+
+const p = (s: string) => printableText(s);
+
+// What waits for the human, by order of precedence; null: nothing.
+export function waitsFor(t: TicketLine): string | null {
+  if (t.held) return "waits for you after two failed QAs";
+  if (t.waiting > 0) return `waits for ${t.waiting} ${t.waiting === 1 ? "answer" : "answers"}`;
+  if (t.status === "human-review") return "waits for your review";
+  if (t.status === "pr-review") return "waits for the merge";
+  return null;
+}
+
+// A host or a control container that does not answer: exit 2, nothing on stdout.
+async function guarded(ctx: Context, run: () => Promise<number>): Promise<number> {
+  try {
+    return await run();
+  } catch (e) {
+    if (!(e instanceof Unreachable)) throw e;
+    ctx.err(e.message);
+    return 2;
+  }
+}
+
+export async function cmdTickets(ctx: Context, statuses: string[], opts: ReadingOptions = {}): Promise<number> {
+  for (const s of statuses) {
+    if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${p(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
+  }
+  const host = await selectHost(ctx, opts.host);
+  return guarded(ctx, async () => {
+    const { raw, reply } = await readTickets(ctx, host, statuses);
+    if (opts.json) {
+      ctx.out(raw);
+      return 0;
+    }
+    if (reply.tickets.length === 0) ctx.out("no ticket under way");
+    for (const t of reply.tickets) {
+      const w = waitsFor(t);
+      ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+    }
+    const waiting = reply.tickets.filter((t) => waitsFor(t) !== null).length;
+    if (waiting > 0) ctx.out(`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} for you.`);
+    for (const pr of reply.problems) ctx.out(`problem: ${p(pr)}`);
+    return 0;
+  });
+}
+
+export async function cmdTicket(ctx: Context, id: string | undefined, opts: ReadingOptions = {}): Promise<number> {
+  if (!isTicketId(id)) throw new ForgeError("forge ticket takes a ticket id, such as T-3: forge ticket <id> [--json] [--spec|--answers|--split]");
+  const host = await selectHost(ctx, opts.host);
+  return guarded(ctx, async () => {
+    const { raw, reply } = await readTicketWhole(ctx, host, id);
+    if (opts.json) {
+      ctx.out(raw);
+      return 0;
+    }
+    if (opts.file !== undefined) {
+      const text = reply.mission[opts.file];
+      if (text === null) throw new ForgeError(`${id} has no ${opts.file} file`);
+      for (const l of p(text).replace(/\n$/, "").split("\n")) ctx.out(l);
+      return 0;
+    }
+    const t = reply.ticket;
+    const line: TicketLine = {
+      id: t.id, title: t.title, status: t.status, priority: t.priority, held: reply.held, lastQa: reply.lastQa, prs: [],
+      waiting: reply.requests.filter((r) => r.answer === null).length, subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+    };
+    const w = waitsFor(line);
+    ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+    ctx.out("");
+    for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
+    if (reply.briefs.length > 0) {
+      ctx.out("");
+      ctx.out("Briefs:");
+      for (const b of reply.briefs) ctx.out(`  ${p(b.path)}${b.present ? "" : "  (gone from the store)"}`);
+    }
+    ctx.out("");
+    ctx.out("Sub-tasks:");
+    if (reply.subtasks.length === 0) ctx.out("  none yet");
+    for (const s of [...reply.subtasks].sort((a, b) => a.rank - b.rank)) {
+      const kind = s.kind === "fix" ? `fix of ${s.fixes ?? "?"}` : s.kind;
+      ctx.out(`  ${s.id}  ${s.status}  ${kind}  ${s.branch ?? "-"}  ${p(s.text.split("\n", 1)[0] ?? "")}`);
+      if (s.pr !== null) ctx.out(`      ${p(s.pr)}`);
+    }
+    const open = reply.requests.filter((r) => r.answer === null);
+    if (open.length > 0) {
+      ctx.out("");
+      ctx.out("Waiting for you:");
+      for (const r of open) {
+        ctx.out(`  request ${r.id} on ${r.subtask}:`);
+        for (const l of p(r.text).replace(/\n$/, "").split("\n")) ctx.out(`    ${l}`);
+        if (r.recommended !== null) ctx.out(`    recommended: ${p(r.recommended)}`);
+        ctx.out(`    answer it: forge answer ${t.id} ${r.id}`);
+      }
+    }
+    if (reply.comments.length > 0) {
+      ctx.out("");
+      ctx.out("Comments:");
+      for (const c of reply.comments) {
+        ctx.out(`  ${c.at.slice(0, 16).replace("T", " ")}  ${p(c.author)} (${c.kind})`);
+        for (const l of p(c.text).replace(/\n$/, "").split("\n")) ctx.out(`    ${l}`);
+      }
+    }
+    const files = (["spec", "answers", "split"] as const).filter((k) => reply.mission[k] !== null);
+    ctx.out("");
+    ctx.out(files.length === 0 ? "mission files: none yet" : `mission files: ${files.map((k) => `${k} (forge ticket ${t.id} --${k})`).join(", ")}`);
+    return 0;
+  });
+}

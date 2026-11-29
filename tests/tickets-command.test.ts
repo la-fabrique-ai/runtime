@@ -1,0 +1,100 @@
+// `forge tickets`, `forge ticket` et `forge briefs show` sur la machine de
+// l'humain (plan d des briefs, tâche 2), avec un faux hôte (ssh scripté).
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cmdTicket, cmdTickets } from "../cli/lib/commands/tickets.ts";
+import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
+import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
+const saved: Record<string, string | undefined> = {};
+let tmp: string;
+beforeEach(() => {
+  for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
+  tmp = mkdtempSync(join(tmpdir(), "forge-tickets-cmd-"));
+  process.env.FORGE_HOME = tmp;
+  saveHost(host);
+});
+afterEach(() => {
+  for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  rmSync(tmp, { recursive: true, force: true });
+});
+const host: LaptopHost = {
+  name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "alice", admin: "ubuntu",
+  adminKey: "/keys/admin", exposure: "public", done: [],
+};
+const counts = { ready: 0, inDev: 0, done: 1, cancelled: 0 };
+const line = (o: object) => `${JSON.stringify({ version: 1, ...o })}\n`;
+const TICKETS = line({
+  tickets: [
+    { id: "T-1", title: "Held", status: "human-review", priority: 1, waiting: 1, held: true, lastQa: "ko", prs: [], subtasks: counts },
+    { id: "T-2", title: "Asks", status: "dev", priority: 2, waiting: 2, held: false, lastQa: null, prs: [], subtasks: counts },
+    { id: "T-3", title: "Review", status: "human-review", priority: 3, waiting: 0, held: false, lastQa: "ok", prs: [], subtasks: counts },
+    { id: "T-4", title: "Merge", status: "pr-review", priority: 4, waiting: 0, held: false, lastQa: "ok", prs: ["https://github.com/o/web/pull/1"], subtasks: counts },
+    { id: "T-5", title: "Busy", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts },
+  ],
+  problems: [],
+});
+const hostSays = (cmd: string, stdout: string, code = 0, stderr = ""): ExecRule => ({ match: `'forge' 'team' '${cmd}'`, stdout, code, stderr });
+
+test("forge tickets shows what waits for the human, in its order of precedence, then a count; --json is the host's line alone", async () => {
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", TICKETS)] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  assert.deepEqual(ctx.out_lines, [
+    "T-1  human-review  Held  (waits for you after two failed QAs)",
+    "T-2  dev  Asks  (waits for 2 answers)",
+    "T-3  human-review  Review  (waits for your review)",
+    "T-4  pr-review  Merge  (waits for the merge)",
+    "T-5  dev  Busy",
+    "4 tickets wait for you.",
+  ]);
+  const json = fakeContext({ rules: [hostSays("tickets-read", TICKETS)] });
+  assert.equal(await cmdTickets(json, [], { host: "forge-local", json: true }), 0);
+  assert.deepEqual(json.out_lines, [TICKETS.trim()]);
+  const none = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [], problems: [] }))] });
+  await cmdTickets(none, [], { host: "forge-local" });
+  assert.deepEqual(none.out_lines, ["no ticket under way"]);
+});
+
+const WHOLE = line({
+  ticket: { id: "T-3", title: "Cart \u001b[31mred\u001b[0m", description: "The cart.", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
+  held: false, lastQa: null,
+  briefs: [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }],
+  subtasks: [{ id: "T-3.1", repository: "web", position: 1, rank: 1, status: "ready", kind: "implementation", fixes: null, reason: null, branch: null, pr: null, text: "The API\nmore" }],
+  requests: [{ id: "2", subtask: "T-3.1", text: "Which limit?", recommended: "100", answer: null }],
+  comments: [{ id: "000001", author: "agent-executor-1", kind: "note", at: "2026-11-29T10:00:00Z", text: "Did x." }],
+  mission: { spec: "# Spec\n", answers: null, split: null },
+});
+
+test("forge ticket shows an open request with the command that answers it, a title without its escape sequence, a missing brief", async () => {
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", WHOLE)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.ok(!out.includes("\u001b"), out);
+  assert.ok(ctx.out_lines[0]!.startsWith("T-3 [dev] P2 Cart "), ctx.out_lines[0]);
+  assert.ok(out.includes("Which limit?") && out.includes("recommended: 100") && out.includes("forge answer T-3 2"), out);
+  assert.ok(out.includes("shop/gone.md  (gone from the store)"), out);
+  assert.ok(out.includes("mission files: spec (forge ticket T-3 --spec)"), out);
+  const spec = fakeContext({ rules: [hostSays("ticket-read", WHOLE)] });
+  assert.equal(await cmdTicket(spec, "T-3", { host: "forge-local", file: "spec" }), 0);
+  assert.deepEqual(spec.out_lines, ["# Spec"]);
+});
+
+test("forge briefs show: a file that is not text gets its size and a hint, never its bytes", async () => {
+  const ctx = fakeContext({ rules: [hostSays("brief-read", line({ path: "shop/mock.pdf", bytes: 2048, text: null }))] });
+  assert.equal(await cmdBriefs(ctx, ["show", "shop/mock.pdf"], { host: "forge-local" }), 0);
+  assert.deepEqual(ctx.out_lines, ["shop/mock.pdf: 2048 bytes, not text (pull it to open it)"]);
+});
+
+test("a reply of another version is refused with the update hint; a host exit 2 gives 2 and nothing on stdout", async () => {
+  const v2 = fakeContext({ rules: [hostSays("tickets-read", `${JSON.stringify({ version: 2, tickets: [], problems: [] })}\n`)] });
+  await assert.rejects(cmdTickets(v2, [], { host: "forge-local" }), /update forge on this machine or on forge-local/);
+  const down = fakeContext({ rules: [hostSays("tickets-read", "", 2, "agent-control is not running: forge team up\n")] });
+  assert.equal(await cmdTickets(down, [], { host: "forge-local", json: true }), 2);
+  assert.deepEqual(down.out_lines, []);
+  assert.ok(down.err_lines.some((l) => l.includes("agent-control is not running")), down.err_lines.join("\n"));
+});
