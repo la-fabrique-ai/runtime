@@ -15,7 +15,7 @@
 // orchestrator.test.ts (project-lib.ts).
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hcArgv } from "../../cli/lib/hc-session.ts";
 import { CONTROL, executorName } from "../../cli/lib/project.ts";
@@ -61,7 +61,7 @@ async function statusRows(): Promise<Record<string, Row>> {
 
 const mission = (subtask: string, base: string) => ({
   kind: "dev", ticket: "T-1", subtask, repository: REPO, branch: `agent/${subtask}`, base, instruction: `Fais ${subtask}.`,
-  files: { spec: `# Spec de ${subtask}\n`, answers: null, split: null },
+  files: { spec: `# Spec de ${subtask}\n`, answers: null, split: null }, briefs: [],
 });
 const hc = (name: string, args: string[]) => run("incus", hcArgv(name, args).slice(1));
 
@@ -151,6 +151,26 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   const aiuserCat = await asAiuser(CONTROL, ["cat", "/var/lib/forge-orch/tickets/T-1.md"]);
   assert.notEqual(aiuserCat.status, 0, raw("aiuser read a ticket", aiuserCat));
 
+  // Le dossier des briefs : le Pilote le lit sous /workspace/briefs, forge-orch
+  // sous sa maison ; ni l'un ni l'autre n'y crée un fichier : l'hôte seul y
+  // écrit (relecture de la PR 215).
+  // Le défaut, ~/.local/share/agent-forge/briefs, sous le FORGE_HOME du harnais.
+  const store = join(root, "home", ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "a story\n");
+  assert.equal(must("aiuser reads a brief", await asAiuser(CONTROL, ["cat", "/workspace/briefs/shop/story.md"])).stdout, "a story\n");
+  assert.equal(must("forge-orch reads a brief", await asOrch(["cat", "/var/lib/forge-orch/briefs/shop/story.md"])).stdout, "a story\n");
+  const targets = ["/workspace/briefs/mine.md", "/workspace/briefs/shop/mine.md", "/var/lib/forge-orch/briefs/mine.md",
+    "/var/lib/forge-orch/briefs/shop/mine.md", "/var/lib/forge-orch/briefs/.forge/links/T-9.json"];
+  for (const [who, as] of [["aiuser", (argv: string[]) => asAiuser(CONTROL, argv)], ["forge-orch", asOrch]] as const) {
+    for (const path of targets) {
+      const r = await as(["sh", "-c", `mkdir -p "$(dirname ${path})" 2>/dev/null; echo x > ${path}`]);
+      assert.notEqual(r.status, 0, raw(`${who} created ${path}`, r));
+    }
+  }
+  assert.deepEqual(readdirSync(join(store, "shop")), ["story.md"]);
+  assert.ok(!existsSync(join(store, ".forge")), "nothing written from the control");
+
   // Un exécuteur démarré, hc qui répond, sans terminal ni mission : `none`.
   let rows = await statusRows();
   assert.deepEqual([rows[EX1].session, rows[EX1].mission], ["none", null], JSON.stringify(rows));
@@ -234,7 +254,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   assert.equal((await orch({ op: "release", to: EX1 })).ok, true);
   const job = (kind: string, subtask: string, branch: string, base: string) => ({
     kind, ticket: "T-2", subtask, repository: REPO, branch, base, instruction: `${kind} ${subtask}.`,
-    files: { spec: "# Spec de T-2\n", answers: null, split: null },
+    files: { spec: "# Spec de T-2\n", answers: null, split: null }, briefs: [],
   });
   const A = "agent/T-2.1";
   const B = "agent/T-2.2";

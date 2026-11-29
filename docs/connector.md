@@ -172,7 +172,7 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
-## The fifteen operations
+## The fifteen operations, and one optional
 
 ### Read
 
@@ -202,6 +202,21 @@ and why.
 There is no deletion. A ticket leaves the work by its status (`done`,
 `cancelled`).
 
+### Optional
+
+| `op` | `args` | `result` |
+|---|---|---|
+| `briefWritten` | `{set, path, text}` | anything (ignored) |
+
+forge calls `briefWritten` when the Pilot writes a brief (a Markdown file of a
+brief set, `path` inside the set `set`), with its whole text. Do what you want
+with it: attach it to the tickets in your tool, store it, or nothing. The
+Markdown base does nothing with it, since the brief store already holds the
+file. An adapter that does not know the operation answers
+`{"ok": false, "error": "unknown op \"briefWritten\""}`, and forge carries on:
+a brief is never lost because a connector ignores it. Any other failure is
+logged by the orchestrator, and the brief stays in the store.
+
 ## The vocabulary of statuses
 
 forge knows a closed set of statuses. Map your manager's own statuses onto
@@ -219,7 +234,11 @@ a request as in a result.
 | `done` | Done | — |
 | `cancelled` | Cancelled | — |
 
-A sub-task is `ready` (To do), `in-dev` (In progress) or `done` (Done).
+A sub-task is `ready` (To do), `in-dev` (In progress), `done` (Done) or
+`cancelled` (Cancelled): a sub-task that never started and no longer holds,
+after a brief changed. forge leaves a cancelled sub-task out of its stack, of
+the QA and of what it ships; your tool only needs to store and return the
+status.
 "Waiting for the human" is not a status: it is an open request on the
 sub-task.
 

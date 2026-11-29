@@ -10,7 +10,9 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { dirname } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn } from "../branch-records.ts";
@@ -24,6 +26,10 @@ import { forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
+import { briefsDir, readStoreFile } from "../briefs.ts";
+import { setLinksOnHost, writeBriefOnHost } from "../briefs-host.ts";
+import { printable } from "../printable.ts";
+import { briefFile } from "../orchestrator/links.ts";
 import { ensureRunning } from "../session.ts";
 import { shellQuote } from "../shell.ts";
 import { isGitRef, isSubtaskId, isTicketId } from "../tickets/model.ts";
@@ -61,20 +67,25 @@ export type MissionRequest =
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
   | { op: "done"; report: string | null; qa: unknown }
   | { op: "ask"; text: string; recommended: string | null }
-  | { op: "stack"; branches: StackBranch[] };
+  | { op: "stack"; branches: StackBranch[] }
+  | { op: "seen"; branches: { repository: string; branch: string }[] }
+  // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
+  // brief du Pilote, et les liens d'un ticket.
+  | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
+  | { op: "brief-links"; ticket: unknown; briefs: unknown };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack"],
+  control: ["status", "assign", "release", "events", "stack", "seen", "brief-write", "brief-links"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"],
+  stack: ["branches"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -126,10 +137,27 @@ function parseStack(v: unknown): StackBranch[] {
   });
 }
 
+// Les branches d'un `seen` : au plus STACK_MAX, chacune exactement
+// `repository` et `branch` (agent/<sous-tâche>).
+function parseSeenBranches(v: unknown): { repository: string; branch: string }[] {
+  if (!Array.isArray(v) || v.length > STACK_MAX) throw new ForgeError(`seen: branches must be a list of at most ${STACK_MAX}`);
+  return v.map((b, i) => {
+    const where = `seen: branches[${i}]`;
+    if (!isObj(b)) throw new ForgeError(`${where} must be an object`);
+    unknownFields(where, b, ["repository", "branch"]);
+    const { repository, branch } = b;
+    if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError(`${where}.repository is not a repository name`);
+    if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
+      throw new ForgeError(`${where}.branch must be agent/<sub-task>`);
+    }
+    return { repository, branch };
+  });
+}
+
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
-  // `files` n'est pas une chaîne : il est lu à part (parseFiles).
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files"]);
+  // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
@@ -155,8 +183,64 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   checkText(m.instruction, INSTRUCTION_MAX, "instruction", secrets);
   return {
     kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
-    files: parseFiles(v.files, secrets),
+    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs),
   };
+}
+
+// Les chemins des briefs d'une mission : 0 à 50, chacun `<jeu>/<chemin>`.
+// L'hôte les cherche dans son propre dossier : rien d'un brief ne passe par la requête.
+const MISSION_BRIEFS_MAX = 50;
+function parseBriefs(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > MISSION_BRIEFS_MAX) {
+    throw new ForgeError(`assign: mission.briefs must be a list of at most ${MISSION_BRIEFS_MAX} brief paths`);
+  }
+  for (const p of v) {
+    if (typeof p !== "string" || Buffer.byteLength(p, "utf8") > 500) throw new ForgeError("assign: mission.briefs holds something that is not a brief path");
+  }
+  return v as string[];
+}
+
+// Les fichiers des briefs d'une mission dans le dossier des briefs de l'hôte,
+// vérifiés avant que rien ne soit fait : chacun un fichier ordinaire (aucun
+// lien suivi), 50 Mio au plus en tout.
+export const MISSION_BRIEFS_BYTES = 52_428_800;
+function missionBriefs(p: ProjectConfig, m: MissionSpec): { path: string; file: string; store: string }[] {
+  if (m.briefs.length === 0) return [];
+  const store = briefsDir(p);
+  let total = 0;
+  const out = m.briefs.map((path) => {
+    const f = briefFile(store, path);
+    if (f === null) throw new ForgeError(`assign: brief ${printable(path)} is not in the store`);
+    total += f.bytes;
+    return { path, file: f.file, store };
+  });
+  if (total > MISSION_BRIEFS_BYTES) throw new ForgeError(`assign: the briefs of ${m.ticket} are over ${MISSION_BRIEFS_BYTES / 1_048_576} MiB`);
+  return out;
+}
+
+// Après les fichiers de mission : les dossiers à root (755), puis chaque fichier
+// à root (444), sous MISSION_FILES_DIR/briefs/<jeu>/<chemin>. Chaque fichier est
+// relu sans suivre de lien (readStoreFile), dans une copie privée de l'hôte qui
+// seule est poussée : un lien planté dans le dossier des briefs entre la
+// vérification et la copie ne fait pas pousser un fichier de l'hôte.
+async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file: string; store: string }[]): Promise<void> {
+  if (briefs.length === 0) return;
+  const root = `${MISSION_FILES_DIR}/briefs`;
+  const dirs = [...new Set(briefs.map((b) => `${root}/${dirname(b.path)}`))].sort();
+  await mustSucceed("create the briefs folders", inTime(`create the briefs folders in ${to}`, INCUS_MS,
+    ctx.exec(incus("exec", to, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", ...dirs), { timeoutMs: INCUS_MS })));
+  const copies = mkdtempSync(join(tmpdir(), "forge-briefs-"));
+  try {
+    for (const [n, b] of briefs.entries()) {
+      const copy = join(copies, String(n));
+      writeFileSync(copy, readStoreFile(b.store, b.path), { mode: 0o600 });
+      await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
+        ctx.exec(incus("file", "push", copy, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"), { timeoutMs: INCUS_MS })));
+      rmSync(copy, { force: true });
+    }
+  } finally {
+    rmSync(copies, { recursive: true, force: true });
+  }
 }
 
 // Les fichiers de mission : exactement `spec`, `answers` et `split`, chacun
@@ -242,6 +326,13 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
+    case "seen":
+      return { op: "seen", branches: parseSeenBranches(json.branches) };
+    // Vérifiés par l'hôte quand il écrit (briefs-host.ts).
+    case "brief-write":
+      return { op: "brief-write", set: json.set, path: json.path, text: json.text };
+    case "brief-links":
+      return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -357,6 +448,12 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
   }
 }
 
+const briefSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
+  typeof r.set === "string" && typeof r.path === "string" && typeof r.text === "string"
+    ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${Buffer.byteLength(r.text, "utf8")} bytes` : null;
+const linksSummary = (r: { ticket: unknown; briefs: unknown }): string | null =>
+  typeof r.ticket === "string" && Array.isArray(r.briefs) ? `${r.ticket.slice(0, 40)}: ${r.briefs.length} brief files` : null;
+
 function entryFields(
   caller: ProjectMember, req: MissionRequest | null, outcome: Entry["outcome"], error: string | null, held?: HeldMission, qa?: QaReport,
 ): NewEntry {
@@ -365,7 +462,8 @@ function entryFields(
     caller: caller.name, op: req?.op ?? null,
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
-    outcome, error, summary: null,
+    // Un brief écrit : son chemin et sa taille, jamais son texte.
+    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -419,6 +517,25 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       const states = await stack(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "brief-write": {
+      const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
+      return { reply: () => ({ ok: true, tickets: r.tickets, bytes: r.bytes }) };
+    }
+    case "brief-links": {
+      const links = setLinksOnHost(briefsDir(p), req.ticket, req.briefs);
+      return { reply: () => ({ ok: true, links }) };
+    }
+    case "seen": {
+      for (const b of req.branches) {
+        if (!Object.hasOwn(p.repositories, b.repository)) throw new ForgeError(`repository ${b.repository} is not declared in the project`);
+      }
+      const out: { branch: string; seen: boolean }[] = [];
+      for (const b of req.branches) {
+        const inMirror = (await mirrorTip(d.ctx, repoTeamMirror(b.repository), `refs/heads/${b.branch}`)) !== null;
+        out.push({ branch: b.branch, seen: inMirror || branchRecord(b.repository, b.branch) !== null });
+      }
+      return { reply: () => ({ ok: true, branches: out }), quiet: true };
     }
     case "done":
     case "ask": {
@@ -502,6 +619,8 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     }
   }
 
+  // Avant toute chose : un brief absent ou trop lourd ne laisse rien de fait.
+  const briefs = missionBriefs(p, m);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -518,10 +637,13 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   try {
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
+    await pushBriefs(ctx, to, briefs);
     await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions" });
   } catch (e) {
-    // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé.
+    // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
+    // ni des briefs copiés à moitié.
     await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
+    await resetMissionFiles(ctx, to).catch(() => {});
     throw e;
   }
 }

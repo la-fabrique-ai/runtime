@@ -9,7 +9,9 @@ import { ConnectorError } from "../tickets/model.ts";
 import type { Request, Subtask, Ticket } from "../tickets/model.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
-import { branchOf, candidates, missionBase, qaCandidates, RuleError } from "./rule.ts";
+import { readLinks } from "./links.ts";
+import { isBriefChange } from "./brief-change.ts";
+import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
@@ -92,8 +94,10 @@ const REFUSALS_PER_EXECUTOR = 2;
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
+// `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
+// mission n'en porte.
 type TickDeps = {
-  tickets: Connector; host: HostApi; cursor: Cursor;
+  tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
 };
 
@@ -203,7 +207,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
   // crash entre les deux écritures du marquage d'un rebase, plus bas).
   for (const { ticket, subtasks } of picture) {
-    if (ticket.status !== "qa" || subtasks.every((x) => x.status === "done") || pending.has(ticket.id)) continue;
+    if (ticket.status !== "qa" || finished(subtasks) || pending.has(ticket.id)) continue;
     try {
       await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
       ticket.status = "dev";
@@ -231,9 +235,25 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       ex.mission = null;
       continue;
     }
-    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report);
+    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null);
   }
   watchSessions(executors, silent, now(), report);
+  // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
+  // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
+  // tenu qui n'y est pas se demande.
+  for (const ex of executors) {
+    const m = ex.mission;
+    if (!m || unreadable.has(m.ticket) || picture.some((p) => p.ticket.id === m.ticket)) continue;
+    try {
+      if ((await tickets.getTicket({ id: m.ticket })).status !== "cancelled") continue;
+    } catch (e) {
+      if (!local(e)) throw e;
+      continue;
+    }
+    await host.release(ex.name);
+    report.problems.push(`${m.ticket}: cancelled, ${ex.name} released`);
+    ex.mission = null;
+  }
   for (const ex of executors) {
     const m = ex.mission;
     if (!m) continue;
@@ -267,7 +287,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un ticket dont toutes les sous-tâches (au moins une) sont `done` passe `qa`.
   for (const { ticket, subtasks } of picture) {
     if (ticket.status !== "dev") continue;
-    if (subtasks.length === 0 || !subtasks.every((x) => x.status === "done") || waiting.has(ticket.id)) continue;
+    if (!finished(subtasks) || waiting.has(ticket.id)) continue;
     try {
       await tickets.setTicketStatus({ id: ticket.id, status: "qa" });
       ticket.status = "qa";
@@ -342,7 +362,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const to = free.shift();
     if (to === undefined) continue;
     const ex = executors.find((e) => e.name === to)!;
-    if (await launchQa(tickets, host, to, q, report)) {
+    if (await launchQa(tickets, host, to, q, report, d.briefs ?? null)) {
       ex.mission = heldOf(q);
       report.qa.push({ ticket: q.ticket.id, verdict: "started" });
     } else {
@@ -357,7 +377,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (failed.has(id) || refusals.has(id)) continue;
     const to = free.shift();
     if (to === undefined) break;
-    if (await launch(tickets, host, to, c, false, failed, report)) {
+    if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
       report.assigned.push({ subtask: id, executor: to });
       continue;
     }
@@ -404,6 +424,8 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
 async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
+  // Le ticket annulé (forge cancel) : l'évènement est consommé, sans effet.
+  if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
   // Un évènement qui ne correspond à rien est signalé mais consommé : le relire
@@ -425,7 +447,7 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   report.completed.push(s.id);
   if (holds) await host.release(ev.executor);
   // Pas de `qa` tant qu'une demande du ticket attend l'humain.
-  if (subtasks.length > 0 && subtasks.every((x) => x.status === "done")) {
+  if (finished(subtasks)) {
     const ticket = await tickets.getTicket({ id: ev.ticket });
     const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).length > 0;
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
@@ -484,6 +506,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
 // rouvre pas une demande déjà là, et ne touche pas à une sous-tâche qu'un autre
 // exécuteur tient.
 async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: TickReport): Promise<void> {
+  if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
   if (ev.mission === "qa") return onQaAsk(tickets, host, ev);
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
@@ -505,7 +528,10 @@ async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: Ti
 async function openOnce(tickets: Connector, ev: AskEvent, subtask: string): Promise<void> {
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
-  const text = multi ? `${ev.text}\n\nRecommended answer:\n${rec}` : ev.text;
+  // Une question ne prend jamais la première ligne d'une demande de brief
+  // changé, que seul l'orchestrateur écrit : elle reste une question.
+  const asked = ev.text.startsWith("[forge brief]") ? `Question: ${ev.text}` : ev.text;
+  const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
   const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
   if (!open.some((r) => r.subtask === subtask && r.text === text)) {
     await tickets.openRequest({ ticket: ev.ticket, subtask, text, ...(rec !== null && !multi ? { recommended: rec } : {}) });
@@ -536,6 +562,7 @@ async function recover(
   unreadable: Set<string>,
   failed: Set<string>,
   report: TickReport,
+  store: string | null,
 ): Promise<void> {
   // Ticket illisible : déjà signalé, on ne touche à rien.
   if (unreadable.has(held.ticket)) return;
@@ -568,7 +595,7 @@ async function recover(
   }
   await host.release(ex.name);
   ex.mission = null;
-  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind: held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev", branch }, true, failed, report)) {
+  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind: held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev", branch }, true, failed, report, store)) {
     ex.mission = held;
     report.recovered.push(s.id);
   }
@@ -584,18 +611,21 @@ async function launch(
   resumed: boolean,
   failed: Set<string>,
   report: TickReport,
+  store: string | null,
 ): Promise<boolean> {
   const s = c.subtask;
   let mission: MissionSpec;
   try {
     // Les fichiers de mission et les réponses déjà données, lus à chaque lancement.
     const files = missionFiles(await tickets.readMission({ ticket: c.ticket.id }));
+    const briefs = briefsOf(store, c.ticket.id);
     const requests = (await tickets.listRequests({ ticket: c.ticket.id })).filter((r) => r.subtask === s.id);
     const answered = requests.filter((r) => r.answer !== null);
     // Une sous-tâche qui a déjà une demande a été rendue en cours (ask) : sa
     // branche porte le travail d'avant, la mission dev reprend. Un rebase
     // arrêté par une question a été abandonné : il repart de zéro.
-    if (requests.length > 0 && c.kind === "dev") resumed = true;
+    // Une demande de brief changé n'a rendu aucun travail : elle ne fait pas une reprise.
+    if (requests.some((r) => !isBriefChange(r)) && c.kind === "dev") resumed = true;
     let instruction: string;
     if (c.kind === "rebase") {
       // Le commit sur lequel la branche était posée, que l'hôte a retenu.
@@ -608,9 +638,9 @@ async function launch(
         report.problems.push(`${c.ticket.id}: ${s.id}: stack: ${e.message}`);
         return false;
       }
-      instruction = rebaseInstruction(c, builtOn, resumed, answered);
+      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs);
     } else {
-      instruction = devInstruction(c, resumed, { answered, files });
+      instruction = devInstruction(c, resumed, { answered, files, briefs });
     }
     mission = {
       kind: c.kind,
@@ -621,6 +651,7 @@ async function launch(
       base: c.base,
       instruction,
       files,
+      briefs,
     };
   } catch (e) {
     if (!local(e)) throw e;
@@ -666,12 +697,24 @@ const heldOf = (q: QaCandidate): HeldMission => ({
 
 // Assigne la QA d'un ticket : aucun statut ne change dans la base. Un refus
 // de l'hôte devient un problème. Renvoie vrai si assignée.
-async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport): Promise<boolean> {
+// Les fichiers de brief d'un ticket encore dans le dossier des briefs, par ses
+// liens. Des liens illisibles sont un problème du ticket, pas une panne du tour.
+function briefsOf(store: string | null, ticket: string): string[] {
+  if (store === null) return [];
+  try {
+    return readLinks(store, ticket).filter((l) => l.hash !== null).map((l) => l.path);
+  } catch (e) {
+    throw new ConnectorError(`${ticket}: brief links: ${message(e)}`);
+  }
+}
+
+async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null): Promise<boolean> {
   let mission: MissionSpec;
   try {
     const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
+    const briefs = briefsOf(store, q.ticket.id);
     const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null);
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files }), files };
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs }), files, briefs };
   } catch (e) {
     if (!local(e)) throw e;
     report.problems.push(`${q.ticket.id}: qa: mission files: ${message(e)}`);

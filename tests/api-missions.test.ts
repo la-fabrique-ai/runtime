@@ -1,10 +1,10 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../cli/lib/config.ts";
@@ -31,10 +31,10 @@ const member = (name: string) => projectMembers(cfg.project!).find((m) => m.name
 
 const spec = (over: Partial<MissionSpec> = {}): MissionSpec => ({
   kind: "dev", ticket: "T-1", subtask: "T-1.1", repository: "web", branch: "agent/T-1.1", base: "origin/main",
-  instruction: "Fais la sous-tâche 1", files: { spec: null, answers: null, split: null }, ...over,
+  instruction: "Fais la sous-tâche 1", files: { spec: null, answers: null, split: null }, briefs: [], ...over,
 });
 const held = (over: Partial<MissionSpec> = {}): HeldMission => {
-  const { instruction: _, files: _f, ...rest } = spec(over);
+  const { instruction: _, files: _f, briefs: _b, ...rest } = spec(over);
   return rest;
 };
 
@@ -917,4 +917,100 @@ test("a QA may ask: nothing copied, its event says it is a QA's; on a dirty clon
     id: r.id, kind: "ask", executor: E1, ticket: "T-1", subtask: "T-1.2", text: "Does an empty name greet the world?", recommended: null, mission: "qa",
   }]);
   await withHost(async (host) => assert.deepEqual((await host.events(0)).events, ev.events));
+});
+
+// ---------------------------------------------------------------- les briefs d'une mission (plan b des briefs, tâche 4)
+
+function brief(path: string, bytes: number | string): void {
+  const file = join(home, ".local", "share", "agent-forge", "briefs", path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, typeof bytes === "string" ? bytes : Buffer.alloc(bytes));
+}
+const pushedBriefs = (to: string) => [...fake.files.entries()]
+  .filter(([k]) => k.startsWith(`agent-forge/${to}${MISSION_FILES_DIR}/briefs/`))
+  .map(([k, f]) => [k.slice(`agent-forge/${to}${MISSION_FILES_DIR}/briefs/`.length), f.mode, f.uid, f.content]);
+
+test("assign copies the mission's briefs from the host's store, read-only, under the mission folder; the next assign without briefs leaves none", async () => {
+  brief("shop/story.md", "a story");
+  brief("shop/mocks/cart page.pdf", "%PDF");
+  setup(FRESH);
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec({ briefs: ["shop/story.md", "shop/mocks/cart page.pdf"] }) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(pushedBriefs(E1).sort(), [["shop/mocks/cart page.pdf", "444", "0", "%PDF"], ["shop/story.md", "444", "0", "a story"]]);
+  const calls = joined();
+  assert.ok(calls.some((c) => c.endsWith(`-- install -d -o root -g root -m 755 -- ${MISSION_FILES_DIR}/briefs/shop ${MISSION_FILES_DIR}/briefs/shop/mocks`)),
+    calls.join("\n"));
+  // The mission key holds no briefs.
+  assert.equal(JSON.parse(keys(E1)[MISSION_KEY]).briefs, undefined);
+});
+
+test("a brief that is a folder, one gone from the store, and briefs over 50 MiB are each refused, nothing copied", async () => {
+  brief("shop/story.md", "a story");
+  brief("big/a.pdf", 26 * 1024 * 1024);
+  brief("big/b.pdf", 25 * 1024 * 1024);
+  for (const [briefs, why] of [
+    [["shop"], /assign: brief shop is not in the store/],
+    [["shop/none.md"], /assign: brief shop\/none\.md is not in the store/],
+    [["big/a.pdf", "big/b.pdf"], /assign: the briefs of T-1 are over 50 MiB/],
+    [["../etc/passwd"], /assign: brief \.\.\/etc\/passwd is not in the store|mission\.briefs/],
+  ] as const) {
+    setup(FRESH);
+    const r = await call(CONTROL, { op: "assign", to: E1, mission: spec({ briefs: [...briefs] }) });
+    assert.equal(r.ok, false, JSON.stringify(briefs));
+    assert.match((r as { error: string }).error, why);
+    assert.deepEqual(pushedBriefs(E1), []);
+    assert.equal(keys(E1)[MISSION_KEY], undefined, "nothing recorded");
+  }
+});
+
+// Plan c des briefs, tâche 4 : l'hôte dit quelles branches il a déjà vues (cancel-subtasks).
+test("seen: a branch in the team mirror or named by a branch record is seen; another is not; an executor may not ask", async () => {
+  recordBranch({ branch: "agent/T-1.3", repository: "web", ticket: "T-1", subtask: "T-1.3", base: "origin/main", executor: E1 });
+  setup([tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", "abc"), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.3", null),
+    tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.4", null)]);
+  const branches = ["agent/T-1.2", "agent/T-1.3", "agent/T-1.4"].map((branch) => ({ repository: "web", branch }));
+  assert.deepEqual(await call(CONTROL, { op: "seen", branches }), { ok: true, branches: [
+    { branch: "agent/T-1.2", seen: true }, { branch: "agent/T-1.3", seen: true }, { branch: "agent/T-1.4", seen: false },
+  ] });
+  assert.deepEqual(d.journal.entries(), []);
+  assert.deepEqual(await call(E1, { op: "seen", branches }), { ok: false, error: "seen is not a verb of the executor container" });
+  await withHost(async (host) => assert.deepEqual((await host.seen(branches)).map((b) => b.seen), [true, true, false]));
+});
+
+// Relecture de la PR 215, point 1 : l'orchestrateur demande à l'hôte d'écrire
+// un brief et de poser des liens ; l'hôte seul écrit dans le dossier des briefs.
+const briefStore = () => join(home, ".local", "share", "agent-forge", "briefs");
+
+test("brief-write: the host writes the brief, marks it as the Pilot's, updates the links pointing to it; the journal keeps its path and size, never its text", async () => {
+  brief("shop/story.md", "v1");
+  const { hashBrief, readLinks, readPilotMarks, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  writeLinks(briefStore(), "T-1", [{ path: "shop/story.md", hash: hashBrief(briefStore(), "shop/story.md") }]);
+  setup();
+  const r = await call(CONTROL, { op: "brief-write", set: "shop", path: "story.md", text: "v2, with the human\n" });
+  assert.deepEqual(r, { ok: true, tickets: ["T-1"], bytes: 19 });
+  assert.equal(readFileSync(join(briefStore(), "shop", "story.md"), "utf8"), "v2, with the human\n");
+  assert.equal(readPilotMarks(briefStore(), "shop")["story.md"], hashBrief(briefStore(), "shop/story.md"));
+  assert.equal(readLinks(briefStore(), "T-1")[0]!.hash, hashBrief(briefStore(), "shop/story.md"));
+  const [entry] = d.journal.entries();
+  assert.deepEqual([entry!.op, entry!.summary, entry!.text], ["brief-write", "shop/story.md: 19 bytes", null]);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("with the human"));
+  for (const bad of [{ path: ".forge/x.md" }, { path: "a.txt" }, { set: "Bad Set" }, { text: "x".repeat(1_048_577) }]) {
+    const no = await call(CONTROL, { op: "brief-write", set: "shop", path: "n.md", text: "x", ...bad });
+    assert.equal(no.ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(await call(E1, { op: "brief-write", set: "shop", path: "n.md", text: "x" }), { ok: false, error: "brief-write is not a verb of the executor container" });
+});
+
+test("brief-links: the host sets a ticket's links with the hashes of now; a path that is not a file of the store refuses the whole list", async () => {
+  brief("shop/a.md", "a");
+  brief("shop/b.md", "b");
+  const { hashBrief, readLinks } = await import("../cli/lib/orchestrator/links.ts");
+  setup();
+  const r = await call(CONTROL, { op: "brief-links", ticket: "T-1", briefs: ["shop/a.md", "shop/b.md"] });
+  assert.deepEqual(r, { ok: true, links: [{ path: "shop/a.md", hash: hashBrief(briefStore(), "shop/a.md") }, { path: "shop/b.md", hash: hashBrief(briefStore(), "shop/b.md") }] });
+  assert.deepEqual(readLinks(briefStore(), "T-1").map((l) => l.path), ["shop/a.md", "shop/b.md"]);
+  const no = await call(CONTROL, { op: "brief-links", ticket: "T-1", briefs: ["shop/a.md", "shop"] });
+  assert.deepEqual(no, { ok: false, error: "brief-links: shop is not a file of the brief store" });
+  assert.deepEqual(readLinks(briefStore(), "T-1").map((l) => l.path), ["shop/a.md", "shop/b.md"]);
+  await withHost(async (host) => assert.deepEqual((await host.setLinks("T-2", ["shop/b.md"])).map((l) => l.path), ["shop/b.md"]));
 });

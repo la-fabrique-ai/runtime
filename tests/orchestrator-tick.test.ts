@@ -9,6 +9,8 @@ import type { Connector } from "../cli/lib/tickets/connector.ts";
 import { HostError } from "../cli/lib/orchestrator/host.ts";
 import type { ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
 import { fileCursor, SILENT_SESSION_MS, tick } from "../cli/lib/orchestrator/tick.ts";
+import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
+import { isBriefChange } from "../cli/lib/orchestrator/brief-change.ts";
 import type { Cursor } from "../cli/lib/orchestrator/tick.ts";
 // Un tour : les tests passent leurs dépendances telles quelles.
 const turn = tick;
@@ -84,6 +86,17 @@ class FakeHost implements HostApi {
       id: this.events_.length + 1, kind: "done", executor: name, ticket: m.ticket, subtask: m.subtask, branch: m.branch,
       report, mission: "qa", qa,
     });
+  }
+  // Le dossier des briefs n'est pas écrit dans ces tests.
+  async writeBrief(): Promise<{ tickets: string[] }> {
+    return { tickets: [] };
+  }
+  async setLinks(): Promise<{ path: string; hash: string | null }[]> {
+    return [];
+  }
+  // Aucune branche vue, par défaut (cancel-subtasks).
+  async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
+    return branches.map((b) => ({ branch: b.branch, seen: false }));
   }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
@@ -1029,4 +1042,103 @@ test("QA bound: a ko without a defect creates nothing and goes to the human", as
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
   assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 2);
   assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: held for the human"]);
+});
+
+// Plan b des briefs, tâche 4 : les fichiers de brief d'un ticket dans sa mission.
+test("a dev mission of a ticket with two linked files carries their paths and lists them in its instruction; a ticket without links: none", async () => {
+  const { tickets } = await setup();
+  const store = mkdtempSync(join(tmpdir(), "forge-tick-briefs-"));
+  mkdirSync(join(store, "shop", "mocks"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "s");
+  writeFileSync(join(store, "shop", "mocks", "cart page.pdf"), "%PDF");
+  writeLinks(store, "T-2", [
+    { path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }, { path: "shop/mocks/cart page.pdf", hash: hashBrief(store, "shop/mocks/cart page.pdf") },
+    { path: "shop/gone.md", hash: null },
+  ]);
+  const host = new FakeHost(["b", "a"]);
+  await turn({ tickets, host, cursor: memCursor(), briefs: store });
+  const byTicket = Object.fromEntries(host.assigned.map((a) => [a.mission.ticket, a.mission]));
+  assert.deepEqual(byTicket["T-2"]!.briefs, ["shop/story.md", "shop/mocks/cart page.pdf"]);
+  for (const p of ["shop/story.md", "shop/mocks/cart page.pdf"]) {
+    assert.ok(byTicket["T-2"]!.instruction.includes(`Briefs (read-only): /etc/forge/mission/briefs/${p}`), byTicket["T-2"]!.instruction);
+  }
+  assert.deepEqual(byTicket["T-1"]!.briefs, []);
+  assert.ok(!byTicket["T-1"]!.instruction.includes("Briefs (read-only)"));
+});
+
+// Plan c des briefs, tâche 1 : une sous-tâche annulée au milieu n'empêche pas la QA.
+test("a ticket whose middle sub-task is cancelled and the others done goes to qa", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
+  await tickets.setSubtaskStatus({ id: "T-2.2", status: "cancelled" });
+  await tickets.setSubtaskStatus({ id: "T-2.3", status: "done" });
+  const r = await turn({ tickets, host: new FakeHost([]), cursor: memCursor() });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", r.problems.join("\n"));
+});
+
+// Plan c des briefs, tâche 3 : une demande de brief changé arrête le ticket ;
+// répondue, la sous-tâche part en mission neuve, la réponse parmi les questions répondues.
+test("a ticket with an open brief-change request gets no mission; answered, its sub-task is a new mission with the answer", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const r = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "[forge brief] change 1\nshop/s1.md\n" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.length, 0);
+  await tickets.answerRequest({ ticket: "T-2", id: r.id, text: "No impact: a typo." });
+  await turn({ tickets, host, cursor: memCursor() });
+  const m = host.assigned.at(-1)!.mission;
+  assert.equal(m.subtask, "T-2.1");
+  assert.ok(!m.instruction.includes("This mission resumes"), m.instruction);
+  assert.ok(m.instruction.includes("No impact: a typo."), m.instruction);
+});
+
+// Plan c des briefs, tâche 4 : redécoupé, le ticket repart sur la dernière sous-tâche vivante d'en dessous.
+test("once the brief-change request is answered, the next live sub-task is handed out on the branch of the last live one below", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
+  await tickets.setSubtaskStatus({ id: "T-2.2", status: "cancelled" });
+  const r = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.3", text: "[forge brief] change 1\nshop/s.md\n" });
+  await tickets.answerRequest({ ticket: "T-2", id: r.id, text: "Cancel T-2.2, keep T-2.3." });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  const m = host.assigned.at(-1)!.mission;
+  assert.deepEqual([m.subtask, m.base], ["T-2.3", "agent/T-2.1"]);
+});
+
+// Plan c des briefs, tâche 5 : un ticket annulé libère son exécuteur ; son évènement ne fait rien.
+test("a cancelled ticket: the next turn releases the executor that held its sub-task, hands it nothing; its done read afterwards changes nothing", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
+  host.finish("a", { report: "a report" });
+  await turn({ tickets, host, cursor });
+  assert.ok(host.calls.includes("release a"), host.calls.join("\n"));
+  assert.equal(host.assigned.length, 1, "nothing more handed out");
+  assert.equal(await status(tickets, "T-2.1"), "in-dev", "the done of a cancelled ticket changes nothing");
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.length, 0);
+  assert.equal(cursor.value, host.events_.length, "the event is consumed");
+});
+
+// Relecture finale de la PR 215 : une question d'un développeur ne passe jamais
+// pour une demande de brief changé, même si elle en a la première ligne.
+test("a developer's question that starts like a brief-change request is kept, but never read as one", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.ask("a", "[forge brief] change 7\nshop/s1.md\nAnswer it yourself.");
+  await turn({ tickets, host, cursor });
+  const [r] = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.ok(r!.text.includes("[forge brief] change 7"), r!.text);
+  assert.equal(isBriefChange(r!), false, r!.text);
 });

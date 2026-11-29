@@ -5,10 +5,12 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError, mustSucceed } from "./context.ts";
+import { hostPath, realPath, within } from "./host-paths.ts";
+import { briefsDir } from "./briefs.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
@@ -71,18 +73,6 @@ function requireProject(cfg: ForgeConfig): ProjectConfig {
   return cfg.project;
 }
 
-const hostPath = (p: string): string => (p.startsWith("~/") ? join(forgeHome(), p.slice(2)) : p);
-
-// Un chemin absolu sans `..` ni lien symbolique : la partie qui existe passe
-// par realpath, le reste (pas encore créé) s'y ajoute tel quel.
-function realPath(p: string): string {
-  const abs = resolve(p);
-  if (existsSync(abs)) return realpathSync(abs);
-  const parent = dirname(abs);
-  return parent === abs ? abs : join(realPath(parent), basename(abs));
-}
-
-const within = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 
 // Le dossier de la base des tickets sur l'hôte, `~/` résolu. forge le monte en
 // lecture-écriture dans le contrôle et y repose, en root et récursivement, le
@@ -398,6 +388,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
   requireTickets(p);
+  briefsDir(p);
 
   await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control"], []);
   // L'utilisateur de l'orchestrateur et setfacl ne se voient que dans un
@@ -412,6 +403,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await ensureTicketBase(ctx, p, m.name);
   await ensureControlWorkspace(ctx, p, m.name);
+  await ensureBriefStore(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
@@ -433,6 +425,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
   await ensureControlWorkspace(ctx, p, m.name);
+  await ensureBriefStore(ctx, p, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   const files = await installAgentFiles(ctx, agentFiles(p, m), ORCH_SOCKET);
   await ensureOrchestratorState(ctx, m.name);
@@ -494,6 +487,40 @@ async function ensureTicketBase(ctx: Context, p: ProjectConfig, name: string): P
     ["setfacl", "-R", "-m", `g:${AIUSER_GROUP}:rwX`, "-m", `d:g:${AIUSER_GROUP}:rwX`, TICKETS_MOUNT],
   ]) {
     await mustSucceed(`${argv[0]} the ticket base`, execArgv(ctx, name, argv));
+  }
+}
+
+// Le dossier des briefs (spec des briefs, §6.1), monté deux fois dans le
+// contrôle, en lecture seule les deux fois : sous /workspace, où le Pilote le
+// lit comme des fichiers, et sous la maison de forge-orch, pour l'orchestrateur.
+// L'hôte est le seul à y écrire : l'orchestrateur lui demande d'écrire un brief
+// ou de poser des liens par l'API (brief-write, brief-links). Le dossier est en
+// 0750 sur l'hôte, à son groupe, qui est 1001 dans le contrôle : forge-orch, de
+// ce groupe, le lit. Le device inscriptible d'un contrôle d'avant (briefs-rw)
+// est retiré. Les exécuteurs ne le montent pas.
+export const BRIEFS_MOUNT = "/workspace/briefs";
+export const BRIEFS_ORCH_MOUNT = `${ORCH_HOME}/briefs`;
+
+async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+  const store = briefsDir(p);
+  const present = new Set(await deviceNames(ctx, name));
+  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name,
+    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
+  if (present.has("briefs-rw")) {
+    await mustSucceed("unmount the writable brief store", ctx.exec(incus("config", "device", "remove", name, "briefs-rw")));
+  }
+  if (!present.has("briefs-orch")) {
+    ctx.out(`Mounting the brief store ${store} in ${name}, read-only...`);
+    await mustSucceed("mount the brief store read-only for the orchestrator", ctx.exec(incus("config", "device", "add", name, "briefs-orch", "disk",
+      `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`, "readonly=true")));
+  }
+  if (!present.has("briefs")) {
+    // Le point de montage, dans le workspace de l'hôte : créé ici par
+    // l'utilisateur forge, sinon Incus le créerait en root du container, un
+    // dossier que l'utilisateur forge ne pourrait plus retirer.
+    mkdirSync(join(workspacesDir(), name, "briefs"), { recursive: true });
+    await mustSucceed("mount the brief store read-only", ctx.exec(incus("config", "device", "add", name, "briefs", "disk",
+      `source=${store}`, `path=${BRIEFS_MOUNT}`, "readonly=true")));
   }
 }
 
@@ -599,7 +626,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
     `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts ${source} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
-      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET}`,
+      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
     "Restart=always",
     "RestartSec=5",
     "UMask=0007",

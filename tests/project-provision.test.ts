@@ -331,7 +331,7 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
     "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
     "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
-      " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock"]) {
+      " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock --briefs /var/lib/forge-orch/briefs"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
   const calls = flat(ctx);
@@ -520,6 +520,52 @@ test("an adapter credential that the forge user cannot read is refused before an
   await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.credential .* is not a readable file on the host/);
   assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
   chmodSync(join(home, "linear-token"), 0o600);
+});
+
+// Plan a des briefs, tâche 4 : le dossier des briefs dans le contrôle, en
+// lecture seule pour le Pilote, inscriptible pour l'orchestrateur.
+// Relecture de la PR 215, point 1 : l'hôte est le seul à écrire dans le
+// dossier des briefs ; le contrôle le monte en lecture seule, deux fois.
+test("the control mounts the brief store read-only twice, for the Pilot and for the orchestrator; an executor mounts neither", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup(NO_CLONE);
+  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  const devices = fake.expandedDevices("agent-forge", CONTROL);
+  assert.deepEqual(devices.briefs, { type: "disk", source: store, path: "/workspace/briefs", readonly: "true" });
+  assert.deepEqual(devices["briefs-orch"], { type: "disk", source: store, path: "/var/lib/forge-orch/briefs", readonly: "true" });
+  assert.equal(devices["briefs-rw"], undefined);
+  // No group, mode or ACL is set from the container: the host alone writes the store, 0750, its group reads it.
+  const calls = flat(ctx);
+  assert.ok(!calls.some((c) => c.includes("/var/lib/forge-orch/briefs") && /-- (chgrp|chmod|setfacl) /.test(c)), calls.join("\n"));
+  assert.equal(statSync(store).mode & 0o777, 0o750);
+  const unit = fake.files.get(`agent-forge/${CONTROL}/etc/systemd/system/forge-orchestrator.service`)?.content ?? "";
+  assert.ok(unit.includes("--briefs /var/lib/forge-orch/briefs"), unit);
+
+  const name = executorName(1);
+  const ex = setup(NO_CLONE);
+  await provisionExecutor(ex.ctx, cfg, member(cfg, name));
+  const exDevices = ex.fake.expandedDevices("agent-forge", name);
+  assert.equal(exDevices.briefs, undefined);
+  assert.equal(exDevices["briefs-orch"], undefined);
+});
+
+test("a control of before gets the brief store read-only at its next converge, its writable device removed", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: {
+      tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT },
+      "briefs-rw": { type: "disk", source: store, path: "/var/lib/forge-orch/briefs" },
+    },
+  });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  const devices = fake.expandedDevices("agent-forge", CONTROL);
+  assert.equal(devices.briefs?.readonly, "true");
+  assert.equal(devices["briefs-orch"]?.readonly, "true");
+  assert.equal(devices["briefs-rw"], undefined);
 });
 
 // Issue 201 : l'état de l'orchestrateur (son curseur) vit dans un dossier de

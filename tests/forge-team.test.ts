@@ -140,7 +140,7 @@ test("control: ticket prints a request without answer as WAITING", async () => {
 test("control: ticket --json prints the reply's ticket, sub-tasks, requests and comments; mission --json the three files", async () => {
   const reply = {
     ticket: { id: "T-1", title: "Paginate", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
-    subtasks: [], requests: [], comments: [],
+    subtasks: [], requests: [], comments: [], briefs: [{ path: "shop/s1.md", hash: "h" }],
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
@@ -207,4 +207,37 @@ test("control: create-fixes sends the stdin array, create-ticket the stdin objec
   assert.equal(received[1], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Spinner", text: "Show it." }));
   assert.equal((await control(["create-ticket", "T-1"], "[]")).code, 64);
   assert.equal(received.length, 2);
+});
+
+// Plan b des briefs, tâche 2 : l'importation et les liens, par stdin.
+test("control: create-tickets sends the stdin array, link-briefs the stdin paths; anything else on stdin exits 64", async () => {
+  answer = '{"ok":true,"tickets":["T-4","T-5"]}';
+  const list = [{ title: "Cart", text: "t", repository: "web", briefs: ["shop/s1.md"] }];
+  const r = await control(["create-tickets"], JSON.stringify(list));
+  assert.deepEqual([r.code, r.stdout], [0, "ok T-4 T-5\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "create-tickets", tickets: list }));
+  assert.equal((await control(["create-tickets"], "{}")).code, 64);
+  answer = '{"ok":true}';
+  const l = await control(["link-briefs", "T-4"], JSON.stringify(["shop/s2.md"]));
+  assert.deepEqual([l.code, l.stdout], [0, "ok\n"]);
+  assert.equal(received[1], JSON.stringify({ op: "link-briefs", id: "T-4", briefs: ["shop/s2.md"] }));
+  assert.equal((await control(["link-briefs"], "[]")).code, 64);
+  assert.equal(received.length, 2);
+});
+
+// Plan c des briefs, tâche 4.
+test("control: cancel-subtasks sends the ticket and the sub-tasks; without a sub-task it exits 64", async () => {
+  answer = '{"ok":true,"cancelled":["T-1.2","T-1.3"]}';
+  const r = await control(["cancel-subtasks", "T-1", "T-1.2", "T-1.3"]);
+  assert.deepEqual([r.code, r.stdout], [0, "ok T-1.2 T-1.3\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }));
+  assert.equal((await control(["cancel-subtasks", "T-1"])).code, 64);
+});
+
+// Un brief s'écrit tel quel : son saut de ligne final compris.
+test("control: write-brief sends its stdin verbatim, the final newline kept", async () => {
+  answer = '{"ok":true,"tickets":[]}';
+  const r = await control(["write-brief", "notes", "tech.md"], "# Tech\n\n");
+  assert.deepEqual([r.code, r.stdout], [0, "ok\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "write-brief", set: "notes", path: "tech.md", text: "# Tech\n\n" }));
 });

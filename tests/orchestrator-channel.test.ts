@@ -1,14 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
+import type { HostApi } from "../cli/lib/orchestrator/host.ts";
+import { setLinksOnHost, writeBriefOnHost } from "../cli/lib/briefs-host.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
+import { hashBrief, linksPath, readLinks, readPilotMarks } from "../cli/lib/orchestrator/links.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "forge-channel-"));
@@ -100,7 +103,7 @@ test("Review Focus 3: write-mission on a spec ticket is read back by mission; on
   assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: "# Spec\n", answers: null, split: null } });
   const r = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /^T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review$/);
+  assert.match((r as { error: string }).error, /^T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief$/);
   // En revue : le Pilote met la spec à jour avant les correctifs qui la changent.
   await tickets.setTicketStatus({ id, status: "human-review" });
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec, exit code 3\n" }), { ok: true });
@@ -187,7 +190,7 @@ test("create-fixes: refused on a ticket not in review, and as a whole when one i
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, text: "x" }] }),
-    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review" });
+    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review, or stopped by a changed brief" });
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
@@ -392,4 +395,257 @@ test("tickets says when a ticket in human-review is held for the human after two
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge qa] ko event 4: held for the human\n\n- T-1.1: x\n" });
   const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; held: boolean }[] };
   assert.equal(r.tickets.find((t) => t.id === "T-1")?.held, true);
+});
+
+// ------------------------------------------------------------ les briefs (plan b des briefs, tâche 2)
+
+// Le dossier des briefs, et l'hôte qui seul y écrit (relecture de la PR 215) :
+// ses vraies fonctions, sur ce dossier, à la place de l'API.
+function useStore(d: ChannelDeps, store: string): void {
+  d.briefs = store;
+  d.host = {
+    writeBrief: async (set: string, path: string, text: string) => writeBriefOnHost(store, set, path, text),
+    setLinks: async (ticket: string, briefs: string[]) => setLinksOnHost(store, ticket, briefs),
+  } as unknown as HostApi;
+}
+
+// Un dossier des briefs : un jeu de deux histoires et une maquette.
+function briefStore(): string {
+  const store = mkdtempSync(join(tmpdir(), "forge-channel-briefs-"));
+  mkdirSync(join(store, "shop", "stories"), { recursive: true });
+  writeFileSync(join(store, "shop", "stories", "s1.md"), "story 1\n");
+  writeFileSync(join(store, "shop", "stories", "s2.md"), "story 2\n");
+  writeFileSync(join(store, "shop", "mock.pdf"), "%PDF");
+  return store;
+}
+const TWO = [
+  { title: "Cart", text: "The cart, stories/s1.md.", repository: "web", briefs: ["shop/stories/s1.md", "shop/mock.pdf"] },
+  { title: "Pay", text: "Payment, stories/s2.md.", repository: "api", base: "release", briefs: ["shop/stories/s2.md"] },
+];
+
+test("create-tickets: todo tickets from brief files, their links hashed; the same request again creates nothing", async () => {
+  const { d, tickets, logs } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  const r = await ask(d, { op: "create-tickets", tickets: TWO });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const ids = (r as unknown as { tickets: string[] }).tickets;
+  assert.equal(ids.length, 2);
+  const [cart, pay] = await Promise.all(ids.map((id) => tickets.getTicket({ id })));
+  assert.deepEqual([cart.status, cart.title, cart.description, cart.repositories], ["todo", "Cart", "The cart, stories/s1.md.", [{ name: "web", base: "main" }]]);
+  assert.deepEqual(pay.repositories, [{ name: "api", base: "release" }]);
+  assert.deepEqual(readLinks(store, ids[0]!).map((l) => l.path), ["shop/stories/s1.md", "shop/mock.pdf"]);
+  assert.equal(readLinks(store, ids[0]!)[0]!.hash, hashBrief(store, "shop/stories/s1.md"));
+  assert.ok(logs.includes("create-tickets: 2 created, 0 already there"), logs.join("\n"));
+  const again = await ask(d, { op: "create-tickets", tickets: TWO });
+  assert.deepEqual(again, { ok: true, tickets: ids });
+  assert.ok(logs.includes("create-tickets: 0 created, 2 already there"));
+  // A ticket created but whose links were not written (an interruption): given its links, not created twice.
+  rmSync(linksPath(store, ids[1]!));
+  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: true, tickets: ids });
+  assert.deepEqual(readLinks(store, ids[1]!).map((l) => l.path), ["shop/stories/s2.md"]);
+});
+
+test("create-tickets: a list whose second item names a folder is refused and no ticket exists; no store: no brief store", async () => {
+  const { d, tickets } = await setup();
+  const before = (await tickets.listTickets({})).tickets.length;
+  useStore(d, briefStore());
+  const bad = [TWO[0], { ...TWO[1], briefs: ["shop/stories"] }];
+  const r = await ask(d, { op: "create-tickets", tickets: bad });
+  assert.deepEqual(r, { ok: false, error: "create-tickets: ticket 2: shop/stories is not a file of the brief store" });
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+  for (const wrong of [[], [{ ...TWO[0], briefs: [] }], [{ ...TWO[0], title: "two\nlines" }], [{ ...TWO[0], base: "stack:T-1" }]]) {
+    assert.equal((await ask(d, { op: "create-tickets", tickets: wrong })).ok, false, JSON.stringify(wrong));
+  }
+  d.briefs = null;
+  d.host = null;
+  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: false, error: "no brief store" });
+});
+
+test("link-briefs replaces a ticket's links; ticket returns them", async () => {
+  const { d } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  const { tickets: [id] } = await ask(d, { op: "create-tickets", tickets: [TWO[0]] }) as unknown as { tickets: string[] };
+  assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: ["shop/stories/s2.md"] }), { ok: true });
+  const t = await ask(d, { op: "ticket", id }) as unknown as { briefs: { path: string }[] };
+  assert.deepEqual(t.briefs.map((l) => l.path), ["shop/stories/s2.md"]);
+  assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: [] }), { ok: true });
+  assert.equal((await ask(d, { op: "link-briefs", id, briefs: ["shop/none.md"] })).ok, false);
+});
+
+// Plan b des briefs, tâche 3 : le Pilote écrit un brief.
+test("write-brief: a new brief lands in the store, marked as the Pilot's; on a file two tickets point to, their links follow", async () => {
+  const { d, logs } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  assert.deepEqual(await ask(d, { op: "write-brief", set: "notes", path: "tech/cache.md", text: "# Cache\n" }), { ok: true, tickets: [] });
+  assert.equal(readFileSync(join(store, "notes", "tech", "cache.md"), "utf8"), "# Cache\n");
+  assert.deepEqual(readPilotMarks(store, "notes"), { "tech/cache.md": hashBrief(store, "notes/tech/cache.md") });
+  assert.ok(logs.includes("write-brief notes/tech/cache.md: 8 bytes"), logs.join("\n"));
+  writeFileSync(join(store, "shop", "stories", "s1.md"), "story 1\n");
+  const { tickets: ids } = await ask(d, {
+    op: "create-tickets", tickets: [TWO[0], { ...TWO[1], briefs: ["shop/stories/s1.md"] }],
+  }) as unknown as { tickets: string[] };
+  writeFileSync(join(store, "shop", "stories", "s1.md"), "x");
+  const s1 = "shop/stories/s1.md";
+  const r = await ask(d, { op: "write-brief", set: "shop", path: "stories/s1.md", text: "story 1, updated\n" });
+  assert.deepEqual(r, { ok: true, tickets: ids });
+  for (const id of ids) assert.equal(readLinks(store, id).find((l) => l.path === s1)!.hash, hashBrief(store, s1));
+});
+
+test("write-brief refuses a path under .forge, one not ending in .md and a text past 1 MiB, writing nothing", async () => {
+  const { d } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  for (const [path, text] of [[".forge/x.md", "x"], ["stories/s9.txt", "x"], ["big.md", "x".repeat(1_048_577)], ["../out.md", "x"]] as const) {
+    const r = await ask(d, { op: "write-brief", set: "shop", path, text });
+    assert.equal(r.ok, false, path);
+  }
+  assert.deepEqual(readdirSync(join(store, "shop")).sort(), ["mock.pdf", "stories"]);
+});
+
+test("write-brief tells a connector that has briefWritten; one that throws does not fail the verb", async () => {
+  const { d, logs } = await setup();
+  useStore(d, briefStore());
+  const told: unknown[] = [];
+  d.tickets = Object.assign(Object.create(d.tickets), { briefWritten: async (a: unknown) => void told.push(a) });
+  await ask(d, { op: "write-brief", set: "notes", path: "a.md", text: "A\n" });
+  assert.deepEqual(told, [{ set: "notes", path: "a.md", text: "A\n" }]);
+  d.tickets = Object.assign(Object.create(d.tickets), { briefWritten: async () => { throw new ConnectorError("adapter x: down"); } });
+  assert.equal((await ask(d, { op: "write-brief", set: "notes", path: "b.md", text: "B\n" })).ok, true);
+  assert.ok(logs.some((l) => l.startsWith("write-brief notes/b.md: the connector did not take it")), logs.join("\n"));
+});
+
+// Plan c des briefs, tâche 3 : un brief qui change arrête son ticket (canal réservé).
+const CHANGED = (id: string, change = 1) => ({ op: "brief-changed", id, change, paths: ["shop/stories/s1.md"] });
+
+test("brief-changed: a ticket in dev gets one request on its active sub-task; sent again, no second one; a second change is a comment", async () => {
+  const { d, tickets } = await setup();
+  // T-1 is dev, T-1.1 ready and already holds a developer's question: answered here, so the ticket does not wait.
+  const [q] = await tickets.listRequests({ ticket: "T-1" });
+  await tickets.answerRequest({ ticket: "T-1", id: q!.id, text: "100" });
+  assert.deepEqual(await human(d, CHANGED("T-1")), { ok: true, outcome: "stopped" });
+  const open = (await tickets.listRequests({ ticket: "T-1", open: true }));
+  assert.equal(open.length, 1);
+  assert.equal(open[0]!.subtask, "T-1.1");
+  assert.equal(open[0]!.text, "[forge brief] change 1\nshop/stories/s1.md\nRead the change with the human: /workspace/briefs/.forge/changes/1/\n");
+  assert.deepEqual(await human(d, CHANGED("T-1")), { ok: true, outcome: "stopped" });
+  assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).length, 1);
+  assert.deepEqual(await human(d, CHANGED("T-1", 2)), { ok: true, outcome: "noted" });
+  const notes = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.author === "orchestrator");
+  assert.deepEqual(notes.map((c) => c.text.split("\n")[0]), ["[forge brief] change 2"]);
+  assert.deepEqual(await human(d, CHANGED("T-1", 2)), { ok: true, outcome: "noted" });
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
+  // Not a verb of the Pilot's channel.
+  assert.equal((await ask(d, CHANGED("T-1"))).ok, false);
+});
+
+test("brief-changed: a ticket in human-review gets a comment, a done one nothing", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  assert.deepEqual(await human(d, CHANGED("T-1")), { ok: true, outcome: "noted" });
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.deepEqual(await human(d, CHANGED("T-1", 3)), { ok: true, outcome: "ignored" });
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
+});
+
+// Plan c des briefs, tâche 4 : sur un ticket arrêté par un brief, le Pilote met
+// la spec à jour, crée des correctifs, annule et redécoupe.
+function hostSeeing(seen: string[], held: { name: string; subtask: string }[] = []): HostApi {
+  return {
+    status: async () => held.map((h) => ({ name: h.name, mission: { kind: "dev", ticket: h.subtask.split(".")[0]!, subtask: h.subtask, repository: "web", branch: `agent/${h.subtask}`, base: "origin/main" }, session: "working" })),
+    seen: async (bs: { branch: string }[]) => bs.map((b) => ({ branch: b.branch, seen: seen.includes(b.branch) })),
+  } as unknown as HostApi;
+}
+async function stopped(): Promise<{ d: ChannelDeps; tickets: Connector }> {
+  const { d, tickets } = await setup();
+  for (const n of [2, 3]) await tickets.createSubtask({ ticket: "T-1", repository: "web", position: n, rank: n, kind: "implementation", text: `s${n}` });
+  await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge brief] change 1\nshop/s1.md\n" });
+  d.host = hostSeeing([]);
+  return { d, tickets };
+}
+
+test("on a ticket in dev stopped by a changed brief, write-mission and create-fixes succeed and the ticket stays dev", async () => {
+  const { d, tickets } = await stopped();
+  assert.deepEqual(await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "# New spec\n" }), { ok: true });
+  const r = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, text: "the new part" }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
+});
+
+test("on a ticket in dev with no brief-change request, write-mission and create-fixes are refused as today", async () => {
+  const { d } = await setup();
+  const w = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
+  assert.deepEqual(w, { ok: false, error: "T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief" });
+  const f = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, text: "x" }] });
+  assert.equal(f.ok, false);
+  assert.match((f as { error: string }).error, /or stopped by a changed brief/);
+});
+
+test("cancel-subtasks cancels ready sub-tasks never handed out; one in-dev, held, or whose branch the host saw refuses the whole list", async () => {
+  const { d, tickets } = await stopped();
+  assert.deepEqual(await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }), { ok: true, cancelled: ["T-1.2", "T-1.3"] });
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.status), ["ready", "cancelled", "cancelled"]);
+  // Already cancelled: accepted, unchanged.
+  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] })).ok, true);
+  for (const n of [4, 5]) await tickets.createSubtask({ ticket: "T-1", repository: "web", position: n, rank: n, kind: "implementation", text: `s${n}` });
+  await tickets.setSubtaskStatus({ id: "T-1.4", status: "in-dev" });
+  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5", "T-1.4"] })).ok, false);
+  d.host = hostSeeing(["agent/T-1.5"]);
+  const seen = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5"] });
+  assert.equal(seen.ok, false);
+  d.host = hostSeeing([], [{ name: "agent-executor-1", subtask: "T-1.5" }]);
+  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5"] })).ok, false);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === "T-1.5")!.status, "ready");
+});
+
+test("cancel-subtasks on a ticket that is not stopped by a changed brief is refused", async () => {
+  const { d } = await setup();
+  d.host = hostSeeing([]);
+  const r = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.1"] });
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, /stopped by a changed brief/);
+  d.host = null;
+  const { d: s } = await stopped();
+  s.host = null;
+  assert.deepEqual(await ask(s, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] }), { ok: false, error: "the host does not answer" });
+});
+
+// Plan c des briefs, tâche 5 : l'humain annule un ticket (canal réservé).
+test("cancel sets a ticket in dev cancelled, accepts one already cancelled, refuses a done one; the Pilot's channel has no cancel", async () => {
+  const { d, tickets, logs } = await setup();
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "cancelled");
+  assert.ok(logs.includes("cancel T-1"));
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true });
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: false, error: "T-1 is done" });
+  assert.equal((await ask(d, { op: "cancel", id: "T-1" })).ok, false);
+});
+
+// Relecture finale de la PR 215 : un correctif rendu avec une question a du travail sur sa branche.
+test("cancel-subtasks refuses a fix handed back with a question", async () => {
+  const { d, tickets } = await stopped();
+  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", text: "a fix" });
+  await tickets.openRequest({ ticket: "T-1", subtask: fix.id, text: "Which limit?" });
+  const r = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: [fix.id] });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.match((r as { error: string }).error, /handed back with a question/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === fix.id)!.status, "ready");
+});
+
+// Relecture de la PR 215, point 1 : sans l'hôte, rien n'est écrit dans le dossier des briefs.
+test("write-brief, create-tickets and link-briefs without the host answer that it does not answer, and write nothing", async () => {
+  const { d, tickets } = await setup();
+  const store = briefStore();
+  d.briefs = store;
+  d.host = null;
+  const before = (await tickets.listTickets({})).tickets.length;
+  for (const req of [{ op: "write-brief", set: "notes", path: "a.md", text: "x" }, { op: "create-tickets", tickets: TWO }, { op: "link-briefs", id: "T-1", briefs: [] }]) {
+    assert.deepEqual(await ask(d, req), { ok: false, error: "the host does not answer" }, req.op);
+  }
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+  assert.ok(!existsSync(join(store, "notes")));
 });

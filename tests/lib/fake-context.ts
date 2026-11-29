@@ -9,7 +9,12 @@ for (const k of ["HERDR_ENV", "HERDR_BIN_PATH", "HERDR_PANE_ID", "HERDR_SOCKET_P
   delete process.env[k];
 }
 
-export type ExecRule = { match: string; code?: number; stdout?: string; stderr?: string; timedOut?: boolean };
+// `respond` : appelé avec les options de l'appel (un fichier d'entrée à lire, un
+// fichier de sortie à écrire), pour un appel qui échange des octets.
+export type ExecRule = {
+  match: string; code?: number; stdout?: string; stderr?: string; timedOut?: boolean;
+  respond?: (opts: ExecOptions | undefined) => void;
+};
 
 export type FakeOptions = {
   rules?: ExecRule[];
@@ -54,6 +59,7 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
     const joined = argv.join(" ");
     for (const rule of rules) {
       if (joined.includes(rule.match)) {
+        rule.respond?.(callOpts);
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
     }

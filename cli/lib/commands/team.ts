@@ -30,6 +30,12 @@ import {
 } from "../project-provision.ts";
 import { isTicketId, type Comment } from "../tickets/model.ts";
 import { lastVerdict } from "../orchestrator/verdicts.ts";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
+import { confirmSent, listSets, receiveSet, sendSet, type Received, type SentFile } from "../briefs-transfer.ts";
+import { readable } from "../briefs-host.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -42,12 +48,16 @@ const USAGE = `Usage: forge team converge
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
-       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
-         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)`;
+       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket>
+         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
+       forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+         (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
 export type TeamOptions = {
   json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
+  // Les octets d'une archive de briefs, lus sur stdin ou écrits sur stdout ; les tests les fixent.
+  stdinBytes?: () => Promise<Buffer>; stdoutBytes?: (b: Buffer) => void;
 };
 
 // Ce que `forge team status --json` dit d'un membre d'un projet.
@@ -66,7 +76,8 @@ export type TicketLine = { id: string; title: string; status: string; priority: 
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments",
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -95,9 +106,129 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
+    case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
+    case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
+    case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
+    case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
+    case "briefs-list": return void ctx.out(JSON.stringify(listSets(briefsDir(p)))), 0;
+    case "briefs-changed": return briefsChangedCommand(ctx, p, a);
     default: return uploadPack(ctx, p, a);
   }
+}
+
+// ---------------------------------------------------------------- les briefs
+
+// Ce que l'archive d'un jeu peut peser au plus : le jeu, et l'en-tête de chaque fichier.
+const ARCHIVE_MAX = BRIEF_BOUNDS.setBytes + BRIEF_BOUNDS.files * 2048 + 16 * 1024 * 1024;
+
+async function stdinBytes(): Promise<Buffer> {
+  if (process.stdin.isTTY) throw new ForgeError("the archive is read from stdin: forge briefs push sends it");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += (chunk as Buffer).length;
+    if (size > ARCHIVE_MAX) throw new ForgeError(`the archive is larger than ${ARCHIVE_MAX} bytes`);
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+// `forge team briefs-receive <set>` : l'archive, d'abord dans un fichier du
+// dossier des briefs, remplace le jeu ; une ligne JSON dit ce qui a changé.
+async function briefsReceive(ctx: Context, p: ProjectConfig, set: string | undefined, read: () => Promise<Buffer>): Promise<number> {
+  const store = briefsDir(p);
+  if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
+  const archive = join(store, `.incoming-${randomUUID()}.tar`);
+  let received: Received;
+  try {
+    writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
+    received = readable(() => receiveSet(store, set, archive));
+  } finally {
+    rmSync(archive, { force: true });
+  }
+  if (received.change === null) {
+    ctx.out(JSON.stringify(received));
+    return 0;
+  }
+  // Le jeu est en place : un orchestrateur muet ne défait pas le dépôt.
+  ctx.out(JSON.stringify({ ...received, ...await tellChange(ctx, store, received.change.number) }));
+  return 0;
+}
+
+// Un changement des briefs d'un ticket (briefs-changes.ts), dit à
+// l'orchestrateur ticket par ticket par le canal réservé, puis au Pilote par
+// une ligne : le jeu et un nombre, jamais un chemin ni un texte.
+async function tellChange(ctx: Context, store: string, n: number): Promise<{ tickets: { ticket: string; outcome: string }[]; pilot: string }> {
+  const file = join(store, ".forge", "changes", String(n), "change.json");
+  let record: { set: string; tickets: { ticket: string; paths: { path: string }[] }[] };
+  try {
+    record = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    throw new ForgeError(`change ${n} has no readable change.json in ${store}`);
+  }
+  const tickets: { ticket: string; outcome: string }[] = [];
+  for (const t of record.tickets) {
+    const r = await humanClient(ctx, { op: "brief-changed", id: t.ticket, change: n, paths: t.paths.map((x) => x.path) });
+    let outcome = "not told";
+    if (r.code === 0) {
+      try {
+        const v = JSON.parse(r.reply) as { outcome?: unknown };
+        if (typeof v.outcome === "string") outcome = v.outcome;
+      } catch {}
+    }
+    tickets.push({ ticket: t.ticket, outcome });
+  }
+  const untold = tickets.filter((t) => t.outcome === "not told").map((t) => t.ticket);
+  if (untold.length > 0) ctx.err(`the orchestrator was not told of ${untold.join(", ")}: forge team briefs-changed ${n} sends it again`);
+  const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted").length;
+  let pilot = "nothing";
+  if (touched > 0) {
+    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+      pilot = "not running";
+    } else {
+      await typeNotice(ctx, CONTROL, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
+      pilot = "told";
+    }
+  }
+  return { tickets, pilot };
+}
+
+// `forge team briefs-changed <n>` : le même changement, dit de nouveau.
+async function briefsChangedCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
+  if (raw === undefined || !/^[1-9][0-9]{0,8}$/.test(raw)) throw new ForgeError("forge team briefs-changed takes a change number");
+  ctx.out(JSON.stringify({ change: Number(raw), ...await tellChange(ctx, briefsDir(p), Number(raw)) }));
+  return 0;
+}
+
+// `forge team briefs-send <set>` : l'archive des fichiers du Pilote sur stdout.
+function briefsSend(p: ProjectConfig, set: string | undefined, write: (b: Buffer) => void): number {
+  const store = briefsDir(p);
+  const out = join(store, `.outgoing-${randomUUID()}.tar`);
+  try {
+    sendSet(store, set ?? "", out);
+    write(readFileSync(out));
+  } finally {
+    rmSync(out, { force: true });
+  }
+  return 0;
+}
+
+// `forge team briefs-sent <set>` : [{path, hash}…] sur stdin, ce que la machine
+// de l'humain a écrit.
+async function briefsSent(p: ProjectConfig, set: string | undefined, read: () => Promise<string>): Promise<number> {
+  let v: unknown;
+  try {
+    v = JSON.parse(await read());
+  } catch {
+    throw new ForgeError("briefs-sent reads a JSON array of {path, hash} on stdin");
+  }
+  if (!Array.isArray(v) || !v.every((f) => typeof f === "object" && f !== null && isBriefPath((f as SentFile).path) &&
+    typeof (f as SentFile).hash === "string")) {
+    throw new ForgeError("briefs-sent reads a JSON array of {path, hash} on stdin");
+  }
+  readable(() => confirmSent(briefsDir(p), set ?? "", v as SentFile[]));
+  return 0;
 }
 
 async function readStdin(): Promise<string> {
@@ -136,7 +267,7 @@ async function assignCommand(
     kind: "dev", ticket: subtask.slice(0, Math.max(0, subtask.indexOf("."))), subtask, repository,
     branch: `agent/${subtask}`, base, instruction,
     // La main de l'humain n'envoie aucun fichier de mission.
-    files: { spec: null, answers: null, split: null },
+    files: { spec: null, answers: null, split: null }, briefs: [],
   };
   await humanAssign(ctx, p, Journal.open(journalPath()), handedOutSecrets(ctx), to, mission);
   ctx.out(`Assigned ${subtask} to ${to} (${repository}, from ${base}).`);
@@ -477,7 +608,8 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   const mission = m as { spec: string | null; answers: string | null };
   const stacks = ticket.repositories.map((r) => {
     if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${r.name} is based on another ticket's stack, which comes with part 4`);
-    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name).sort((a, b) => a.position - b.position);
+    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled")
+      .sort((a, b) => a.position - b.position);
     return {
       repository: r.name, base: `origin/${r.base}`, specDir: p.repositories[r.name]?.specDir ?? null,
       subtasks: own.map((s) => ({ id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr })),
@@ -485,8 +617,9 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   }).filter((s) => s.subtasks.length > 0);
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
-    fixes: subtasks.filter((s) => s.kind === "fix").length,
-    unfinished: subtasks.filter((s) => s.status !== "done").map((s) => s.id),
+    fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
+    unfinished: subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id),
+    cancelled: subtasks.filter((s) => s.status === "cancelled").length,
     spec: mission.spec, answers: mission.answers,
     // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
     lastQa: lastVerdict(ticketComments(id, t))?.verdict ?? null,

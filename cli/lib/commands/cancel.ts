@@ -1,0 +1,33 @@
+// `forge cancel <ticket>`, on the human's machine (briefs spec, §6.3): the
+// ticket becomes `cancelled`, through the orchestrator's reserved channel on
+// the host (`forge team cancel`). It is the human's gesture, never the
+// Pilot's: it asks first, and does nothing without a terminal to ask. The
+// ticket's branches stay in the team mirror.
+import { ForgeError, type Context } from "../context.ts";
+import { printable } from "../printable.ts";
+import { remoteExec } from "../laptop/remote.ts";
+import { selectHost } from "../laptop/state.ts";
+import { isTicketId } from "../tickets/model.ts";
+
+export async function cmdCancel(ctx: Context, id: string | undefined, opts: { host?: string } = {}): Promise<number> {
+  if (!isTicketId(id)) throw new ForgeError("forge cancel takes a ticket id, such as T-3: forge cancel <ticket>");
+  const host = await selectHost(ctx, opts.host);
+  const read = await remoteExec(ctx, host, ["forge", "team", "ticket", id]);
+  if (read.code !== 0) throw new ForgeError(`${host.name}: ${printable(read.stderr.trim()) || `exit code ${read.code}`}`);
+  let t: { title?: unknown; status?: unknown };
+  try {
+    t = JSON.parse(read.stdout);
+  } catch {
+    throw new ForgeError(`${host.name} answered something that is not a ticket`);
+  }
+  if (typeof t.title !== "string" || typeof t.status !== "string") throw new ForgeError(`${host.name} answered something that is not a ticket`);
+  const answer = await ctx.prompt.pick(`Cancel ${id} (${printable(t.title)}, ${printable(t.status)})? Its branches stay in the team mirror.`, ["yes", "no"]);
+  if (answer !== 1) {
+    ctx.err(`${id} is left as it is.`);
+    return 1;
+  }
+  const r = await remoteExec(ctx, host, ["forge", "team", "cancel", id]);
+  if (r.code !== 0) throw new ForgeError(`${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
+  ctx.out(`${id}: cancelled.`);
+  return 0;
+}

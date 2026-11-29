@@ -25,7 +25,7 @@ function envelope(raw: unknown): Record<string, unknown> {
   return raw;
 }
 
-type Parsers = { [K in keyof Connector]: (raw: unknown) => Awaited<ReturnType<Connector[K]>> };
+type Parsers = { [K in keyof Connector]-?: (raw: unknown) => Awaited<ReturnType<NonNullable<Connector[K]>>> };
 
 const PARSERS: Parsers = {
   listTickets: (raw) => {
@@ -50,7 +50,13 @@ const PARSERS: Parsers = {
   addComment: parseComment,
   readMission: parseMission,
   writeMission: parseMission,
+  // Rien à rendre : le résultat est ignoré.
+  briefWritten: () => undefined,
 };
+
+// Les opérations facultatives : un adaptateur qui ne les connaît pas les refuse
+// (`unknown op`), et l'appelant continue sans elles.
+const OPTIONAL: readonly (keyof Connector)[] = ["briefWritten"];
 
 export const OPS = Object.keys(PARSERS) as (keyof Connector)[];
 
@@ -66,7 +72,10 @@ export async function serveLine(connector: Connector, line: string): Promise<str
     }
     if (!isObject(req) || typeof req.op !== "string") throw new ConnectorError("request needs an op");
     // Object.hasOwn, jamais `in` : `constructor` ou `toString` ne sont pas des opérations.
-    if (!Object.hasOwn(PARSERS, req.op)) throw new ConnectorError(`unknown op ${JSON.stringify(req.op)}`);
+    // Une opération facultative que le connecteur n'a pas est inconnue de lui.
+    if (!Object.hasOwn(PARSERS, req.op) || typeof connector[req.op as keyof Connector] !== "function") {
+      throw new ConnectorError(`unknown op ${JSON.stringify(req.op)}`);
+    }
     if (!isObject(req.args)) throw new ConnectorError("args must be an object");
     const op = req.op as keyof Connector;
     const result = await (connector[op] as (a: unknown) => Promise<unknown>)(req.args);
@@ -115,7 +124,10 @@ export function execAdapter(
       return fail("output is not valid JSON");
     }
     if (!isObject(res)) return fail("response is not an object");
-    if (res.ok === false) return fail(typeof res.error === "string" ? clean(res.error) : "unspecified error");
+    if (res.ok === false) {
+      if (OPTIONAL.includes(op) && res.error === `unknown op ${JSON.stringify(op)}`) return undefined;
+      return fail(typeof res.error === "string" ? clean(res.error) : "unspecified error");
+    }
     if (res.ok !== true) return fail("response has no ok");
     try {
       return PARSERS[op](res.result);

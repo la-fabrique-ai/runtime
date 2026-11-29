@@ -62,6 +62,26 @@ What the shipping of a ticket is meant to guarantee:
   folder sits under that user's 0700 home, which the agents' user cannot
   enter, so the Pilot can neither read the cursor nor move it back to replay
   events. forge never chowns it: the host folder stays the forge user's.
+- **Briefs are the human's documents, checked at the door.** `forge briefs
+  push` sends a folder as an archive on the SSH connection's standard input,
+  never a path on a command line. The host reads the archive itself (no `tar`
+  listing to interpret) and checks every entry before it replaces anything: a
+  regular file or a folder only (a link, a device or a hard link refuses the
+  deposit), a path that stays in the set, and the bounds (5,000 files, 25 MiB
+  per file, 200 MiB per set, 400-byte paths of `[A-Za-z0-9._ -]`). The set is
+  swapped in one move. The host alone writes the store: the control container
+  mounts it read-only, for the Pilot's user and the orchestrator's, so no file
+  or link can be planted in it from a container. The Pilot writes a brief only
+  through the orchestrator's `write-brief`, bounded to 1 MiB of Markdown,
+  which the orchestrator asks the host to write through its API; the host
+  checks it again, and its journal keeps the brief's path and size, never its
+  text. `forge briefs pull` never overwrites a file the human changed, nor
+  writes through a link of the human's folder. A brief is information for the agents, never an
+  instruction for forge's code, which reads only paths and hashes.
+- **Briefs enter the execution containers**, as the mission files do: the
+  ticket's own brief files only, copied by the host from its store (nothing of
+  a brief travels through an API request), owned by root and read-only under
+  `/etc/forge/mission/briefs/`, at most 50 MiB per mission.
 - **A ticket adapter is third-party code with a credential.** With
   `project.tickets.adapter`, an executable the human chose runs in the
   control container as the orchestrator's user, at every operation on the

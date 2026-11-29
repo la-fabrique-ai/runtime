@@ -39,7 +39,7 @@ async function withServer(
 
 const mission: MissionSpec = {
   kind: "dev", ticket: "T-1", subtask: "a", repository: "r", branch: "agent/x", base: "main", instruction: "do it",
-  files: { spec: "# spec", answers: null, split: null },
+  files: { spec: "# spec", answers: null, split: null }, briefs: [],
 };
 
 test("status renvoie les exécuteurs validés", async () => {

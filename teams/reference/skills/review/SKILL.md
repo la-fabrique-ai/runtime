@@ -7,6 +7,8 @@ description: "Use when the human gives you their review of a ticket in human-rev
 
 A ticket in `human-review` passed its QA and waits for the human's review; in `pr-review`, its pull requests are open. The human read the branches and tells you what they found. You turn it into sub-tasks, with their agreement.
 
+A brief that changed (the line `[forge] briefs <set>: <n> tickets touched by a change`) is not a review: follow the `brief-change` skill.
+
 ## Two ways in
 
 - **The human's own review**: they read the branches and tell you what they found. Start at step 1.

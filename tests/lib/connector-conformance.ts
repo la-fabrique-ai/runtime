@@ -157,6 +157,13 @@ export function conformance(
     }
   });
 
+  it("a sub-task can be cancelled, and read back so", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1, "to cancel");
+    assert.equal((await c.setSubtaskStatus({ id: s.id, status: "cancelled" })).status, "cancelled");
+    assert.equal((await c.listSubtasks({ ticket: t.id }))[0]!.status, "cancelled");
+  });
+
   it("setSubtaskStatus with a reason sets it, without one clears it", async (c) => {
     const t = await newTicket(c);
     const s = await newSubtask(c, t.id, 1);

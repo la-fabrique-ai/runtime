@@ -24,6 +24,12 @@ export function remoteExec(ctx: Context, host: LaptopHost, argv: string[], input
   return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
 }
 
+// Bytes rather than text: the archive of a brief set read from `inputFile` as
+// the command's stdin, or its stdout written to `stdoutFile`.
+export function remoteExecFiles(ctx: Context, host: LaptopHost, argv: string[], files: { inputFile?: string; stdoutFile?: string }): Promise<ExecResult> {
+  return ctx.exec(["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)], files);
+}
+
 // Inherits the terminal; `tty` for a command that asks the user something.
 export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty = false): Promise<number> {
   return ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)]);

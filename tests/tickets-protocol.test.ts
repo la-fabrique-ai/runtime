@@ -33,7 +33,7 @@ test("serveLine refuse les lignes et les opérations invalides, sans pile", asyn
     assert.equal(r.ok, false);
     assert.doesNotMatch(r.error, /\n\s+at /);
   }
-  assert.ok(OPS.includes("getTicket") && OPS.length === 15);
+  assert.ok(OPS.includes("getTicket") && OPS.length === 16);
 });
 
 test("une erreur inattendue ne donne que internal error", async () => {
@@ -77,4 +77,20 @@ test("une liste dont un ticket est invalide est refusée", async () => {
 test("an adapter killed for an output past the cap says so", async () => {
   await assert.rejects(client(async () => ({ code: 137, stdout: "", stderr: "", tooLarge: true })).getTicket({ id: "T-1" }),
     (e: Error) => e.message === "adapter my-adapter: its output was larger than 16 MiB");
+});
+
+// Plan b des briefs, tâche 3 : l'opération facultative briefWritten.
+test("briefWritten: sent with its set, path and text; an adapter that does not know it is not an error", async () => {
+  let sent = "";
+  await client(async (_a, o) => { sent = o!.input!; return { code: 0, stdout: '{"ok":true,"result":null}', stderr: "" }; })
+    .briefWritten!({ set: "shop", path: "notes/a.md", text: "# A\n" });
+  assert.deepEqual(JSON.parse(sent), { op: "briefWritten", args: { set: "shop", path: "notes/a.md", text: "# A\n" } });
+  await client(fixed('{"ok":false,"error":"unknown op \\"briefWritten\\""}')).briefWritten!({ set: "shop", path: "a.md", text: "x" });
+  await assert.rejects(client(fixed('{"ok":false,"error":"the tool is down"}')).briefWritten!({ set: "shop", path: "a.md", text: "x" }),
+    /adapter my-adapter: the tool is down/);
+  // The Markdown base has no briefWritten: served, it answers unknown op.
+  const base = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-proto-")));
+  assert.equal(base.briefWritten, undefined);
+  assert.deepEqual(JSON.parse(await serveLine(base, JSON.stringify({ op: "briefWritten", args: { set: "s", path: "a.md", text: "x" } }))),
+    { ok: false, error: 'unknown op "briefWritten"' });
 });

@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
@@ -388,6 +388,8 @@ const TICKET_REPLY = {
     { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, text: "The list\nmore" },
     { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", text: "The API" },
     { id: "T-1.3", ticket: "T-1", repository: "web", position: 1, rank: 3, status: "ready", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Fix it" },
+    // Annulé : ni dans le compte des correctifs, ni dans les sous-tâches à finir.
+    { id: "T-1.4", ticket: "T-1", repository: "web", position: 1, rank: 4, status: "cancelled", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Dropped" },
   ],
   requests: [], comments: [],
 };
@@ -410,7 +412,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
     ] }],
-    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n", lastQa: null,
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null,
   });
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;
@@ -475,4 +477,73 @@ test("team peer-comments with the Pilot's session exited types nothing, starts n
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: 1, pilot: "not running" });
   assert.deepEqual(typed(ctx), []);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(" hc run ")));
+});
+
+// ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
+
+test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
+  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const src = join(home, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "a.md"), "a");
+  const tar = join(home, "a.tar");
+  writeArchive(tar, src, ["a.md"]);
+  const { ctx } = project();
+  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: ["a.md"], changed: [], removed: [], change: null });
+  assert.ok(existsSync(join(home, ".local", "share", "agent-forge", "briefs", "shop", "a.md")));
+  const listed = project().ctx;
+  assert.equal(await cmdTeam(listed, ["briefs-list"]), 0);
+  assert.deepEqual(JSON.parse(listed.out_lines.at(-1)!).map((s: { set: string; files: number }) => [s.set, s.files]), [["shop", 1]]);
+  let sent: Buffer | null = null;
+  assert.equal(await cmdTeam(project().ctx, ["briefs-send", "shop"], { stdoutBytes: (b) => { sent = b; } }), 0);
+  assert.equal(sent!.length, 1024, "no Pilot file: an empty archive");
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-receive", "Mes Specs"], { stdinBytes: async () => readFileSync(tar) }), /not a brief set name/);
+});
+
+// Plan c des briefs, tâche 3 : un dépôt qui change le brief d'un ticket le dit à l'orchestrateur, et au Pilote par une ligne.
+test("team briefs-receive tells the orchestrator of each touched ticket, then types the set and a count to the Pilot, no path", async () => {
+  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const src = join(home, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "story.md"), "v1");
+  const tar = join(home, "a.tar");
+  writeArchive(tar, src, ["story.md"]);
+  assert.equal(await cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
+  writeFileSync(join(src, "story.md"), "v2");
+  writeArchive(tar, src, ["story.md"]);
+  const client: ExecRule = { match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, SENT]);
+  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.change, out.tickets, out.pilot], [{ number: 1, tickets: ["T-3"] }, [{ ticket: "T-3", outcome: "stopped" }], "told"]);
+  const sent = ctx.execOptions[ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"))]!.input!;
+  assert.deepEqual(JSON.parse(sent), { op: "brief-changed", id: "T-3", change: 1, paths: ["shop/story.md"] });
+  const [line] = typed(ctx);
+  assert.ok(line?.endsWith("[forge] briefs shop: 1 tickets touched by a change (/workspace/briefs/.forge/changes/1/)"), line);
+  assert.ok(!line.includes("story.md"), line);
+});
+
+test("team briefs-receive with the Pilot's session exited types nothing", async () => {
+  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const src = join(home, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "story.md"), "v1");
+  const tar = join(home, "a.tar");
+  writeArchive(tar, src, ["story.md"]);
+  await cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) });
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
+  writeFileSync(join(src, "story.md"), "v2");
+  writeArchive(tar, src, ["story.md"]);
+  const exited: ExecRule = { match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' };
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"outcome":"noted"}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client, exited]);
+  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "not running");
+  assert.deepEqual(typed(ctx), []);
 });
