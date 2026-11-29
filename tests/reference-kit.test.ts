@@ -101,7 +101,7 @@ test("a kit file missing from the repository stops before any push", async () =>
 test("the repository's kits: the control and the executor, every skill and sub-agent they name exists", () => {
   const roles = JSON.parse(readFileSync(join(referenceDir(), "roles.json"), "utf8")) as Record<string, { skills: string[]; agents: string[] }>;
   assert.deepEqual(Object.keys(roles).sort(), ["control", "executor"]);
-  assert.deepEqual(referenceKit("control").skills, ["design", "split", "checkpoint", "review", "import"]);
+  assert.deepEqual(referenceKit("control").skills, ["design", "split", "checkpoint", "review", "import", "brief-change"]);
   assert.ok(readFileSync(join(referenceDir(), "skills", "review", "SKILL.md"), "utf8").startsWith("---\nname: review\n"));
   // Les briefs (plan b) : le Pilote importe un jeu de briefs avec l'humain.
   assert.ok(readFileSync(join(referenceDir(), "skills", "import", "SKILL.md"), "utf8").startsWith("---\nname: import\n"));

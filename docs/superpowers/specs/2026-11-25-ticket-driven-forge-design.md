@@ -157,6 +157,11 @@ request on the sub-task.
   tickets. Before its container is freed, the developer has committed and
   published its work in progress; any container resumes the sub-task from the
   team mirror.
+- **Cancelled**: a sub-task that never started (Ready, held by no container,
+  its branch never seen by the host) and no longer holds after a brief changed
+  (decision 46, briefs design). It leaves its stack: the one above stands on
+  the last live one below, and a ticket is finished when every live sub-task
+  is Done.
 - **A fix sub-task** works on the branch of the sub-task it fixes. It has no
   pull request of its own: it updates the fixed sub-task's one.
 - **The branch belongs to the ticket**, not to a container.
@@ -248,6 +253,8 @@ that matters must be written in the ticket.
 ## 3. Decisions made by the maintainer
 
 Numbered as on the model page, so the team can refer to them by number.
+Decisions 37 to 46 (briefs, the Pilot's import, a brief that changes,
+cancelling) are in `2026-11-29-briefs-and-local-reading-design.md`.
 
 **The ticket and its stacks**
 
@@ -577,7 +584,8 @@ named write gestures, never a deletion (its decision 0005):
 **Who creates what.** The human creates the tickets (in the ticket manager);
 the Pilot writes the mission files and, after the human's approval, the
 sub-tasks; the orchestrator writes statuses, requests and comments. The Pilot
-creates tickets only for the non-blocking points of a review.
+creates tickets for the non-blocking points of a review, and from briefs with
+the human's explicit agreement (briefs design, §6.3).
 
 **The source is trusted** (decision 24): what comes from the manager (a
 sub-task, an answer) is treated as coming from the team. The connector

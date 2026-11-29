@@ -55,6 +55,22 @@ What the shipping of a ticket is meant to guarantee:
   session gets one line that holds a ticket id and a count, never a comment's
   text, an author or a URL; the Pilot acts on a comment only with the human's
   agreement.
+- **Briefs are the human's documents, checked at the door.** `forge briefs
+  push` sends a folder as an archive on the SSH connection's standard input,
+  never a path on a command line. The host reads the archive itself (no `tar`
+  listing to interpret) and checks every entry before it replaces anything: a
+  regular file or a folder only (a link, a device or a hard link refuses the
+  deposit), a path that stays in the set, and the bounds (5,000 files, 25 MiB
+  per file, 200 MiB per set, 400-byte paths of `[A-Za-z0-9._ -]`). The set is
+  swapped in one move. The store is mounted read-only for the Pilot's user;
+  the Pilot writes a brief only through the orchestrator's `write-brief`,
+  bounded to 1 MiB of Markdown, and `forge briefs pull` never overwrites a file
+  the human changed. A brief is information for the agents, never an
+  instruction for forge's code, which reads only paths and hashes.
+- **Briefs enter the execution containers**, as the mission files do: the
+  ticket's own brief files only, copied by the host from its store (nothing of
+  a brief travels through an API request), owned by root and read-only under
+  `/etc/forge/mission/briefs/`, at most 50 MiB per mission.
 - **A ticket adapter is third-party code with a credential.** With
   `project.tickets.adapter`, an executable the human chose runs in the
   control container as the orchestrator's user, at every operation on the

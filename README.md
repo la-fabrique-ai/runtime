@@ -387,9 +387,75 @@ one executor each. A ticket lists one repository for now: one with several
 gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
 [Get the work back](#4-get-the-work-back).
 
+#### Briefs
+
+Work usually starts from documents written elsewhere: the output of a
+planning method (a BMad repository: an initiative, its epics, the stories its
+`tickets.toml` files list), a folder of notes, a single file, a mockup as a
+PDF or an image. forge calls them **briefs**, and never reads their format: a
+folder you deposit is a **brief set**, which the Pilot reads with you to make
+tickets.
+
+From your machine:
+
+```bash
+forge briefs push ~/work/specs/checkout --name checkout   # deposit a folder as the set "checkout"
+forge briefs                                              # the sets on the host
+forge briefs pull ~/work/specs/checkout --name checkout   # bring back what the Pilot wrote
+```
+
+`push` sends the folder as an archive over your SSH connection, without
+`.git` and without what a `.gitignore` at its root ignores (in a git work
+tree, what `git ls-files` lists). The set's name is `--name`, or the folder's
+own name in lower case; it is a repository-like name (`checkout-v2`). A push
+replaces the set's files with the folder's, and says what was added, changed
+and removed. The host checks every entry before it replaces anything: no
+link, no path leaving the set, at most 5,000 files, 25 MiB per file, 200 MiB
+per set, paths of at most 400 bytes of letters, digits, spaces, `.`, `_` and
+`-`. The store is a folder of the host, `~/.local/share/agent-forge/briefs`
+(`project.briefs.dir` moves it), mounted read-only for the Pilot under
+`/workspace/briefs/<set>/`.
+
+**Import.** Tell the Pilot which set to import. It reads the set as it is,
+proposes the tickets (a title, a few lines of text saying what the story asks
+for and where the brief says it, the repository, the brief files it comes
+from, and the order to open them in when the briefs name dependencies), and
+creates them only once you agree. One story gives one ticket; each starts
+`todo`, from `main` unless the Pilot names another base. A ticket points to
+its brief files; it does not copy them. Open the first one with
+`forge pilot <ticket>`.
+
+**The Pilot writes a brief.** From your conversation (a technical task you
+describe, a story you update together), the Pilot can write a Markdown file
+into a set, a new one or one you deposited. `forge briefs pull` brings what it
+wrote back to your folder: it never deletes a local file, and never
+overwrites one you changed since your last push (it stops and names it).
+Commit it where you want. A push never removes a file the Pilot wrote that you
+have not pulled yet: it stops and names it.
+
+**A brief that changes.** Deposit the folder again after a change: forge
+compares the files each ticket comes from, keeps their previous version, and
+stops every ticket under way that points to them (a request on the ticket, as
+for a developer's question; the mission under way finishes). The push lists
+the tickets it touched, and the Pilot gets one line. The Pilot reads the
+before and the after: a typo or a rewording it clears itself and tells you;
+anything else it explains to you, and you decide together. It then updates the
+spec, cancels the sub-tasks that have not started and no longer hold, creates
+fixes for what is built and new sub-tasks for what is missing, and answers
+the request with your decision; the ticket starts again. What is built is
+never cancelled: it is fixed. To drop a whole ticket, from your machine:
+`forge cancel <ticket>` (it asks first; the executor working on it is
+released, its branches stay in the team mirror).
+
+**In a mission.** A developer and a QA get their ticket's brief files,
+attachments included, read-only under `/etc/forge/mission/briefs/` (at most
+50 MiB per ticket): a QA checks a screen against its mockup. The image renders
+PDF pages (`poppler-utils`).
+
 #### Open a ticket with the Pilot
 
-You create a ticket by writing its `ticket.md`, with the `status: todo`, the
+You create a ticket by writing its `ticket.md` (or the Pilot creates it from
+your briefs, above), with the `status: todo`, the
 repositories and what you want. Then, from your machine:
 
 ```bash
@@ -729,6 +795,10 @@ link):
 | `forge fetch [<ticket>] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`) |
 | `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; needs `gh auth login` (`gh-stack` optional) |
 | `forge comments <ticket> [--host <name>]` | In your clone: hand the members' new comments on the ticket's pull requests to the Pilot; every pull request merged, the ticket is `done`; needs `gh auth login` |
+| `forge briefs push <folder> [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched |
+| `forge briefs pull <folder> [--name <set>] [--host <name>]` | Bring back the briefs the Pilot wrote, never over a file you changed since your last push |
+| `forge briefs [--host <name>]` | The brief sets on the host: files, size, date, and what the Pilot wrote that you have not pulled |
+| `forge cancel <ticket> [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay |
 
 Run on the host, over `ssh`:
 
@@ -736,6 +806,7 @@ Run on the host, over `ssh`:
 |---|---|
 | `forge team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
 | `forge team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
+| `forge team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
 | `forge list` | Every container: repository, mode, egress, state, image build |
 | `forge stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
 | `forge delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
@@ -980,6 +1051,7 @@ Until `teams` and `pilot` are gone from the config, every host command
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge hc-exec` serves only the project's containers, from your SSH session, never from a container |
 | An agent abuses the channel to the host | An executor's socket answers three verbs, `ask`, `done` and `status` (`ask` and `done` hand the mission back, nothing more); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
 | An agent edits the tickets | The ticket base is mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |
+| An agent rewrites a brief or plants a file in a deposit | The brief store is mounted read-only for the Pilot; it writes a brief only through the orchestrator's `write-brief`, checked and bounded, and a pull never overwrites a file you changed. A deposit is checked entry by entry before it replaces a set: no link, no path leaving it, bounded. Executors get only their ticket's briefs, read-only |
 | A stranger writes to the Pilot through GitHub | `forge comments` imports only your comments and those of accounts with write access to the repository, never a bot's, capped and stored as text in the ticket; what it leaves out never leaves your machine; the Pilot's session gets one line with a ticket id and a count, and the Pilot acts on a comment only with your agreement |
 | The Pilot marks a ticket shipped or merged | Those gestures go through a reserved channel only the orchestrator's user reaches, which the host uses for `forge ship` and `forge comments`; the Pilot's channel has no such verb |
 | An agent turns forge's own writes against it | A mission's writes never go as root into a folder the agent's user owns: a session's instruction is written by that user, from stdin; the mission files' copy is under `/etc/forge`, owned by root. (`incus file push` follows a symbolic link planted in the path and gives the target the owner it is asked for.) Not yet for `forge team converge`, which still pushes `CLAUDE.md`, the kit, `settings.json` and the credentials as root into the agent's home: la-fabrique-ai/runtime#196. |
