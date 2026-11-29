@@ -1,0 +1,142 @@
+// L'hôte reçoit un jeu de briefs et rend ce que le Pilote a écrit (plan a des
+// briefs, tâche 2), avec de vraies archives.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hashFile, readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
+import { confirmSent, listSets, receiveSet, sendSet, writeArchive } from "../cli/lib/briefs-transfer.ts";
+
+let root: string;
+let store: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "forge-briefs-xfer-"));
+  store = join(root, "store");
+  mkdirSync(store, { mode: 0o700 });
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+// Un dossier de l'humain, puis son archive écrite par forge.
+function folder(name: string, files: Record<string, string>): string {
+  const dir = join(root, name);
+  for (const [p, text] of Object.entries(files)) {
+    mkdirSync(join(dir, p, ".."), { recursive: true });
+    writeFileSync(join(dir, p), text);
+  }
+  return dir;
+}
+function archive(dir: string, paths: string[]): string {
+  const out = join(root, `${Math.random()}.tar`);
+  writeArchive(out, dir, paths);
+  return out;
+}
+// Une archive du vrai tar, pour ce que forge n'écrirait jamais.
+function gnuTar(cwd: string, args: string[]): string {
+  const out = join(root, `${Math.random()}.tar`);
+  const r = spawnSync("tar", ["-cf", out, ...args], { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return out;
+}
+const leftovers = () => readdirSync(store).filter((n) => n.startsWith("."));
+const setFiles = (set: string) => {
+  const out: Record<string, string> = {};
+  const walk = (d: string, rel: string) => {
+    for (const n of readdirSync(d, { withFileTypes: true })) {
+      const p = rel ? `${rel}/${n.name}` : n.name;
+      if (n.isDirectory()) walk(join(d, n.name), p);
+      else out[p] = readFileSync(join(d, n.name), "utf8");
+    }
+  };
+  walk(join(store, set), "");
+  return out;
+};
+
+test("a clean deposit replaces the set and says what was added, changed and removed", () => {
+  const v1 = folder("v1", { "a.md": "a", "epics/e 1/tickets.toml": "t", "gone.md": "g" });
+  assert.deepEqual(receiveSet(store, "shop", archive(v1, ["a.md", "epics/e 1/tickets.toml", "gone.md"])),
+    { added: ["a.md", "epics/e 1/tickets.toml", "gone.md"], changed: [], removed: [] });
+  const long = `${"d".repeat(150)}/${"f".repeat(200)}.md`;
+  const v2 = folder("v2", { "a.md": "a2", "epics/e 1/tickets.toml": "t", [long]: "long" });
+  assert.deepEqual(receiveSet(store, "shop", archive(v2, ["a.md", "epics/e 1/tickets.toml", long])),
+    { added: [long], changed: ["a.md"], removed: ["gone.md"] });
+  assert.deepEqual(setFiles("shop"), { "a.md": "a2", "epics/e 1/tickets.toml": "t", [long]: "long" });
+  assert.deepEqual(leftovers(), []);
+});
+
+test("an archive with ../escape, a symbolic link, a file over the bound or 5,001 files is refused: the set unchanged, no staging left", () => {
+  const v1 = folder("v1", { "a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["a.md"]));
+  const sub = folder("evil/sub", { "x": "" });
+  writeFileSync(join(root, "evil", "escape"), "out");
+  symlinkSync("/etc/passwd", join(sub, "link.md"));
+  const big = join(root, "big");
+  mkdirSync(big);
+  writeFileSync(join(big, "huge.pdf"), Buffer.alloc(26_214_401));
+  const many = folder("many", Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`f${i}.md`, ""])));
+  const cases: [string, RegExp][] = [
+    [gnuTar(sub, ["-P", "../escape"]), /\.\.\/escape is not a path of a brief set/],
+    [gnuTar(sub, ["link.md"]), /link\.md is not a regular file or a folder/],
+    [archive(big, ["huge.pdf"]), /huge\.pdf is larger than 25 MiB/],
+    [archive(many, readdirSync(many)), /more than 5000 files/],
+  ];
+  for (const [tar, why] of cases) {
+    assert.throws(() => receiveSet(store, "shop", tar), why);
+    assert.deepEqual(setFiles("shop"), { "a.md": "a" });
+    assert.deepEqual(leftovers(), []);
+  }
+  // A connection cut halfway: the archive is incomplete.
+  const whole = readFileSync(archive(v1, ["a.md"]));
+  const cut = join(root, "cut.tar");
+  writeFileSync(cut, whole.subarray(0, 700));
+  assert.throws(() => receiveSet(store, "shop", cut), /the archive is incomplete/);
+  assert.deepEqual(setFiles("shop"), { "a.md": "a" });
+  assert.deepEqual(leftovers(), []);
+});
+
+test("a deposit that drops, or changes, a file the Pilot wrote and nobody pulled is refused naming it", () => {
+  const v1 = folder("v1", { "a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["a.md"]));
+  writeFileSync(join(store, "shop", "pilot.md"), "from the Pilot");
+  writePilotMarks(store, "shop", { "pilot.md": hashFile(join(store, "shop", "pilot.md")) });
+  assert.throws(() => receiveSet(store, "shop", archive(v1, ["a.md"])), /pilot\.md was written by the Pilot and never pulled: forge briefs pull first/);
+  const other = folder("other", { "a.md": "a", "pilot.md": "mine" });
+  assert.throws(() => receiveSet(store, "shop", archive(other, ["a.md", "pilot.md"])), /pilot\.md was written by the Pilot/);
+  // Pulled, then pushed back as it was: accepted, and the marks follow the set.
+  const same = folder("same", { "a.md": "a2", "pilot.md": "from the Pilot" });
+  receiveSet(store, "shop", archive(same, ["a.md", "pilot.md"]));
+  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["pilot.md"]);
+});
+
+test("briefs-send archives only the Pilot's files; briefs-sent clears a mark only when its hash matches", () => {
+  const v1 = folder("v1", { "a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["a.md"]));
+  for (const [p, t] of [["n/one.md", "1"], ["two.md", "2"]]) {
+    mkdirSync(join(store, "shop", p, ".."), { recursive: true });
+    writeFileSync(join(store, "shop", p), t);
+  }
+  const marks = { "n/one.md": hashFile(join(store, "shop", "n/one.md")), "two.md": hashFile(join(store, "shop", "two.md")) };
+  writePilotMarks(store, "shop", marks);
+  const out = join(root, "sent.tar");
+  assert.deepEqual(sendSet(store, "shop", out), [{ path: "n/one.md", hash: marks["n/one.md"] }, { path: "two.md", hash: marks["two.md"] }]);
+  // The archive holds the two files, read back by forge's own reader into another store.
+  const back = join(root, "back");
+  mkdirSync(back);
+  receiveSet(back, "copy", out);
+  assert.deepEqual(readdirSync(join(back, "copy")).sort(), ["n", "two.md"]);
+  // The Pilot rewrote two.md after the send: its mark stays.
+  writeFileSync(join(store, "shop", "two.md"), "2 again");
+  writePilotMarks(store, "shop", { ...marks, "two.md": hashFile(join(store, "shop", "two.md")) });
+  confirmSent(store, "shop", [{ path: "n/one.md", hash: marks["n/one.md"] }, { path: "two.md", hash: marks["two.md"] }]);
+  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["two.md"]);
+  assert.throws(() => sendSet(store, "nope", out), /no brief set nope/);
+});
+
+test("briefs-list gives each set with its files, size, date and Pilot marks", () => {
+  receiveSet(store, "shop", archive(folder("v1", { "a.md": "abc", "b/c.md": "d" }), ["a.md", "b/c.md"]));
+  writePilotMarks(store, "shop", { "a.md": "x" });
+  const [s] = listSets(store);
+  assert.deepEqual({ ...s, modified: typeof s.modified }, { set: "shop", files: 2, bytes: 4, modified: "string", pilot: 1 });
+  assert.ok(!existsSync(join(store, ".staging")));
+});

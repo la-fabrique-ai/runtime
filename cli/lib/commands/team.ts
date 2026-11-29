@@ -30,6 +30,11 @@ import {
 } from "../project-provision.ts";
 import { isTicketId, type Comment } from "../tickets/model.ts";
 import { lastVerdict } from "../orchestrator/verdicts.ts";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
+import { confirmSent, listSets, receiveSet, sendSet, type SentFile } from "../briefs-transfer.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -43,11 +48,15 @@ const USAGE = `Usage: forge team converge
        forge team release <executor>
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
-         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)`;
+         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
+       forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list
+         (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
 export type TeamOptions = {
   json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
+  // Les octets d'une archive de briefs, lus sur stdin ou écrits sur stdout ; les tests les fixent.
+  stdinBytes?: () => Promise<Buffer>; stdoutBytes?: (b: Buffer) => void;
 };
 
 // Ce que `forge team status --json` dit d'un membre d'un projet.
@@ -67,6 +76,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -96,8 +106,74 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
+    case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
+    case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
+    case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
+    case "briefs-list": return void ctx.out(JSON.stringify(listSets(briefsDir(p)))), 0;
     default: return uploadPack(ctx, p, a);
   }
+}
+
+// ---------------------------------------------------------------- les briefs
+
+// Ce que l'archive d'un jeu peut peser au plus : le jeu, et l'en-tête de chaque fichier.
+const ARCHIVE_MAX = BRIEF_BOUNDS.setBytes + BRIEF_BOUNDS.files * 2048 + 16 * 1024 * 1024;
+
+async function stdinBytes(): Promise<Buffer> {
+  if (process.stdin.isTTY) throw new ForgeError("the archive is read from stdin: forge briefs push sends it");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += (chunk as Buffer).length;
+    if (size > ARCHIVE_MAX) throw new ForgeError(`the archive is larger than ${ARCHIVE_MAX} bytes`);
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+// `forge team briefs-receive <set>` : l'archive, d'abord dans un fichier du
+// dossier des briefs, remplace le jeu ; une ligne JSON dit ce qui a changé.
+async function briefsReceive(ctx: Context, p: ProjectConfig, set: string | undefined, read: () => Promise<Buffer>): Promise<number> {
+  const store = briefsDir(p);
+  if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
+  const archive = join(store, `.incoming-${randomUUID()}.tar`);
+  try {
+    writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
+    ctx.out(JSON.stringify(receiveSet(store, set, archive)));
+  } finally {
+    rmSync(archive, { force: true });
+  }
+  return 0;
+}
+
+// `forge team briefs-send <set>` : l'archive des fichiers du Pilote sur stdout.
+function briefsSend(p: ProjectConfig, set: string | undefined, write: (b: Buffer) => void): number {
+  const store = briefsDir(p);
+  const out = join(store, `.outgoing-${randomUUID()}.tar`);
+  try {
+    sendSet(store, set ?? "", out);
+    write(readFileSync(out));
+  } finally {
+    rmSync(out, { force: true });
+  }
+  return 0;
+}
+
+// `forge team briefs-sent <set>` : [{path, hash}…] sur stdin, ce que la machine
+// de l'humain a écrit.
+async function briefsSent(p: ProjectConfig, set: string | undefined, read: () => Promise<string>): Promise<number> {
+  let v: unknown;
+  try {
+    v = JSON.parse(await read());
+  } catch {
+    throw new ForgeError("briefs-sent reads a JSON array of {path, hash} on stdin");
+  }
+  if (!Array.isArray(v) || !v.every((f) => typeof f === "object" && f !== null && isBriefPath((f as SentFile).path) &&
+    typeof (f as SentFile).hash === "string")) {
+    throw new ForgeError("briefs-sent reads a JSON array of {path, hash} on stdin");
+  }
+  confirmSent(briefsDir(p), set ?? "", v as SentFile[]);
+  return 0;
 }
 
 async function readStdin(): Promise<string> {

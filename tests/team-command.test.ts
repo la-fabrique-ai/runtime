@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
@@ -475,4 +475,26 @@ test("team peer-comments with the Pilot's session exited types nothing, starts n
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: 1, pilot: "not running" });
   assert.deepEqual(typed(ctx), []);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(" hc run ")));
+});
+
+// ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
+
+test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
+  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const src = join(home, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "a.md"), "a");
+  const tar = join(home, "a.tar");
+  writeArchive(tar, src, ["a.md"]);
+  const { ctx } = project();
+  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: ["a.md"], changed: [], removed: [] });
+  assert.ok(existsSync(join(home, ".local", "share", "agent-forge", "briefs", "shop", "a.md")));
+  const listed = project().ctx;
+  assert.equal(await cmdTeam(listed, ["briefs-list"]), 0);
+  assert.deepEqual(JSON.parse(listed.out_lines.at(-1)!).map((s: { set: string; files: number }) => [s.set, s.files]), [["shop", 1]]);
+  let sent: Buffer | null = null;
+  assert.equal(await cmdTeam(project().ctx, ["briefs-send", "shop"], { stdoutBytes: (b) => { sent = b; } }), 0);
+  assert.equal(sent!.length, 1024, "no Pilot file: an empty archive");
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-receive", "Mes Specs"], { stdinBytes: async () => readFileSync(tar) }), /not a brief set name/);
 });
