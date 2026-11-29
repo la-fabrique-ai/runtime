@@ -28,7 +28,8 @@ import {
   convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
-import { isTicketId } from "../tickets/model.ts";
+import { isTicketId, type Comment } from "../tickets/model.ts";
+import { lastVerdict } from "../orchestrator/verdicts.ts";
 import { columnWidths, formatRow } from "../table.ts";
 import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
@@ -61,7 +62,7 @@ export type ProjectMemberStatus = {
 // `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
 // `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
 // être lus (ou avec --quick).
-export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number };
+export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number; held?: boolean };
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
@@ -324,7 +325,8 @@ async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: bool
     const idWidth = Math.max(...tickets.map((t) => t.id.length));
     const statusWidth = Math.max(...tickets.map((t) => t.status.length));
     for (const t of tickets) {
-      const waits = t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
+      const waits = t.held === true ? "  (waits for you after two failed QAs)"
+        : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
       ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}`));
     }
   }
@@ -441,6 +443,7 @@ type ReplySubtask = { id: string; repository: string; position: number; status: 
 type ReplyTicket = {
   ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[] };
   subtasks: ReplySubtask[];
+  comments: Comment[];
 };
 
 // `forge team ticket <ticket>` : une ligne JSON, la pile de chaque dépôt du
@@ -485,8 +488,20 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
     fixes: subtasks.filter((s) => s.kind === "fix").length,
     unfinished: subtasks.filter((s) => s.status !== "done").map((s) => s.id),
     spec: mission.spec, answers: mission.answers,
+    // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
+    lastQa: lastVerdict(ticketComments(id, t))?.verdict ?? null,
   }));
   return 0;
+}
+
+// Les commentaires de la réponse de `forge-team ticket` : sans eux, le dernier
+// verdict de QA serait illisible, jamais « aucune QA ».
+function ticketComments(id: string, t: unknown): Comment[] {
+  const list = (t as { comments?: unknown }).comments;
+  const readable = Array.isArray(list) && list.every((c) => typeof c === "object" && c !== null &&
+    typeof (c as Comment).author === "string" && typeof (c as Comment).kind === "string" && typeof (c as Comment).text === "string");
+  if (!readable) throw new ForgeError(`${id}: the control's reply has no readable comments: its last QA cannot be read`);
+  return list as Comment[];
 }
 
 // Le tableau [{subtask, url}…] de `forge team shipped`, lu sur stdin.

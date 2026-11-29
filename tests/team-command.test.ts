@@ -362,6 +362,11 @@ test("status prints the tickets under way, by priority, and says when one waits 
   const at = out.indexOf("TICKETS");
   assert.ok(at > 0, out.join("\n"));
   assert.deepEqual(out.slice(at + 1, at + 3), ["T-2 human-review Spinner[31m", "T-1 dev Paginate (waits for 1 answer)"]);
+  // A ticket held for the human after two failed QAs says so.
+  const held = project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify([{ ...list[0], held: true }]) }, problems]).ctx;
+  assert.equal(await cmdTeam(held, ["status"]), 0);
+  const heldOut = held.out_lines.map((l) => l.split(/\s+/).join(" ").trim());
+  assert.ok(heldOut.includes("T-2 human-review Spinner[31m (waits for you after two failed QAs)"), heldOut.join("\n"));
   const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("forge-team tickets"))!;
   assert.ok(call.includes("exec agent-control --user 1001") && call.endsWith("tickets --json spec dev qa human-review pr-review"), call);
   const json = project(fake, [LIVE_IDLE, tickets, problems]).ctx;
@@ -405,8 +410,15 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
     ] }],
-    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n",
+    fixes: 1, unfinished: ["T-1.3"], spec: "# Spec\n", answers: "A1\n", lastQa: null,
   });
+  // Without its comments, the last QA is unreadable: a failure, never "no QA".
+  const { comments: _c, ...noComments } = TICKET_REPLY;
+  const blind = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(noComments) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]).ctx;
+  await assert.rejects(cmdTeam(blind, ["ticket", "T-1"]), /T-1: the control's reply has no readable comments: its last QA cannot be read/);
   const missing = project(inControl(), [{ match: "forge-team ticket T-7 --json", code: 1, stderr: "forge-team: ticket not found: T-7\n" }]).ctx;
   assert.equal(await cmdTeam(missing, ["ticket", "T-7"]), 1);
   assert.ok(missing.err_lines.some((l) => l.includes("ticket not found: T-7")), missing.err_lines.join("\n"));

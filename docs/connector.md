@@ -237,6 +237,12 @@ The conformance suite checks each of them:
   after; an answer is given once.
 - `listComments` with `after` returns only the later comments, and its
   `cursor` as described above.
+- **A comment comes back as forge wrote it**: its `author`, its `kind` and its
+  text, verbatim. forge reads its own comments back by these fields: the
+  orchestrator's QA verdicts (author `orchestrator`, kind `note`, a first line
+  `[forge qa] …`) bound the QA/fix loop (spec decision 36). A comment written
+  by someone in your ticket manager must never come back under an author forge
+  writes as (`orchestrator`, `pilot`, `peer`, an executor's name).
 - `setSubtaskStatus` without `reason` clears the reason; `setSubtaskLinks`
   touches only the fields it is given (not the status, not the text).
 - **An unknown ticket, sub-task or request is a refusal** (`ok: false`), for

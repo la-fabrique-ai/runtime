@@ -117,7 +117,7 @@ pull requests, and merges it on GitHub.
 |---|---|---|
 | Spec | the Pilot, with the human | the human approves the spec and the split; the Pilot creates the stacks → Dev |
 | Dev | execution containers, one sub-task after another | every sub-task is Done → QA |
-| QA | one execution container on a QA mission, on the top of the stacks | OK → Human review; KO → fixes → Dev |
+| QA | one execution container on a QA mission, on the top of the stacks | OK → Human review; KO → fixes → Dev; a second KO in a row → Human review, no fix (decision 36) |
 | Human review | the human: `forge fetch`, and the review written to the Pilot | changes → fixes → Dev; validated → `forge ship` → PR review |
 | PR review | peers, on GitHub | comments imported by the human → fixes → Dev; the human merges the stack → Done |
 | Done | — | — |
@@ -372,6 +372,20 @@ Settled after the review and the reading of the console's last version:
     ask` hands the work in progress back and opens the request. Nothing a
     developer writes enters the control container. This supersedes the
     question sessions of §6.4 to §6.6.
+36. **The QA/fix loop has a bound** (maintainer, 2026-11-28). At the second KO
+    in a row of a ticket, the orchestrator creates no fix: it keeps the
+    defects in the ticket, each with its sub-task, and sends the ticket to
+    Human review, where the human decides with the Pilot. "In a row": since the
+    ticket last entered Human review, or since its first QA; a review of the
+    human that creates fixes starts the count again. The count is read in the
+    ticket, never kept elsewhere: the orchestrator writes a comment at each
+    verdict, whose first line `[forge qa] <ok|ko> event <id>: <outcome>` names
+    the event, so a verdict read again never counts twice; its second line
+    gives the number of sub-tasks done at the decision, so an event read again
+    in the same pass through QA (a status that failed) finishes with the same
+    outcome, and one read again after another round does nothing. A KO without
+    a defect goes to the human. `forge ship` asks the human before shipping a
+    ticket whose last QA is KO.
 
 ## 4. Goals, non-goals, anti-goals
 

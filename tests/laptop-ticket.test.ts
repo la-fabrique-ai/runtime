@@ -11,7 +11,7 @@ export const REPLY = {
     { id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null },
     { id: "T-3.2", branch: "agent/T-3.2", text: "The list", pr: null },
   ] }],
-  fixes: 0, unfinished: [], spec: "# Spec\n", answers: null,
+  fixes: 0, unfinished: [], spec: "# Spec\n", answers: null, lastQa: null,
 };
 
 test("parseTicket picks the stack of the clone's repository", () => {
@@ -27,4 +27,14 @@ test("parseTicket refuses a branch that would be an option, a base that is a ran
   range.stacks[0]!.base = "origin/main..HEAD";
   assert.throws(() => parseTicket(range, "web", "forge-local"), /not a ticket/);
   assert.throws(() => parseTicket(REPLY, "api", "forge-local"), new ForgeError("T-3 has no sub-task in api: its stack is in web"));
+});
+
+// Relecture de la PR 212 : le dernier verdict absent ou inconnu est illisible,
+// jamais « aucune QA » (forge ship livrerait un ko sans demander).
+test("parseTicket refuses a reply whose last QA is missing or unknown", () => {
+  const { lastQa: _l, ...missing } = REPLY;
+  for (const bad of [missing, { ...REPLY, lastQa: "KO" }, { ...REPLY, lastQa: 1 }]) {
+    assert.throws(() => parseTicket(bad, "web", "forge-local"), new ForgeError("forge-local answered something that is not a ticket"));
+  }
+  assert.equal(parseTicket({ ...REPLY, lastQa: "ko" }, "web", "forge-local").lastQa, "ko");
 });

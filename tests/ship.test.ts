@@ -71,7 +71,7 @@ const ticket = (over: Record<string, unknown> = {}): ExecRule => {
     stdout: JSON.stringify({
       id: "T-1", title: "Paginate", status: "human-review",
       stacks: [{ repository: T, base: "origin/main", specDir, subtasks }],
-      fixes: 0, unfinished: [], spec: null, answers: null, ...rest,
+      fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...rest,
     }),
   };
 };
@@ -371,3 +371,17 @@ for (const names of [["origin/main"], ["origin/agent/T-1.1", `${C}/agent/T-1.1`,
     assert.equal(git(layout.clone, "tag", "-l"), "");
   });
 }
+
+// La borne de la boucle QA/correctifs : un ticket retenu après deux QA en
+// échec n'est livré que si l'humain le valide, par une question.
+test("a ticket whose last QA is ko ships only after the human validates it", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const held = ticket({ subtasks: [sub(1, "The API")], lastQa: "ko" });
+  const no = teamContext({ rules: [held], answers: [2] });
+  await assert.rejects(ship(no), new ForgeError("nothing shipped: T-1's last QA is ko, and shipping it was not confirmed"));
+  assert.ok(no.err_lines.some((l) => l.startsWith("T-1's last QA is ko (its defects are in the ticket): ship it anyway?")), no.err_lines.join("\n"));
+  assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
+  const yes = teamContext({ rules: [held, creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  assert.equal(await shipNow(yes), 0);
+  assert.ok(shippedSent(yes));
+});

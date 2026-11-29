@@ -12,6 +12,7 @@ import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, Mission
 import { branchOf, candidates, missionBase, qaCandidates, RuleError } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
+import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
 import { addFix } from "./fixes.ts";
 
 // Le curseur : `after`, le dernier évènement traité sans trou avant lui ; `seen`,
@@ -449,10 +450,28 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   if (!last || last.author !== ev.executor || last.text !== text) {
     await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", text });
   }
-  if (qa.verdict === "ko") {
-    for (const d of qa.defects) await addFix(tickets, ticket, { fixes: d.subtask, text: d.text });
+  // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) ne compte
+  // pas deux fois. Relu pendant le même passage en qa (le statut ou la
+  // libération a échoué), le nombre de sous-tâches finies n'a pas bougé :
+  // l'évènement reprend l'issue du marqueur et va au bout. Relu après un autre
+  // tour (curseur perdu), il a grandi : l'ancien verdict ne s'applique plus.
+  const known = verdictsOf(comments);
+  const done = (await tickets.listSubtasks({ ticket: ev.ticket })).filter((s) => s.status === "done").length;
+  const marked = known.find((v) => v.event === ev.id);
+  let outcome: Outcome;
+  if (marked) {
+    if (marked.done !== done) return;
+    outcome = marked.outcome;
+  } else {
+    outcome = decide(qa, known);
+    if (outcome === "fixes") {
+      for (const d of qa.defects) await addFix(tickets, ticket, { fixes: d.subtask, text: d.text });
+    }
+    // Le marqueur après les correctifs (pas encore finis : le nombre compté
+    // avant reste juste), avant le statut.
+    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done) });
   }
-  await tickets.setTicketStatus({ id: ev.ticket, status: qa.verdict === "ko" ? "dev" : "human-review" });
+  await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
