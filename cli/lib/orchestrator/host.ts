@@ -51,12 +51,15 @@ export type MissionSpec = {
   base: string;
   instruction: string;
   files: MissionFiles;
+  // Les fichiers de brief du ticket (`<jeu>/<chemin>`, 50 au plus), que l'hôte
+  // copie de son propre dossier des briefs dans l'exécuteur (spec des briefs, §6.5).
+  briefs: string[];
 };
 
 // Les fichiers de mission du ticket, copiés tels quels (null : absent).
 export type MissionFiles = { spec: string | null; answers: string | null; split: string | null };
 
-export type HeldMission = Omit<MissionSpec, "instruction" | "files">;
+export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
 export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown";

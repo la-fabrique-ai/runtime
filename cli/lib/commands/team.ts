@@ -212,7 +212,7 @@ async function assignCommand(
     kind: "dev", ticket: subtask.slice(0, Math.max(0, subtask.indexOf("."))), subtask, repository,
     branch: `agent/${subtask}`, base, instruction,
     // La main de l'humain n'envoie aucun fichier de mission.
-    files: { spec: null, answers: null, split: null },
+    files: { spec: null, answers: null, split: null }, briefs: [],
   };
   await humanAssign(ctx, p, Journal.open(journalPath()), handedOutSecrets(ctx), to, mission);
   ctx.out(`Assigned ${subtask} to ${to} (${repository}, from ${base}).`);

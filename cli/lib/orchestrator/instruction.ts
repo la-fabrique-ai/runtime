@@ -58,6 +58,27 @@ function filesSection(files: MissionFiles): string[] {
     ...present.map((k) => `${MISSION_DIR}/${k}.md`), ""];
 }
 
+// Les briefs de la mission (spec des briefs, §6.5), copiés par l'hôte sous le
+// dossier de mission. Au-delà de BRIEFS_LINES_MAX octets, le reste est dit par un marqueur.
+export const MISSION_BRIEFS_DIR = `${MISSION_DIR}/briefs`;
+const BRIEFS_LINES_MAX = 16_384;
+function briefsSection(briefs: string[]): string[] {
+  if (briefs.length === 0) return [];
+  const lines: string[] = [];
+  let used = 0;
+  for (const [n, p] of briefs.entries()) {
+    const line = `Briefs (read-only): ${MISSION_BRIEFS_DIR}/${p}`;
+    if (used + bytes(line) + 1 > BRIEFS_LINES_MAX) {
+      lines.push(`[cut: ${briefs.length - n} more briefs under ${MISSION_BRIEFS_DIR}]`);
+      break;
+    }
+    lines.push(line);
+    used += bytes(line) + 1;
+  }
+  return ["## Briefs", "What the ticket comes from, attachments included (a mockup is what a screen is checked against). " +
+    "The spec says what was decided.", ...lines, ""];
+}
+
 // Les questions déjà répondues, de la plus ancienne à la plus récente ; à
 // couper, les plus anciennes partent d'abord, entières (`dropped` d'entre elles).
 const answerBlocks = (answered: Request[]): string[] =>
@@ -77,7 +98,7 @@ const BLOCKED = "Ask the spec-reader sub-agent one precise question first: it re
 export function devInstruction(
   c: Candidate,
   resumed: boolean,
-  extra: { answered: Request[]; files: MissionFiles },
+  extra: { answered: Request[]; files: MissionFiles; briefs?: string[] },
 ): string {
   const { ticket, subtask } = c;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
@@ -101,6 +122,7 @@ export function devInstruction(
         : []),
       "",
       ...filesSection(extra.files),
+      ...briefsSection(extra.briefs ?? []),
       ...answersSection(blocks, dropped, marker),
       "## Branch",
       branchLine(c),
@@ -127,7 +149,7 @@ export function devInstruction(
 // `resumed` : une mission de rebase perdue en route, relancée ; `answered` : les
 // réponses déjà données à la sous-tâche (celle d'un rebase arrêté par une
 // question comprise).
-export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed: boolean, answered: Request[] = []): string {
+export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed: boolean, answered: Request[] = [], briefs: string[] = []): string {
   const { ticket, subtask } = c;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
   const blocks = answerBlocks(answered);
@@ -147,6 +169,7 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
       "",
       `The ticket's mission files, when it has them, are under ${MISSION_DIR}.`,
       "",
+      ...briefsSection(briefs),
       ...answersSection(blocks, dropped, marker),
       "## Branch",
       branchLine(c),
@@ -167,7 +190,7 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
 
 // Une mission de QA : le clone est sur le haut de la pile, l'agent teste le
 // ticket entier contre sa spec et rend un compte rendu, sans rien commiter.
-export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; files: MissionFiles }): string {
+export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; files: MissionFiles; briefs?: string[] }): string {
   const { ticket } = q;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
   const blocks = answerBlocks(extra.answered);
@@ -196,6 +219,7 @@ export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; file
         "",
       ]),
       ...filesSection(extra.files),
+      ...briefsSection(extra.briefs ?? []),
       ...answersSection(blocks, dropped, marker),
       "## What to do",
       "Your clone is on the top of the stack: it holds the whole ticket. Test it against the spec, as a user would: " +

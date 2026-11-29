@@ -9,6 +9,7 @@ import { ConnectorError } from "../tickets/model.ts";
 import type { Request, Subtask, Ticket } from "../tickets/model.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
+import { readLinks } from "./links.ts";
 import { branchOf, candidates, missionBase, qaCandidates, RuleError } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
@@ -92,8 +93,10 @@ const REFUSALS_PER_EXECUTOR = 2;
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
+// `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
+// mission n'en porte.
 type TickDeps = {
-  tickets: Connector; host: HostApi; cursor: Cursor;
+  tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
 };
 
@@ -231,7 +234,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       ex.mission = null;
       continue;
     }
-    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report);
+    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null);
   }
   watchSessions(executors, silent, now(), report);
   for (const ex of executors) {
@@ -342,7 +345,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const to = free.shift();
     if (to === undefined) continue;
     const ex = executors.find((e) => e.name === to)!;
-    if (await launchQa(tickets, host, to, q, report)) {
+    if (await launchQa(tickets, host, to, q, report, d.briefs ?? null)) {
       ex.mission = heldOf(q);
       report.qa.push({ ticket: q.ticket.id, verdict: "started" });
     } else {
@@ -357,7 +360,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (failed.has(id) || refusals.has(id)) continue;
     const to = free.shift();
     if (to === undefined) break;
-    if (await launch(tickets, host, to, c, false, failed, report)) {
+    if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
       report.assigned.push({ subtask: id, executor: to });
       continue;
     }
@@ -536,6 +539,7 @@ async function recover(
   unreadable: Set<string>,
   failed: Set<string>,
   report: TickReport,
+  store: string | null,
 ): Promise<void> {
   // Ticket illisible : déjà signalé, on ne touche à rien.
   if (unreadable.has(held.ticket)) return;
@@ -568,7 +572,7 @@ async function recover(
   }
   await host.release(ex.name);
   ex.mission = null;
-  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind: held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev", branch }, true, failed, report)) {
+  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind: held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev", branch }, true, failed, report, store)) {
     ex.mission = held;
     report.recovered.push(s.id);
   }
@@ -584,12 +588,14 @@ async function launch(
   resumed: boolean,
   failed: Set<string>,
   report: TickReport,
+  store: string | null,
 ): Promise<boolean> {
   const s = c.subtask;
   let mission: MissionSpec;
   try {
     // Les fichiers de mission et les réponses déjà données, lus à chaque lancement.
     const files = missionFiles(await tickets.readMission({ ticket: c.ticket.id }));
+    const briefs = briefsOf(store, c.ticket.id);
     const requests = (await tickets.listRequests({ ticket: c.ticket.id })).filter((r) => r.subtask === s.id);
     const answered = requests.filter((r) => r.answer !== null);
     // Une sous-tâche qui a déjà une demande a été rendue en cours (ask) : sa
@@ -608,9 +614,9 @@ async function launch(
         report.problems.push(`${c.ticket.id}: ${s.id}: stack: ${e.message}`);
         return false;
       }
-      instruction = rebaseInstruction(c, builtOn, resumed, answered);
+      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs);
     } else {
-      instruction = devInstruction(c, resumed, { answered, files });
+      instruction = devInstruction(c, resumed, { answered, files, briefs });
     }
     mission = {
       kind: c.kind,
@@ -621,6 +627,7 @@ async function launch(
       base: c.base,
       instruction,
       files,
+      briefs,
     };
   } catch (e) {
     if (!local(e)) throw e;
@@ -666,12 +673,24 @@ const heldOf = (q: QaCandidate): HeldMission => ({
 
 // Assigne la QA d'un ticket : aucun statut ne change dans la base. Un refus
 // de l'hôte devient un problème. Renvoie vrai si assignée.
-async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport): Promise<boolean> {
+// Les fichiers de brief d'un ticket encore dans le dossier des briefs, par ses
+// liens. Des liens illisibles sont un problème du ticket, pas une panne du tour.
+function briefsOf(store: string | null, ticket: string): string[] {
+  if (store === null) return [];
+  try {
+    return readLinks(store, ticket).filter((l) => l.hash !== null).map((l) => l.path);
+  } catch (e) {
+    throw new ConnectorError(`${ticket}: brief links: ${message(e)}`);
+  }
+}
+
+async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null): Promise<boolean> {
   let mission: MissionSpec;
   try {
     const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
+    const briefs = briefsOf(store, q.ticket.id);
     const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null);
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files }), files };
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs }), files, briefs };
   } catch (e) {
     if (!local(e)) throw e;
     report.problems.push(`${q.ticket.id}: qa: mission files: ${message(e)}`);

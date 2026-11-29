@@ -9,6 +9,7 @@ import type { Connector } from "../cli/lib/tickets/connector.ts";
 import { HostError } from "../cli/lib/orchestrator/host.ts";
 import type { ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
 import { fileCursor, SILENT_SESSION_MS, tick } from "../cli/lib/orchestrator/tick.ts";
+import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
 import type { Cursor } from "../cli/lib/orchestrator/tick.ts";
 // Un tour : les tests passent leurs dépendances telles quelles.
 const turn = tick;
@@ -1029,4 +1030,26 @@ test("QA bound: a ko without a defect creates nothing and goes to the human", as
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
   assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 2);
   assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: held for the human"]);
+});
+
+// Plan b des briefs, tâche 4 : les fichiers de brief d'un ticket dans sa mission.
+test("a dev mission of a ticket with two linked files carries their paths and lists them in its instruction; a ticket without links: none", async () => {
+  const { tickets } = await setup();
+  const store = mkdtempSync(join(tmpdir(), "forge-tick-briefs-"));
+  mkdirSync(join(store, "shop", "mocks"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "s");
+  writeFileSync(join(store, "shop", "mocks", "cart page.pdf"), "%PDF");
+  writeLinks(store, "T-2", [
+    { path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }, { path: "shop/mocks/cart page.pdf", hash: hashBrief(store, "shop/mocks/cart page.pdf") },
+    { path: "shop/gone.md", hash: null },
+  ]);
+  const host = new FakeHost(["b", "a"]);
+  await turn({ tickets, host, cursor: memCursor(), briefs: store });
+  const byTicket = Object.fromEntries(host.assigned.map((a) => [a.mission.ticket, a.mission]));
+  assert.deepEqual(byTicket["T-2"]!.briefs, ["shop/story.md", "shop/mocks/cart page.pdf"]);
+  for (const p of ["shop/story.md", "shop/mocks/cart page.pdf"]) {
+    assert.ok(byTicket["T-2"]!.instruction.includes(`Briefs (read-only): /etc/forge/mission/briefs/${p}`), byTicket["T-2"]!.instruction);
+  }
+  assert.deepEqual(byTicket["T-1"]!.briefs, []);
+  assert.ok(!byTicket["T-1"]!.instruction.includes("Briefs (read-only)"));
 });

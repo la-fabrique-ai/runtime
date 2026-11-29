@@ -17,6 +17,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { join, relative } from "node:path";
 import { executorName } from "../../cli/lib/project.ts";
 import { openMarkdownBase } from "../../cli/lib/tickets/markdown-base.ts";
+import { hashBrief, writeLinks } from "../../cli/lib/orchestrator/links.ts";
 import { ENABLED, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
@@ -98,6 +99,12 @@ test("tickets in a Markdown base become stacked branches through the real orches
 
   // Les tickets, en fichiers dans le dossier de l'hôte, comme l'humain les écrit.
   for (const id of TICKETS) writeTicket(h!.ticketBase, id);
+  // T-1 vient d'un brief (plan b des briefs) : sa mission l'emporte, en lecture seule.
+  const store = join(h!.root, "home", ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "the story of T-1\n");
+  writeLinks(store, "T-1", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
+  let briefChecked = false;
 
   // Le service tourne (ses tours échouent tant que l'API ne répond pas), puis l'API.
   await h!.waitOrchestratorActive();
@@ -117,6 +124,13 @@ test("tickets in a Markdown base become stacked branches through the real orches
       if (held === null || held.kind !== "dev" || played.has(held.id)) continue;
       const s = held.id;
       const clone = `/workspace/${REPO}`;
+      if (s.startsWith("T-1.") && !briefChecked) {
+        const brief = "/etc/forge/mission/briefs/shop/story.md";
+        assert.equal(must(`${name} reads its ticket's brief`, await h!.asAiuser(name, ["cat", brief])).stdout, "the story of T-1\n");
+        const write = await h!.asAiuser(name, ["sh", "-c", `echo x >> '${brief}'`]);
+        assert.notEqual(write.status, 0, raw(`${name} wrote its brief`, write));
+        briefChecked = true;
+      }
       assert.equal(must(`branch of ${name}`, await h!.asAiuser(name, ["git", "-C", clone, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim(),
         `agent/${s}`);
       must(`commit ${s} in ${name}`, await h!.asAiuser(name, ["sh", "-c",
@@ -146,6 +160,7 @@ test("tickets in a Markdown base become stacked branches through the real orches
       [1, 2].map((k) => [`${id}.${k}`, "done", `agent/${id}.${k}`]), dumpBase(h!.ticketBase));
   }
   assert.deepEqual([...played].sort(), SUBTASKS);
+  assert.ok(briefChecked, "a T-1 mission was seen with its brief");
   // Chaque branche au miroir des agents ; la sous-tâche 2 descend de la 1.
   const mirror = h!.teamMirror;
   for (const s of SUBTASKS) git(["--git-dir", mirror, "rev-parse", "--verify", `refs/heads/agent/${s}`], h!.root);

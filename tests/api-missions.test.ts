@@ -1,10 +1,10 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../cli/lib/config.ts";
@@ -31,10 +31,10 @@ const member = (name: string) => projectMembers(cfg.project!).find((m) => m.name
 
 const spec = (over: Partial<MissionSpec> = {}): MissionSpec => ({
   kind: "dev", ticket: "T-1", subtask: "T-1.1", repository: "web", branch: "agent/T-1.1", base: "origin/main",
-  instruction: "Fais la sous-tâche 1", files: { spec: null, answers: null, split: null }, ...over,
+  instruction: "Fais la sous-tâche 1", files: { spec: null, answers: null, split: null }, briefs: [], ...over,
 });
 const held = (over: Partial<MissionSpec> = {}): HeldMission => {
-  const { instruction: _, files: _f, ...rest } = spec(over);
+  const { instruction: _, files: _f, briefs: _b, ...rest } = spec(over);
   return rest;
 };
 
@@ -917,4 +917,48 @@ test("a QA may ask: nothing copied, its event says it is a QA's; on a dirty clon
     id: r.id, kind: "ask", executor: E1, ticket: "T-1", subtask: "T-1.2", text: "Does an empty name greet the world?", recommended: null, mission: "qa",
   }]);
   await withHost(async (host) => assert.deepEqual((await host.events(0)).events, ev.events));
+});
+
+// ---------------------------------------------------------------- les briefs d'une mission (plan b des briefs, tâche 4)
+
+function brief(path: string, bytes: number | string): void {
+  const file = join(home, ".local", "share", "agent-forge", "briefs", path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, typeof bytes === "string" ? bytes : Buffer.alloc(bytes));
+}
+const pushedBriefs = (to: string) => [...fake.files.entries()]
+  .filter(([k]) => k.startsWith(`agent-forge/${to}${MISSION_FILES_DIR}/briefs/`))
+  .map(([k, f]) => [k.slice(`agent-forge/${to}${MISSION_FILES_DIR}/briefs/`.length), f.mode, f.uid, f.content]);
+
+test("assign copies the mission's briefs from the host's store, read-only, under the mission folder; the next assign without briefs leaves none", async () => {
+  brief("shop/story.md", "a story");
+  brief("shop/mocks/cart page.pdf", "%PDF");
+  setup(FRESH);
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec({ briefs: ["shop/story.md", "shop/mocks/cart page.pdf"] }) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(pushedBriefs(E1).sort(), [["shop/mocks/cart page.pdf", "444", "0", "%PDF"], ["shop/story.md", "444", "0", "a story"]]);
+  const calls = joined();
+  assert.ok(calls.some((c) => c.endsWith(`-- install -d -o root -g root -m 755 -- ${MISSION_FILES_DIR}/briefs/shop ${MISSION_FILES_DIR}/briefs/shop/mocks`)),
+    calls.join("\n"));
+  // The mission key holds no briefs.
+  assert.equal(JSON.parse(keys(E1)[MISSION_KEY]).briefs, undefined);
+});
+
+test("a brief that is a folder, one gone from the store, and briefs over 50 MiB are each refused, nothing copied", async () => {
+  brief("shop/story.md", "a story");
+  brief("big/a.pdf", 26 * 1024 * 1024);
+  brief("big/b.pdf", 25 * 1024 * 1024);
+  for (const [briefs, why] of [
+    [["shop"], /assign: brief shop is not in the store/],
+    [["shop/none.md"], /assign: brief shop\/none\.md is not in the store/],
+    [["big/a.pdf", "big/b.pdf"], /assign: the briefs of T-1 are over 50 MiB/],
+    [["../etc/passwd"], /assign: brief \.\.\/etc\/passwd is not in the store|mission\.briefs/],
+  ] as const) {
+    setup(FRESH);
+    const r = await call(CONTROL, { op: "assign", to: E1, mission: spec({ briefs: [...briefs] }) });
+    assert.equal(r.ok, false, JSON.stringify(briefs));
+    assert.match((r as { error: string }).error, why);
+    assert.deepEqual(pushedBriefs(E1), []);
+    assert.equal(keys(E1)[MISSION_KEY], undefined, "nothing recorded");
+  }
 });

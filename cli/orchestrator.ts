@@ -135,7 +135,7 @@ async function main(): Promise<number> {
     // Depuis quand chaque mission tenue n'annonce aucun état de session.
     const silent = new Map<string, number>();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, silent });
+      const r = await tick({ tickets, host, cursor, refusals, silent, briefs: args.briefs });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);

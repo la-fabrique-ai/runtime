@@ -60,17 +60,26 @@ export function writeAtomic(file: string, data: string | Buffer): void {
 // chemin invalide, un dossier, ou un lien symbolique n'importe où sur le
 // chemin (aucun n'est suivi).
 export function hashBrief(store: string, storePath: string): string | null {
+  const f = briefFile(store, storePath);
+  return f === null ? null : createHash("sha256").update(readFileSync(f.file)).digest("hex");
+}
+
+// Le fichier d'un chemin du dossier des briefs et sa taille, sans le lire ;
+// null comme pour hashBrief.
+export function briefFile(store: string, storePath: string): { file: string; bytes: number } | null {
   const p = splitStorePath(storePath);
   if (p === null) return null;
   let at = store;
   const parts = [p.set, ...p.path.split("/")];
+  let bytes = 0;
   for (const [i, name] of parts.entries()) {
     at = join(at, name);
     const st = lstatSync(at, { throwIfNoEntry: false });
     if (st === undefined) return null;
     if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null;
+    bytes = st.size;
   }
-  return createHash("sha256").update(readFileSync(at)).digest("hex");
+  return { file: at, bytes };
 }
 
 // Les fichiers d'un jeu et leur taille, sans suivre de lien ni compter `.forge`.

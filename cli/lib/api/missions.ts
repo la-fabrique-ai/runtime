@@ -24,6 +24,9 @@ import { forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
+import { briefsDir } from "../briefs.ts";
+import { printable } from "../printable.ts";
+import { briefFile } from "../orchestrator/links.ts";
 import { ensureRunning } from "../session.ts";
 import { shellQuote } from "../shell.ts";
 import { isGitRef, isSubtaskId, isTicketId } from "../tickets/model.ts";
@@ -128,8 +131,8 @@ function parseStack(v: unknown): StackBranch[] {
 
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
-  // `files` n'est pas une chaîne : il est lu à part (parseFiles).
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files"]);
+  // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
@@ -155,8 +158,53 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   checkText(m.instruction, INSTRUCTION_MAX, "instruction", secrets);
   return {
     kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
-    files: parseFiles(v.files, secrets),
+    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs),
   };
+}
+
+// Les chemins des briefs d'une mission : 0 à 50, chacun `<jeu>/<chemin>`.
+// L'hôte les cherche dans son propre dossier : rien d'un brief ne passe par la requête.
+const MISSION_BRIEFS_MAX = 50;
+function parseBriefs(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > MISSION_BRIEFS_MAX) {
+    throw new ForgeError(`assign: mission.briefs must be a list of at most ${MISSION_BRIEFS_MAX} brief paths`);
+  }
+  for (const p of v) {
+    if (typeof p !== "string" || Buffer.byteLength(p, "utf8") > 500) throw new ForgeError("assign: mission.briefs holds something that is not a brief path");
+  }
+  return v as string[];
+}
+
+// Les fichiers des briefs d'une mission dans le dossier des briefs de l'hôte,
+// vérifiés avant que rien ne soit fait : chacun un fichier ordinaire (aucun
+// lien suivi), 50 Mio au plus en tout.
+export const MISSION_BRIEFS_BYTES = 52_428_800;
+function missionBriefs(p: ProjectConfig, m: MissionSpec): { path: string; file: string }[] {
+  if (m.briefs.length === 0) return [];
+  const store = briefsDir(p);
+  let total = 0;
+  const out = m.briefs.map((path) => {
+    const f = briefFile(store, path);
+    if (f === null) throw new ForgeError(`assign: brief ${printable(path)} is not in the store`);
+    total += f.bytes;
+    return { path, file: f.file };
+  });
+  if (total > MISSION_BRIEFS_BYTES) throw new ForgeError(`assign: the briefs of ${m.ticket} are over ${MISSION_BRIEFS_BYTES / 1_048_576} MiB`);
+  return out;
+}
+
+// Après les fichiers de mission : les dossiers à root (755), puis chaque fichier
+// à root (444), sous MISSION_FILES_DIR/briefs/<jeu>/<chemin>.
+async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file: string }[]): Promise<void> {
+  if (briefs.length === 0) return;
+  const root = `${MISSION_FILES_DIR}/briefs`;
+  const dirs = [...new Set(briefs.map((b) => `${root}/${dirname(b.path)}`))].sort();
+  await mustSucceed("create the briefs folders", inTime(`create the briefs folders in ${to}`, INCUS_MS,
+    ctx.exec(incus("exec", to, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", ...dirs), { timeoutMs: INCUS_MS })));
+  for (const b of briefs) {
+    await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
+      ctx.exec(incus("file", "push", b.file, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"), { timeoutMs: INCUS_MS })));
+  }
 }
 
 // Les fichiers de mission : exactement `spec`, `answers` et `split`, chacun
@@ -502,6 +550,8 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     }
   }
 
+  // Avant toute chose : un brief absent ou trop lourd ne laisse rien de fait.
+  const briefs = missionBriefs(p, m);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -518,10 +568,13 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   try {
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
+    await pushBriefs(ctx, to, briefs);
     await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions" });
   } catch (e) {
-    // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé.
+    // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
+    // ni des briefs copiés à moitié.
     await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
+    await resetMissionFiles(ctx, to).catch(() => {});
     throw e;
   }
 }
