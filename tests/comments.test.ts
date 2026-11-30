@@ -49,6 +49,7 @@ const ctxWith = (rules: ExecRule[]): FakeContext => hybridContext({ rules: [
   { match: `repos/${OR}/collaborators/alice/permission`, stdout: "write\n" },
   { match: `repos/${OR}/collaborators/carol/permission`, stdout: "read\n" },
   ...rules,
+  { match: "'forge' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` },
 ] });
 const reader = (id: number, body: string) => JSON.stringify({ id, user: { login: "carol", type: "User" }, author_association: "MEMBER", body });
 const sentTo = (ctx: FakeContext, verb: string): string | null | undefined => {

@@ -7,7 +7,7 @@
 import { selectHost } from "../laptop/state.ts";
 import { pickTicket } from "../laptop/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { fetchAgents } from "./fetch.ts";
+import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../printable.ts";
 import { ensurePr, linkStack, prState, requireGh } from "../laptop/pr.ts";
 import { remoteExec } from "../laptop/remote.ts";
@@ -37,7 +37,11 @@ export async function cmdShip(
   if (!isTicketId(ticket)) throw new ForgeError(USAGE);
   const sign = opts.sign ?? true;
   await requireGh(ctx, opts.cwd ?? process.cwd());
-  const { root, ownerRepo, remote, team, host } = await fetchAgents(ctx, { host: opts.host, cwd: opts.cwd });
+  const { root, ownerRepo, remote, team, host } = await fetchAgents(ctx, await (async () => {
+    // In the ticket's working clone, whatever the current directory (decision 62).
+    const at = await ticketClone(ctx, ticket, opts);
+    return { host: at.host.name, cwd: at.root };
+  })());
   const t = await readTicket(ctx, host, ticket, team);
 
   // 2. A stack that still moves is not shipped.
