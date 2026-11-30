@@ -76,7 +76,7 @@ test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
       if (req.op === "status") {
         s.write(JSON.stringify({ ok: true, executors: ["ex-1", "ex-2"].map((name) => ({ name, mission: null, session: "none" })) }) + "\n");
       } else if (req.op === "stack") {
-        const branches = req.branches.map((b: { branch: string }) => ({ branch: b.branch, current: true, builtOn: null }));
+        const branches = req.branches.map((b: { branch: string }) => ({ branch: b.branch, current: true, builtOn: null, behind: false }));
         s.write(JSON.stringify({ ok: true, branches }) + "\n");
       } else if (req.op === "events") {
         s.write(JSON.stringify({ ok: true, events: [], last: 0 }) + "\n");
