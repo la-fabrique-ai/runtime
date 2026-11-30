@@ -14,6 +14,8 @@ export type ExecResult = { code: number; stdout: string; stderr: string; timedOu
 // qui ne passent jamais par une chaîne.
 export type ExecOptions = {
   input?: string; env?: Record<string, string>; cwd?: string; timeoutMs?: number; inputFile?: string; stdoutFile?: string;
+  // Des variables héritées à retirer de l'environnement de l'enfant (l'agent SSH d'un fetch par clé de déploiement).
+  unsetEnv?: string[];
 };
 export type AttachOptions = { env?: Record<string, string>; cwd?: string };
 
@@ -87,12 +89,19 @@ function exitCode(code: number | null, signal: NodeJS.Signals | null): number {
 // qui garde stdout ou stderr ouvert retiendrait la fin de la commande. Le
 // résultat porte alors le code 124, celui de timeout(1), et `timedOut`. Un
 // délai en Node plutôt que timeout(1), absent d'un macOS sans coreutils.
+function childEnv(opts: ExecOptions): NodeJS.ProcessEnv {
+  if (!opts.env && !opts.unsetEnv) return process.env;
+  const env = { ...process.env, ...opts.env };
+  for (const k of opts.unsetEnv ?? []) delete env[k];
+  return env;
+}
+
 function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
   return new Promise((resolve) => {
     const child = spawn(argv[0], argv.slice(1), {
       stdio: ["pipe", "pipe", "pipe"],
       // Les variables en plus se superposent à l'environnement hérité (PATH…).
-      env: opts.env ? { ...process.env, ...opts.env } : process.env,
+      env: childEnv(opts),
       cwd: opts.cwd,
       detached: opts.timeoutMs !== undefined,
     });

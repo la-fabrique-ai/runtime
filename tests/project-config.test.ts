@@ -24,7 +24,7 @@ test("no project by default", () => {
 
 test("a minimal project gets its defaults", () => {
   assert.deepEqual(parse(proj()).project, {
-    repositories: { web: { repo: "o/web", lfs: false, specDir: null } },
+    repositories: { web: { repo: "o/web", lfs: false, specDir: null, deployKey: null } },
     executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     briefs: { dir: "~/.local/share/agent-forge/briefs" },
@@ -47,7 +47,7 @@ test("tickets.adapter: an absolute command, an optional credential file; anythin
 
 test("a full project round-trips", () => {
   const project = {
-    repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs" }, "api-2": { repo: "o/api", lfs: false, specDir: null } },
+    repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs", deployKey: null }, "api-2": { repo: "o/api", lfs: false, specDir: null, deployKey: null } },
     executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     briefs: { dir: "/srv/briefs" },
@@ -88,4 +88,14 @@ test("a config that still holds teams or pilot is refused, with or without a pro
   assert.throws(() => parse({ ...proj(), teams: { web: { repo: "o/web" } } }), { message: msg });
   assert.throws(() => parse({ pilot: {} }), { message: msg });
   assert.throws(() => parse({ teams: {} }), { message: msg });
+});
+
+// Décision 51 : une clé de déploiement facultative, un fichier de l'hôte.
+test("a deploy key is an absolute path (or ~/…) on the host; a relative one is refused", () => {
+  const withKey = (deployKey: unknown) => proj({ repositories: { web: { repo: "o/web", deployKey } } });
+  assert.equal(parse(withKey("~/.ssh/web-deploy")).project!.repositories.web.deployKey, "~/.ssh/web-deploy");
+  assert.equal(parse(withKey("/etc/forge/web")).project!.repositories.web.deployKey, "/etc/forge/web");
+  assert.equal(parse(withKey(null)).project!.repositories.web.deployKey, null);
+  rejects(withKey("keys/web"), /project\.repositories\.web\.deployKey/);
+  rejects(withKey(3), /project\.repositories\.web\.deployKey/);
 });

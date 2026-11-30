@@ -183,8 +183,8 @@ test("qaCandidates : la pile de bas en haut, rien pour un ticket pas fini, un pr
   assert.equal(q.top.id, "T-1.2");
   assert.equal(q.base, "agent/T-1.1");
   assert.deepEqual(q.stack, [
-    { repository: "web", branch: "agent/T-1.1", base: "origin/main" },
-    { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" },
+    { repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.2" },
+    { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1", top: null },
   ]);
   assert.deepEqual(r.problems, ["T-3: several repositories: QA comes with part 4"]);
 });
@@ -260,4 +260,17 @@ test("a fix of a cancelled sub-task is not handed out and is a problem", () => {
   const r = candidates([{ ticket: t, subtasks: subs }], new Set());
   assert.deepEqual(r.candidates, []);
   assert.deepEqual(r.problems, ["T-1: T-1.3 fixes T-1.2, which is cancelled"]);
+});
+
+// Conflits et rafraîchissement, tâche 3 (décision 50) : une sous-tâche fusionnée sort de la pile.
+test("with T-1.1 merged, the stack of T-1 starts at T-1.2 on origin/main; a fix of the merged sub-task is a problem", () => {
+  const t = ticket("T-1");
+  const subs = [sub("T-1", 1, { status: "done", pr: "https://github.com/o/web/pull/1" }), sub("T-1", 2, { status: "done" }), sub("T-1", 3)];
+  const merged = new Set(["T-1.1"]);
+  assert.deepEqual(stackOf(subs, "web", merged).map((s) => s.id), ["T-1.2", "T-1.3"]);
+  assert.equal(missionBase(t, subs, subs[1]!, merged), "origin/main");
+  const fix = sub("T-1", 4, { kind: "fix", fixes: "T-1.1", position: 1, rank: 0 });
+  const r = candidates([{ ticket: t, subtasks: [...subs, fix], merged }], new Set());
+  assert.deepEqual(r.candidates, []);
+  assert.deepEqual(r.problems, ["T-1: T-1.4 fixes T-1.1, whose pull request is merged: it needs a sub-task of its own"]);
 });

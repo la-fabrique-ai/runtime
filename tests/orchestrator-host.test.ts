@@ -171,8 +171,8 @@ test("stack envoie la ligne du contrat et rend un état par branche ; un état d
     { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" },
   ];
   const states = [
-    { branch: "agent/T-1.1", current: true, builtOn: "a".repeat(40) },
-    { branch: "agent/T-1.2", current: false, builtOn: null },
+    { branch: "agent/T-1.1", current: true, builtOn: "a".repeat(40), behind: true },
+    { branch: "agent/T-1.2", current: false, builtOn: null, behind: false },
   ];
   await withServer(JSON.stringify({ ok: true, branches: states }), async (path, received) => {
     assert.deepEqual(await socketHost(path).stack(branches), states);

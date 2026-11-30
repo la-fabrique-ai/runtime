@@ -1,0 +1,160 @@
+// `forge sync`, on the human's machine (conflicts and sync spec, §5.4): one
+// pass that refreshes what the host cannot refresh by itself, then tells it
+// which pull requests are merged.
+//   1. each repository without a deploy key: `forge team sync <name>` on the
+//      host, the agent forwarded (the one with a key, the host refreshes alone);
+//   2. the tickets in `pr-review`, and the state of each of their pull
+//      requests, read with gh;
+//   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
+// `--watch [<minutes>]` repeats it; `--json` prints one line per pass.
+import { homedir } from "node:os";
+import { ForgeError, type Context } from "../context.ts";
+import { printableText } from "../printable.ts";
+import { prState } from "../laptop/pr.ts";
+import { readTicketWhole, readTickets, Unreachable } from "../laptop/reading.ts";
+import { remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
+import { selectHost, type LaptopHost } from "../laptop/state.ts";
+
+export type SyncOptions = { host?: string; json?: boolean; watch?: boolean };
+
+// `refreshed` : null for a deploy-key repository, which the host refreshes by
+// itself (this pass neither does nor checks it). `tickets` : null when the pull
+// requests could not be read, `ticketsError` saying why.
+type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key"; error: string | null };
+type TicketPass = { id: string; merged: number; total: number; done: boolean };
+type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
+
+const p = (s: string) => printableText(s);
+const said = (stderr: string, code: number) => p(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
+
+export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = {}): Promise<number> {
+  const [raw, extra] = args;
+  if (extra !== undefined) throw new ForgeError("forge sync [--watch [<minutes>]] [--json] [--host <name>]");
+  if (raw !== undefined && !opts.watch) throw new ForgeError("a number of minutes goes with --watch: forge sync --watch 10");
+  let minutes = 5;
+  if (raw !== undefined) {
+    minutes = /^[0-9]{1,3}$/.test(raw) ? Number(raw) : NaN;
+    if (!(minutes >= 1 && minutes <= 60)) throw new ForgeError(`--watch takes a number of minutes from 1 to 60 (got ${p(raw)})`);
+  }
+  const host = await selectHost(ctx, opts.host);
+  // With --json, standard output carries the passes and nothing else.
+  const say = (l: string) => (opts.json ? ctx.err(l) : ctx.out(l));
+  if (!opts.watch) return onePass(ctx, host, opts, say);
+  for (;;) {
+    await onePass(ctx, host, opts, say);
+    await new Promise((r) => setTimeout(r, minutes * 60_000));
+  }
+}
+
+// 0: the pass ran; 2: the host does not answer (said on stderr).
+async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void): Promise<number> {
+  try {
+    const pass = await run(ctx, host, say);
+    if (opts.json) ctx.out(JSON.stringify(pass));
+    return 0;
+  } catch (e) {
+    if (!(e instanceof Unreachable)) {
+      if (!opts.watch || !(e instanceof ForgeError)) throw e;
+      ctx.err(`forge sync: ${e.message}`);
+      return 1;
+    }
+    ctx.err(e.message);
+    return 2;
+  }
+}
+
+async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Promise<Pass> {
+  const at = new Date().toISOString();
+  const repositories: RepoLine[] = [];
+  for (const r of await readRepositories(ctx, host)) {
+    if (r.deployKey) {
+      repositories.push({ name: r.name, refreshed: null, by: "deploy-key", error: null });
+      say(`${r.name}: refreshed by the host (deploy key)`);
+      continue;
+    }
+    const error = await refreshWithAgent(ctx, host, r.name);
+    repositories.push({ name: r.name, refreshed: error === null, by: "agent", error });
+    say(error === null ? `${r.name}: refreshed` : `${r.name}: not refreshed: ${error}`);
+  }
+  const tickets: TicketPass[] = [];
+  const gh = await ghReady(ctx);
+  if (gh !== null) {
+    say(`pull requests not read: ${gh}`);
+    return { version: 1, at, repositories, tickets: null, ticketsError: gh };
+  }
+  const { reply } = await readTickets(ctx, host, ["pr-review"]);
+  for (const t of reply.tickets) {
+    if (t.status !== "pr-review") continue;
+    if (typeof t.repository !== "string") {
+      say(`${t.id}: the host does not say its repository: update forge on ${host.name}`);
+      continue;
+    }
+    const { reply: whole } = await readTicketWhole(ctx, host, t.id);
+    const live = whole.subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
+    const merged: string[] = [];
+    for (const s of live) {
+      if (s.pr === null) continue;
+      try {
+        // forge ship's rule: merged, and no newer pull request open on the branch.
+        const pr = await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`);
+        if (pr.merged && pr.open === undefined) merged.push(s.id);
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        say(`${t.id}: ${s.id}: ${p(e.message)}`);
+      }
+    }
+    let done = false;
+    if (merged.length > 0) done = await sendMerged(ctx, host, t.id, merged);
+    tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
+    say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
+  }
+  return { version: 1, at, repositories, tickets, ticketsError: null };
+}
+
+// What the host declares (`forge team repositories`); a host that does not
+// answer is Unreachable.
+async function readRepositories(ctx: Context, host: LaptopHost): Promise<{ name: string; deployKey: boolean }[]> {
+  const r = await remoteExec(ctx, host, ["forge", "team", "repositories"]);
+  if (r.code === 1) throw new ForgeError(said(r.stderr, r.code));
+  if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code) || `${host.name} does not answer`);
+  let v: unknown;
+  try {
+    v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "");
+  } catch {
+    v = null;
+  }
+  const list = (v as { version?: unknown; repositories?: unknown } | null)?.repositories;
+  if ((v as { version?: unknown } | null)?.version !== 1 || !Array.isArray(list) ||
+    !list.every((x) => typeof x === "object" && x !== null && typeof x.name === "string" && typeof x.deployKey === "boolean")) {
+    throw new ForgeError(`${host.name} answered something that is not a list of repositories: update forge on this machine or on ${host.name}`);
+  }
+  return list as { name: string; deployKey: boolean }[];
+}
+
+// null when refreshed; the reason otherwise. A cloud host never gets the agent.
+async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
+  if (host.kind === "cloud") return "a cloud host never gets your SSH agent: give the repository a deploy key";
+  const r = await remoteExecForwarding(ctx, host, ["forge", "team", "sync", name]);
+  return r.code === 0 ? null : said(r.stderr, r.code);
+}
+
+// null when gh can read the pull requests; the reason otherwise.
+async function ghReady(ctx: Context): Promise<string | null> {
+  if ((await ctx.exec(["gh", "--version"], { cwd: homedir() })).code !== 0) return "gh is not installed (https://cli.github.com)";
+  const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() });
+  // Logged out, or GitHub out of reach: gh says which.
+  if (auth.code !== 0) return `gh auth status failed: ${said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
+  return null;
+}
+
+// The merged sub-tasks, through the reserved channel; whether the ticket is done.
+async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[]): Promise<boolean> {
+  const r = await remoteExec(ctx, host, ["forge", "team", "pr-states", id], JSON.stringify(merged));
+  if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
+  if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
+  try {
+    const done = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown }).done;
+    if (typeof done === "boolean") return done;
+  } catch {}
+  throw new ForgeError(`${host.name} answered something unreadable to pr-states`);
+}

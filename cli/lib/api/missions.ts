@@ -10,12 +10,13 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
+import { refreshKeyed } from "./refresh.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
-import { branchRecord, recordBranch, setBuiltOn } from "../branch-records.ts";
+import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
 import { clearMessages, hcArgv, sessionState, startSession, stopSession } from "../hc-session.ts";
 import { configGet, configSet, configUnset, execAsAgentArgv, incus, listInstances, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
@@ -68,6 +69,8 @@ export type MissionRequest =
   | { op: "done"; report: string | null; qa: unknown }
   | { op: "ask"; text: string; recommended: string | null }
   | { op: "stack"; branches: StackBranch[] }
+  // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
+  | { op: "refresh" }
   | { op: "seen"; branches: { repository: string; branch: string }[] }
   // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
   // brief du Pilote, et les liens d'un ticket.
@@ -79,13 +82,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "seen", "brief-write", "brief-links"],
+  control: ["status", "assign", "release", "events", "stack", "refresh", "seen", "brief-write", "brief-links"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], refresh: [], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -125,15 +128,19 @@ function parseStack(v: unknown): StackBranch[] {
   return v.map((b, i) => {
     const where = `stack: branches[${i}]`;
     if (!isObj(b)) throw new ForgeError(`${where} must be an object`);
-    unknownFields(where, b, ["repository", "branch", "base"]);
+    unknownFields(where, b, ["repository", "branch", "base", "top"]);
     const { repository, branch, base } = b;
+    const top = b.top ?? null;
+    if (top !== null && (typeof top !== "string" || !top.startsWith("agent/") || !isSubtaskId(top.slice("agent/".length)))) {
+      throw new ForgeError(`${where}.top must be agent/<sub-task> or null`);
+    }
     if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError(`${where}.repository is not a repository name`);
     if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
       throw new ForgeError(`${where}.branch must be agent/<sub-task>`);
     }
     if (typeof base !== "string") throw new ForgeError(`${where}.base must be a string`);
     checkBase(base, branch.slice("agent/".length), "stack");
-    return { repository, branch, base };
+    return { repository, branch, base, top: top as string | null };
   });
 }
 
@@ -326,6 +333,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
+    case "refresh":
+      return { op: "refresh" };
     case "seen":
       return { op: "seen", branches: parseSeenBranches(json.branches) };
     // Vérifiés par l'hôte quand il écrit (briefs-host.ts).
@@ -538,8 +547,12 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       for (const b of req.branches) {
         if (!Object.hasOwn(p.repositories, b.repository)) throw new ForgeError(`repository ${b.repository} is not declared in the project`);
       }
-      const states = await stack(d.ctx, req.branches);
+      const states = await stackStates(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "refresh": {
+      const r = await refreshKeyed(d.ctx, p, d.now());
+      return { reply: () => ({ ok: true, refreshed: r.refreshed, failed: r.failed }), quiet: true };
     }
     case "brief-write": {
       const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
@@ -900,14 +913,54 @@ async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]>
 // `events` : aucune ligne au journal.
 // La pointe d'une réf dans un miroir de l'hôte, par le git de l'hôte : null si
 // elle n'y est pas.
-async function mirrorTip(ctx: Context, mirror: string, ref: string): Promise<string | null> {
+export async function mirrorTip(ctx: Context, mirror: string, ref: string): Promise<string | null> {
   const r = await ctx.exec(["git", `--git-dir=${mirror}`, "rev-parse", "--verify", "--quiet", ref],
     { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
   if (r.timedOut) throw new ForgeError(`git rev-parse in ${mirror} timed out after ${GIT_MS / 1000} s`);
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
-async function stack(ctx: Context, branches: StackBranch[]): Promise<StackState[]> {
+// La fusion d'essai du haut d'une pile avec la pointe de sa base (décision 48),
+// dans le miroir des agents, les objets du miroir d'origine en alternates, et
+// les objets qu'elle écrit dans un dossier temporaire : aucun miroir que lit un
+// container ne change. 0 : propre ; 1 : conflit ; autre chose : ni l'un ni l'autre.
+// `mergeBase` : ce que le rebase rejouerait (le `builtOn` de la branche), quand
+// c'est un ancêtre du haut. Sans lui, git prendrait la base commune : après le
+// squash (ou la re-signature) de la PR du bas, le haut garde les commits
+// d'origine de la branche fusionnée, que git rejouerait contre la base, en un
+// faux conflit (relecture finale de la PR 222).
+export async function trialMerge(
+  ctx: Context, repository: string, baseTip: string, topTip: string, label: string, mergeBase: string | null = null,
+): Promise<"clean" | "conflict"> {
+  const team = repoTeamMirror(repository);
+  const objects = mkdtempSync(join(tmpdir(), "forge-merge-"));
+  const env = {
+    GIT_TERMINAL_PROMPT: "0", GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: `${join(team, "objects")}:${join(repoOriginMirror(repository), "objects")}`,
+  };
+  try {
+    let from: string[] = [];
+    if (mergeBase !== null) {
+      const a = await ctx.exec(["git", `--git-dir=${team}`, "merge-base", "--is-ancestor", mergeBase, topTip], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
+      if (a.code === 0) from = [`--merge-base=${mergeBase}`];
+    }
+    const r = await ctx.exec(["git", `--git-dir=${team}`, "merge-tree", "--write-tree", "--no-messages", ...from, baseTip, topTip], {
+      cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env,
+    });
+    if (r.timedOut) throw new ForgeError(`cannot try the merge of ${label}: git merge-tree timed out after ${GIT_MS / 1000} s`);
+    if (r.code === 0) return "clean";
+    if (r.code === 1) return "conflict";
+    throw new ForgeError(`cannot try the merge of ${label}: ${r.stderr.trim() || `git merge-tree exited with code ${r.code}`}`);
+  } finally {
+    rmSync(objects, { recursive: true, force: true });
+  }
+}
+
+// L'état de chaque branche d'une pile. Sur une base de la pile (agent/…) :
+// `current` comme avant, la pointe de la base est celle sur laquelle la branche
+// est posée. Sur `origin/<b>` : `behind` si la base a bougé ; la branche ne doit
+// être rebasée que si le haut de sa pile entre en conflit avec la base.
+export async function stackStates(ctx: Context, branches: StackBranch[]): Promise<StackState[]> {
   const tip = (mirror: string, ref: string) => mirrorTip(ctx, mirror, ref);
   const out: StackState[] = [];
   for (const b of branches) {
@@ -915,11 +968,30 @@ async function stack(ctx: Context, branches: StackBranch[]): Promise<StackState[
     if ((await tip(team, `refs/heads/${b.branch}`)) === null) {
       throw new ForgeError(`${b.branch} is not in the team mirror of ${b.repository}`);
     }
-    const baseTip = b.base.startsWith("origin/")
-      ? await tip(repoOriginMirror(b.repository), `refs/heads/${b.base.slice("origin/".length)}`)
-      : await tip(team, `refs/heads/${b.base}`);
-    const builtOn = branchRecord(b.repository, b.branch)?.builtOn ?? null;
-    out.push({ branch: b.branch, current: builtOn !== null && baseTip !== null && baseTip === builtOn, builtOn });
+    const record = branchRecord(b.repository, b.branch);
+    const builtOn = record?.builtOn ?? null;
+    if (!b.base.startsWith("origin/")) {
+      const baseTip = await tip(team, `refs/heads/${b.base}`);
+      out.push({ branch: b.branch, current: builtOn !== null && baseTip !== null && baseTip === builtOn, builtOn, behind: false });
+      continue;
+    }
+    const label = `${b.branch} with ${b.base}`;
+    const baseTip = await tip(repoOriginMirror(b.repository), `refs/heads/${b.base.slice("origin/".length)}`);
+    if (baseTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${b.base} is not in the origin mirror`);
+    const behind = builtOn !== baseTip;
+    if (!behind) {
+      out.push({ branch: b.branch, current: true, builtOn, behind });
+      continue;
+    }
+    const topRef = b.top ?? b.branch;
+    const topTip = await tip(team, `refs/heads/${topRef}`);
+    if (topTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${topRef} is not in the team mirror`);
+    let clean = record?.clean?.base === baseTip && record.clean.top === topTip;
+    if (!clean) {
+      clean = (await trialMerge(ctx, b.repository, baseTip, topTip, label, builtOn)) === "clean";
+      if (clean) setClean(b.repository, b.branch, { base: baseTip, top: topTip });
+    }
+    out.push({ branch: b.branch, current: clean, builtOn, behind });
   }
   return out;
 }

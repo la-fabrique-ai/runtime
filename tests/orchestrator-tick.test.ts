@@ -26,7 +26,7 @@ class FakeHost implements HostApi {
   failStatus: Error | null = null;
   failEvents = false;
   // L'état de chaque branche que rend `stack` (par défaut : à jour, jamais enregistrée).
-  stackStates = new Map<string, { current: boolean; builtOn: string | null }>();
+  stackStates = new Map<string, { current: boolean; builtOn: string | null; behind?: boolean }>();
   // Le plus grand id du journal ; `null` : celui du dernier évènement.
   last: number | null = null;
   constructor(names: string[]) {
@@ -100,9 +100,18 @@ class FakeHost implements HostApi {
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
     return branches.map((b) => ({ branch: b.branch, seen: false }));
   }
+  // Ce que rend `refresh` ; une HostError à lever, sinon.
+  refreshReply: { refreshed: string[]; failed: { repository: string; error: string }[] } = { refreshed: [], failed: [] };
+  failRefresh: HostError | null = null;
+  refreshed = 0;
+  async refresh(): Promise<{ refreshed: string[]; failed: { repository: string; error: string }[] }> {
+    this.refreshed++;
+    if (this.failRefresh) throw this.failRefresh;
+    return this.refreshReply;
+  }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
-    return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, ...this.stackStates.get(b.branch) }));
+    return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, behind: false, ...this.stackStates.get(b.branch) }));
   }
 }
 
@@ -1167,4 +1176,75 @@ test("the verdict marker carries what the QA ran", async () => {
   const marker = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.author === "orchestrator")!.text;
   assert.ok(marker.startsWith("[forge qa] ok event 1: to human review\nSub-tasks done when decided: 2.\n"), marker);
   assert.ok(marker.includes("\nRan:\n- npm start, then the list page in Chrome\n- curl /api/list: 200\n"), marker);
+});
+
+// ------------------------------------------------- conflits et rafraîchissement, tâche 2 (décision 48)
+
+// T-2, ses deux sous-tâches finies, dans le statut donné ; personne ne tient rien.
+async function finished(status: "qa" | "human-review" | "pr-review") {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  for (const id of ["T-2.1", "T-2.2"]) await tickets.setSubtaskStatus({ id, status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status });
+  return { tickets, host: new FakeHost(["a"]), cursor: memCursor() };
+}
+const rebaseNotes = async (tickets: Connector) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge rebase]"));
+
+test("a ticket in qa whose base moved but merges cleanly gets its QA, no rebase", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "old", behind: true });
+  await turn({ tickets, host, cursor });
+  assert.equal(host.assigned.at(-1)?.mission.kind, "qa");
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  // The QA's stack names the top for the trial merge.
+  const stack = host.calls.find((c) => c.startsWith("stack "));
+  assert.ok(stack !== undefined);
+});
+
+for (const status of ["human-review", "pr-review"] as const) {
+  test(`a ticket in ${status} with a branch that conflicts goes back to dev, its bottom sub-task to rebase, with one comment`, async () => {
+    const { tickets, host, cursor } = await finished(status);
+    host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+    const s1 = (await tickets.listSubtasks({ ticket: "T-2" })).find((s) => s.id === "T-2.1")!;
+    // The rebase mission is handed out in the same turn.
+    assert.equal(s1.reason, "rebase");
+    const notes = await rebaseNotes(tickets);
+    assert.deepEqual(notes.map((c) => c.text.split("\n")[0]), ["[forge rebase] agent/T-2.1 conflicts with origin/main: rebased, then QA again."]);
+    // The turn replayed adds no second comment.
+    await tickets.setTicketStatus({ id: "T-2", status });
+    await turn({ tickets, host, cursor });
+    assert.equal((await rebaseNotes(tickets)).length, 1);
+  });
+}
+
+test("a ticket in pr-review that is current is left alone; a host error on its stack is a problem and changes nothing", async () => {
+  const { tickets, host, cursor } = await finished("pr-review");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "old", behind: true });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  host.stack = async () => { throw new HostError("hôte, stack : cannot try the merge of agent/T-2.1 with origin/main: gone"); };
+  const r = await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  assert.ok(r.problems.some((p) => p.startsWith("T-2: stack: ")), r.problems.join("\n"));
+  assert.equal(host.assigned.length, 0);
+});
+
+// Décision 51 : le tour demande d'abord à l'hôte de rafraîchir ; un échec est
+// une ligne de problème, et le tour continue.
+test("refresh : demandé à chaque tour ; un dépôt en échec ou un hôte qui refuse est un problème, et les missions partent quand même", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.refreshReply = { refreshed: ["api"], failed: [{ repository: "web", error: "Permission denied (publickey)" }] };
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.refreshed, 1);
+  assert.deepEqual(r.problems, ["web: refresh: Permission denied (publickey)"]);
+  assert.equal(host.assigned.length, 2);
+  const host2 = new FakeHost(["a"]);
+  host2.failRefresh = new HostError("hôte, refresh : connexion refusée");
+  const r2 = await turn({ tickets: (await setup()).tickets, host: host2, cursor: memCursor() });
+  assert.deepEqual(r2.problems, ["refresh: hôte, refresh : connexion refusée"]);
+  assert.equal(host2.assigned.length, 1);
 });

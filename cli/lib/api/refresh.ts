@@ -1,0 +1,63 @@
+// Le verbe `refresh` (décision 51) : l'hôte rafraîchit seul le miroir
+// d'origine de chaque dépôt qui a une clé de déploiement, au plus toutes les
+// cinq minutes. Seulement les dépôts déclarés, seulement depuis leur adresse
+// déclarée (refreshMirror met l'URL sur la ligne de commande), avec leur clé et
+// rien d'autre. Le contrôle le demande à chaque tour : c'est l'hôte qui décide.
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { Context } from "../context.ts";
+import { hostPath } from "../host-paths.ts";
+import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
+import { repoOriginMirror } from "../project.ts";
+import type { ProjectConfig } from "../project-config.ts";
+
+export const REFRESH_MS = 300_000;
+
+// La dernière tentative de chaque miroir, dans ce processus : un fetch qui
+// échoue n'écrit pas FETCH_HEAD, et ne se retente pas avant cinq minutes ; un
+// tour qui arrive pendant un fetch ne le relance pas.
+const tried = new Map<string, number>();
+
+// Le dernier fetch du miroir : la date de son FETCH_HEAD, 0 s'il n'y en a pas.
+function lastFetched(mirror: string): number {
+  try {
+    return statSync(join(mirror, "FETCH_HEAD")).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+const firstLine = (s: string, code: number) => (s.trim().split("\n").at(-1) ?? "").slice(0, 500) || `exit code ${code}`;
+
+export async function refreshKeyed(
+  ctx: Context, p: ProjectConfig, now: Date,
+): Promise<{ refreshed: string[]; failed: { repository: string; error: string }[] }> {
+  const refreshed: string[] = [];
+  const failed: { repository: string; error: string }[] = [];
+  for (const [name, r] of Object.entries(p.repositories)) {
+    if (r.deployKey === null) continue;
+    const mirror = repoOriginMirror(name);
+    const at = now.getTime();
+    if (at - Math.max(lastFetched(mirror), tried.get(mirror) ?? 0) < REFRESH_MS) continue;
+    tried.set(mirror, at);
+    if (!existsSync(mirror)) {
+      failed.push({ repository: name, error: "no origin mirror yet: run forge team converge" });
+      continue;
+    }
+    const key = hostPath(r.deployKey);
+    const f = await refreshMirror(ctx, mirror, r.repo, undefined, key);
+    if (f.code !== 0) {
+      failed.push({ repository: name, error: firstLine(f.stderr, f.code) });
+      continue;
+    }
+    if (r.lfs) {
+      const l = await fetchMirrorLfs(ctx, mirror, r.repo, undefined, key);
+      if (l.code !== 0) {
+        failed.push({ repository: name, error: `LFS: ${firstLine(l.stderr, l.code)}` });
+        continue;
+      }
+    }
+    refreshed.push(name);
+  }
+  return { refreshed, failed };
+}

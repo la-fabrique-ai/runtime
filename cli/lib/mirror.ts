@@ -64,7 +64,7 @@ export function requireMirrorOf(mirror: string, ownerRepo: string, found: string
 }
 
 export async function ensureMirror(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
 ): Promise<"created" | "kept"> {
   validateRepo(ownerRepo);
   if (existsSync(mirror)) {
@@ -73,7 +73,7 @@ export async function ensureMirror(
   }
   mkdirSync(dirname(mirror), { recursive: true });
   const r = await ctx.exec(
-    ["git", ...remote.protocol, "clone", "--bare", remote.url(ownerRepo), mirror], GIT_OPTS);
+    ["git", ...remote.protocol, "clone", "--bare", remote.url(ownerRepo), mirror], gitOpts(key));
   if (r.code !== 0) {
     throw new ForgeError(
       `create mirror failed: ${r.stderr.trim() || `exit code ${r.code}`}\n` +
@@ -82,19 +82,36 @@ export async function ensureMirror(
   return "created";
 }
 
+// With a deploy key (decision 51), ssh uses that key and nothing else: no
+// agent (IdentityAgent=none, and SSH_AUTH_SOCK removed), no other identity,
+// no question. The path is quoted for the shell git runs the command with.
+export function keyEnv(key: string): { env: Record<string, string>; unsetEnv: string[] } {
+  const quoted = `'${key.replace(/'/g, "'\\''")}'`;
+  return {
+    env: { GIT_SSH_COMMAND: `ssh -i ${quoted} -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes` },
+    unsetEnv: ["SSH_AUTH_SOCK"],
+  };
+}
+
+function gitOpts(key: string | undefined) {
+  if (key === undefined) return GIT_OPTS;
+  const k = keyEnv(key);
+  return { ...GIT_OPTS, env: { ...GIT_OPTS.env, ...k.env }, unsetEnv: k.unsetEnv };
+}
+
 // The URL is on the command line, not read back from the mirror's config, so
 // a mirror whose config was altered cannot redirect the fetch. The caller
 // decides what a failure means; an invalid repo rejects, like a failed fetch
 // would, instead of throwing before the promise exists.
 export async function refreshMirror(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
 ): Promise<ExecResult> {
   validateRepo(ownerRepo);
   return ctx.exec([
     "git", `--git-dir=${mirror}`, ...remote.protocol,
     "fetch", "--prune", "--no-recurse-submodules", remote.url(ownerRepo),
     "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
-  ], GIT_OPTS);
+  ], gitOpts(key));
 }
 
 // The LFS objects the containers that read them (`lfs: true`) may need: first
@@ -108,7 +125,7 @@ export async function refreshMirror(
 // could otherwise name the endpoint the host sends its credentials to (checked
 // on 2026-11-17: the fetch went to the .lfsconfig's host until `lfs.url` was given).
 export async function fetchMirrorLfs(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
 ): Promise<ExecResult & { warning?: string }> {
   validateRepo(ownerRepo);
   const url = remote.url(ownerRepo);
@@ -116,7 +133,7 @@ export async function fetchMirrorLfs(
     "git", `--git-dir=${mirror}`, ...remote.protocol,
     "-c", `lfs.url=${remote.lfsUrl ? remote.lfsUrl(ownerRepo) : url}`,
     "lfs", "fetch", url, ...refs,
-  ], GIT_OPTS);
+  ], gitOpts(key));
   const head = await lfs(["HEAD"]);
   if (head.code !== 0) return head;
   const listed = await ctx.exec(

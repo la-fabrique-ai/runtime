@@ -1,0 +1,151 @@
+// `forge sync` sur la machine de l'humain (conflits et rafraîchissement,
+// tâche 5), avec un faux hôte (ssh scripté) et un faux gh.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cmdSync } from "../cli/lib/commands/sync.ts";
+import { cmdTickets } from "../cli/lib/commands/tickets.ts";
+import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
+const saved: Record<string, string | undefined> = {};
+let tmp: string;
+beforeEach(() => {
+  for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
+  tmp = mkdtempSync(join(tmpdir(), "forge-sync-cmd-"));
+  process.env.FORGE_HOME = tmp;
+  saveHost(host);
+});
+afterEach(() => {
+  for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  rmSync(tmp, { recursive: true, force: true });
+});
+const host: LaptopHost = {
+  name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "alice", admin: "ubuntu",
+  adminKey: "/keys/admin", exposure: "public", done: [],
+};
+const line = (o: object) => `${JSON.stringify({ version: 1, ...o })}\n`;
+const hostSays = (cmd: string, stdout: string, code = 0, stderr = ""): ExecRule => ({ match: `'forge' 'team' '${cmd}'`, stdout, code, stderr });
+const counts = { ready: 0, inDev: 0, done: 2, cancelled: 0 };
+
+const REPOSITORIES = hostSays("repositories", line({ repositories: [
+  { name: "web", repo: "o/web", deployKey: false }, { name: "api", repo: "o/api", deployKey: true },
+] }));
+const IN_PR_REVIEW = hostSays("tickets-read", line({
+  tickets: [{ id: "T-4", title: "Merge", status: "pr-review", priority: 1, waiting: 0, held: false, lastQa: "ok",
+    prs: ["https://github.com/o/web/pull/1", "https://github.com/o/web/pull/2"], subtasks: counts,
+    base: "current", baseBranch: "main", repository: "o/web" }],
+  problems: [],
+}));
+const sub = (n: number) => ({
+  id: `T-4.${n}`, repository: "web", position: n, rank: n, status: "done", kind: "implementation", fixes: null, reason: null,
+  branch: `agent/T-4.${n}`, pr: `https://github.com/o/web/pull/${n}`, text: `s${n}`,
+});
+const WHOLE = hostSays("ticket-read", line({
+  ticket: { id: "T-4", title: "Merge", description: "d", status: "pr-review", priority: 1, repositories: [{ name: "web", base: "main" }] },
+  held: false, lastQa: "ok", briefs: [], subtasks: [sub(1), sub(2)], requests: [], comments: [],
+  mission: { spec: null, answers: null, split: null },
+}));
+const GH_OK: ExecRule[] = [{ match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", stdout: "" }];
+const prs = (states: Record<string, string>): ExecRule[] => Object.entries(states).map(([branch, state]) => ({
+  match: `--head ${branch} --state`, stdout: JSON.stringify([{ url: "https://github.com/o/web/pull/x", state }]),
+}));
+const PR_STATES = hostSays("pr-states", '{"done":false}\n');
+const joined = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
+
+test("a pass refreshes the repository without a key (agent forwarded), leaves the one with a key to the host, and sends the merged sub-task", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", "Synced web.\n"), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "OPEN" }), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  const calls = joined(ctx);
+  const syncs = calls.filter((c) => c.includes("'forge' 'team' 'sync'"));
+  assert.deepEqual(syncs.length, 1);
+  assert.ok(syncs[0]!.includes("'sync' 'web'") && syncs[0]!.includes(" -A "), syncs[0]);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("'pr-states' 'T-4'"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), ["T-4.1"]);
+  assert.deepEqual(ctx.out_lines, ["web: refreshed", "api: refreshed by the host (deploy key)", "T-4: 1 of 2 merged"]);
+});
+
+test("every pull request merged: the ticket is done; --json is one versioned line and nothing else", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  assert.equal(ctx.out_lines.length, 1);
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.equal(pass.version, 1);
+  assert.match(pass.at, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual(pass.repositories, [
+    { name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: null, by: "deploy-key", error: null },
+  ]);
+  assert.deepEqual(pass.tickets, [{ id: "T-4", merged: 2, total: 2, done: true }]);
+  assert.equal(pass.ticketsError, null);
+  const text = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });
+  await cmdSync(text, [], { host: "forge-local" });
+  assert.equal(text.out_lines.at(-1), "T-4: every pull request is merged, the ticket is done.");
+});
+
+test("gh logged out: the repositories are refreshed, no pull request read and no pr-states sent", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  const calls = joined(ctx);
+  assert.ok(calls.some((c) => c.includes("'sync' 'web'")));
+  assert.ok(!calls.some((c) => c.includes("gh pr list") || c.includes("'pr-states'")), calls.join("\n"));
+  assert.ok(ctx.out_lines.some((l) => /gh .*(logged|log in)/.test(l)), ctx.out_lines.join("\n"));
+});
+
+test("a host that does not answer: exit 2, and with --json nothing on stdout; --watch 0 is refused", async () => {
+  const down = fakeContext({ rules: [hostSays("repositories", "", 255, "ssh: connect to host: Connection refused")] });
+  assert.equal(await cmdSync(down, [], { host: "forge-local", json: true }), 2);
+  assert.deepEqual(down.out_lines, []);
+  assert.ok(down.err_lines.some((l) => l.includes("Connection refused")), down.err_lines.join("\n"));
+  await assert.rejects(() => cmdSync(fakeContext(), ["0"], { host: "forge-local", watch: true }), /1 to 60/);
+  await assert.rejects(() => cmdSync(fakeContext(), ["61"], { host: "forge-local", watch: true }), /1 to 60/);
+  await assert.rejects(() => cmdSync(fakeContext(), ["5"], { host: "forge-local" }), /--watch/);
+});
+
+test("forge tickets says when a ticket's base moved, or while it is rebased", async () => {
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", line({
+    tickets: [
+      { id: "T-1", title: "Old", status: "human-review", priority: 1, waiting: 0, held: false, lastQa: "ok", prs: [], subtasks: counts,
+        base: "behind", baseBranch: "main", repository: "o/web" },
+      { id: "T-2", title: "Busy", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+        base: "rebasing", baseBranch: "main", repository: "o/web" },
+      { id: "T-3", title: "Fresh", status: "dev", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+        base: "current", baseBranch: "main", repository: "o/web" },
+    ],
+    problems: [],
+  }))] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  assert.deepEqual(ctx.out_lines.slice(0, 3), [
+    "T-1  human-review  Old  (waits for your review)  (behind main)",
+    "T-2  dev  Busy  (rebasing on main)",
+    "T-3  dev  Fresh",
+  ]);
+});
+
+// Relecture finale, 2 : une sous-tâche dont une PR plus récente est ouverte n'est pas fusionnée (la règle de forge ship).
+test("a sub-task with a merged pull request and a newer open one is not counted as merged", async () => {
+  const both: ExecRule = { match: "--head agent/T-4.1 --state", stdout: JSON.stringify([
+    { url: "https://github.com/o/web/pull/1", state: "MERGED" }, { url: "https://github.com/o/web/pull/3", state: "OPEN" },
+  ]) };
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, both, ...prs({ "agent/T-4.2": "OPEN" }), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  assert.ok(!joined(ctx).some((c) => c.includes("'pr-states'")));
+  assert.equal(ctx.out_lines.at(-1), "T-4: 0 of 2 merged");
+});
+
+// Relecture finale, 4 : --json ne dit rien qu'il n'a pas lu.
+test("--json: tickets is null with the reason when gh could not read them; a deploy-key repository's refresh is not claimed", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "error connecting to api.github.com" }] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.equal(pass.tickets, null);
+  assert.match(pass.ticketsError, /gh auth status failed: error connecting to api\.github\.com/);
+  assert.deepEqual(pass.repositories[1], { name: "api", refreshed: null, by: "deploy-key", error: null });
+});

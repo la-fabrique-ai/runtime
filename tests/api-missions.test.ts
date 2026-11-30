@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +11,8 @@ import { parseConfig } from "../cli/lib/config.ts";
 import type { ApiDeps } from "../cli/lib/api/missions.ts";
 import { Journal } from "../cli/lib/api/journal.ts";
 import { hostSocketPath, serveApi } from "../cli/lib/api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport } from "../cli/lib/api/missions.ts";
+import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, stackStates } from "../cli/lib/api/missions.ts";
+import { createContext } from "../cli/lib/context.ts";
 import { MISSION_DIR } from "../cli/lib/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
 import { socketHost, type HeldMission, type MissionSpec } from "../cli/lib/orchestrator/host.ts";
@@ -882,18 +883,20 @@ test("stack: each branch against the tip of its base today, from the host's mirr
   setBuiltOn("web", "agent/T-1.2", OLD);
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TEAM_TIP)]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: STACK }), { ok: true, branches: [
-    { branch: "agent/T-1.1", current: true, builtOn: SHA },
-    { branch: "agent/T-1.2", current: false, builtOn: OLD },
+    { branch: "agent/T-1.1", current: true, builtOn: SHA, behind: false },
+    { branch: "agent/T-1.2", current: false, builtOn: OLD, behind: false },
   ] });
   assert.ok(ctx.calls.every((c) => c[0] !== "incus"), joined().join("\n"));
   assert.deepEqual(d.journal.entries(), []);
   await withHost(async (host) => assert.deepEqual((await host.stack(STACK)).map((x) => x.current), [true, false]));
 });
 
-test("stack: a branch without a record is not current; one the team mirror lacks is refused; an executor may not ask", async () => {
-  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA)]);
+// Décision 48 : une branche sans fiche est derrière sa base ; seule la fusion
+// d'essai qui entre en conflit la dit à rebaser.
+test("stack: a branch without a record is behind, not current when its trial merge conflicts; one the team mirror lacks is refused; an executor may not ask", async () => {
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-tree", code: 1 }]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: [STACK[0]] }), { ok: true, branches: [
-    { branch: "agent/T-1.1", current: false, builtOn: null },
+    { branch: "agent/T-1.1", current: false, builtOn: null, behind: true },
   ] });
   setup([tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", null)]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: STACK }), { ok: false, error: "agent/T-1.2 is not in the team mirror of web" });
@@ -1037,4 +1040,156 @@ test("brief-links: the host sets a ticket's links with the hashes of now; a path
   assert.deepEqual(no, { ok: false, error: "brief-links: shop is not a file of the brief store" });
   assert.deepEqual(readLinks(briefStore(), "T-1").map((l) => l.path), ["shop/a.md", "shop/b.md"]);
   await withHost(async (host) => assert.deepEqual((await host.setLinks("T-2", ["shop/b.md"])).map((l) => l.path), ["shop/b.md"]));
+});
+
+// ------------------------------------------------------------- conflits et rafraîchissement, tâche 1 : une fusion d'essai
+
+// De vrais dépôts : un clone de travail, le miroir d'origine et le miroir des agents de `web`.
+function realMirrors() {
+  const work = join(home, "work");
+  const g = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  mkdirSync(work, { recursive: true });
+  g(work, "init", "-q", "-b", "main");
+  writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\n");
+  writeFileSync(join(work, "b.txt"), "b\n");
+  g(work, "add", ".");
+  g(work, "commit", "-q", "-m", "base");
+  const origin = repoOriginMirror("web");
+  const team = repoTeamMirror("web");
+  mkdirSync(join(home, "mirrors"), { recursive: true });
+  g(home, "clone", "-q", "--bare", work, origin);
+  g(home, "init", "-q", "--bare", team);
+  const base = g(work, "rev-parse", "HEAD");
+  // A sub-task's branch: a commit on top of the base, then copied to the agents' mirror.
+  const branch = (name: string, from: string, file: string, text: string) => {
+    g(work, "checkout", "-q", "-B", name, from);
+    writeFileSync(join(work, file), text);
+    g(work, "commit", "-q", "-am", name);
+    g(work, "push", "-q", team, `${name}:refs/heads/${name}`);
+    return g(work, "rev-parse", "HEAD");
+  };
+  // The base moves on origin/main.
+  const moveBase = (file: string, text: string) => {
+    g(work, "checkout", "-q", "main");
+    writeFileSync(join(work, file), text);
+    g(work, "commit", "-q", "-am", "the base moves");
+    g(work, "push", "-q", origin, "main:main");
+    return g(work, "rev-parse", "HEAD");
+  };
+  return { base, branch, moveBase };
+}
+const counting = () => {
+  const ctx = createContext();
+  let merges = 0;
+  const exec = ctx.exec;
+  ctx.exec = (argv, o) => {
+    if (argv.includes("merge-tree")) merges++;
+    return exec(argv, o);
+  };
+  return { ctx, merges: () => merges };
+};
+
+test("stack: a base that did not move is current; one that moved on another file is behind but current; on the same lines, not current", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.1", m.base);
+  const b = [{ repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.1" }];
+  const { ctx, merges } = counting();
+  assert.deepEqual(await stackStates(ctx, b), [{ branch: "agent/T-1.1", current: true, builtOn: m.base, behind: false }]);
+  m.moveBase("b.txt", "b moved\n");
+  assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, true]]);
+  assert.equal(merges(), 1);
+  // The same tips again: the clean pair is remembered, no merge runs.
+  await stackStates(ctx, b);
+  assert.equal(merges(), 1);
+  m.moveBase("a.txt", "uno\ntwo\nthree\n");
+  assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, false]]);
+});
+
+test("stack: a conflict that comes only from the top sub-task marks the bottom branch not current; a base branch gone is an error naming it", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-1.2", "agent/T-1.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.1", m.base);
+  m.moveBase("a.txt", "uno\ntwo\nthree\n");
+  const ctx = createContext();
+  const [bottom] = await stackStates(ctx, [{ repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.2" }]);
+  assert.deepEqual([bottom!.behind, bottom!.current], [true, false]);
+  await assert.rejects(stackStates(ctx, [{ repository: "web", branch: "agent/T-1.1", base: "origin/gone", top: "agent/T-1.2" }]),
+    /cannot try the merge of agent\/T-1\.1 with origin\/gone/);
+});
+
+// ------------------------------------------------------------- le verbe refresh
+
+// Décision 51 : l'hôte rafraîchit seul le miroir d'un dépôt qui a une clé de
+// déploiement, au plus toutes les cinq minutes (la date de son FETCH_HEAD).
+const keyed = () => parseConfig("/c.json", {
+  project: {
+    repositories: { web: { repo: "o/web", deployKey: "/keys/web" }, api: { repo: "o/api", deployKey: "/keys/api" }, docs: { repo: "o/docs" } },
+    executors: { count: 2 },
+    tickets: { base: "~/tickets" },
+  },
+});
+const fetchedAgo = (name: string, ms: number) => {
+  const m = repoOriginMirror(name);
+  mkdirSync(m, { recursive: true });
+  writeFileSync(join(m, "FETCH_HEAD"), "");
+  const at = new Date(d.now().getTime() - ms);
+  utimesSync(join(m, "FETCH_HEAD"), at, at);
+};
+const fetches = () => joined().filter((c) => c.includes(" fetch "));
+
+test("refresh: only a repository with a deploy key, fetched more than five minutes ago, without a journal line", async () => {
+  d = { ...d, cfg: keyed() };
+  fetchedAgo("web", 10 * 60_000);
+  fetchedAgo("api", 60_000);
+  fetchedAgo("docs", 60 * 60_000);
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), { ok: true, refreshed: ["web"], failed: [] });
+  assert.deepEqual(fetches().map((c) => c.includes("git@github.com:o/web.git")), [true]);
+  const i = ctx.calls.findIndex((c) => c.includes("fetch"));
+  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -i '\/keys\/web' /);
+  assert.deepEqual(d.journal.entries(), []);
+  // Tenté à l'instant : pas de second fetch au tour suivant.
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), { ok: true, refreshed: [], failed: [] });
+  assert.equal(fetches().length, 1);
+  await withHost(async (host) => assert.deepEqual(await host.refresh(), { refreshed: [], failed: [] }));
+});
+
+test("refresh: a fetch that fails is reported under failed and the verb still answers ok; an executor may not ask", async () => {
+  setup([{ match: "git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
+  d = { ...d, ctx, cfg: keyed() };
+  fetchedAgo("web", 10 * 60_000);
+  fetchedAgo("api", 10 * 60_000);
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), {
+    ok: true, refreshed: ["api"], failed: [{ repository: "web", error: "Permission denied (publickey)" }],
+  });
+  assert.deepEqual(await call(E1, { op: "refresh" }), { ok: false, error: "refresh is not a verb of the executor container" });
+});
+
+// Relecture finale, 1 : la fusion d'essai part de ce que le rebase rejouera
+// (builtOn), pas de la base commune de git : après un squash de la PR du bas,
+// le haut de la pile garde les commits d'origine de la branche fusionnée.
+test("stack: the trial merge takes the branch's builtOn as its merge base when it is an ancestor of the top", async () => {
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.2", OLD);
+  const top = { repository: "web", branch: "agent/T-1.2", base: "origin/main", top: "agent/T-1.2" };
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
+  assert.deepEqual(await call(CONTROL, { op: "stack", branches: [top] }), { ok: true, branches: [
+    { branch: "agent/T-1.2", current: true, builtOn: OLD, behind: true },
+  ] });
+  const merge = joined().find((c) => c.includes("merge-tree"))!;
+  assert.ok(merge.includes(`--merge-base=${OLD}`), merge);
+  // Un builtOn qui n'est pas un ancêtre du haut : la base commune de git.
+  rmSync(join(home, "data"), { recursive: true, force: true });
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.2", OLD);
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 1 }, { match: "merge-tree", code: 0 }]);
+  await call(CONTROL, { op: "stack", branches: [top] });
+  assert.ok(!joined().find((c) => c.includes("merge-tree"))!.includes("--merge-base"));
 });

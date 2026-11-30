@@ -662,6 +662,8 @@ test("tickets: each ticket carries its last QA, its pull requests and its sub-ta
   const r = await ask(d, { op: "tickets" }) as unknown as { tickets: Record<string, unknown>[] };
   const t1 = r.tickets.find((t) => t.id === "T-1")!;
   assert.deepEqual([t1.lastQa, t1.prs, t1.subtasks], ["ko", ["https://github.com/o/web/pull/7"], { ready: 1, inDev: 0, done: 1, cancelled: 1 }]);
+  // Le bas de sa pile, que l'hôte compare à sa base (conflits, tâche 5) ; aucun rebase en cours.
+  assert.deepEqual([t1.stack, t1.rebasing], [{ repository: "web", branch: "agent/T-1.1", base: "main" }, false]);
 });
 
 // Plan d des briefs, tâche 3 : l'humain répond depuis sa machine, par le canal réservé.
@@ -676,4 +678,27 @@ test("answer on the reserved channel answers an open request; one already answer
   assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, "100 per page");
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "99", text: "x" })).ok, false);
   assert.deepEqual(await ask(d, { op: "answer", id: "T-1", request: r!.id, text: "x" }), { ok: false, error: "answer is not a verb of the channel" });
+});
+
+// Conflits et rafraîchissement, tâche 3 : les PR fusionnées d'un ticket, par le canal réservé.
+test("pr-states records a merged sub-task once, refuses an id not of the ticket, and sets the ticket done when the last one is merged", async () => {
+  const { d, tickets, logs } = await setup();
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", text: "s2" });
+  for (const [id, n] of [["T-1.1", 1], [s2.id, 2]] as const) {
+    await tickets.setSubtaskStatus({ id, status: "done" });
+    await tickets.setSubtaskLinks({ id, branch: `agent/${id}`, pr: `https://github.com/o/web/pull/${n}` });
+  }
+  await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
+  const merged = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge pr] merged:"));
+  assert.equal(merged.length, 1);
+  assert.ok(logs.includes("pr-states T-1: 1 merged"), logs.join("\n"));
+  const bad = await human(d, { op: "pr-states", id: "T-1", merged: ["T-2.1"] });
+  assert.equal(bad.ok, false);
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1", s2.id] }), { ok: true, done: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: [s2.id] }), { ok: true, done: true });
+  assert.deepEqual(await ask(d, { op: "pr-states", id: "T-1", merged: [] }), { ok: false, error: "pr-states is not a verb of the channel" });
 });

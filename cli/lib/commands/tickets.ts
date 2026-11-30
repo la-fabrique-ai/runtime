@@ -21,6 +21,14 @@ export function waitsFor(t: TicketLine): string | null {
   return null;
 }
 
+// Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.
+export function baseNote(t: TicketLine): string | null {
+  const b = t.baseBranch ?? "its base";
+  if (t.base === "behind") return `behind ${p(b)}`;
+  if (t.base === "rebasing") return `rebasing on ${p(b)}`;
+  return null;
+}
+
 // A host or a control container that does not answer: exit 2, nothing on stdout.
 async function guarded(ctx: Context, run: () => Promise<number>): Promise<number> {
   try {
@@ -46,7 +54,8 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
     if (reply.tickets.length === 0) ctx.out("no ticket under way");
     for (const t of reply.tickets) {
       const w = waitsFor(t);
-      ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+      const b = baseNote(t);
+      ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}`);
     }
     const waiting = reply.tickets.filter((t) => waitsFor(t) !== null).length;
     if (waiting > 0) ctx.out(`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} for you.`);

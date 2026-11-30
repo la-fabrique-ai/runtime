@@ -10,6 +10,8 @@ import type { LaptopHost } from "./state.ts";
 export type TicketLine = {
   id: string; title: string; status: string; priority: number; waiting: number; held: boolean; lastQa: "ok" | "ko" | null;
   prs: string[]; subtasks: { ready: number; inDev: number; done: number; cancelled: number };
+  // Conflicts and sync (§5.5): absent from an older host.
+  base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
 };
 export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string[] };
 export type TicketWhole = {
@@ -65,7 +67,9 @@ async function ask(ctx: Context, host: LaptopHost, argv: string[], what: string)
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
   str(t.id) && str(t.title) && str(t.status) && int(t.priority) && int(t.waiting) && typeof t.held === "boolean" && qa(t.lastQa) &&
-  list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k]));
+  list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
+  (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
+  (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository));
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, ["tickets-read", ...statuses], "a list of tickets");

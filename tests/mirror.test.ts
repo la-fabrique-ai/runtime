@@ -1,12 +1,13 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkDeployKey } from "../cli/lib/deploy-key.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import {
-  cloneWorkspace, ensureMirror, fetchMirrorLfs, hasOriginDevice, mirrorRepo, pointOriginAtMirror, refreshMirror,
+  cloneWorkspace, ensureMirror, fetchMirrorLfs, keyEnv, hasOriginDevice, mirrorRepo, pointOriginAtMirror, refreshMirror,
 } from "../cli/lib/mirror.ts";
 
 let dir: string;
@@ -204,4 +205,46 @@ test("pointOriginAtMirror with lfs pins the workspace too, without it only re-ai
   const plain = fakeContext();
   await pointOriginAtMirror(plain, "agent-x");
   assert.equal(plain.calls.length, 1);
+});
+
+// Décision 51 : avec une clé de déploiement, le fetch n'utilise qu'elle, jamais l'agent.
+test("with a deploy key, the fetch uses that key alone and no agent, for the LFS fetch too", async () => {
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "" }] });
+  await refreshMirror(ctx, mirror, "o/r", undefined, "/keys/web key");
+  await fetchMirrorLfs(ctx, mirror, "o/r", undefined, "/keys/web key");
+  const ssh = "ssh -i '/keys/web key' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes";
+  for (const o of ctx.execOptions.filter((_, i) => ctx.calls[i].includes("fetch"))) {
+    assert.equal(o?.env?.GIT_SSH_COMMAND, ssh);
+    assert.deepEqual(o?.unsetEnv, ["SSH_AUTH_SOCK"]);
+  }
+  assert.equal(ctx.calls.filter((c) => c.includes("fetch")).length, 2);
+  // Sans clé : l'agent transmis, comme avant.
+  const plain = fakeContext();
+  await refreshMirror(plain, mirror, "o/r");
+  assert.deepEqual(plain.execOptions[0]?.env, NOPROMPT);
+  assert.equal(plain.execOptions[0]?.unsetEnv, undefined);
+  assert.deepEqual(keyEnv("/k"), { env: { GIT_SSH_COMMAND: "ssh -i '/k' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes" }, unsetEnv: ["SSH_AUTH_SOCK"] });
+});
+
+test("checkDeployKey wants a file of the forge user, mode 600, never a link; the error names the path, not the content", () => {
+  const key = join(dir, "web-deploy");
+  writeFileSync(key, "SECRET-KEY-MATERIAL\n", { mode: 0o600 });
+  chmodSync(key, 0o600);
+  checkDeployKey(key);
+  chmodSync(key, 0o644);
+  assert.throws(() => checkDeployKey(key), (e: Error) => e.message.includes(key) && /mode 644/.test(e.message) && !e.message.includes("SECRET"));
+  chmodSync(key, 0o600);
+  const link = join(dir, "web-link");
+  symlinkSync(key, link);
+  assert.throws(() => checkDeployKey(link), (e: Error) => e.message.includes(link) && /symbolic link/.test(e.message));
+  assert.throws(() => checkDeployKey(join(dir, "absent")), /absent.*(no such file|does not exist)/);
+});
+
+test("ensureMirror clones with the deploy key alone when it has one", async () => {
+  rmSync(join(dir, "mirrors"), { recursive: true, force: true });
+  const ctx = fakeContext();
+  await ensureMirror(ctx, mirror, "o/r", undefined, "/keys/web");
+  const i = ctx.calls.findIndex((c) => c.includes("clone"));
+  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -i '\/keys\/web' /);
+  assert.deepEqual(ctx.execOptions[i]?.unsetEnv, ["SSH_AUTH_SOCK"]);
 });

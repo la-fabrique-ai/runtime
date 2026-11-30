@@ -92,8 +92,13 @@ export type HostEvent = DoneEvent | AskEvent;
 // Une branche d'une pile, et ce que l'hôte sait d'elle : `builtOn` est le
 // commit de `base` sur lequel elle était posée à son dernier rendu (null :
 // jamais enregistré) ; `current` dit si ce commit est encore la pointe de `base`.
-export type StackBranch = { repository: string; branch: string; base: string };
-export type StackState = { branch: string; current: boolean; builtOn: string | null };
+// `top` : pour une branche posée sur `origin/<b>`, la branche du haut de sa
+// pile (la fusion d'essai la prend), null sinon. `behind` : la base a bougé
+// depuis que la branche y est posée ; `current` faux : la branche doit être
+// rebasée (dans la pile, sa branche d'en dessous a changé ; sur l'origine,
+// le haut de la pile entre en conflit avec la base). Décision 48.
+export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
+export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
@@ -102,6 +107,9 @@ export interface HostApi {
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
+  // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
+  refresh(): Promise<Refreshed>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -110,6 +118,8 @@ export interface HostApi {
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
 }
+
+export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
 
 export class HostError extends Error {}
 
@@ -196,11 +206,11 @@ function parseStack(r: Obj, asked: number): StackState[] {
     throw new Error("réponse stack invalide");
   }
   return (r.branches as unknown[]).map((b) => {
-    if (!exact(b, ["branch", "current", "builtOn"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
-      !(b.builtOn === null || isStr(b.builtOn))) {
+    if (!exact(b, ["branch", "current", "builtOn", "behind"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
+      !(b.builtOn === null || isStr(b.builtOn)) || typeof b.behind !== "boolean") {
       throw new Error("état de branche invalide");
     }
-    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null };
+    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind };
   });
 }
 
@@ -280,6 +290,19 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
   });
 }
 
+function parseRefreshed(r: Obj): Refreshed {
+  if (!Array.isArray(r.refreshed) || !r.refreshed.every(isStr)) throw new Error("refreshed invalide");
+  if (!Array.isArray(r.failed)) throw new Error("failed invalide");
+  const failed = r.failed.map((f: unknown) => {
+    const o = f as Obj;
+    if (typeof f !== "object" || f === null || !exact(o, ["repository", "error"]) || !isStr(o.repository) || typeof o.error !== "string") {
+      throw new Error("failed invalide");
+    }
+    return { repository: o.repository, error: o.error };
+  });
+  return { refreshed: r.refreshed as string[], failed };
+}
+
 export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeoutMs?: number } = {}): HostApi {
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const assignTimeoutMs = opts.assignTimeoutMs ?? 120_000;
@@ -298,6 +321,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    refresh: () => run({ op: "refresh" }, parseRefreshed),
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),

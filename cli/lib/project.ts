@@ -1,6 +1,7 @@
 // Les noms et les miroirs d'un projet (forge à tickets) : un container de
 // contrôle, N exécuteurs, et par dépôt deux miroirs nus sur l'hôte (l'origine,
 // copie de GitHub, et celui des branches des agents).
+import { hostPath } from "./host-paths.ts";
 import { join } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError } from "./context.ts";
@@ -42,11 +43,13 @@ export const repoTeamMirror = (name: string) => join(mirrorsDir(), `repo-${name}
 // transmis, avec les objets LFS quand `lfs`) puis le miroir des agents. Git ne
 // tourne que sur les miroirs, jamais dans un clone.
 export async function ensureRepoMirrors(ctx: Context, p: ProjectConfig): Promise<void> {
-  for (const [name, { repo, lfs }] of Object.entries(p.repositories)) {
+  for (const [name, { repo, lfs, deployKey }] of Object.entries(p.repositories)) {
     const origin = repoOriginMirror(name);
-    await ensureMirror(ctx, origin, repo);
+    // Avec une clé de déploiement, elle seule (décision 51), dès la création.
+    const key = deployKey === null ? undefined : hostPath(deployKey);
+    await ensureMirror(ctx, origin, repo, undefined, key);
     if (lfs) {
-      const r = await fetchMirrorLfs(ctx, origin, repo);
+      const r = await fetchMirrorLfs(ctx, origin, repo, undefined, key);
       if (r.code !== 0) throw new ForgeError(`fetch LFS objects of ${repo} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
     }
     await ensureBareTeamMirror(ctx, repoTeamMirror(name));

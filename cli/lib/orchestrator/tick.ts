@@ -10,8 +10,9 @@ import type { Request, Subtask, Ticket } from "../tickets/model.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
 import { readLinks } from "./links.ts";
+import { mergedOf } from "./merged.ts";
 import { isBriefChange } from "./brief-change.ts";
-import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished } from "./rule.ts";
+import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
@@ -32,7 +33,8 @@ export type TickReport = {
   qa: { ticket: string; verdict: "ok" | "ko" | "started" }[];
 };
 
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[] };
+// `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string> };
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
 // des virgules (`12 14,15`). Un fichier absent ou illisible vaut 0 : tout est
@@ -123,6 +125,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const silent = d.silent ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
+  // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
+  // l'hôte décide s'il est temps ; un échec est un problème, le tour continue.
+  try {
+    const r = await host.refresh();
+    for (const f of r.failed) report.problems.push(`${f.repository}: refresh: ${f.error}`);
+  } catch (e) {
+    if (!(e instanceof HostError)) throw e;
+    report.problems.push(`refresh: ${e.message}`);
+  }
+
   // 1. Évènements.
   let state = cursor.read();
   let reply = await host.events(state.after);
@@ -200,7 +212,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const ticket of listed.tickets) {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
-      picture.push({ ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }) });
+      picture.push({
+        ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
+        merged: mergedOf((await tickets.listComments({ ticket: ticket.id })).comments),
+      });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
       report.problems.push(`${ticket.id}: ${e.message}`);
@@ -329,6 +344,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (n < REFUSALS_PER_EXECUTOR) free.push(to);
   };
   const touched = new Set<string>();
+  // Après la QA (décision 48) : un ticket en `human-review` ou en `pr-review`
+  // dont la pile entre en conflit avec sa base repart en développement, par la
+  // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
+  // change rien.
+  await watchStacks(tickets, host, report, touched);
+
   const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
   report.problems.push(...qa.problems);
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
@@ -348,19 +369,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const stale = states.findIndex((x) => !x.current);
     if (stale >= 0) {
       touched.add(q.ticket.id);
-      const s = q.subtasks[stale]!;
-      try {
-        // La sous-tâche d'abord : un crash avant le ticket le laisse en `qa`
-        // avec une sous-tâche pas finie, que la photographie remet en `dev`.
-        await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
-        s.status = "ready";
-        s.reason = "rebase";
-        await tickets.setTicketStatus({ id: q.ticket.id, status: "dev" });
-        q.ticket.status = "dev";
-      } catch (e) {
-        if (!local(e)) throw e;
-        report.problems.push(`${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
-      }
+      await sendBack(tickets, q, stale, report, null);
       continue;
     }
     const to = free.shift();
@@ -590,8 +599,8 @@ async function recover(
   let base: string;
   let branch: string;
   try {
-    base = missionBase(entry.ticket, entry.subtasks, s);
-    branch = branchOf(entry.subtasks, s);
+    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged);
+    branch = branchOf(entry.subtasks, s, entry.merged);
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
     report.problems.push(`${held.ticket}: ${e.message}`);
@@ -686,6 +695,74 @@ async function launch(
       report.problems.push(`${c.ticket.id}: ${s.id} back to ready: ${message(e2)}`);
     }
     return false;
+  }
+}
+
+// Renvoie un ticket au rebase : la plus basse branche à rebaser `ready` avec la
+// raison `rebase`, puis le ticket en `dev`. La sous-tâche d'abord : un crash
+// avant le ticket le laisse avec une sous-tâche pas finie, que la photographie
+// remet en `dev`. `note` : le commentaire de l'orchestrateur, écrit une fois.
+async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string | null): Promise<void> {
+  const s = q.subtasks[stale]!;
+  try {
+    if (note !== null) {
+      const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+      if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
+        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", text: `${note}\n` });
+      }
+    }
+    await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
+    s.status = "ready";
+    s.reason = "rebase";
+    await tickets.setTicketStatus({ id: q.ticket.id, status: "dev" });
+    q.ticket.status = "dev";
+  } catch (e) {
+    if (!local(e)) throw e;
+    report.problems.push(`${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
+  }
+}
+
+// Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
+// `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
+// l'hôte est un problème, et rien ne change.
+async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>): Promise<void> {
+  let listed;
+  try {
+    listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
+  } catch (e) {
+    if (!local(e)) throw e;
+    report.problems.push(`stacks after QA: ${message(e)}`);
+    return;
+  }
+  for (const ticket of listed.tickets) {
+    let subtasks: Subtask[];
+    let merged: Set<string>;
+    try {
+      if ((await tickets.listRequests({ ticket: ticket.id, open: true })).length > 0) continue;
+      subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+    } catch (e) {
+      if (!local(e)) throw e;
+      report.problems.push(`${ticket.id}: ${message(e)}`);
+      continue;
+    }
+    const watched = stacksToWatch([{ ticket, subtasks, merged }]);
+    report.problems.push(...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
+    for (const q of watched.candidates) {
+      let states;
+      try {
+        states = await host.stack(q.stack);
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+        report.problems.push(`${q.ticket.id}: stack: ${e.message}`);
+        continue;
+      }
+      const stale = states.findIndex((x) => !x.current);
+      if (stale < 0) continue;
+      touched.add(q.ticket.id);
+      const b = q.stack[stale]!;
+      await sendBack(tickets, q, stale, report, `[forge rebase] ${b.branch} conflicts with ${b.base}: rebased, then QA again.`);
+    }
   }
 }
 
