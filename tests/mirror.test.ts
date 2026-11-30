@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkDeployKey } from "../cli/lib/deploy-key.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
@@ -212,7 +212,7 @@ test("with a deploy key, the fetch uses that key alone and no agent, for the LFS
   const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "" }] });
   await refreshMirror(ctx, mirror, "o/r", undefined, "/keys/web key");
   await fetchMirrorLfs(ctx, mirror, "o/r", undefined, "/keys/web key");
-  const ssh = "ssh -i '/keys/web key' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes";
+  const ssh = `ssh -F /dev/null -i '/keys/web key' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o 'UserKnownHostsFile=${process.env.FORGE_HOME ?? homedir()}/.ssh/known_hosts' -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4`;
   for (const o of ctx.execOptions.filter((_, i) => ctx.calls[i].includes("fetch"))) {
     assert.equal(o?.env?.GIT_SSH_COMMAND, ssh);
     assert.deepEqual(o?.unsetEnv, ["SSH_AUTH_SOCK"]);
@@ -223,7 +223,11 @@ test("with a deploy key, the fetch uses that key alone and no agent, for the LFS
   await refreshMirror(plain, mirror, "o/r");
   assert.deepEqual(plain.execOptions[0]?.env, NOPROMPT);
   assert.equal(plain.execOptions[0]?.unsetEnv, undefined);
-  assert.deepEqual(keyEnv("/k"), { env: { GIT_SSH_COMMAND: "ssh -i '/k' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes" }, unsetEnv: ["SSH_AUTH_SOCK"] });
+  // Sans la config ssh de l'utilisateur forge (ses IdentityFile), avec ses known_hosts (GitHub, posé par le playbook).
+  assert.deepEqual(keyEnv("/k", "/home/f"), {
+    env: { GIT_SSH_COMMAND: "ssh -F /dev/null -i '/k' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o 'UserKnownHostsFile=/home/f/.ssh/known_hosts' -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" },
+    unsetEnv: ["SSH_AUTH_SOCK"],
+  });
 });
 
 test("checkDeployKey wants a file of the forge user, mode 600, never a link; the error names the path, not the content", () => {
@@ -245,6 +249,15 @@ test("ensureMirror clones with the deploy key alone when it has one", async () =
   const ctx = fakeContext();
   await ensureMirror(ctx, mirror, "o/r", undefined, "/keys/web");
   const i = ctx.calls.findIndex((c) => c.includes("clone"));
-  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -i '\/keys\/web' /);
+  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -F \/dev\/null -i '\/keys\/web' /);
   assert.deepEqual(ctx.execOptions[i]?.unsetEnv, ["SSH_AUTH_SOCK"]);
+});
+
+// Suites de la PR 222, 1 : un délai sur les fetch, que l'appelant passe.
+test("refreshMirror and fetchMirrorLfs take a time limit", async () => {
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "refs/heads/main\n" }] });
+  await refreshMirror(ctx, mirror, "o/r", undefined, "/k", 120_000);
+  await fetchMirrorLfs(ctx, mirror, "o/r", undefined, "/k", 75_000);
+  const limits = ctx.calls.map((c, i) => [c.includes("lfs") ? "lfs" : c.includes("fetch") ? "fetch" : "other", ctx.execOptions[i]?.timeoutMs]);
+  assert.deepEqual(limits.filter(([k]) => k !== "other"), [["fetch", 120_000], ["lfs", 75_000], ["lfs", 75_000]]);
 });

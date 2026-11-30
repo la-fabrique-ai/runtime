@@ -10,6 +10,7 @@ import { dirname } from "node:path";
 import type { Context, ExecResult } from "./context.ts";
 import { ForgeError } from "./context.ts";
 import { deviceNames, execAsAgentArgv } from "./incus.ts";
+import { forgeHome } from "./paths.ts";
 import { validateRepo } from "./validate.ts";
 
 export const MIRROR_MOUNT = "/forge/origin.git";
@@ -85,33 +86,46 @@ export async function ensureMirror(
 // With a deploy key (decision 51), ssh uses that key and nothing else: no
 // agent (IdentityAgent=none, and SSH_AUTH_SOCK removed), no other identity,
 // no question. The path is quoted for the shell git runs the command with.
-export function keyEnv(key: string): { env: Record<string, string>; unsetEnv: string[] } {
-  const quoted = `'${key.replace(/'/g, "'\\''")}'`;
+//
+// `-F /dev/null`: none of the forge user's ssh config, so none of its
+// IdentityFile entries (IdentitiesOnly alone still offers them). Its
+// known_hosts stays, named explicitly: the playbook writes GitHub's host keys
+// there; StrictHostKeyChecking=yes never adds a new one. ConnectTimeout and
+// ServerAlive*: a host that does not answer, or a connection that dies,
+// ends the fetch instead of holding it.
+export function keyEnv(key: string, home: string = forgeHome()): { env: Record<string, string>; unsetEnv: string[] } {
+  const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+  const options = [
+    "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "StrictHostKeyChecking=yes",
+    q(`UserKnownHostsFile=${home}/.ssh/known_hosts`), "ConnectTimeout=30", "ServerAliveInterval=15", "ServerAliveCountMax=4",
+  ];
   return {
-    env: { GIT_SSH_COMMAND: `ssh -i ${quoted} -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes` },
+    env: { GIT_SSH_COMMAND: `ssh -F /dev/null -i ${q(key)} ${options.map((o) => `-o ${o}`).join(" ")}` },
     unsetEnv: ["SSH_AUTH_SOCK"],
   };
 }
 
-function gitOpts(key: string | undefined) {
-  if (key === undefined) return GIT_OPTS;
+function gitOpts(key: string | undefined, timeoutMs?: number) {
+  const limit = timeoutMs === undefined ? {} : { timeoutMs };
+  if (key === undefined) return { ...GIT_OPTS, ...limit };
   const k = keyEnv(key);
-  return { ...GIT_OPTS, env: { ...GIT_OPTS.env, ...k.env }, unsetEnv: k.unsetEnv };
+  return { ...GIT_OPTS, env: { ...GIT_OPTS.env, ...k.env }, unsetEnv: k.unsetEnv, ...limit };
 }
 
 // The URL is on the command line, not read back from the mirror's config, so
 // a mirror whose config was altered cannot redirect the fetch. The caller
 // decides what a failure means; an invalid repo rejects, like a failed fetch
 // would, instead of throwing before the promise exists.
+// `timeoutMs`: the fetch is killed past it (its result says `timedOut`).
 export async function refreshMirror(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string, timeoutMs?: number,
 ): Promise<ExecResult> {
   validateRepo(ownerRepo);
   return ctx.exec([
     "git", `--git-dir=${mirror}`, ...remote.protocol,
     "fetch", "--prune", "--no-recurse-submodules", remote.url(ownerRepo),
     "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
-  ], gitOpts(key));
+  ], gitOpts(key, timeoutMs));
 }
 
 // The LFS objects the containers that read them (`lfs: true`) may need: first
@@ -125,7 +139,7 @@ export async function refreshMirror(
 // could otherwise name the endpoint the host sends its credentials to (checked
 // on 2026-11-17: the fetch went to the .lfsconfig's host until `lfs.url` was given).
 export async function fetchMirrorLfs(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string, timeoutMs?: number,
 ): Promise<ExecResult & { warning?: string }> {
   validateRepo(ownerRepo);
   const url = remote.url(ownerRepo);
@@ -133,7 +147,7 @@ export async function fetchMirrorLfs(
     "git", `--git-dir=${mirror}`, ...remote.protocol,
     "-c", `lfs.url=${remote.lfsUrl ? remote.lfsUrl(ownerRepo) : url}`,
     "lfs", "fetch", url, ...refs,
-  ], gitOpts(key));
+  ], gitOpts(key, timeoutMs));
   const head = await lfs(["HEAD"]);
   if (head.code !== 0) return head;
   const listed = await ctx.exec(

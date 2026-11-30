@@ -105,10 +105,14 @@ What the shipping of a ticket is meant to guarantee:
   (`project.repositories.<name>.deployKey`): read-only, one repository per
   key, a file of the forge user of mode 600, which `forge team converge`
   checks without following a link and never reads. With it, the host fetches
-  that repository's origin mirror with that key alone (`IdentitiesOnly`, no
-  agent: `IdentityAgent=none`, `SSH_AUTH_SOCK` removed), from the address the
-  config declares. It never enters a container, and no command prints it. The
-  host still cannot push.
+  that repository's origin mirror with that key alone: none of the forge
+  user's ssh config (`-F /dev/null`, so none of its `IdentityFile` entries),
+  `IdentitiesOnly`, no agent (`IdentityAgent=none`, `SSH_AUTH_SOCK` removed),
+  GitHub's host key checked against the forge user's `~/.ssh/known_hosts`
+  (where the playbook writes it; `StrictHostKeyChecking=yes`), from the address
+  the config declares, with time limits (`ConnectTimeout`, `ServerAliveInterval`,
+  and 120 s for a `refresh` fetch). It never enters a container, and no command
+  prints it. The host still cannot push.
 - **`refresh` lets the control container make the host fetch**: an API verb
   of the control's socket only, with no field. The host fetches only the
   declared repositories that have a deploy key, only from their declared
