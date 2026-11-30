@@ -37,9 +37,10 @@ What the shipping of a ticket is meant to guarantee:
   `/run/forge-orch/human.sock`, mode 600 to the orchestrator's user, created
   under a restrictive umask. The host reaches it by running
   `human-client.ts` in the control container as that user, for the human's
-  gestures from their machine. Its three verbs: `shipped` (a reviewed
+  gestures from their machine. Its verbs: `shipped` (a reviewed
   ticket's pull request links, then `pr-review`), `merged` (`pr-review` to
-  `done`) and `peer-comments`. The Pilot's channel has none of them, and the
+  `done`), `pr-states` (the merged pull requests), `peer-comments`, `answer`
+  and `cancel`. The Pilot's channel has none of them, and the
   reserved one has none of the Pilot's.
 - **The force push.** `forge ship` rewrites only a branch of the ticket it
   ships, with `--force-with-lease` on the exact commit the last ship of that
@@ -100,6 +101,23 @@ What the shipping of a ticket is meant to guarantee:
   agents' user can neither read nor run it. Choose it as you would any code you
   give that credential to; whoever may write in the ticket manager is the
   adapter's business (decision 24).
+- **A deploy key is a GitHub credential on the host**, optional
+  (`project.repositories.<name>.deployKey`): read-only, one repository per
+  key, a file of the forge user of mode 600, which `forge team converge`
+  checks without following a link and never reads. With it, the host fetches
+  that repository's origin mirror with that key alone (`IdentitiesOnly`, no
+  agent: `IdentityAgent=none`, `SSH_AUTH_SOCK` removed), from the address the
+  config declares. It never enters a container, and no command prints it. The
+  host still cannot push.
+- **`refresh` lets the control container make the host fetch**: an API verb
+  of the control's socket only, with no field. The host fetches only the
+  declared repositories that have a deploy key, only from their declared
+  address, at most every five minutes each.
+- **`pr-states` changes a status**, so it goes through the reserved channel,
+  like `shipped` and `merged`: the merged sub-tasks of a ticket (each an
+  implementation sub-task with a pull request), kept in an orchestrator
+  comment; every pull request merged, the ticket is `done`. `forge sync`
+  reads them with the human's `gh`, on their machine.
 - **The spec leaves the ticket base** for the repository when a repository of
   the project has a `specDir`: `forge ship` commits it, signed, on top of the
   stack, so it ends up in the pull request and on GitHub.

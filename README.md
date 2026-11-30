@@ -759,6 +759,72 @@ committer). Then `forge comments
 <ticket>` sees every pull request merged and sets the ticket `done`. A pull
 request closed without a merge is said, and the ticket stays in `pr-review`.
 
+#### Several tickets at once
+
+Several tickets can be under way on one repository while other developers
+push to its base branch. Each ticket is a stack of its own, shipped as pull
+requests of its own; their pull requests may conflict, and that is the normal
+case.
+
+- **A ticket is rebased only when it conflicts with its base**, never because
+  the base moved. At each turn the host tries the merge of the top of each
+  stack with the tip of its base (in its own mirrors, without moving anything
+  a container reads). A clean merge changes nothing: `forge tickets` says
+  `(behind main)`. A conflict sends the ticket back to development, in `qa`,
+  `human-review` or `pr-review` alike: its lowest sub-task gets a rebase
+  mission (the ticket says why, in a `[forge rebase]` comment), the stack
+  above is rebased in cascade, the ticket goes through QA again and comes back
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile). Run
+  `forge ship <ticket>` again: it rewrites the branches under their lease and
+  keeps the pull requests.
+- **A merged pull request leaves the stack.** Once you merge the bottom pull
+  request of a ticket, the sub-task above becomes the bottom, on the
+  repository's base. When every pull request of the ticket is merged, it is
+  `done`.
+- **The host learns that the base moved and which pull requests are merged**
+  in one of three ways, your choice:
+  - **a deploy key**, per repository, optional: the host refreshes that
+    repository's origin mirror by itself, at most every five minutes, with
+    that key and nothing else. Create a read-only key on the host and add its
+    public half to the repository (GitHub: *Settings → Deploy keys → Add
+    deploy key*, *Allow write access* left unchecked):
+
+    ```bash
+    ssh <host> ssh-keygen -t ed25519 -N '' -C forge-web-deploy -f '~/.ssh/forge-web-deploy'
+    ssh <host> cat '~/.ssh/forge-web-deploy.pub'
+    ```
+
+    then declare it and converge:
+
+    ```json
+    "repositories": { "web": { "repo": "acme/web", "deployKey": "~/.ssh/forge-web-deploy" } }
+    ```
+
+    `forge team converge` refuses a key file that is missing, a link, another
+    user's, or of a mode other than 600. The key never enters a container.
+    The pull requests' state still comes from your machine (`forge sync`).
+  - **an interval**, from your machine while it is connected:
+
+    ```bash
+    forge sync --watch        # every 5 minutes; --watch 10 for every 10
+    ```
+
+  - **your trigger**, one pass:
+
+    ```bash
+    forge sync
+    ```
+
+  `forge sync` refreshes the origin mirror of each repository without a
+  deploy key (through your SSH agent: a hardware key asks for a touch per
+  repository), reads with `gh` the state of the pull requests of every ticket
+  in `pr-review`, and tells the host which are merged. Without `gh`, or logged
+  out, it refreshes the mirrors and says it read no pull request. `forge pilot`
+  and `forge team sync` keep refreshing as before.
+
+A ticket over several repositories, or built on another ticket's stack, is
+not handled yet.
+
 ### The local VM day to day
 
 - `limactl stop forge-local` / `limactl start forge-local`. Agents stop with
@@ -839,6 +905,7 @@ link):
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
 | `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
+| `forge sync [--watch [<minutes>]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60); needs `gh auth login` for the pull requests |
 | `forge cancel <ticket> [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay |
 
 Run on the host, over `ssh`:
@@ -1023,7 +1090,9 @@ Both files live on the host and are optional; `forge setup` reads them.
     [step 3](#3-set-up-a-project).
     - `repositories`: at least one, keyed by a name of lowercase letters,
       digits and single dashes (`web`, `api-2`), each `{"repo": "owner/repo",
-      "lfs": false}`;
+      "lfs": false}`, with an optional `specDir` and an optional `deployKey`
+      (a read-only key file on the host, `~/…` allowed, mode 600: see
+      [Several tickets at once](#several-tickets-at-once));
     - `executors`: `count` (1 to 16, required), `memory` (a size; the
       profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`;
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its
@@ -1088,7 +1157,7 @@ Until `teams` and `pilot` are gone from the config, every host command
 | An agent escapes its container | Unprivileged container, seccomp, capability drops, Incus' AppArmor profile. It lands in the host VM, not on your machine |
 | A container reaches your LAN, the cloud metadata service, the host or another container | The `forge-egress` network ACL rejects private, link-local, CGNAT and multicast ranges; IPv6 is off on the bridge |
 | An agent sends code or tokens out | Accepted in the default open mode. Strict mode limits egress to your allowlist |
-| An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes |
+| An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes. An optional deploy key stays on the host, read-only, one repository per key |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge hc-exec` serves only the project's containers, from your SSH session, never from a container |
 | An agent abuses the channel to the host | An executor's socket answers three verbs, `ask`, `done` and `status` (`ask` and `done` hand the mission back, nothing more); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
 | An agent edits the tickets | The ticket base and the orchestrator's state (its cursor) are mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |

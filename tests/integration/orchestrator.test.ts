@@ -18,6 +18,7 @@ import { join, relative } from "node:path";
 import { CONTROL, executorName } from "../../cli/lib/project.ts";
 import { openMarkdownBase } from "../../cli/lib/tickets/markdown-base.ts";
 import { hashBrief, writeLinks } from "../../cli/lib/orchestrator/links.ts";
+import { branchRecord } from "../../cli/lib/branch-records.ts";
 import { ENABLED, incus, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
@@ -250,4 +251,102 @@ test("the orchestrator's state survives the control: deleted and created again, 
   assert.equal(await cursorNow(), cursor);
   assert.notEqual(h!.inControl(["test", "-e", `${STATE}.moving`]).status, 0, "the copy set aside is gone");
   assert.ok((await resumedAfter()).startsWith(`[orchestrator] state: after event ${after}`), journal());
+});
+
+// Conflits et rafraîchissement (décision 48) : deux tickets d'un dépôt, tous
+// deux passés par la QA. Le premier arrive sur la base du miroir d'origine ;
+// un changement d'un autre fichier ne renvoie pas le second au développement,
+// un changement des mêmes lignes le renvoie au rebase, et sa fiche dit qu'il
+// est posé sur la nouvelle pointe.
+function writeOne(base: string, id: string) {
+  const dir = join(base, id);
+  mkdirSync(join(dir, "subtasks"), { recursive: true });
+  writeFileSync(join(dir, "ticket.md"),
+    `id: ${id}\ntitle: Ticket ${id}\nstatus: dev\npriority: 0\nrepositories: ${REPO}:main\n\nLe ticket ${id}.\n`);
+  writeFileSync(join(dir, "subtasks", "1.md"),
+    `id: ${id}.1\nrepository: ${REPO}\nposition: 1\nrank: 1\nstatus: ready\nkind: implementation\n` +
+    `fixes:\nreason:\nbranch:\npr:\n\nÉcris ${id}.1.txt.\n`);
+}
+
+// Un commit sur `main` du miroir d'origine, fait dans un clone jetable puis
+// rapporté par le miroir lui-même (un fetch, sans rien pousser).
+function commitOnOrigin(file: string, text: string) {
+  const work = join(h!.root, `origin-work-${Date.now()}`);
+  git(["clone", "-q", h!.origin, work], h!.root);
+  writeFileSync(join(work, file), text);
+  git(["add", file], work);
+  git(["-c", "user.name=Peer", "-c", "user.email=peer@example.com", "commit", "-q", "-m", `peer: ${file}`], work);
+  git(["--git-dir", h!.origin, "fetch", "-q", work, "+HEAD:refs/heads/main"], h!.root);
+  rmSync(work, { recursive: true, force: true });
+  return git(["--git-dir", h!.origin, "rev-parse", "refs/heads/main"], h!.root);
+}
+
+test("several tickets on one repository: a base that moved leaves a reviewed ticket alone, a conflict sends it back to a rebase", { skip: !ENABLED }, async (t: TestContext) => {
+  if (!flowed) return t.skip("the flow above did not run");
+  const PAIR = ["T-3", "T-4"];
+  const base = openMarkdownBase(h!.ticketBase);
+  // The QA missions of the flow above are not played: the human releases them.
+  for (const name of EXECUTORS) h!.forge(["team", "release", name]);
+  for (const id of PAIR) writeOne(h!.ticketBase, id);
+  const clone = `/workspace/${REPO}`;
+
+  // Each executor plays its mission: a commit and done for a dev mission, an ok
+  // for a QA, until both tickets wait for the human's review.
+  const played = new Set<string>();
+  const until = async (what: string, ok: () => Promise<boolean>, play: boolean) => {
+    const deadline = Date.now() + DEADLINE_MS;
+    while (Date.now() < deadline) {
+      if (await ok()) return;
+      for (const name of EXECUTORS) {
+        const held = play ? await heldBy(name) : null;
+        if (held === null || played.has(`${held.kind} ${held.id}`)) continue;
+        if (held.kind === "dev") {
+          must(`commit ${held.id}`, await h!.asAiuser(name, ["sh", "-c",
+            `cd ${clone} && echo '${held.id}' > '${held.id}.txt' && git add '${held.id}.txt' && git commit -q -m '${held.id}'`]));
+          must(`done ${held.id}`, await h!.asAiuser(name, ["forge-team", "done"]));
+        } else if (held.kind === "qa") {
+          const qa = { ticket: held.id, verdict: "ok", defects: [], ran: [`cat ${held.id}.1.txt`] };
+          must("write the QA report", await h!.asAiuser(name, ["sh", "-c", "cat > /tmp/qa.json"], JSON.stringify(qa)));
+          must(`done the QA of ${held.id}`, await h!.asAiuser(name, ["forge-team", "done", "--qa-report-file", "/tmp/qa.json"]));
+        } else continue;
+        played.add(`${held.kind} ${held.id}`);
+      }
+      await pause(POLL_MS);
+    }
+    assert.fail([`${what}: not in ${DEADLINE_MS / 1000} s (played: ${[...played].join(", ") || "none"})`,
+      raw("the orchestrator's journal", h!.inControl(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "50"])),
+      `the ticket base:\n${dumpBase(h!.ticketBase)}`].join("\n"));
+  };
+  const status = async (id: string) => (await base.getTicket({ id })).status;
+  await until("both tickets in human-review", async () => (await status("T-3")) === "human-review" && (await status("T-4")) === "human-review", true);
+
+  // T-3 lands on main (a fast-forward), then a peer changes another file: T-4
+  // is behind, merges cleanly, and stays as it is for three turns.
+  git(["--git-dir", h!.origin, "fetch", "-q", h!.teamMirror, "+refs/heads/agent/T-3.1:refs/heads/main"], h!.root);
+  commitOnOrigin("README.peer", "another file\n");
+  await pause(35_000);
+  assert.equal(await status("T-4"), "human-review", dumpBase(h!.ticketBase));
+  for (const name of EXECUTORS) assert.equal(await heldBy(name), null, `${name} holds a mission`);
+
+  // A peer writes T-4.1.txt on main: the same lines, a conflict. T-4 goes back
+  // to dev, a rebase mission on T-4.1 is handed out.
+  const tip = commitOnOrigin("T-4.1.txt", "the peer's T-4.1\n");
+  let rebaser: string | null = null;
+  const deadline = Date.now() + DEADLINE_MS;
+  while (rebaser === null && Date.now() < deadline) {
+    for (const name of EXECUTORS) {
+      const held = await heldBy(name);
+      if (held?.kind === "rebase" && held.id === "T-4.1") rebaser = name;
+    }
+    if (rebaser === null) await pause(POLL_MS);
+  }
+  assert.ok(rebaser, `no rebase mission for T-4.1:\n${dumpBase(h!.ticketBase)}`);
+  assert.equal(await status("T-4"), "dev");
+  assert.ok((await base.listComments({ ticket: "T-4" })).comments.some((c) =>
+    c.author === "orchestrator" && c.text.startsWith("[forge rebase] agent/T-4.1 conflicts with origin/main")), dumpBase(h!.ticketBase));
+  // The agent rebases, keeping its own side of the conflict, and reports done.
+  must("rebase T-4.1", await h!.asAiuser(rebaser, ["sh", "-c",
+    `cd ${clone} && git fetch -q origin && git rebase -q -X theirs origin/main`]));
+  must("done the rebase", await h!.asAiuser(rebaser, ["forge-team", "done"]));
+  assert.equal(branchRecord(REPO, "agent/T-4.1")?.builtOn, tip);
 });

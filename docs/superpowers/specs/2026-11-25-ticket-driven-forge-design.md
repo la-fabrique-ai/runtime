@@ -187,14 +187,16 @@ request on the sub-task.
   sub-task on top of the stack.
 - A ticket may start from the top of another ticket's stack: the cascade then
   crosses tickets, and a fix in the first rebases the second's stack too.
-- **When the base moves** (the human merged another ticket, then a gesture
-  refreshed the origin mirror), open stacks are not rebased at once. Before
-  each QA, the orchestrator compares a stack's base with the base's current
-  tip; if it moved, the stack is rebased bottom-up first, with the same
-  rebase missions as the cascade. The QA then tests what merging will really
-  give, and a refresh does not cost a rebase of every open stack. If the base
-  moves again between the QA and the ship, GitHub shows any conflict, and the
-  Pilot creates a rebase.
+- **When the base moves** (another ticket or another developer's change
+  reached it, then the origin mirror was refreshed), a stack is rebased only
+  when it conflicts with the base (decision 48 of
+  `2026-11-30-conflicts-and-sync-design.md`): the host tries the merge of the
+  stack's top with the base's tip, before each QA and at every turn for a
+  ticket in `human-review` or `pr-review`. A conflict sends the ticket back to
+  development: its lowest sub-task gets a rebase mission, the cascade rebases
+  the rest, and a QA follows (decision 49). A base that only moved changes
+  nothing. A sub-task whose pull request is merged leaves the stack
+  (decision 50).
 - The pull requests: A → `main`, B → `agent/A`, C → `agent/B`, linked as a
   GitHub stack, merged bottom-up by the human.
 
