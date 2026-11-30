@@ -7,7 +7,8 @@
 //
 // Le canal ne rend jamais un chemin, une trace ni une credential : seulement le
 // message d'une ConnectorError, d'une RuleError ou de sa propre validation ;
-// toute autre erreur est `internal error`. Rien ici n'écrit dans une session.
+// un refus de l'hôte est rendu tel quel ; toute autre erreur est `internal error`.
+// Rien ici n'écrit dans une session.
 //
 // Le même code sert une seconde socket, le canal réservé (plan 3d) : ses
 // verbes sont les gestes de l'humain qui changent un statut (`shipped`,
@@ -20,7 +21,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
-import type { HostApi } from "./host.ts";
+import { HostError, type HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
@@ -825,7 +826,8 @@ export async function handleChannel(d: ChannelDeps, line: string, verbs: Channel
     const { op, req } = parse(line, verbs === "human" ? HUMAN_VERBS : VERBS);
     return await run(d, op, req);
   } catch (e) {
-    if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError) return { ok: false, error: e.message };
+    // Un refus de l'hôte dit quoi faire (une base absente, un dépôt non déclaré) : tel quel.
+    if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError || e instanceof HostError) return { ok: false, error: e.message };
     return { ok: false, error: "internal error" };
   }
 }

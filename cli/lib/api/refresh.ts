@@ -33,8 +33,11 @@ function lastFetched(mirror: string): number {
 }
 
 const firstLine = (s: string, code: number) => (s.trim().split("\n").at(-1) ?? "").slice(0, 500) || `exit code ${code}`;
-const why = (r: { stderr: string; code: number; timedOut?: boolean }, what: string, ms: number) =>
-  r.timedOut ? `${what} timed out after ${ms / 1000} s` : firstLine(r.stderr, r.code);
+// Un fetch coupé par son délai nomme la parade, avec le vrai nom du dépôt :
+// le rafraîchissement depuis la machine de l'humain n'a pas de délai.
+const why = (r: { stderr: string; code: number; timedOut?: boolean }, what: string, ms: number, name: string) =>
+  r.timedOut ? `${what} timed out after ${ms / 1000} s: run forge team sync ${name} from your machine, which has no time limit`
+    : firstLine(r.stderr, r.code);
 
 export async function refreshKeyed(
   ctx: Context, p: ProjectConfig, now: Date,
@@ -54,12 +57,12 @@ export async function refreshKeyed(
     const key = hostPath(r.deployKey);
     const f = await refreshMirror(ctx, mirror, r.repo, undefined, key, FETCH_MS);
     if (f.code !== 0) {
-      failed.push({ repository: name, error: why(f, "git fetch", FETCH_MS) });
+      failed.push({ repository: name, error: why(f, "git fetch", FETCH_MS, name) });
       continue;
     }
     try {
       // Un dépôt encore vide n'a rien à rafraîchir de plus ; il est rafraîchi quand même.
-      if ((await learnBase(ctx, name, r.repo, mirror, { key })) === null) {
+      if ((await learnBase(ctx, p, name, r.repo, mirror, { key })) === null) {
         refreshed.push(name);
         continue;
       }
@@ -71,7 +74,7 @@ export async function refreshKeyed(
     if (r.lfs) {
       const l = await fetchMirrorLfs(ctx, mirror, r.repo, undefined, key, LFS_FETCH_MS);
       if (l.code !== 0) {
-        failed.push({ repository: name, error: `LFS: ${why(l, "git lfs fetch", LFS_FETCH_MS)}` });
+        failed.push({ repository: name, error: `LFS: ${why(l, "git lfs fetch", LFS_FETCH_MS, name)}` });
         continue;
       }
     }

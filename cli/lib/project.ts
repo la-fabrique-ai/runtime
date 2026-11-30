@@ -51,7 +51,7 @@ export async function ensureRepoMirrors(ctx: Context, p: ProjectConfig): Promise
     await ensureMirror(ctx, origin, repo, undefined, key);
     // La branche par défaut, relue à chaque converge ; un dépôt sans commit est
     // dit, et les autres convergent (première installation, §6.1).
-    if ((await learnBase(ctx, name, repo, origin, { always: true, key })) === null) {
+    if ((await learnBase(ctx, p, name, repo, origin, { always: true, key })) === null) {
       ctx.err(`WARNING: ${EMPTY_REPO(name, repo)}`);
       await ensureBareTeamMirror(ctx, repoTeamMirror(name));
       continue;

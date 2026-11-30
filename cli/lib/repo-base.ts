@@ -4,7 +4,7 @@
 // miroirs dans `bases.json`. Une base déclarée dans la config l'emporte.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "./context.ts";
+import { ForgeError, type Context } from "./context.ts";
 import { HOST_GIT_CWD, GITHUB, remoteDefaultBranch, type GitRemote } from "./mirror.ts";
 import { mirrorsDir } from "./paths.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -57,21 +57,40 @@ export async function knownBase(ctx: Context, p: ProjectConfig, name: string, mi
   return has.code === 0 && has.stdout.trim() !== "" ? branch : null;
 }
 
-// Après un clone ou un fetch du miroir d'origine : la branche par défaut,
-// lue chez le distant quand `always` (converge), quand aucune n'est retenue, ou
-// quand celle retenue n'est plus dans le miroir ; sinon gardée telle quelle,
-// pour ne pas ouvrir une connexion de plus (une touche de clé matérielle) à
-// chaque rafraîchissement. Rend la base ; null : le dépôt n'a pas de commit.
+// Après un clone ou un fetch du miroir d'origine : la base du dépôt.
+// - Un miroir sans aucune branche est un dépôt sans commit : null, sans
+//   demander au distant.
+// - Une base déclarée dans la config se passe du distant.
+// - Sinon, la branche par défaut, lue chez le distant quand `always` (converge),
+//   quand aucune n'est retenue, ou quand celle retenue n'est plus dans le
+//   miroir ; gardée telle quelle autrement, pour ne pas ouvrir une connexion de
+//   plus (une touche de clé matérielle) à chaque rafraîchissement.
+// - Un distant illisible (pas d'agent transmis) est un avertissement : la base
+//   retenue, ou à défaut celle que vise le HEAD du miroir.
 export async function learnBase(
-  ctx: Context, name: string, ownerRepo: string, mirror: string, opts: { always?: boolean; key?: string; remote?: GitRemote } = {},
+  ctx: Context, p: ProjectConfig, name: string, ownerRepo: string, mirror: string,
+  opts: { always?: boolean; key?: string; remote?: GitRemote } = {},
 ): Promise<string | null> {
-  const known = readBases()[name];
-  if (!opts.always && typeof known === "string") {
-    const r = await ctx.exec(["git", `--git-dir=${mirror}`, "rev-parse", "--verify", "--quiet", `refs/heads/${known}`],
-      { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" } });
-    if (r.code === 0) return known;
+  const git = (args: string[]) => ctx.exec(["git", `--git-dir=${mirror}`, ...args], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" } });
+  const heads = await git(["for-each-ref", "--count=1", "--format=%(refname)", "refs/heads"]);
+  if (heads.code === 0 && heads.stdout.trim() === "") {
+    recordBase(name, null);
+    return null;
   }
-  const branch = await remoteDefaultBranch(ctx, ownerRepo, opts.remote ?? GITHUB, opts.key);
-  recordBase(name, branch);
-  return branch;
+  const configured = p.repositories[name]?.base ?? null;
+  if (configured !== null) return configured;
+  const known = readBases()[name];
+  if (!opts.always && typeof known === "string" && (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${known}`])).code === 0) {
+    return known;
+  }
+  try {
+    const branch = await remoteDefaultBranch(ctx, ownerRepo, opts.remote ?? GITHUB, opts.key);
+    recordBase(name, branch);
+    return branch;
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    const fallback = typeof known === "string" ? known : await knownBase(ctx, p, name, mirror);
+    ctx.err(`WARNING: ${e.message}; kept ${fallback ?? "no base"}`);
+    return fallback;
+  }
 }

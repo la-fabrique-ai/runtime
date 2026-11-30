@@ -33,6 +33,8 @@ afterEach(() => {
 const RULES: ExecRule[] = [
   // Chaque dépôt a une branche par défaut, `main`, sauf quand un test dit autre chose.
   { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" },
+  // Chaque miroir d'origine a une branche : le dépôt n'est pas vide.
+  { match: "for-each-ref --count=1", stdout: "refs/heads/main\n" },
   { match: "git config --global --includes user.name", stdout: "Host User\n" },
   { match: "git config --global --includes user.email", stdout: "host@example.com\n" },
 ];
@@ -720,7 +722,7 @@ test("status says when a ticket's base moved", async () => {
 
 // Première installation, plan 1, tâche 1 : un dépôt vide est dit, les autres convergent.
 test("converge warns of a repository with no commit, with the command to run, and still creates the other's mirrors", async () => {
-  const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "" }]);
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "repo-web.git for-each-ref --count=1", stdout: "" }]);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
   assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
   const calls = ctx.calls.map((c) => c.join(" "));
@@ -730,7 +732,7 @@ test("converge warns of a repository with no commit, with the command to run, an
 
 test("team repositories says each repository's base: the remote's default branch, or null for an empty one", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "ref: refs/heads/develop\tHEAD\nabc\tHEAD\n" },
-    { match: "ls-remote --symref git@github.com:o/API.git", stdout: "" }]);
+    { match: "repo-api.git for-each-ref --count=1", stdout: "" }]);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
   const r = project().ctx;
   assert.equal(await cmdTeam(r, ["repositories"]), 0);
@@ -739,7 +741,7 @@ test("team repositories says each repository's base: the remote's default branch
 });
 
 test("team sync of an empty repository warns with the same sentence, and exits 0", async () => {
-  const { ctx } = project(undefined, [{ match: "ls-remote --symref", stdout: "" }]);
+  const { ctx } = project(undefined, [{ match: "for-each-ref --count=1", stdout: "" }]);
   mkdirSync(join(home, "mirrors", "repo-web.git"), { recursive: true });
   assert.equal(await cmdTeam(ctx, ["sync", "web"]), 0);
   assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
@@ -753,4 +755,11 @@ test("team retry sends retry for the ticket through the reserved channel and pri
   const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
   assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "retry", id: "T-1" });
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { cleared: 2 });
+});
+
+// Un distant qu'on ne peut pas lire (pas d'agent transmis) n'arrête pas converge : un avertissement, et la base d'avant.
+test("converge with a remote it cannot read warns and goes on, keeping the base it knew", async () => {
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: cannot read the default branch of o/web: Permission denied (publickey)")), ctx.err_lines.join("\n"));
 });

@@ -22,6 +22,7 @@ afterEach(() => {
 
 // Le distant a une branche par défaut : le dépôt n'est pas vide.
 const HAS_MAIN = { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" };
+const HAS_HEADS = { match: "for-each-ref --count=1", stdout: "refs/heads/main\n" };
 
 const project = (lfs = false): ProjectConfig => ({
   repositories: { web: { repo: "o/web", lfs, specDir: null, deployKey: null, base: null } },
@@ -49,7 +50,7 @@ test("mirror paths", () => {
 });
 
 test("ensureRepoMirrors clones once and initialises the team mirror", async () => {
-  const ctx = fakeContext({ rules: [HAS_MAIN] });
+  const ctx = fakeContext({ rules: [HAS_MAIN, HAS_HEADS] });
   await ensureRepoMirrors(ctx, project());
   const clones = ctx.calls.filter((c) => c.includes("clone"));
   assert.equal(clones.length, 1);
@@ -61,13 +62,13 @@ test("ensureRepoMirrors clones once and initialises the team mirror", async () =
 test("ensureRepoMirrors fetches LFS only when asked, and never clones an existing mirror", async () => {
   mkdirSync(repoOriginMirror("web"), { recursive: true });
   mkdirSync(repoTeamMirror("web"), { recursive: true });
-  const ctx = fakeContext({ rules: [{ match: "--get remote.origin.url", stdout: "git@github.com:o/web.git\n" }, HAS_MAIN] });
+  const ctx = fakeContext({ rules: [{ match: "--get remote.origin.url", stdout: "git@github.com:o/web.git\n" }, HAS_MAIN, HAS_HEADS] });
   await ensureRepoMirrors(ctx, project(true));
   assert.ok(!ctx.calls.some((c) => c.includes("clone") || c.includes("init")));
   assert.ok(ctx.calls.some((c) => c.includes("lfs")));
 });
 
 test("a failed LFS fetch is fatal", async () => {
-  const ctx = fakeContext({ rules: [{ match: "lfs fetch", code: 1, stderr: "boom" }, HAS_MAIN] });
+  const ctx = fakeContext({ rules: [{ match: "lfs fetch", code: 1, stderr: "boom" }, HAS_MAIN, HAS_HEADS] });
   await assert.rejects(ensureRepoMirrors(ctx, project(true)), /LFS.*boom/);
 });

@@ -89,6 +89,15 @@ link):
 | `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
 | `forge sync [--watch [<minutes>]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60); needs `gh auth login` for the pull requests |
 | `forge cancel <ticket> [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay |
+| `forge retry <ticket> [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status |
+
+`forge ship`, `forge comments`, `forge pilot`, `forge ticket`, `forge cancel`
+and `forge retry` take a ticket, which can be left out: at a terminal, the
+command offers the tickets it applies to (for `ship`, those in
+`human-review`), the only one directly; in a script, it prints its usage with
+those tickets. `forge ship`, `forge fetch <ticket>` and `forge comments` work
+in the ticket's repository's clone recorded on this machine, wherever they
+are run from (see [The working clone](project.md#the-working-clone)).
 
 Run on the host, over `ssh`:
 

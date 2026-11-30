@@ -157,6 +157,6 @@ export async function selectHost(ctx: Context, wanted?: string): Promise<LaptopH
   if (hosts.length === 0) throw new ForgeError("no forge host yet: run forge install");
   if (hosts.length === 1) return hosts[0];
   const i = await ctx.prompt.pick("Host", hosts.map((h) => h.name));
-  if (i === null) throw new ForgeError("several forge hosts: pass --host <name>");
+  if (i === null) throw new ForgeError(`several forge hosts: pass --host with one of ${hosts.map((h) => h.name).join(", ")}`);
   return hosts[i - 1];
 }

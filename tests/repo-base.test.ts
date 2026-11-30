@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../cli/lib/context.ts";
 import { remoteDefaultBranch, type GitRemote } from "../cli/lib/mirror.ts";
-import { recordBase, repoBase } from "../cli/lib/repo-base.ts";
+import { learnBase, recordBase, repoBase } from "../cli/lib/repo-base.ts";
 import type { ProjectConfig } from "../cli/lib/project-config.ts";
 
 let dir: string;
@@ -53,4 +53,21 @@ test("a configured base wins over the recorded default branch; without either, n
   assert.equal(repoBase(project("release"), "web"), "release");
   recordBase("web", null);
   assert.equal(repoBase(project(null), "web"), null);
+});
+
+test("learnBase: a mirror with no branch is an empty repository, without asking the remote; a configured base needs no remote either", async () => {
+  git(["init", "-q", "--bare", "empty.git"]);
+  const ctx = createContext();
+  // A remote that cannot be reached: never asked for an empty mirror.
+  const nowhere = local(join(dir, "nowhere.git"));
+  assert.equal(await learnBase(ctx, project(null), "web", "o/web", join(dir, "empty.git"), { always: true, remote: nowhere }), null);
+  git(["init", "-q", "-b", "trunk", "work"]);
+  git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], join(dir, "work"));
+  git(["clone", "-q", "--bare", "work", "full.git"]);
+  assert.equal(await learnBase(ctx, project("release"), "web", "o/web", join(dir, "full.git"), { always: true, remote: nowhere }), "release");
+  // Unreadable remote, nothing recorded: the mirror's own HEAD, with a warning.
+  const warned: string[] = [];
+  const quiet = { ...ctx, err: (l: string) => void warned.push(l) };
+  assert.equal(await learnBase(quiet, project(null), "web", "o/web", join(dir, "full.git"), { always: true, remote: nowhere }), "trunk");
+  assert.match(warned.join("\n"), /cannot read the default branch of o\/web/);
 });

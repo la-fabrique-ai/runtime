@@ -1203,7 +1203,7 @@ test("refresh: a fetch that times out is reported under failed with its time lim
   fetchedAgo("web", 10 * 60_000);
   fetchedAgo("api", 1 * 60_000);
   assert.deepEqual(await call(CONTROL, { op: "refresh" }), {
-    ok: true, refreshed: [], failed: [{ repository: "web", error: "git fetch timed out after 120 s" }],
+    ok: true, refreshed: [], failed: [{ repository: "web", error: "git fetch timed out after 120 s: run forge team sync web from your machine, which has no time limit" }],
   });
 });
 

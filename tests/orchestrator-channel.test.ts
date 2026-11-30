@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
-import type { HostApi } from "../cli/lib/orchestrator/host.ts";
+import { HostError, type HostApi } from "../cli/lib/orchestrator/host.ts";
 import { setLinksOnHost, writeBriefOnHost } from "../cli/lib/briefs-host.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
@@ -772,3 +772,14 @@ test("retry on the reserved channel forgets the ticket's waits; the Pilot's chan
   assert.equal(pilot.ok, false);
   assert.match((pilot as { error: string }).error, /retry/);
 });
+
+// Un refus de l'hôte dit pourquoi, jamais « internal error ».
+test("a refusal of the host reaches the Pilot as it is said, not as an internal error", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  d.host = { base: async () => { throw new HostError("repository web is not declared in the project"); } } as unknown as HostApi;
+  assert.deepEqual(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", text: "a" }] }),
+    { ok: false, error: "repository web is not declared in the project" });
+});
+

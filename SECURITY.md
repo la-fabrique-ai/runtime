@@ -39,8 +39,9 @@ What the shipping of a ticket is meant to guarantee:
   `human-client.ts` in the control container as that user, for the human's
   gestures from their machine. Its verbs: `shipped` (a reviewed
   ticket's pull request links, then `pr-review`), `merged` (`pr-review` to
-  `done`), `pr-states` (the merged pull requests), `peer-comments`, `answer`
-  and `cancel`. The Pilot's channel has none of them, and the
+  `done`), `pr-states` (the merged pull requests), `peer-comments`, `answer`,
+  `cancel` and `retry` (the orchestrator forgets its waits for a ticket: it
+  changes no status, it only shortens a wait). The Pilot's channel has none of them, and the
   reserved one has none of the Pilot's.
 - **The force push.** `forge ship` rewrites only a branch of the ticket it
   ships, with `--force-with-lease` on the exact commit the last ship of that
@@ -113,6 +114,9 @@ What the shipping of a ticket is meant to guarantee:
   the config declares, with time limits (`ConnectTimeout`, `ServerAliveInterval`,
   and 120 s for a `refresh` fetch). It never enters a container, and no command
   prints it. The host still cannot push.
+- **`base` answers the control container** with a repository's base branch
+  and whether the host's origin mirror has a branch: a read of the mirror,
+  for declared repositories only, nothing written.
 - **`refresh` lets the control container make the host fetch**: an API verb
   of the control's socket only, with no field. The host fetches only the
   declared repositories that have a deploy key, only from their declared

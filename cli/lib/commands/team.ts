@@ -542,7 +542,7 @@ export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: 
   const hint = `Did your SSH agent reach the host? Run forge team sync ${repo} from your machine: it forwards the agent.`;
   const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
   if (r.code !== 0) throw new ForgeError(`refreshing the mirror of ${ownerRepo} failed: ${r.stderr.trim() || `exit code ${r.code}`}\n${hint}`);
-  if ((await learnBase(ctx, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
+  if ((await learnBase(ctx, p, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
     ctx.err(`WARNING: ${EMPTY_REPO(repo, ownerRepo)}`);
     return;
   }
