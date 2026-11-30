@@ -2,6 +2,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdAnswer } from "../cli/lib/commands/answer.ts";
@@ -39,4 +40,50 @@ test("an empty answer is refused before any call", async () => {
   const ctx = fakeContext({ tty: false });
   await assert.rejects(cmdAnswer(ctx, "T-3", "2", { host: "forge-local", stdin: async () => " \n\n" }), /the answer is empty/);
   assert.deepEqual(ctx.calls, []);
+});
+
+// Au terminal, par un vrai flux (pas un stdin injecté) : la réponse finit par
+// une ligne « . », et la confirmation se lit ensuite sur le même flux. Un flux
+// terminé (Ctrl-D) envoie ce qui a été tapé sans demander : plus rien à lire.
+const WHOLE = `${JSON.stringify({
+  version: 1,
+  ticket: { id: "T-3", title: "Cart", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
+  held: false, lastQa: null, briefs: [],
+  subtasks: [{ id: "T-3.1", repository: "web", position: 1, rank: 1, status: "ready", kind: "implementation", fixes: null, reason: null, branch: null, pr: null, text: "t" }],
+  requests: [{ id: "2", subtask: "T-3.1", text: "Which limit?", recommended: "100", answer: null }],
+  comments: [], mission: { spec: null, answers: null, split: null },
+})}\n`;
+const terminal = (): PassThrough & { isTTY: boolean } => Object.assign(new PassThrough(), { isTTY: true });
+const rules = () => [
+  { match: "'forge' 'team' 'ticket-read' 'T-3'", stdout: WHOLE },
+  { match: "'forge' 'team' 'answer' 'T-3' '2'", stdout: "" },
+];
+const sent = (ctx: ReturnType<typeof fakeContext>) => {
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("'answer'"));
+  return i < 0 ? null : ctx.execOptions[i]!.input!;
+};
+
+test("at a terminal, the answer ends with a line holding only a dot, then the confirmation is read from the same stream", async () => {
+  const input = terminal();
+  const ctx = fakeContext({ rules: rules() });
+  // The answer and the confirmation in one chunk, as a fast typist or a paste gives them.
+  input.write("100 per page\nthen 50\n.\n1\n");
+  assert.equal(await cmdAnswer(ctx, "T-3", "2", { host: "forge-local", input }), 0);
+  assert.equal(sent(ctx), "100 per page\nthen 50\n");
+  assert.ok(ctx.out_lines.some((l) => l.includes("end it with a line holding only a dot")), ctx.out_lines.join("\n"));
+  assert.ok(ctx.err_lines.some((l) => l.includes("Send this answer to T-3, request 2?")), ctx.err_lines.join("\n"));
+  const no = terminal();
+  const refused = fakeContext({ rules: rules() });
+  no.write("maybe\n.\n2\n");
+  assert.equal(await cmdAnswer(refused, "T-3", "2", { host: "forge-local", input: no }), 1);
+  assert.equal(sent(refused), null);
+});
+
+test("at a terminal, an input that ended (Ctrl-D) sends what was typed without asking, and says so", async () => {
+  const input = terminal();
+  const ctx = fakeContext({ rules: rules() });
+  input.end("100 per page\n");
+  assert.equal(await cmdAnswer(ctx, "T-3", "2", { host: "forge-local", input }), 0);
+  assert.equal(sent(ctx), "100 per page\n");
+  assert.ok(ctx.err_lines.some((l) => l.includes("the input ended: sent without asking")), ctx.err_lines.join("\n"));
 });

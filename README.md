@@ -483,8 +483,9 @@ forge answer T-3 2 < answer.md # answer request 2 of T-3, without the Pilot
 What waits for you, in this order: a ticket held after two failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
 `forge ticket` prints each open request with the command that answers it;
-`forge answer` at a terminal shows the request, reads your answer until
-Ctrl-D, and asks before sending it. Each reading command has `--json`, one
+`forge answer` at a terminal shows the request, reads your answer until a
+line holding only a dot (`.`), and asks before sending it (end it with Ctrl-D
+instead, and it is sent without asking). Each reading command has `--json`, one
 line whose fields are described in [docs/reading.md](docs/reading.md): the
 contract the Herdr App screens are built on. Nothing is cached: each call
 reads the host as it is. `forge answer` and `forge cancel` are the only ones
