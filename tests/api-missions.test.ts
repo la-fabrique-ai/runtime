@@ -1153,7 +1153,8 @@ test("refresh: only a repository with a deploy key, fetched more than five minut
   assert.deepEqual(await call(CONTROL, { op: "refresh" }), { ok: true, refreshed: ["web"], failed: [] });
   assert.deepEqual(fetches().map((c) => c.includes("git@github.com:o/web.git")), [true]);
   const i = ctx.calls.findIndex((c) => c.includes("fetch"));
-  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -i '\/keys\/web' /);
+  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -F \/dev\/null -i '\/keys\/web' /);
+  assert.equal(ctx.execOptions[i]?.timeoutMs, 120_000);
   assert.deepEqual(d.journal.entries(), []);
   // Tenté à l'instant : pas de second fetch au tour suivant.
   assert.deepEqual(await call(CONTROL, { op: "refresh" }), { ok: true, refreshed: [], failed: [] });
@@ -1192,4 +1193,15 @@ test("stack: the trial merge takes the branch's builtOn as its merge base when i
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 1 }, { match: "merge-tree", code: 0 }]);
   await call(CONTROL, { op: "stack", branches: [top] });
   assert.ok(!joined().find((c) => c.includes("merge-tree"))!.includes("--merge-base"));
+});
+
+// Suites de la PR 222, 1 : un fetch qui dépasse son délai est un échec, nommé.
+test("refresh: a fetch that times out is reported under failed with its time limit", async () => {
+  setup([{ match: "git@github.com:o/web.git", code: 124, timedOut: true }]);
+  d = { ...d, ctx, cfg: keyed() };
+  fetchedAgo("web", 10 * 60_000);
+  fetchedAgo("api", 1 * 60_000);
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), {
+    ok: true, refreshed: [], failed: [{ repository: "web", error: "git fetch timed out after 120 s" }],
+  });
 });

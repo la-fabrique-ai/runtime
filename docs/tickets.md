@@ -285,7 +285,9 @@ case.
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,
   `human-review` or `pr-review` alike: its lowest sub-task gets a rebase
-  mission (the ticket says why, in a `[forge rebase]` comment), the stack
+  mission (a ticket sent back after its QA, from `human-review` or
+  `pr-review`, says why in a `[forge rebase]` comment; one sent back from
+  `qa` gets none), the stack
   above is rebased in cascade, the ticket goes through QA again and comes back
   to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile). Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
