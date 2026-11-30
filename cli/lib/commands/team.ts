@@ -57,6 +57,7 @@ const USAGE = `Usage: forge team converge
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
        forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
+       forge team retry <ticket>   (forget the orchestrator's waits for a ticket: forge retry)
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
@@ -87,7 +88,7 @@ export type TicketLine = {
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states",
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read", "repositories",
 ];
 
@@ -119,6 +120,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
     case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
+    case "retry": return retryCommand(ctx, a);
     // La réponse de l'humain sur stdin, jamais dans un argv (forge answer).
     case "answer": return humanGesture(ctx, a, async (id) => {
       if (b === undefined || !/^[1-9][0-9]{0,8}$/.test(b)) throw new ForgeError("forge team answer <ticket> <n>: n is a request number");
@@ -763,7 +765,10 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   if (typeof t === "number") return t;
   const m = await readControl(ctx, ["forge-team", "mission", id, "--json"]);
   if (typeof m === "number") return m;
-  const reply = t as { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; briefs?: { path: string; hash: string | null }[] };
+  const reply = t as {
+    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; briefs?: { path: string; hash: string | null }[];
+    problems?: { text: string; retryAt: string | null }[];
+  };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const comments = ticketComments(id, t);
   const store = briefsDir(p);
@@ -780,6 +785,8 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
     comments: comments.map((c) => ({ id: c.id, author: c.author, kind: c.kind, at: c.at, text: c.text })),
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
+    // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
+    problems: reply.problems ?? [],
   }));
   return 0;
 }
@@ -817,6 +824,24 @@ function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): num
 
 // `forge team pr-states <ticket>` : la liste JSON des sous-tâches fusionnées,
 // sur stdin, au canal réservé ; une ligne `{"done": …}`.
+// `forge team retry <ticket>` : l'orchestrateur oublie les attentes du ticket,
+// par le canal réservé ; `{"cleared":<n>}` sur stdout (lu par forge retry).
+async function retryCommand(ctx: Context, raw: string | undefined): Promise<number> {
+  const id = requireTicketId(raw);
+  const r = await humanClient(ctx, { op: "retry", id });
+  if (r.code !== 0) return r.code;
+  let cleared: unknown;
+  try {
+    cleared = (JSON.parse(r.reply) as { cleared?: unknown }).cleared;
+  } catch {}
+  if (typeof cleared !== "number") {
+    ctx.err("the reserved channel answered something unreadable");
+    return 2;
+  }
+  ctx.out(JSON.stringify({ cleared }));
+  return 0;
+}
+
 async function prStatesCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
   const id = requireTicketId(raw);
   let merged: unknown;

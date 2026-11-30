@@ -584,7 +584,7 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems"]);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
@@ -743,4 +743,14 @@ test("team sync of an empty repository warns with the same sentence, and exits 0
   mkdirSync(join(home, "mirrors", "repo-web.git"), { recursive: true });
   assert.equal(await cmdTeam(ctx, ["sync", "web"]), 0);
   assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
+});
+
+// Première installation, plan 1, tâche 3 : forge team retry, par le canal réservé.
+test("team retry sends retry for the ticket through the reserved channel and prints the count", async () => {
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"cleared":2}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client]);
+  assert.equal(await cmdTeam(ctx, ["retry", "T-1"]), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "retry", id: "T-1" });
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { cleared: 2 });
 });

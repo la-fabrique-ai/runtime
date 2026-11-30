@@ -24,7 +24,7 @@ async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: stri
   await tickets.openRequest({ ticket: t.id, subtask: s.id, text: "Which limit?" });
   const logs: string[] = [];
   const d: ChannelDeps = {
-    tickets, problems: () => ["T-9: something"], log: (l) => void logs.push(l), host: basesHost({}),
+    tickets, problems: () => [{ ticket: null, subtask: null, text: "T-9: something", retryAt: null }], log: (l) => void logs.push(l), host: basesHost({}),
   };
   return { d, tickets, logs, dir };
 }
@@ -744,4 +744,31 @@ test("create-stack on a ticket whose base is not in the origin mirror is refused
     { ok: false, error: "web has no branch main: push it, then run forge team sync web" });
   assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
   assert.equal((await tickets.getTicket({ id })).status, "spec");
+});
+
+// Première installation, plan 1, tâche 3.
+test("tickets: each ticket carries its own problems, with their next try; one that names no ticket stays in the reply's problems only", async () => {
+  const { d } = await setup();
+  d.problems = () => [
+    { ticket: "T-1", subtask: "T-1.1", text: "T-1: assign T-1.1 to agent-executor-1: refused", retryAt: "2026-11-30T10:05:00.000Z" },
+    { ticket: null, subtask: null, text: "web: refresh: Permission denied (publickey)", retryAt: null },
+  ];
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; problems: unknown[] }[]; problems: string[] };
+  assert.deepEqual(r.tickets.find((t) => t.id === "T-1")!.problems,
+    [{ text: "T-1: assign T-1.1 to agent-executor-1: refused", retryAt: "2026-11-30T10:05:00.000Z" }]);
+  assert.ok(r.problems.includes("web: refresh: Permission denied (publickey)"));
+  assert.ok(r.tickets.every((t) => t.problems.every((p) => !JSON.stringify(p).includes("refresh"))));
+  assert.deepEqual(await ask(d, { op: "problems" }), { ok: true, problems: ["T-1: assign T-1.1 to agent-executor-1: refused", "web: refresh: Permission denied (publickey)"] });
+});
+
+test("retry on the reserved channel forgets the ticket's waits; the Pilot's channel has no such verb", async () => {
+  const { d } = await setup();
+  const asked: string[] = [];
+  d.retry = (id: string) => (asked.push(id), id === "T-1" ? 2 : 0);
+  assert.deepEqual(await human(d, { op: "retry", id: "T-1" }), { ok: true, cleared: 2 });
+  assert.deepEqual(await human(d, { op: "retry", id: "T-1" }), { ok: true, cleared: 2 });
+  assert.deepEqual(asked, ["T-1", "T-1"]);
+  const pilot = await ask(d, { op: "retry", id: "T-1" });
+  assert.equal(pilot.ok, false);
+  assert.match((pilot as { error: string }).error, /retry/);
 });

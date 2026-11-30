@@ -29,6 +29,7 @@ import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
 import { emptyRepo, noBranch } from "./base-messages.ts";
+import { problemText, type Problem } from "./problems.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, setTotals, splitStorePath, type BriefLink,
 } from "./links.ts";
@@ -37,8 +38,11 @@ import {
 // les verbes des briefs répondent `no brief store`.
 // `host` : l'API de l'hôte, pour `cancel-subtasks` (quelles branches il a vues,
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
+// `retry` : oublie les attentes d'un ticket (forge retry), rend leur nombre ;
+// seul le canal réservé le sert.
 export type ChannelDeps = {
-  tickets: Connector; problems: () => string[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
+  tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
+  retry?: (ticket: string) => number;
 };
 export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
@@ -67,6 +71,7 @@ const HUMAN_VERBS: VerbSet = {
   cancel: { need: ["id"] },
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
+  retry: { need: ["id"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -382,10 +387,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           return none;
         }
       }));
+      // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
+      // nomment aucun restent dans la liste de la réponse seulement.
+      const now = d.problems();
+      const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
-        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i] })),
-        problems,
+        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i], problems: own(t.id) })),
+        problems: [...now.map(problemText), ...problems],
       };
     }
     case "ticket": {
@@ -395,7 +404,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }),
       ]);
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
-      return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs };
+      const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
+      return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs, problems: stuck };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
@@ -508,8 +518,15 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`merged ${id}`);
       return { ok: true };
     }
+    case "retry": {
+      const id = ticketId(req.id);
+      if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
+      const cleared = d.retry(id);
+      d.log(`retry ${id}: ${cleared} wait${cleared === 1 ? "" : "s"} forgotten`);
+      return { ok: true, cleared };
+    }
     default:
-      return { ok: true, problems: d.problems() };
+      return { ok: true, problems: d.problems().map(problemText) };
   }
 }
 

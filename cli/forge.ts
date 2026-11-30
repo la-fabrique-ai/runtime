@@ -21,6 +21,7 @@ import { cmdBriefs } from "./lib/commands/briefs.ts";
 import { cmdCancel } from "./lib/commands/cancel.ts";
 import { cmdTicket, cmdTickets } from "./lib/commands/tickets.ts";
 import { cmdSync } from "./lib/commands/sync.ts";
+import { cmdRetry } from "./lib/commands/retry.ts";
 import { cmdAnswer } from "./lib/commands/answer.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
 import { cmdRelay } from "./lib/commands/relay.ts";
@@ -98,6 +99,7 @@ On your laptop:
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
                                     One ticket whole: briefs, sub-tasks, requests, comments
+  retry <ticket> [--host <name>]    The orchestrator tries a stuck ticket again at its next turn (forge tickets says why it is stuck)
   sync [--watch [<minutes>]] [--json] [--host <name>]
                                     Refresh the host's mirrors (those without a deploy key, through
                                     your SSH agent) and tell it which pull requests are merged; --watch
@@ -161,6 +163,7 @@ function dispatch(
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
     case "answer": return cmdAnswer(ctx, a, b, { host: laptop.host });
+    case "retry": return cmdRetry(ctx, a, { host: laptop.host });
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
     case "cancel": return cmdCancel(ctx, a, { host: laptop.host });
     default: throw new ForgeError(`unknown command '${cmd}'\n${USAGE}`);
@@ -194,8 +197,8 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "open", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, open, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, cloud, team and pilot: forge install --host <name>, " +
+    if (values.host !== undefined && !["install", "open", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, open, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
         "forge open --host <name>, forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
