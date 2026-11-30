@@ -64,7 +64,7 @@ export function requireMirrorOf(mirror: string, ownerRepo: string, found: string
 }
 
 export async function ensureMirror(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
 ): Promise<"created" | "kept"> {
   validateRepo(ownerRepo);
   if (existsSync(mirror)) {
@@ -73,7 +73,7 @@ export async function ensureMirror(
   }
   mkdirSync(dirname(mirror), { recursive: true });
   const r = await ctx.exec(
-    ["git", ...remote.protocol, "clone", "--bare", remote.url(ownerRepo), mirror], GIT_OPTS);
+    ["git", ...remote.protocol, "clone", "--bare", remote.url(ownerRepo), mirror], gitOpts(key));
   if (r.code !== 0) {
     throw new ForgeError(
       `create mirror failed: ${r.stderr.trim() || `exit code ${r.code}`}\n` +
@@ -93,11 +93,11 @@ export function keyEnv(key: string): { env: Record<string, string>; unsetEnv: st
   };
 }
 
-const gitOpts = (key: string | undefined) => {
+function gitOpts(key: string | undefined) {
   if (key === undefined) return GIT_OPTS;
   const k = keyEnv(key);
   return { ...GIT_OPTS, env: { ...GIT_OPTS.env, ...k.env }, unsetEnv: k.unsetEnv };
-};
+}
 
 // The URL is on the command line, not read back from the mirror's config, so
 // a mirror whose config was altered cannot redirect the fetch. The caller

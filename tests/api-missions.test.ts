@@ -1171,3 +1171,25 @@ test("refresh: a fetch that fails is reported under failed and the verb still an
   });
   assert.deepEqual(await call(E1, { op: "refresh" }), { ok: false, error: "refresh is not a verb of the executor container" });
 });
+
+// Relecture finale, 1 : la fusion d'essai part de ce que le rebase rejouera
+// (builtOn), pas de la base commune de git : après un squash de la PR du bas,
+// le haut de la pile garde les commits d'origine de la branche fusionnée.
+test("stack: the trial merge takes the branch's builtOn as its merge base when it is an ancestor of the top", async () => {
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.2", OLD);
+  const top = { repository: "web", branch: "agent/T-1.2", base: "origin/main", top: "agent/T-1.2" };
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
+  assert.deepEqual(await call(CONTROL, { op: "stack", branches: [top] }), { ok: true, branches: [
+    { branch: "agent/T-1.2", current: true, builtOn: OLD, behind: true },
+  ] });
+  const merge = joined().find((c) => c.includes("merge-tree"))!;
+  assert.ok(merge.includes(`--merge-base=${OLD}`), merge);
+  // Un builtOn qui n'est pas un ancêtre du haut : la base commune de git.
+  rmSync(join(home, "data"), { recursive: true, force: true });
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.2", OLD);
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 1 }, { match: "merge-tree", code: 0 }]);
+  await call(CONTROL, { op: "stack", branches: [top] });
+  assert.ok(!joined().find((c) => c.includes("merge-tree"))!.includes("--merge-base"));
+});

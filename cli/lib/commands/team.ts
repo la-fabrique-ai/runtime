@@ -78,7 +78,11 @@ export type ProjectMemberStatus = {
 // `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
 // `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
 // être lus (ou avec --quick).
-export type TicketLine = { id: string; title: string; status: string; priority: number; waiting: number; held?: boolean };
+export type TicketLine = {
+  id: string; title: string; status: string; priority: number; waiting: number; held?: boolean;
+  // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
+  base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
+};
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
@@ -400,7 +404,7 @@ async function orchestratorProblems(ctx: Context, running: boolean): Promise<str
 // Les tickets en cours (de `spec` à `pr-review`), par priorité, lus comme les
 // problèmes ; null si le contrôle ou le canal ne répond pas.
 const UNDER_WAY = ["spec", "dev", "qa", "human-review", "pr-review"];
-async function ticketsUnderWay(ctx: Context, running: boolean): Promise<TicketLine[] | null> {
+async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean): Promise<TicketLine[] | null> {
   if (!running) return null;
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "tickets", "--json", ...UNDER_WAY], { timeoutMs: PROBLEMS_MS });
   if (r.timedOut || r.code !== 0) return null;
@@ -411,7 +415,17 @@ async function ticketsUnderWay(ctx: Context, running: boolean): Promise<TicketLi
       return typeof t === "object" && t !== null && typeof o.id === "string" && typeof o.title === "string" &&
         typeof o.status === "string" && typeof o.priority === "number" && Number.isSafeInteger(o.waiting);
     };
-    return Array.isArray(v) && v.every(ok) ? v : null;
+    if (!Array.isArray(v) || !v.every(ok)) return null;
+    const lines: TicketLine[] = [];
+    for (const { stack, rebasing, ...line } of v as (TicketLine & { stack?: unknown; rebasing?: unknown })[]) {
+      if (stack === undefined) {
+        lines.push(line);
+        continue;
+      }
+      const { base, baseBranch } = await baseState(ctx, p, stack, rebasing === true);
+      lines.push({ ...line, base, baseBranch });
+    }
+    return lines;
   } catch {
     return null;
   }
@@ -455,7 +469,7 @@ async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: bool
   }
   const controlUp = instances.get(CONTROL)?.status === "Running";
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
-  const tickets = quick ? null : await ticketsUnderWay(ctx, controlUp);
+  const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   if (json) {
     ctx.out(JSON.stringify({ members, problems, tickets } satisfies ProjectStatus));
     return 0;
@@ -476,7 +490,8 @@ async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: bool
     for (const t of tickets) {
       const waits = t.held === true ? "  (waits for you after two failed QAs)"
         : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
-      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}`));
+      const b = t.base === "behind" ? `  (behind ${t.baseBranch})` : t.base === "rebasing" ? `  (rebasing on ${t.baseBranch})` : "";
+      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${b}`));
     }
   }
   if (problems === null) {

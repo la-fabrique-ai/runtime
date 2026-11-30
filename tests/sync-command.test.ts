@@ -78,9 +78,10 @@ test("every pull request merged: the ticket is done; --json is one versioned lin
   assert.equal(pass.version, 1);
   assert.match(pass.at, /^\d{4}-\d\d-\d\dT/);
   assert.deepEqual(pass.repositories, [
-    { name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: true, by: "deploy-key", error: null },
+    { name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: null, by: "deploy-key", error: null },
   ]);
   assert.deepEqual(pass.tickets, [{ id: "T-4", merged: 2, total: 2, done: true }]);
+  assert.equal(pass.ticketsError, null);
   const text = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
     ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });
   await cmdSync(text, [], { host: "forge-local" });
@@ -125,4 +126,26 @@ test("forge tickets says when a ticket's base moved, or while it is rebased", as
     "T-2  dev  Busy  (rebasing on main)",
     "T-3  dev  Fresh",
   ]);
+});
+
+// Relecture finale, 2 : une sous-tâche dont une PR plus récente est ouverte n'est pas fusionnée (la règle de forge ship).
+test("a sub-task with a merged pull request and a newer open one is not counted as merged", async () => {
+  const both: ExecRule = { match: "--head agent/T-4.1 --state", stdout: JSON.stringify([
+    { url: "https://github.com/o/web/pull/1", state: "MERGED" }, { url: "https://github.com/o/web/pull/3", state: "OPEN" },
+  ]) };
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, both, ...prs({ "agent/T-4.2": "OPEN" }), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  assert.ok(!joined(ctx).some((c) => c.includes("'pr-states'")));
+  assert.equal(ctx.out_lines.at(-1), "T-4: 0 of 2 merged");
+});
+
+// Relecture finale, 4 : --json ne dit rien qu'il n'a pas lu.
+test("--json: tickets is null with the reason when gh could not read them; a deploy-key repository's refresh is not claimed", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "error connecting to api.github.com" }] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.equal(pass.tickets, null);
+  assert.match(pass.ticketsError, /gh auth status failed: error connecting to api\.github\.com/);
+  assert.deepEqual(pass.repositories[1], { name: "api", refreshed: null, by: "deploy-key", error: null });
 });

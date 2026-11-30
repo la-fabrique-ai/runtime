@@ -239,3 +239,12 @@ test("checkDeployKey wants a file of the forge user, mode 600, never a link; the
   assert.throws(() => checkDeployKey(link), (e: Error) => e.message.includes(link) && /symbolic link/.test(e.message));
   assert.throws(() => checkDeployKey(join(dir, "absent")), /absent.*(no such file|does not exist)/);
 });
+
+test("ensureMirror clones with the deploy key alone when it has one", async () => {
+  rmSync(join(dir, "mirrors"), { recursive: true, force: true });
+  const ctx = fakeContext();
+  await ensureMirror(ctx, mirror, "o/r", undefined, "/keys/web");
+  const i = ctx.calls.findIndex((c) => c.includes("clone"));
+  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -i '\/keys\/web' /);
+  assert.deepEqual(ctx.execOptions[i]?.unsetEnv, ["SSH_AUTH_SOCK"]);
+});

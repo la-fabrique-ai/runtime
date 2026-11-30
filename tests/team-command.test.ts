@@ -678,3 +678,40 @@ test("team repositories lists the project's repositories and which ones have a d
   ] });
   assert.ok(!ctx.out_lines.join("\n").includes("web-deploy"));
 });
+
+// Relecture finale, 3 : converge crée le miroir et en tire les objets LFS avec la clé du dépôt.
+test("converge creates the origin mirror of a repository with a deploy key, and fetches its LFS objects, with that key", async () => {
+  const key = join(home, "web-deploy");
+  writeFileSync(key, "k", { mode: 0o600 });
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "git-lfs/", stdout: "git-lfs/3.4.0\n" }]);
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: {
+    repositories: { web: { repo: "o/web", lfs: true, deployKey: key } }, executors: { count: 1 },
+  } }));
+  await cmdTeam(ctx, ["converge"]).catch(() => 1);
+  for (const what of ["clone --bare", "lfs fetch"]) {
+    const i = ctx.calls.findIndex((c) => c.join(" ").includes(what));
+    assert.ok(i >= 0, `${what}: ${ctx.calls.map((c) => c.join(" ")).join("\n")}`);
+    assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", new RegExp(`^ssh -i '${key}' `), what);
+  }
+});
+
+// Relecture finale, 5 : forge team status dit aussi où en est un ticket face à sa base.
+test("status says when a ticket's base moved", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  project();
+  recordBranch({ branch: "agent/T-5.1", repository: "web", ticket: "T-5", subtask: "T-5.1", base: "origin/main", executor: "agent-executor-1" });
+  setBuiltOn("web", "agent/T-5.1", "1".repeat(40));
+  const list = [{ id: "T-5", title: "Old", status: "human-review", priority: 1, waiting: 0,
+    stack: { repository: "web", branch: "agent/T-5.1", base: "main" }, rebasing: false }];
+  const { ctx } = project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify(list) },
+    { match: "forge-team problems --json", stdout: "[]" }, { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"2".repeat(40)}\n` }]);
+  assert.equal(await cmdTeam(ctx, ["status"]), 0);
+  const out = ctx.out_lines.map((l) => l.split(/\s+/).join(" ").trim());
+  assert.ok(out.includes("T-5 human-review Old (behind main)"), out.join("\n"));
+  const json = project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify(list) },
+    { match: "forge-team problems --json", stdout: "[]" }, { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"2".repeat(40)}\n` }]).ctx;
+  await cmdTeam(json, ["status"], { json: true });
+  const t = JSON.parse(json.out_lines[0]).tickets[0];
+  assert.deepEqual([t.base, t.baseBranch, "stack" in t, "rebasing" in t], ["behind", "main", false, false]);
+});

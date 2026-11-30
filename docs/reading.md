@@ -61,7 +61,7 @@ raw to a terminal.
 | `lastQa` | `"ok"`, `"ko"` or `null` | the last QA verdict, `null` before any |
 | `prs` | strings | the pull requests of its sub-tasks |
 | `subtasks` | object of integers | its sub-tasks by status |
-| `base` | `"current"`, `"behind"`, `"rebasing"` or `null` | the bottom of its stack against its base's tip in the host's origin mirror: on it, behind it (it merges cleanly), or a rebase under way; `null` before a branch exists |
+| `base` | `"current"`, `"behind"`, `"rebasing"` or `null` | the bottom of its stack against its base's tip in the host's origin mirror: on it, behind it, or a rebase under way (a stack behind its base that conflicts with it is sent to a rebase at the orchestrator's next turn once its QA is under way or done); `null` before a branch exists |
 | `baseBranch` | string or `null` | the base branch of its repository |
 | `repository` | string or `null` | its repository, `owner/repo` |
 | `problems` | strings | tickets the base could not read, one line each |
@@ -77,15 +77,18 @@ standard error):
 ```json
 {"version": 1, "at": "2026-11-30T10:00:00.000Z",
  "repositories": [{"name": "web", "refreshed": true, "by": "agent", "error": null},
-                  {"name": "api", "refreshed": true, "by": "deploy-key", "error": null}],
- "tickets": [{"id": "T-4", "merged": 1, "total": 2, "done": false}]}
+                  {"name": "api", "refreshed": null, "by": "deploy-key", "error": null}],
+ "tickets": [{"id": "T-4", "merged": 1, "total": 2, "done": false}], "ticketsError": null}
 ```
 
 `by`: `agent` when the pass refreshed the repository through your SSH agent
 (`error` says why it could not), `deploy-key` when the host refreshes it by
-itself. `tickets`: those in `pr-review`, with how many of their sub-tasks'
-pull requests are merged; `done` when every one is, and the ticket became
-`done`. Exit code 2 when the host does not answer.
+itself, at most every five minutes: `refreshed` is then `null`, since the pass
+neither does nor checks it. `tickets`: those in `pr-review`, with how many of
+their sub-tasks' pull requests are merged (a sub-task whose branch has a newer
+pull request open does not count); `done` when every one is, and the ticket
+became `done`. `tickets` is `null` when `gh` could not read the pull requests,
+and `ticketsError` says why. Exit code 2 when the host does not answer.
 
 ### `forge ticket <id> --json`
 

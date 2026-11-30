@@ -924,16 +924,28 @@ export async function mirrorTip(ctx: Context, mirror: string, ref: string): Prom
 // dans le miroir des agents, les objets du miroir d'origine en alternates, et
 // les objets qu'elle écrit dans un dossier temporaire : aucun miroir que lit un
 // container ne change. 0 : propre ; 1 : conflit ; autre chose : ni l'un ni l'autre.
-export async function trialMerge(ctx: Context, repository: string, baseTip: string, topTip: string, label: string): Promise<"clean" | "conflict"> {
+// `mergeBase` : ce que le rebase rejouerait (le `builtOn` de la branche), quand
+// c'est un ancêtre du haut. Sans lui, git prendrait la base commune : après le
+// squash (ou la re-signature) de la PR du bas, le haut garde les commits
+// d'origine de la branche fusionnée, que git rejouerait contre la base, en un
+// faux conflit (relecture finale de la PR 222).
+export async function trialMerge(
+  ctx: Context, repository: string, baseTip: string, topTip: string, label: string, mergeBase: string | null = null,
+): Promise<"clean" | "conflict"> {
   const team = repoTeamMirror(repository);
   const objects = mkdtempSync(join(tmpdir(), "forge-merge-"));
+  const env = {
+    GIT_TERMINAL_PROMPT: "0", GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: `${join(team, "objects")}:${join(repoOriginMirror(repository), "objects")}`,
+  };
   try {
-    const r = await ctx.exec(["git", `--git-dir=${team}`, "merge-tree", "--write-tree", "--no-messages", baseTip, topTip], {
-      cwd: HOST_GIT_CWD, timeoutMs: GIT_MS,
-      env: {
-        GIT_TERMINAL_PROMPT: "0", GIT_OBJECT_DIRECTORY: objects,
-        GIT_ALTERNATE_OBJECT_DIRECTORIES: `${join(team, "objects")}:${join(repoOriginMirror(repository), "objects")}`,
-      },
+    let from: string[] = [];
+    if (mergeBase !== null) {
+      const a = await ctx.exec(["git", `--git-dir=${team}`, "merge-base", "--is-ancestor", mergeBase, topTip], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
+      if (a.code === 0) from = [`--merge-base=${mergeBase}`];
+    }
+    const r = await ctx.exec(["git", `--git-dir=${team}`, "merge-tree", "--write-tree", "--no-messages", ...from, baseTip, topTip], {
+      cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env,
     });
     if (r.timedOut) throw new ForgeError(`cannot try the merge of ${label}: git merge-tree timed out after ${GIT_MS / 1000} s`);
     if (r.code === 0) return "clean";
@@ -976,7 +988,7 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
     if (topTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${topRef} is not in the team mirror`);
     let clean = record?.clean?.base === baseTip && record.clean.top === topTip;
     if (!clean) {
-      clean = (await trialMerge(ctx, b.repository, baseTip, topTip, label)) === "clean";
+      clean = (await trialMerge(ctx, b.repository, baseTip, topTip, label, builtOn)) === "clean";
       if (clean) setClean(b.repository, b.branch, { base: baseTip, top: topTip });
     }
     out.push({ branch: b.branch, current: clean, builtOn, behind });

@@ -17,9 +17,12 @@ import { selectHost, type LaptopHost } from "../laptop/state.ts";
 
 export type SyncOptions = { host?: string; json?: boolean; watch?: boolean };
 
-type RepoLine = { name: string; refreshed: boolean; by: "agent" | "deploy-key"; error: string | null };
+// `refreshed` : null for a deploy-key repository, which the host refreshes by
+// itself (this pass neither does nor checks it). `tickets` : null when the pull
+// requests could not be read, `ticketsError` saying why.
+type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key"; error: string | null };
 type TicketPass = { id: string; merged: number; total: number; done: boolean };
-type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] };
+type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
 const p = (s: string) => printableText(s);
 const said = (stderr: string, code: number) => p(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
@@ -65,7 +68,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Pr
   const repositories: RepoLine[] = [];
   for (const r of await readRepositories(ctx, host)) {
     if (r.deployKey) {
-      repositories.push({ name: r.name, refreshed: true, by: "deploy-key", error: null });
+      repositories.push({ name: r.name, refreshed: null, by: "deploy-key", error: null });
       say(`${r.name}: refreshed by the host (deploy key)`);
       continue;
     }
@@ -77,7 +80,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Pr
   const gh = await ghReady(ctx);
   if (gh !== null) {
     say(`pull requests not read: ${gh}`);
-    return { version: 1, at, repositories, tickets };
+    return { version: 1, at, repositories, tickets: null, ticketsError: gh };
   }
   const { reply } = await readTickets(ctx, host, ["pr-review"]);
   for (const t of reply.tickets) {
@@ -92,7 +95,9 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Pr
     for (const s of live) {
       if (s.pr === null) continue;
       try {
-        if ((await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`)).merged) merged.push(s.id);
+        // forge ship's rule: merged, and no newer pull request open on the branch.
+        const pr = await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`);
+        if (pr.merged && pr.open === undefined) merged.push(s.id);
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
         say(`${t.id}: ${s.id}: ${p(e.message)}`);
@@ -103,7 +108,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Pr
     tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
     say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
-  return { version: 1, at, repositories, tickets };
+  return { version: 1, at, repositories, tickets, ticketsError: null };
 }
 
 // What the host declares (`forge team repositories`); a host that does not
@@ -136,9 +141,9 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 // null when gh can read the pull requests; the reason otherwise.
 async function ghReady(ctx: Context): Promise<string | null> {
   if ((await ctx.exec(["gh", "--version"], { cwd: homedir() })).code !== 0) return "gh is not installed (https://cli.github.com)";
-  if ((await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() })).code !== 0) {
-    return "gh is not logged in: run gh auth login";
-  }
+  const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() });
+  // Logged out, or GitHub out of reach: gh says which.
+  if (auth.code !== 0) return `gh auth status failed: ${said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
   return null;
 }
 
