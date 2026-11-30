@@ -8,9 +8,9 @@ import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { restartApiService } from "../api/access.ts";
 import { Journal, journalPath } from "../api/journal.ts";
-import { cloneStates, humanAssign, humanRelease, MISSION_KEY, readHeld } from "../api/missions.ts";
+import { cloneStates, humanAssign, humanRelease, MISSION_KEY, mirrorTip, readHeld } from "../api/missions.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
-import { readBranchRecords } from "../branch-records.ts";
+import { branchRecord, readBranchRecords } from "../branch-records.ts";
 import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { provisioningMarker } from "../containers.ts";
@@ -55,7 +55,7 @@ const USAGE = `Usage: forge team converge
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
-       forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>]
+       forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
@@ -83,7 +83,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read", "repositories",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -125,7 +125,8 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
     case "briefs-list": return void ctx.out(JSON.stringify(listSets(briefsDir(p)))), 0;
     case "briefs-changed": return briefsChangedCommand(ctx, p, a);
-    case "tickets-read": return ticketsRead(ctx, args.slice(1));
+    case "tickets-read": return ticketsRead(ctx, p, args.slice(1));
+    case "repositories": return repositories(ctx, p);
     case "ticket-read": return ticketRead(ctx, p, a);
     case "brief-read": return briefRead(ctx, p, a);
     default: return uploadPack(ctx, p, a);
@@ -684,15 +685,53 @@ async function readControl(ctx: Context, argv: string[]): Promise<unknown | numb
 }
 
 // `forge team tickets-read [<status>…]` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
-async function ticketsRead(ctx: Context, raw: string[]): Promise<number> {
+async function ticketsRead(ctx: Context, p: ProjectConfig, raw: string[]): Promise<number> {
   for (const s of raw) {
     if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${printableText(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
   }
   const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
   const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
   if (typeof r === "number") return r;
-  const { tickets, problems } = r as { tickets: unknown[]; problems: unknown[] };
-  ctx.out(JSON.stringify({ version: 1, tickets, problems }));
+  const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: unknown[] };
+  const lines = [];
+  for (const { stack, rebasing, ...line } of tickets) {
+    lines.push({ ...line, ...(await baseState(ctx, p, stack, rebasing === true)) });
+  }
+  ctx.out(JSON.stringify({ version: 1, tickets: lines, problems }));
+  return 0;
+}
+
+// L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
+// sinon le bas de sa pile comparé à la pointe de sa base dans le miroir
+// d'origine : `current` s'il y est posé, `behind` sinon ; null sans branche
+// posée (ni fiche ni `builtOn`) ou sans pile. `repository` : le owner/repo,
+// pour forge sync.
+async function baseState(
+  ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean,
+): Promise<{ base: "current" | "behind" | "rebasing" | null; baseBranch: string | null; repository: string | null }> {
+  const s = stack as { repository?: unknown; branch?: unknown; base?: unknown } | null | undefined;
+  if (typeof s !== "object" || s === null || typeof s.repository !== "string" || typeof s.branch !== "string" || typeof s.base !== "string" ||
+    !Object.hasOwn(p.repositories, s.repository)) {
+    return { base: null, baseBranch: null, repository: null };
+  }
+  const repository = p.repositories[s.repository]!.repo;
+  const plain = s.base.startsWith("stack:") ? null : s.base;
+  if (plain === null) return { base: null, baseBranch: null, repository };
+  if (rebasing) return { base: "rebasing", baseBranch: plain, repository };
+  const builtOn = branchRecord(s.repository, s.branch)?.builtOn ?? null;
+  if (builtOn === null) return { base: null, baseBranch: plain, repository };
+  const tip = await mirrorTip(ctx, repoOriginMirror(s.repository), `refs/heads/${plain}`);
+  if (tip === null) return { base: null, baseBranch: plain, repository };
+  return { base: tip === builtOn ? "current" : "behind", baseBranch: plain, repository };
+}
+
+// `forge team repositories` : les dépôts du projet, et lesquels ont une clé de
+// déploiement (jamais son chemin) ; lu par forge sync.
+function repositories(ctx: Context, p: ProjectConfig): number {
+  ctx.out(JSON.stringify({
+    version: 1,
+    repositories: Object.entries(p.repositories).map(([name, r]) => ({ name, repo: r.repo, deployKey: r.deployKey !== null })),
+  }));
   return 0;
 }
 

@@ -913,7 +913,7 @@ async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]>
 // `events` : aucune ligne au journal.
 // La pointe d'une réf dans un miroir de l'hôte, par le git de l'hôte : null si
 // elle n'y est pas.
-async function mirrorTip(ctx: Context, mirror: string, ref: string): Promise<string | null> {
+export async function mirrorTip(ctx: Context, mirror: string, ref: string): Promise<string | null> {
   const r = await ctx.exec(["git", `--git-dir=${mirror}`, "rev-parse", "--verify", "--quiet", ref],
     { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
   if (r.timedOut) throw new ForgeError(`git rev-parse in ${mirror} timed out after ${GIT_MS / 1000} s`);

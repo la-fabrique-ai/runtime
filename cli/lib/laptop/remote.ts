@@ -47,6 +47,13 @@ export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: str
   return ctx.attach(["ssh", "-A", "-o", "ControlPath=none", host.name, "--", remoteCommand(argv)]);
 }
 
+// The same, its output captured (forge sync --json keeps stdout for its own
+// lines). BatchMode: nothing to type; an agent key that wants a touch still asks for it.
+export function remoteExecForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<ExecResult> {
+  if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
+  return ctx.exec(["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)]);
+}
+
 // The admin's `ssh … <command>` to `address` (the host's, or its relay's),
 // with forge's known_hosts and one key. By address, not by an alias whose
 // ForwardAgent no would apply: a Host * of ~/.ssh/config must not forward the

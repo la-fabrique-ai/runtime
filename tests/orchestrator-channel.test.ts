@@ -662,6 +662,8 @@ test("tickets: each ticket carries its last QA, its pull requests and its sub-ta
   const r = await ask(d, { op: "tickets" }) as unknown as { tickets: Record<string, unknown>[] };
   const t1 = r.tickets.find((t) => t.id === "T-1")!;
   assert.deepEqual([t1.lastQa, t1.prs, t1.subtasks], ["ko", ["https://github.com/o/web/pull/7"], { ready: 1, inDev: 0, done: 1, cancelled: 1 }]);
+  // Le bas de sa pile, que l'hôte compare à sa base (conflits, tâche 5) ; aucun rebase en cours.
+  assert.deepEqual([t1.stack, t1.rebasing], [{ repository: "web", branch: "agent/T-1.1", base: "main" }, false]);
 });
 
 // Plan d des briefs, tâche 3 : l'humain répond depuis sa machine, par le canal réservé.

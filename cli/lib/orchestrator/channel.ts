@@ -341,15 +341,25 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // `lastQa` : le dernier verdict ; `prs` et les comptes de sous-tâches, pour
       // qu'une lecture depuis la machine de l'humain se fasse en un appel (plan d).
       const more = await Promise.all(r.tickets.map(async (t) => {
-        const none = { held: false, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 } };
+        const none = {
+          held: false, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
+        };
         try {
           const comments = (await tickets.listComments({ ticket: t.id })).comments;
           const subs = await tickets.listSubtasks({ ticket: t.id });
           const count = (s: string) => subs.filter((x) => x.status === s).length;
+          // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
+          // du dépôt, que l'hôte compare à son miroir d'origine ; `rebasing` : une
+          // sous-tâche à rebaser n'est pas finie (conflits, tâche 5).
+          const repo = t.repositories[0];
+          const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
           return {
             held: heldForHuman(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
+            stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
+            rebasing: subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled"),
           };
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
