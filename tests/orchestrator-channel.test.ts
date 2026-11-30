@@ -677,3 +677,26 @@ test("answer on the reserved channel answers an open request; one already answer
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "99", text: "x" })).ok, false);
   assert.deepEqual(await ask(d, { op: "answer", id: "T-1", request: r!.id, text: "x" }), { ok: false, error: "answer is not a verb of the channel" });
 });
+
+// Conflits et rafraîchissement, tâche 3 : les PR fusionnées d'un ticket, par le canal réservé.
+test("pr-states records a merged sub-task once, refuses an id not of the ticket, and sets the ticket done when the last one is merged", async () => {
+  const { d, tickets, logs } = await setup();
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", text: "s2" });
+  for (const [id, n] of [["T-1.1", 1], [s2.id, 2]] as const) {
+    await tickets.setSubtaskStatus({ id, status: "done" });
+    await tickets.setSubtaskLinks({ id, branch: `agent/${id}`, pr: `https://github.com/o/web/pull/${n}` });
+  }
+  await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
+  const merged = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge pr] merged:"));
+  assert.equal(merged.length, 1);
+  assert.ok(logs.includes("pr-states T-1: 1 merged"), logs.join("\n"));
+  const bad = await human(d, { op: "pr-states", id: "T-1", merged: ["T-2.1"] });
+  assert.equal(bad.ok, false);
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1", s2.id] }), { ok: true, done: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: [s2.id] }), { ok: true, done: true });
+  assert.deepEqual(await ask(d, { op: "pr-states", id: "T-1", merged: [] }), { ok: false, error: "pr-states is not a verb of the channel" });
+});

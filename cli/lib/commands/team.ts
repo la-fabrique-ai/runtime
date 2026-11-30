@@ -52,6 +52,7 @@ const USAGE = `Usage: forge team converge
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket> | answer <ticket> <n>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+       forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
        forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>]
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
@@ -79,7 +80,7 @@ export type TicketLine = { id: string; title: string; status: string; priority: 
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer",
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read",
 ];
 
@@ -110,6 +111,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
     case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
+    case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
     // La réponse de l'humain sur stdin, jamais dans un argv (forge answer).
     case "answer": return humanGesture(ctx, a, async (id) => {
       if (b === undefined || !/^[1-9][0-9]{0,8}$/.test(b)) throw new ForgeError("forge team answer <ticket> <n>: n is a request number");
@@ -745,6 +747,31 @@ function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): num
   if (f === null) throw new ForgeError(`${printableText(raw!)} is not a file of the brief store`);
   const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw!));
   ctx.out(JSON.stringify({ version: 1, path: raw, bytes: f.bytes, text }));
+  return 0;
+}
+
+// `forge team pr-states <ticket>` : la liste JSON des sous-tâches fusionnées,
+// sur stdin, au canal réservé ; une ligne `{"done": …}`.
+async function prStatesCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
+  const id = requireTicketId(raw);
+  let merged: unknown;
+  try {
+    merged = JSON.parse(await stdin());
+  } catch {
+    throw new ForgeError("forge team pr-states reads a JSON array of sub-task ids on stdin");
+  }
+  if (!Array.isArray(merged)) throw new ForgeError("forge team pr-states reads a JSON array of sub-task ids on stdin");
+  const r = await humanClient(ctx, { op: "pr-states", id, merged });
+  if (r.code !== 0) return r.code;
+  let done: unknown;
+  try {
+    done = (JSON.parse(r.reply) as { done?: unknown }).done;
+  } catch {}
+  if (typeof done !== "boolean") {
+    ctx.err("the reserved channel answered something unreadable");
+    return 2;
+  }
+  ctx.out(JSON.stringify({ done }));
   return 0;
 }
 

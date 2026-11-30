@@ -10,6 +10,7 @@ import type { Request, Subtask, Ticket } from "../tickets/model.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
 import { readLinks } from "./links.ts";
+import { mergedOf } from "./merged.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
@@ -32,7 +33,8 @@ export type TickReport = {
   qa: { ticket: string; verdict: "ok" | "ko" | "started" }[];
 };
 
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[] };
+// `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string> };
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
 // des virgules (`12 14,15`). Un fichier absent ou illisible vaut 0 : tout est
@@ -200,7 +202,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const ticket of listed.tickets) {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
-      picture.push({ ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }) });
+      picture.push({
+        ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
+        merged: mergedOf((await tickets.listComments({ ticket: ticket.id })).comments),
+      });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
       report.problems.push(`${ticket.id}: ${e.message}`);
@@ -584,8 +589,8 @@ async function recover(
   let base: string;
   let branch: string;
   try {
-    base = missionBase(entry.ticket, entry.subtasks, s);
-    branch = branchOf(entry.subtasks, s);
+    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged);
+    branch = branchOf(entry.subtasks, s, entry.merged);
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
     report.problems.push(`${held.ticket}: ${e.message}`);
@@ -721,15 +726,17 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
   }
   for (const ticket of listed.tickets) {
     let subtasks: Subtask[];
+    let merged: Set<string>;
     try {
       if ((await tickets.listRequests({ ticket: ticket.id, open: true })).length > 0) continue;
       subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
     } catch (e) {
       if (!local(e)) throw e;
       report.problems.push(`${ticket.id}: ${message(e)}`);
       continue;
     }
-    const watched = stacksToWatch([{ ticket, subtasks }]);
+    const watched = stacksToWatch([{ ticket, subtasks, merged }]);
     report.problems.push(...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
     for (const q of watched.candidates) {
       let states;

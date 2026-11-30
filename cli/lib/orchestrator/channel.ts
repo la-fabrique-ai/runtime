@@ -27,6 +27,7 @@ import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman, lastVerdict } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
+import { mergedOf, mergedText } from "./merged.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, setTotals, splitStorePath, type BriefLink,
 } from "./links.ts";
@@ -64,6 +65,7 @@ const HUMAN_VERBS: VerbSet = {
   "brief-changed": { need: ["id", "change", "paths"] },
   cancel: { need: ["id"] },
   answer: { need: ["id", "request", "text"] },
+  "pr-states": { need: ["id", "merged"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -450,6 +452,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return peerComments(d, ticketId(req.id), req.comments);
     case "brief-changed":
       return briefChanged(d, ticketId(req.id), req.change, req.paths);
+    case "pr-states":
+      return prStates(d, ticketId(req.id), req.merged);
     case "answer": {
       // La réponse de l'humain depuis sa machine (forge answer) ; les refus du
       // connecteur (demande absente, déjà répondue) passent tels quels.
@@ -543,6 +547,43 @@ async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise
   for (const s of list) if (s.status !== "cancelled") await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
   d.log(`cancel-subtasks ${id}: ${list.filter((s) => s.status !== "cancelled").length} cancelled`);
   return { ok: true, cancelled: list.map((s) => s.id) };
+}
+
+// `pr-states` (décision 50), le geste de l'hôte que lance `forge sync` : les
+// sous-tâches du ticket dont la PR est fusionnée. Chacune est une sous-tâche
+// d'implémentation du ticket qui a une PR ; tout est vérifié avant d'écrire.
+// Les ids pas encore notés le sont dans un commentaire de l'orchestrateur ;
+// quand toutes les sous-tâches d'implémentation vivantes sont fusionnées, le
+// ticket est `done`.
+const PR_STATES_STATUSES = ["pr-review", "human-review", "qa", "dev"];
+async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length > STACK_MAX || !raw.every((x) => typeof x === "string")) {
+    throw new ChannelError(`pr-states: merged must be a list of at most ${STACK_MAX} sub-task ids`);
+  }
+  const t = await tickets.getTicket({ id });
+  if (t.status === "done") return { ok: true, done: true };
+  if (!PR_STATES_STATUSES.includes(t.status)) throw new ChannelError(`${id} is ${t.status}: pull request states are taken in ${PR_STATES_STATUSES.join(", ")}`);
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  for (const sid of raw as string[]) {
+    const s = subtasks.find((x) => x.id === sid);
+    if (!s || s.kind !== "implementation" || s.pr === null) {
+      throw new ChannelError(`pr-states: ${/^[A-Za-z0-9.-]{1,40}$/.test(sid) ? sid : "something"} is not an implementation sub-task of ${id} with a pull request`);
+    }
+  }
+  const { comments } = await tickets.listComments({ ticket: id });
+  const known = mergedOf(comments);
+  const fresh = [...new Set(raw as string[])].filter((x) => !known.has(x));
+  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text: mergedText(fresh) });
+  for (const x of fresh) known.add(x);
+  d.log(`pr-states ${id}: ${fresh.length} merged`);
+  const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
+  const done = impl.length > 0 && impl.every((s) => known.has(s.id));
+  if (done) {
+    await tickets.setTicketStatus({ id, status: "done" });
+    d.log(`pr-states ${id}: every pull request merged, done`);
+  }
+  return { ok: true, done };
 }
 
 // `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt : un

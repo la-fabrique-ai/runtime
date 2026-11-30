@@ -625,3 +625,13 @@ test("team answer sends the answer read on stdin through the reserved channel, n
   assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "answer", id: "T-1", request: "2", text: "100 per page" });
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes("100 per page")));
 });
+
+// Conflits et rafraîchissement, tâche 3 : forge team pr-states, lu par forge sync.
+test("team pr-states sends the JSON list read on stdin through the reserved channel", async () => {
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"done":false}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client]);
+  assert.equal(await cmdTeam(ctx, ["pr-states", "T-1"], { stdin: async () => JSON.stringify(["T-1.1"]) }), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "pr-states", id: "T-1", merged: ["T-1.1"] });
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { done: false });
+});
