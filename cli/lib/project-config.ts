@@ -7,8 +7,10 @@ import { isTicketId } from "./tickets/model.ts";
 
 export type ProjectConfig = {
   // `specDir` : le dossier du dépôt où `forge ship` copie la spec d'un ticket
-  // (`<specDir>/<ticket>.md`), null : pas de copie.
-  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null }>;
+  // (`<specDir>/<ticket>.md`), null : pas de copie. `deployKey` : une clé de
+  // déploiement en lecture seule, un fichier de l'hôte (`~/` permis), avec
+  // laquelle l'hôte rafraîchit seul le miroir d'origine (décision 51).
+  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null }>;
   executors: { count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null };
   // `adapter` : un connecteur de tickets hors de ce dépôt (docs/connector.md),
   // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
@@ -42,7 +44,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   for (const [name, value] of Object.entries(reposRaw)) {
     const at = `project.repositories.${name}`;
     if (!REPO_NAME.test(name)) throw invalid(at, "a repository name such as web or api-2 ([a-z0-9], dashes)", name);
-    const r = fields(value, at, ["repo", "lfs", "specDir"]);
+    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey"]);
     if (typeof r.repo !== "string") throw invalid(`${at}.repo`, "an owner/repo string", r.repo);
     try {
       validateRepo(r.repo);
@@ -53,7 +55,11 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
       throw invalid(`${at}.specDir`, "a relative folder of the repository, such as docs/specs", r.specDir);
     }
     const specDir = r.specDir === undefined || r.specDir === null ? null : r.specDir;
-    repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir };
+    const deployKey = r.deployKey ?? null;
+    if (deployKey !== null && (typeof deployKey !== "string" || !(deployKey.startsWith("/") || deployKey.startsWith("~/")) || deployKey.includes("\0"))) {
+      throw invalid(`${at}.deployKey`, "null or an absolute path (or ~/…) of a key file on the host", r.deployKey);
+    }
+    repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null };
   }
   if (Object.keys(repositories).length === 0) {
     throw invalid("project.repositories", "an object with at least one repository", p.repositories);

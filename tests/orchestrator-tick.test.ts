@@ -100,6 +100,15 @@ class FakeHost implements HostApi {
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
     return branches.map((b) => ({ branch: b.branch, seen: false }));
   }
+  // Ce que rend `refresh` ; une HostError à lever, sinon.
+  refreshReply: { refreshed: string[]; failed: { repository: string; error: string }[] } = { refreshed: [], failed: [] };
+  failRefresh: HostError | null = null;
+  refreshed = 0;
+  async refresh(): Promise<{ refreshed: string[]; failed: { repository: string; error: string }[] }> {
+    this.refreshed++;
+    if (this.failRefresh) throw this.failRefresh;
+    return this.refreshReply;
+  }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
     return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, behind: false, ...this.stackStates.get(b.branch) }));
@@ -1221,4 +1230,21 @@ test("a ticket in pr-review that is current is left alone; a host error on its s
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
   assert.ok(r.problems.some((p) => p.startsWith("T-2: stack: ")), r.problems.join("\n"));
   assert.equal(host.assigned.length, 0);
+});
+
+// Décision 51 : le tour demande d'abord à l'hôte de rafraîchir ; un échec est
+// une ligne de problème, et le tour continue.
+test("refresh : demandé à chaque tour ; un dépôt en échec ou un hôte qui refuse est un problème, et les missions partent quand même", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.refreshReply = { refreshed: ["api"], failed: [{ repository: "web", error: "Permission denied (publickey)" }] };
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.refreshed, 1);
+  assert.deepEqual(r.problems, ["web: refresh: Permission denied (publickey)"]);
+  assert.equal(host.assigned.length, 2);
+  const host2 = new FakeHost(["a"]);
+  host2.failRefresh = new HostError("hôte, refresh : connexion refusée");
+  const r2 = await turn({ tickets: (await setup()).tickets, host: host2, cursor: memCursor() });
+  assert.deepEqual(r2.problems, ["refresh: hôte, refresh : connexion refusée"]);
+  assert.equal(host2.assigned.length, 1);
 });

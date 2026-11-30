@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1123,4 +1123,51 @@ test("stack: a conflict that comes only from the top sub-task marks the bottom b
   assert.deepEqual([bottom!.behind, bottom!.current], [true, false]);
   await assert.rejects(stackStates(ctx, [{ repository: "web", branch: "agent/T-1.1", base: "origin/gone", top: "agent/T-1.2" }]),
     /cannot try the merge of agent\/T-1\.1 with origin\/gone/);
+});
+
+// ------------------------------------------------------------- le verbe refresh
+
+// Décision 51 : l'hôte rafraîchit seul le miroir d'un dépôt qui a une clé de
+// déploiement, au plus toutes les cinq minutes (la date de son FETCH_HEAD).
+const keyed = () => parseConfig("/c.json", {
+  project: {
+    repositories: { web: { repo: "o/web", deployKey: "/keys/web" }, api: { repo: "o/api", deployKey: "/keys/api" }, docs: { repo: "o/docs" } },
+    executors: { count: 2 },
+    tickets: { base: "~/tickets" },
+  },
+});
+const fetchedAgo = (name: string, ms: number) => {
+  const m = repoOriginMirror(name);
+  mkdirSync(m, { recursive: true });
+  writeFileSync(join(m, "FETCH_HEAD"), "");
+  const at = new Date(d.now().getTime() - ms);
+  utimesSync(join(m, "FETCH_HEAD"), at, at);
+};
+const fetches = () => joined().filter((c) => c.includes(" fetch "));
+
+test("refresh: only a repository with a deploy key, fetched more than five minutes ago, without a journal line", async () => {
+  d = { ...d, cfg: keyed() };
+  fetchedAgo("web", 10 * 60_000);
+  fetchedAgo("api", 60_000);
+  fetchedAgo("docs", 60 * 60_000);
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), { ok: true, refreshed: ["web"], failed: [] });
+  assert.deepEqual(fetches().map((c) => c.includes("git@github.com:o/web.git")), [true]);
+  const i = ctx.calls.findIndex((c) => c.includes("fetch"));
+  assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", /^ssh -i '\/keys\/web' /);
+  assert.deepEqual(d.journal.entries(), []);
+  // Tenté à l'instant : pas de second fetch au tour suivant.
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), { ok: true, refreshed: [], failed: [] });
+  assert.equal(fetches().length, 1);
+  await withHost(async (host) => assert.deepEqual(await host.refresh(), { refreshed: [], failed: [] }));
+});
+
+test("refresh: a fetch that fails is reported under failed and the verb still answers ok; an executor may not ask", async () => {
+  setup([{ match: "git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
+  d = { ...d, ctx, cfg: keyed() };
+  fetchedAgo("web", 10 * 60_000);
+  fetchedAgo("api", 10 * 60_000);
+  assert.deepEqual(await call(CONTROL, { op: "refresh" }), {
+    ok: true, refreshed: ["api"], failed: [{ repository: "web", error: "Permission denied (publickey)" }],
+  });
+  assert.deepEqual(await call(E1, { op: "refresh" }), { ok: false, error: "refresh is not a verb of the executor container" });
 });

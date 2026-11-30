@@ -125,6 +125,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const silent = d.silent ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
+  // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
+  // l'hôte décide s'il est temps ; un échec est un problème, le tour continue.
+  try {
+    const r = await host.refresh();
+    for (const f of r.failed) report.problems.push(`${f.repository}: refresh: ${f.error}`);
+  } catch (e) {
+    if (!(e instanceof HostError)) throw e;
+    report.problems.push(`refresh: ${e.message}`);
+  }
+
   // 1. Évènements.
   let state = cursor.read();
   let reply = await host.events(state.after);

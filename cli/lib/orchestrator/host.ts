@@ -107,6 +107,9 @@ export interface HostApi {
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
+  // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
+  refresh(): Promise<Refreshed>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -115,6 +118,8 @@ export interface HostApi {
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
 }
+
+export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
 
 export class HostError extends Error {}
 
@@ -285,6 +290,19 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
   });
 }
 
+function parseRefreshed(r: Obj): Refreshed {
+  if (!Array.isArray(r.refreshed) || !r.refreshed.every(isStr)) throw new Error("refreshed invalide");
+  if (!Array.isArray(r.failed)) throw new Error("failed invalide");
+  const failed = r.failed.map((f: unknown) => {
+    const o = f as Obj;
+    if (typeof f !== "object" || f === null || !exact(o, ["repository", "error"]) || !isStr(o.repository) || typeof o.error !== "string") {
+      throw new Error("failed invalide");
+    }
+    return { repository: o.repository, error: o.error };
+  });
+  return { refreshed: r.refreshed as string[], failed };
+}
+
 export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeoutMs?: number } = {}): HostApi {
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const assignTimeoutMs = opts.assignTimeoutMs ?? 120_000;
@@ -303,6 +321,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    refresh: () => run({ op: "refresh" }, parseRefreshed),
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),

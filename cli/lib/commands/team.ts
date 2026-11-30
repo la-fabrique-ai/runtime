@@ -18,6 +18,8 @@ import { readEnvFile } from "../dotenv.ts";
 import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
 import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } from "../incus.ts";
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
+import { checkDeployKey } from "../deploy-key.ts";
+import { hostPath } from "../host-paths.ts";
 import type { HeldMission } from "../orchestrator/host.ts";
 import { configPath } from "../paths.ts";
 import { printableText } from "../printable.ts";
@@ -331,6 +333,8 @@ async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig, team: 
   // Un .env illisible, ouvert aux autres ou mal formé arrête tout, avant le premier container.
   if (p.executors.env !== null) readEnvFile(p.executors.env);
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
+  // Une clé de déploiement absente ou ouverte arrête tout, avant le premier miroir.
+  for (const r of Object.values(p.repositories)) if (r.deployKey !== null) checkDeployKey(hostPath(r.deployKey));
   await ensureRepoMirrors(ctx, p);
 
   const existing = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
@@ -511,14 +515,16 @@ async function sync(ctx: Context, p: ProjectConfig, name: string | undefined): P
 // Rafraîchit le miroir d'origine d'un dépôt déclaré (et ses objets LFS) ; un
 // échec dit comment faire passer l'agent SSH. `forge pilot` l'appelle aussi.
 export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: string): Promise<void> {
-  const { repo: ownerRepo, lfs } = p.repositories[repo];
+  const { repo: ownerRepo, lfs, deployKey } = p.repositories[repo];
+  // Avec une clé de déploiement, elle seule (décision 51) ; sinon l'agent transmis.
+  const key = deployKey === null ? undefined : hostPath(deployKey);
   // Avant tout fetch : sans le paquet, l'étape LFS échouerait sur un message de git.
   if (lfs) await requireHostLfs(ctx);
   const hint = `Did your SSH agent reach the host? Run forge team sync ${repo} from your machine: it forwards the agent.`;
-  const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo);
+  const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
   if (r.code !== 0) throw new ForgeError(`refreshing the mirror of ${ownerRepo} failed: ${r.stderr.trim() || `exit code ${r.code}`}\n${hint}`);
   if (lfs) {
-    const l = await fetchMirrorLfs(ctx, repoOriginMirror(repo), ownerRepo);
+    const l = await fetchMirrorLfs(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
     if (l.code !== 0) throw new ForgeError(`fetching the LFS objects of ${ownerRepo} failed: ${l.stderr.trim() || `exit code ${l.code}`}\n${hint}`);
     if (l.warning) ctx.err(`WARNING: ${l.warning}`);
   }

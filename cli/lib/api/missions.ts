@@ -10,6 +10,7 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
+import { refreshKeyed } from "./refresh.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -68,6 +69,8 @@ export type MissionRequest =
   | { op: "done"; report: string | null; qa: unknown }
   | { op: "ask"; text: string; recommended: string | null }
   | { op: "stack"; branches: StackBranch[] }
+  // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
+  | { op: "refresh" }
   | { op: "seen"; branches: { repository: string; branch: string }[] }
   // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
   // brief du Pilote, et les liens d'un ticket.
@@ -79,13 +82,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "seen", "brief-write", "brief-links"],
+  control: ["status", "assign", "release", "events", "stack", "refresh", "seen", "brief-write", "brief-links"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], refresh: [], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -330,6 +333,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
+    case "refresh":
+      return { op: "refresh" };
     case "seen":
       return { op: "seen", branches: parseSeenBranches(json.branches) };
     // Vérifiés par l'hôte quand il écrit (briefs-host.ts).
@@ -544,6 +549,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       const states = await stackStates(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "refresh": {
+      const r = await refreshKeyed(d.ctx, p, d.now());
+      return { reply: () => ({ ok: true, refreshed: r.refreshed, failed: r.failed }), quiet: true };
     }
     case "brief-write": {
       const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);

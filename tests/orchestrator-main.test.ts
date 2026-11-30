@@ -78,6 +78,8 @@ test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
       } else if (req.op === "stack") {
         const branches = req.branches.map((b: { branch: string }) => ({ branch: b.branch, current: true, builtOn: null, behind: false }));
         s.write(JSON.stringify({ ok: true, branches }) + "\n");
+      } else if (req.op === "refresh") {
+        s.write(JSON.stringify({ ok: true, refreshed: [], failed: [] }) + "\n");
       } else if (req.op === "events") {
         s.write(JSON.stringify({ ok: true, events: [], last: 0 }) + "\n");
       } else {
@@ -149,6 +151,8 @@ test("une ligne de problème identique n'est imprimée qu'une fois d'un tour à 
       if (req.op === "status") {
         if (++statuses === 2) onSecond();
         s.write(JSON.stringify({ ok: true, executors: [{ name: "ex-1", mission: null, session: "none" }] }) + "\n");
+      } else if (req.op === "refresh") {
+        s.write(JSON.stringify({ ok: true, refreshed: [], failed: [] }) + "\n");
       } else if (req.op === "events") {
         s.write(JSON.stringify({ ok: true, events: [], last: 0 }) + "\n");
       } else {
