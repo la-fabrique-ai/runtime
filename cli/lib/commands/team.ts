@@ -102,7 +102,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   // Lu par une machine (forge fetch) : sans projet, pas de message sur stdout.
   if (cfg.project === null) {
     if (sub === "for-repo") return 1;
-    throw new ForgeError(`no project in ${configPath()}: declare "project" there first (see the README).`);
+    throw new ForgeError(`no project in ${configPath()}: declare "project" there first (see docs/project.md).`);
   }
   const p = cfg.project;
   switch (sub) {

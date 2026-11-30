@@ -1,0 +1,69 @@
+# Working with briefs
+
+## Briefs
+
+Work usually starts from documents written elsewhere: the output of a
+planning method (a BMad repository: an initiative, its epics, the stories its
+`tickets.toml` files list), a folder of notes, a single file, a mockup as a
+PDF or an image. forge calls them **briefs**, and never reads their format: a
+folder you deposit is a **brief set**, which the Pilot reads with you to make
+tickets.
+
+From your machine:
+
+```bash
+forge briefs push ~/work/specs/checkout --name checkout   # deposit a folder as the set "checkout"
+forge briefs                                              # the sets on the host
+forge briefs pull ~/work/specs/checkout --name checkout   # bring back what the Pilot wrote
+```
+
+`push` sends the folder as an archive over your SSH connection, without
+`.git` and without what a `.gitignore` at its root ignores (in a git work
+tree, what `git ls-files` lists). The set's name is `--name`, or the folder's
+own name in lower case; it is a repository-like name (`checkout-v2`). A push
+replaces the set's files with the folder's, and says what was added, changed
+and removed. It writes nothing in your folder: what it sent is recorded in
+forge's data on your machine (`~/.local/share/agent-forge/briefs/<host>/<set>.json`),
+which `pull` reads. The host checks every entry before it replaces anything: no
+link, no path leaving the set, at most 5,000 files, 25 MiB per file, 200 MiB
+per set, paths of at most 400 bytes of letters, digits, spaces, `.`, `_` and
+`-`. The store is a folder of the host, `~/.local/share/agent-forge/briefs`
+(`project.briefs.dir` moves it), mounted read-only for the Pilot under
+`/workspace/briefs/<set>/`: the host alone writes it, a brief the Pilot writes
+included.
+
+**Import.** Tell the Pilot which set to import. It reads the set as it is,
+proposes the tickets (a title, a few lines of text saying what the story asks
+for and where the brief says it, the repository, the brief files it comes
+from, and the order to open them in when the briefs name dependencies), and
+creates them only once you agree. One story gives one ticket; each starts
+`todo`, from `main` unless the Pilot names another base. A ticket points to
+its brief files; it does not copy them. Open the first one with
+`forge pilot <ticket>`.
+
+**The Pilot writes a brief.** From your conversation (a technical task you
+describe, a story you update together), the Pilot can write a Markdown file
+into a set, a new one or one you deposited. `forge briefs pull` brings what it
+wrote back to your folder: it never deletes a local file, and never
+overwrites one you changed since your last push (it stops and names it).
+Commit it where you want. A push never removes a file the Pilot wrote that you
+have not pulled yet: it stops and names it.
+
+**A brief that changes.** Deposit the folder again after a change: forge
+compares the files each ticket comes from, keeps their previous version, and
+stops every ticket under way that points to them (a request on the ticket, as
+for a developer's question; the mission under way finishes). The push lists
+the tickets it touched, and the Pilot gets one line. The Pilot reads the
+before and the after: a typo or a rewording it clears itself and tells you;
+anything else it explains to you, and you decide together. It then updates the
+spec, cancels the sub-tasks that have not started and no longer hold, creates
+fixes for what is built and new sub-tasks for what is missing, and answers
+the request with your decision; the ticket starts again. What is built is
+never cancelled: it is fixed. To drop a whole ticket, from your machine:
+`forge cancel <ticket>` (it asks first; the executor working on it is
+released, its branches stay in the team mirror).
+
+**In a mission.** A developer and a QA get their ticket's brief files,
+attachments included, read-only under `/etc/forge/mission/briefs/` (at most
+50 MiB per ticket): a QA checks a screen against its mockup. The image renders
+PDF pages (`poppler-utils`).

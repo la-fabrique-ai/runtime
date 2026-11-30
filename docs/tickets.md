@@ -1,0 +1,374 @@
+# A ticket's life
+
+## Write tickets
+
+The ticket base is a folder on the host (`project.tickets.base`), mounted into
+the control container. It is plain Markdown: one folder per ticket, named by
+its id (`<prefix>-<n>`, such as `T-1`), with a `ticket.md` and one file per
+sub-task under `subtasks/`. Each file is a header of `key: value` lines, a
+blank line, then the text:
+
+```
+T-1/ticket.md
+id: T-1
+title: Reject an empty password
+status: dev
+priority: 2
+repositories: web:main
+
+The login form accepts an empty password. …
+
+T-1/subtasks/1.md
+id: T-1.1
+repository: web
+position: 1
+rank: 1
+status: ready
+kind: implementation
+fixes:
+reason:
+branch:
+pr:
+
+Refuse an empty password in the form's validation, with a test.
+```
+
+A ticket's `status` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
+`pr-review`, `done`, `cancelled`; `priority` goes from 1 (most urgent) to 4,
+0 for none; `repositories` lists `<repository>:<base branch>`. A sub-task's
+`status` is `ready`, `in-dev` or `done`; `position` is its place in its
+repository's stack, `rank` its place in the ticket.
+
+The orchestrator looks at the tickets in `dev`, most urgent first. For each, it
+takes the sub-task of lowest `rank` that is not `done`; when that one is
+`ready` and an executor is free, it sets it `in-dev` and hands it to the
+executor as a **mission**: a fresh Claude Code session in the repository's
+clone, on a branch `agent/<sub-task>` (`agent/T-1.1`). The first sub-task of a
+repository starts from the ticket's base branch (`origin/main`); the next one
+is stacked on the branch of the one before it (`agent/T-1.1`). The executor
+commits, has its branch reviewed by a sub-agent, then runs `forge-team done`:
+the host checks that the branch has commits beyond its base, copies it to the
+agents' mirror and records it; the orchestrator sets the sub-task `done`,
+frees the executor, and moves on. When every sub-task of the ticket is `done`,
+the ticket goes to `qa` (see QA below). Several tickets advance in parallel,
+one executor each. A ticket lists one repository for now: one with several
+gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
+[Get the work back](#4-get-the-work-back).
+
+## Follow your tickets
+
+From your machine, with no session on the host:
+
+```bash
+forge tickets                  # the tickets under way, and what waits for you
+forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
+forge ticket T-3 --spec        # one of its mission files (--answers, --split)
+forge briefs show shop         # a brief set's files; shop/<path> prints a text file
+forge answer T-3 2 < answer.md # answer request 2 of T-3, without the Pilot
+```
+
+What waits for you, in this order: a ticket held after two failed QAs, a
+question to answer, a review (`human-review`), a merge (`pr-review`).
+`forge ticket` prints each open request with the command that answers it;
+`forge answer` at a terminal shows the request, reads your answer until a
+line holding only a dot (`.`), and asks before sending it (end it with Ctrl-D
+instead, and it is sent without asking). Each reading command has `--json`, one
+line whose fields are described in [docs/reading.md](reading.md): the
+contract the Herdr App screens are built on. Nothing is cached: each call
+reads the host as it is. `forge answer` and `forge cancel` are the only ones
+that change a ticket.
+
+## Open a ticket with the Pilot
+
+You create a ticket by writing its `ticket.md` (or the Pilot creates it from
+your briefs, above), with the `status: todo`, the
+repositories and what you want. Then, from your machine:
+
+```bash
+forge pilot T-1            # --fresh: in a new session of the Pilot (between two tickets)
+```
+
+It refreshes the origin mirrors with your forwarded SSH agent, brings the
+Pilot's clones up to date from them, starts the **Pilot** if its session does
+not run, and tells it you open `T-1`. The Pilot
+is a Claude Code session in the control container (its `agent` terminal: open
+it in Herdr App, or with `forge open`); `forge team up` starts it too. It
+reads the code in its own clones, asks you its questions in rounds, each with
+the answer it proposes, and writes three files in the ticket's folder:
+`spec.md` (the spec), `answers.md` (your answers) and `split.md` (the split it
+proposes). Once you agree with the spec and the split, it creates the
+sub-tasks, in order, and sets the ticket `dev`: the orchestrator takes it from
+there. Nothing goes to development before you agree. Each mission gets a
+read-only copy of these files (`/etc/forge/mission/` in the executor), and the
+developer reads them before the code.
+
+Only you write into the Pilot's session (`forge pilot`, and what you type):
+no developer and no orchestrator message reaches it. It reaches the tickets
+only through a few verbs of the orchestrator (read a ticket, write its mission
+files, create its stack, answer a request), never the files themselves.
+
+## Questions
+
+A developer with a doubt that blocks it first asks a sub-agent of its own
+container, `spec-reader`, which reads the mission files and the code and
+answers with its source (a passage of the spec, a file and line), or says the
+spec does not settle it. It never guesses. When it settles the question, the
+developer goes on, and its report lists the question, the answer and the
+source. When it does not, the question goes to you: the developer commits its
+work in progress and runs `forge-team ask`, the host takes its branch back,
+and the orchestrator opens a **request** in the ticket, releases the executor
+and sets the sub-task `ready`. The ticket then waits (no mission, no `qa`),
+while its executor takes other tickets. A waiting request is a file
+`requests/<n>.md` in the ticket's folder, without its `requests/<n>.answer.md`;
+it may carry the answer the developer recommends. Answer it by telling the
+Pilot (it shows the request and writes your answer, in your words), or by
+writing that answer file yourself. At its next turn the orchestrator hands the
+sub-task out again, as a mission that resumes, with every answer given so far.
+Nothing a developer writes reaches the control container.
+
+A developer ends its mission with a report (what it did, what it checked, what
+stays doubtful, the questions settled without you), which the ticket keeps as
+a comment: its terminal does not.
+
+## QA
+
+When every sub-task of a ticket is `done`, a free executor tests the top of its
+stack, which holds the whole ticket: a **QA** mission, on a detached commit,
+that runs the project's checks and exercises what the ticket changes, as a user
+would, then reports a verdict and a list of defects. QA takes free executors
+before development does: finishing a ticket comes before starting one. Each
+defect becomes a **fix**, a sub-task on the branch of the sub-task it belongs to
+(or, when it belongs to none, a new sub-task on top of the stack); the ticket
+goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
+one by one, each by a mission that replays its own commits onto the branch
+below, then the QA runs again. Before any QA, a stack whose base moved (a
+commit on `main`) is rebased first. A clean QA sends the ticket to
+`human-review`. The QA's report is kept in the ticket. The loop has a bound:
+at the second QA in a row that finds defects, no fix is created; the defects
+stay in the ticket, each with its sub-task, and the ticket comes to you in
+`human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
+starts the count again, and `forge ship` asks you before shipping a ticket
+whose last QA failed. A QA with a doubt the
+spec does not settle asks like a developer, `spec-reader` first, then you: the
+ticket stays in `qa` and waits for your answer, then the QA runs again with
+it.
+
+## Your review
+
+`forge tickets` lists the tickets under way and says which wait for you
+(an answer, a review); `forge ticket <id>` reads one whole. `forge fetch <ticket>` brings
+its branches to your clone and shows its stack with the command that reads it
+(see [Get the work back](#4-get-the-work-back)). Tell the Pilot your review (`forge pilot <ticket>`):
+it sorts each point with you (a fix of a sub-task, a new sub-task, or a new
+ticket for what does not hold this one), and creates them only once you
+agree. Any fix sends the ticket through development, the rebases and the QA
+again before it comes back to you.
+
+## 4. Get the work back
+
+On your machine, in your own clone of the ticket's repository (not in the VM).
+
+### Your review
+
+```bash
+forge fetch T-3
+```
+
+The first run asks the host which repository of the project this clone is,
+adds a git remote named after it (`forge-web`) that points at the host's
+agents' mirror, and says so, then fetches the `agent/*` branches the executors
+handed back, without tags. The host serves the mirror and never runs git in an
+agent's workspace. `forge fetch` also refreshes `origin`. With a ticket, it
+shows that ticket's stack, bottom first, and the one command that reads it
+whole:
+
+```
+T-3  human-review  Paginate the list
+  agent/T-3.1  2 commits on origin/main
+  agent/T-3.2  3 commits on agent/T-3.1, 1 not shipped
+Review it: git log -p refs/remotes/origin/main..refs/remotes/forge-web/agent/T-3.2
+```
+
+A sub-task not done yet is said (`T-3 is still moving: …`), and so is a branch
+missing from the agents' mirror. A ticket of another repository is refused,
+naming the right one. Without a ticket, `forge fetch` lists every branch with
+its commit count and the branch it started from. Tell the Pilot your review
+(see [Your review](#your-review)); the ticket comes back to you once its fixes
+passed development and QA.
+
+### Ship
+
+```bash
+forge ship T-3
+```
+
+`forge ship <ticket>` takes a ticket in `human-review` (or `pr-review`, after
+fixes) whose sub-tasks are all done; anything else is refused before anything
+is signed: its stack still moves. It fetches again, then, bottom first:
+
+- lists every commit it will sign, branch by branch, and asks once before
+  signing (the agent may have committed since your review); each signature
+  may need a touch of your key;
+- re-signs the commits that are not on GitHub yet with your own git signing
+  configuration, in a temporary worktree (your checkout is never touched, and
+  no git hook runs there: the tree is the agent's), and pushes each
+  `agent/<sub-task>`;
+- opens one pull request per sub-task, or finds the one that exists: the
+  bottom one against the ticket's base (`main`), each other against the
+  branch below. The title is the sub-task's first line when the branch has
+  several commits, and the body says `Ticket T-3, sub-task 2 of 2.`;
+- links the pull requests as a GitHub stack with the `gh-stack` extension
+  (`gh extension install github/gh-stack`), when it is installed: optional,
+  the bases are right without it;
+- marks the ticket shipped: it goes to `pr-review`, with each sub-task's pull
+  request.
+
+A second ship after fixes pushes what grew, and **rewrites** a branch the
+cascade rebased: every commit of its own, onto the branch below, pushed with
+a lease on the exact commit your last ship pushed (recorded in your clone).
+If someone pushed on GitHub's branch since, nothing is overwritten and the
+ship stops. A clone that never shipped the ticket (a second laptop) shows the
+commits a rewrite would replace and asks first. A commit someone else pushed
+on GitHub after your ship stays: the next commits go on top of it. A sub-task
+whose pull request is merged is skipped; the one above goes onto that pull
+request's base. A conflict stops the ship at the commit it names.
+
+`forge ship` needs the GitHub CLI, installed and logged in on your machine
+(`gh auth login`). `--host <name>` picks the forge host when you have several.
+
+### The spec in the repository
+
+With `"specDir": "docs/specs"` on a repository of the project
+(`project.repositories.<name>.specDir`, a relative folder), `forge ship` adds
+one signed commit on top of the stack that writes the ticket's spec, and the
+human's answers, to `docs/specs/T-3.md` (message `docs: spec of T-3`). It is
+counted and named in the question, and made only when the text changed: a
+review that changed the spec adds one commit at the next ship.
+
+### Peer review
+
+```bash
+forge comments T-3
+```
+
+`forge comments <ticket>` reads the ticket's pull requests with your GitHub
+access: their state, and the comments that may reach the Pilot: yours (marked
+as the human's) and those of the accounts with write access or more on the
+repository (their role on the repository, not their place in the
+organization). A bot's or anyone else's comment is left out on your machine,
+and the command says how many, login by login: on a public repository, anyone
+can comment. The new ones are stored in the ticket, once each, and the Pilot's session gets one line naming the ticket and
+the count; tell the Pilot in its terminal what to do with them. It sorts them
+with you like a review, and creates fixes only once you agree. A fix sends the
+ticket through development, QA and your review again, then `forge ship <ticket>`
+updates the same pull requests. The command never merges, never comments on
+GitHub and never changes a pull request.
+
+### Done
+
+You merge the pull requests on GitHub, bottom first. After each merge, GitHub
+rebases the rest of the stack and signs the rewritten commits itself (GitHub as
+committer). Then `forge comments
+<ticket>` sees every pull request merged and sets the ticket `done`. A pull
+request closed without a merge is said, and the ticket stays in `pr-review`.
+
+### Several tickets at once
+
+Several tickets can be under way on one repository while other developers
+push to its base branch. Each ticket is a stack of its own, shipped as pull
+requests of its own; their pull requests may conflict, and that is the normal
+case.
+
+- **A ticket is rebased only when it conflicts with its base**, never because
+  the base moved. At each turn the host tries the merge of the top of each
+  stack with the tip of its base (in its own mirrors, without moving anything
+  a container reads). A clean merge changes nothing: `forge tickets` says
+  `(behind main)`. A conflict sends the ticket back to development, in `qa`,
+  `human-review` or `pr-review` alike: its lowest sub-task gets a rebase
+  mission (a ticket sent back after its QA, from `human-review` or
+  `pr-review`, says why in a `[forge rebase]` comment; one sent back from
+  `qa` gets none), the stack
+  above is rebased in cascade, the ticket goes through QA again and comes back
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile). Run
+  `forge ship <ticket>` again: it rewrites the branches under their lease and
+  keeps the pull requests.
+- **A merged pull request leaves the stack.** Once you merge the bottom pull
+  request of a ticket, the sub-task above becomes the bottom, on the
+  repository's base. When every pull request of the ticket is merged, it is
+  `done`.
+- **The host learns that the base moved and which pull requests are merged**
+  in one of three ways, your choice:
+  - **a deploy key**, per repository, optional: the host refreshes that
+    repository's origin mirror by itself, at most every five minutes, with
+    that key and nothing else. Create a read-only key on the host and add its
+    public half to the repository (GitHub: *Settings → Deploy keys → Add
+    deploy key*, *Allow write access* left unchecked):
+
+    ```bash
+    ssh <host> ssh-keygen -t ed25519 -N '' -C forge-web-deploy -f '~/.ssh/forge-web-deploy'
+    ssh <host> cat '~/.ssh/forge-web-deploy.pub'
+    ```
+
+    then declare it and converge:
+
+    ```json
+    "repositories": { "web": { "repo": "acme/web", "deployKey": "~/.ssh/forge-web-deploy" } }
+    ```
+
+    `forge team converge` refuses a key file that is missing, a link, another
+    user's, or of a mode other than 600. The key never enters a container.
+    The pull requests' state still comes from your machine (`forge sync`).
+  - **an interval**, from your machine while it is connected:
+
+    ```bash
+    forge sync --watch        # every 5 minutes; --watch 10 for every 10
+    ```
+
+  - **your trigger**, one pass:
+
+    ```bash
+    forge sync
+    ```
+
+  `forge sync` refreshes the origin mirror of each repository without a
+  deploy key (through your SSH agent: a hardware key asks for a touch per
+  repository), reads with `gh` the state of the pull requests of every ticket
+  in `pr-review`, and tells the host which are merged. Without `gh`, or logged
+  out, it refreshes the mirrors and says it read no pull request. `forge pilot`
+  and `forge team sync` keep refreshing as before.
+
+A ticket over several repositories, or built on another ticket's stack, is
+not handled yet.
+
+## Rules for getting work back
+
+- **Never run git yourself in `~/workspaces/<container>` on the host,** and do
+  not `cd` there with a git-aware prompt. The agent controls that repository,
+  hooks and `.git/config` included, and host git would run its commands as
+  you. Fetch and ship from your machine, as in step 4.
+- **Review agent code before running it on your machine.** Checking out an
+  agent branch and running its scripts (`npm install`, test runners) runs the
+  agent's code there.
+- **Large files:** a repository with `"lfs": true` gives the executors its Git
+  LFS files as real content: the host fetches the objects of the tip of every
+  branch into the origin mirror with your forwarded SSH agent (`forge team converge`
+  and `forge team sync`; it needs the `git-lfs` package, which the playbook
+  installs), and the container reads them from that mirror, with no network
+  and no credential. The first fetch can be large, and every copy counts: the
+  mirror's `lfs/objects`, then the container's `.git/lfs/objects` and its
+  working tree. The content is there for the tip of each branch; an older commit or
+  a tag can give pointers. A repository without `lfs` gives pointers. Adding or changing an LFS file
+  is not supported yet (the objects would not reach GitHub through
+  `forge ship`). A clone takes `lfs` when it is made: changing it later does not
+  convert an existing clone (delete the executor, and its workspace, once its
+  work is fetched, then `forge team converge`).
+- **Submodules:** not set up inside containers. The host mirrors the
+  repository alone, so `git submodule update --init` fails for a relative URL
+  (`../other.git` resolves to `/forge/other.git`, which does not exist), for
+  an SSH URL (`git@github.com:…`, even to a public repository) and for a
+  private repository (no SSH key nor GitHub credential in the container). A
+  public HTTPS URL may work, egress permitting. Scripts that rely on a missing
+  submodule fail in the container; the agent has to work around them.
+
+Inside an executor, `origin` is a read-only mirror the host refreshes (with
+`forge team sync <repository>`): the agent can `git fetch origin`, never push.

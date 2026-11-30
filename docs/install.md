@@ -1,0 +1,277 @@
+# Installing agent-forge
+
+## Choose your setup
+
+| | Local | Remote |
+|---|---|---|
+| Where the host runs | A Lima VM on your Mac (Apple Silicon) or Ubuntu machine | A cloud VM or a machine on your LAN |
+| Best for | Trying agent-forge, working on one machine | Agents that keep running while your laptop is off |
+| Guide | [Quick start: local](#quick-start-local) | [Remote host](#remote-host) |
+
+Both are one command, `forge install`, run from a checkout of this
+repository on your machine. It provisions the host, logs Claude Code in and
+builds the image, then opens herdr (the TUI, `forge open`).
+
+## Quick start: local
+
+About an hour, most of it waiting for the playbook and the image build. The
+VM takes 4 CPUs, 6 GiB of memory and a sparse 60 GiB disk (about 11 GiB used
+after the first image build); change them with `limactl edit`.
+
+Validated on an Apple Silicon Mac. The Ubuntu 24.04 path is
+**not yet validated** on a real machine: report what breaks.
+
+### 1. Install the tools on your machine
+
+**macOS:**
+
+```bash
+brew install lima ansible
+```
+
+**Ubuntu 24.04:** Lima runs its VMs with QEMU and KVM. Lima itself comes from
+its release archive (2.1.2 or newer, see https://github.com/lima-vm/lima/releases),
+and Ubuntu's own ansible is too old:
+
+```bash
+sudo apt install qemu-system-x86 qemu-utils ovmf pipx   # ovmf: the UEFI firmware Lima boots the VM with
+sudo usermod -aG kvm "$USER"          # then log out and back in; /dev/kvm must be writable
+curl -fsSL https://github.com/lima-vm/lima/releases/download/v2.2.1/lima-2.2.1-Linux-x86_64.tar.gz \
+  | sudo tar -C /usr/local -xz
+pipx install ansible-core             # 2.20 or newer
+```
+
+Install Herdr App and its `hc` from https://herdr.dev. `forge team up` needs
+an `hc` of the 0.x line, no older than the minimum forge names
+(`HC_MIN_VERSION` in `cli/lib/hc.ts`; `hc --version` shows yours): Herdr
+App's own updates within 0.x are fine. It refuses to add machines to Herdr
+App with an older `hc`, a 1.x or later one, or an `hc --version` it cannot
+read, and says what to do. `forge open` also needs the herdr TUI.
+
+To ship a ticket's work and read its pull requests' comments (`forge ship`,
+`forge comments`), install the GitHub CLI and log it in (`gh auth login`,
+https://cli.github.com). Its `gh-stack` extension is optional
+(`gh extension install github/gh-stack`): with it, a ticket's pull requests are
+linked as a stack on GitHub.
+
+**Both:** you need git, and an SSH key that GitHub accepts, loaded in the
+agent that ssh uses for `github.com` (`ssh-add -L` lists it). The host clones
+your repositories with it, through agent forwarding. If that key lives in
+another agent (a hardware key's, a password manager's), point `IdentityAgent`
+at it in your `~/.ssh/config`, in a `Host github.com` block.
+
+### 2. Install
+
+```bash
+git clone https://github.com/la-fabrique-ai/runtime.git
+cd runtime
+./cli/forge install
+```
+
+With no option, and no host installed yet, `forge install` sets up the local
+VM `forge-local`. It never installs anything on your machine: when a tool is
+missing it prints the command to run and stops. Run it again afterwards.
+
+It asks little:
+
+- which key is your GitHub key, only when your agent holds several (it uses
+  the agent ssh uses for `github.com`);
+- whether to add `Include config.d/agent-forge.config` at the top of
+  `~/.ssh/config`, so that ssh reads forge's own file. It is not asked when an
+  `Include` there already reads that file for every host
+  (`Include config.d/*` at the top, or `Include ~/.ssh/config.d/*.config`
+  under `Match all` or `Host *`) and forge's values are in effect. Settings
+  placed before such an `Include` win over forge's (ssh keeps the first value
+  it reads), so forge checks what `ssh -G` resolves for the alias, names each
+  setting of yours that wins, and then asks;
+- whether to link `~/.local/bin/forge` to the checkout, so `forge` works from
+  anywhere (a refusal is asked again on every run);
+- whether to turn Herdr App's telemetry off in
+  `~/.config/herdr-app/settings.json` (`"telemetry": false`, the other settings
+  of that file kept; a refusal is asked again on every run);
+- while Herdr App runs, whether to copy the layout it shows, when the app ships
+  that layout and it has no forge bar (a refusal is asked again on every run);
+- the Claude token, once: run `claude setup-token` on your machine and paste
+  the token it prints (it is not echoed). The token lasts a year, covers model
+  requests only and is revocable in claude.ai.
+
+In between it does, in order:
+
+1. checks the prerequisites;
+2. creates and starts the Lima VM from `ansible/lima/forge.yaml` (plain mode:
+   no shared folder, no port forwarding besides SSH on `127.0.0.1:60022`, or
+   a free port if that one is taken; workspaces live inside the VM);
+3. writes the host's inventory, once, and runs the playbook from the checkout
+   (see the table below);
+4. writes the SSH alias `forge-local` to `~/.ssh/config.d/agent-forge.config`,
+   a file that is forge's own, with forge's own `known_hosts`
+   (`~/.config/agent-forge/known_hosts`);
+5. gives the host your git identity (`user.name`, `user.email`), the one the
+   agents' commits carry;
+6. stores your Claude token on the host, unless it is already there
+   (`~/.config/agent-forge/claude-token`, mode 600); every new container gets
+   its own copy, as a file only the agent can read;
+7. runs `forge setup` there: forge's Incus objects, the egress proxy and its
+   allowlist when Incus is recent enough (see
+   [Strict egress mode](executors.md#strict-egress-mode));
+8. builds `agent-base` (about 10 minutes) when it is missing or older than the
+   checkout's image inputs;
+9. turns Herdr App's telemetry off, if you say yes: it is a setting of your
+   machine's app, not of the host; and, if the layout Herdr App shows is one it
+   ships, copies it so that the forge bar can anchor there (see
+   [the forge mod](commands.md#see-the-project-take-a-hand));
+10. prints a summary and opens herdr (the TUI).
+
+What step 3 writes and replays, under `~/.config/agent-forge/hosts/<name>/`
+(`<name>` is `forge-local` for the local VM):
+
+| What forge install changes | Written | Your edits | Replayed |
+|---|---|---|---|
+| `inventory.yml`, the host's inventory | Once, at the first install | Kept | The playbook runs again on every `forge install` of a finished host, and on a resume after a failure when either inventory changed since the last deployment (for a cloud host, the playbooks of the host and of its relay) |
+| `relay-inventory.yml`, the relay's inventory (a cloud host has a relay) | Once, at the first install | Kept | Same as the host's inventory: the playbooks (the relay's too) run again, whichever of the two files you edited, including after a run that failed at the relay step |
+
+After editing an inventory, run `forge install` again (`forge install --host
+<name>` for a remote host).
+
+A run that fails stops with the step to fix; run `forge install` again and it
+resumes. `forge install` refuses a `forge-local` Lima VM or a `Host` entry it
+did not create, and says what to remove.
+
+With a touch-to-use hardware key, a first install asks for about a dozen
+touches: one per SSH connection. Once installed, one touch opens a connection
+that every later command reuses for 8 hours after its last use
+(`forge install --ssh-persist 2h` changes the duration). `forge team up` and
+`forge team sync`, which forward your agent, open their own connection: one
+touch each.
+
+#### What `forge install` changes on your machine
+
+| Path | What | Mode | Asked |
+|---|---|---|---|
+| `~/.config/agent-forge/hosts.json` | The hosts this machine installed | 0600 | No |
+| `~/.config/agent-forge/hosts/<name>/` | Per host: `inventory.yml`, the generated inventory, and for a cloud host `relay-inventory.yml`, its relay's, both written once (your edits are kept; they apply when you run `forge install` again, `forge install --host <name>` for a remote host, which replays the playbook), and `forge-key.pub`, the public half of your GitHub key | 0700; 0600 and 0644 | No |
+| `~/.config/agent-forge/known_hosts` | forge's own `known_hosts`: the hosts' keys, for the alias and for Ansible | Written by ssh | No |
+| `~/.local/share/agent-forge/collections` | The Ansible collections the playbook needs | Written by `ansible-galaxy` | No |
+| `~/.ssh/config.d/agent-forge.config` | forge's own SSH file: one block per host, rewritten on every run | 0600; 0700 for a directory forge creates | No |
+| `~/.ssh/forge-cm/` | The sockets of the shared SSH connections (see `ControlMaster` below) | 0700 | No |
+| `~/.ssh/config` | One line at the top, `Include config.d/agent-forge.config`, and a blank line before your own first line, only when no `Include` there reads forge's file for every host with forge's values in effect. Nothing else changes | Kept; 0600 if forge creates it | Yes |
+| `~/.config/herdr-app/settings.json` | `"telemetry": false`, the file's other settings kept; a file that is not a JSON object is left alone | 0644 if forge creates it | Yes |
+| `~/.local/bin/forge` | A link to the checkout's `cli/forge` | A link | Yes |
+
+forge creates `~/.config/agent-forge` 0700. A `~/.ssh/config.d/agent-forge` that
+an earlier forge wrote (it starts with forge's header line) counts as forge's
+own, and is removed once ssh reads the new file: until then it keeps the alias
+working. Any other file of that name stays.
+
+forge's SSH file, for `forge-local`:
+
+```
+# Managed by forge install: edits are overwritten.
+
+Host forge-local
+  HostName 127.0.0.1
+  Port 60022
+  User forge
+  HostKeyAlias forge-local
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile ~/.config/agent-forge/known_hosts
+  IdentityFile ~/.config/agent-forge/hosts/forge-local/forge-key.pub
+  IdentitiesOnly yes
+  ForwardAgent yes
+  ControlMaster auto
+  ControlPath ~/.ssh/forge-cm/%C
+  ControlPersist 8h
+```
+
+- forge writes your home's full path where this shows `~`.
+- `HostKeyAlias` and `accept-new`: the VM's port and host key change when it
+  is recreated, so its key is pinned under a stable name. A remote host's
+  block has neither: OpenSSH asked about its key at the first connection.
+- `IdentityFile` names the public half of your GitHub key, which stays in
+  your agent; `IdentitiesOnly` offers only that key.
+- An `IdentityAgent` line comes before `ForwardAgent` when your ssh uses
+  another agent than `SSH_AUTH_SOCK`'s for `github.com`.
+- `ControlMaster`, `ControlPath`, `ControlPersist`: one connection per host,
+  shared by forge's commands and herdr, opened by the first and kept for the
+  time `ControlPersist` says (`forge install --ssh-persist` sets it). While it
+  lives, a program running under your account can open sessions on the host
+  without a touch. Signatures with your forwarded agent still ask for one each.
+- `ForwardAgent yes`: the host clones and fetches your repositories with your
+  agent. Containers never get it. forge's own commands turn it off, except
+  `forge team up` and `forge team sync`, which keep out of the shared
+  connection: OpenSSH forwards the agent through it only if the command that
+  opened it did.
+
+The tools write their own files: Lima keeps the VM in `~/.lima/forge-local`
+(and its SSH key, which the inventory uses, in `~/.lima/_config`), and
+Ansible its own in `~/.ansible`.
+
+#### To undo
+
+Fetch the work you want first: the local VM's workspaces live inside it.
+
+```bash
+limactl stop forge-local                 # if it is running
+limactl delete forge-local
+limactl prune                            # Lima's cache of downloaded images, for every VM
+rm -r ~/.config/agent-forge ~/.local/share/agent-forge
+rm ~/.ssh/config.d/agent-forge.config
+rm ~/.local/bin/forge                    # if it is forge's link
+```
+
+`~/.config/agent-forge` also holds `known_hosts.old`, which `ssh-keygen -R`
+leaves when forge forgets a VM's keys. Then remove what forge added to your
+own files, if it did: the `Include config.d/agent-forge.config` line at the
+top of `~/.ssh/config` (and an `Include config.d/agent-forge` line left by a
+pre-release run, with `~/.ssh/config.d/agent-forge` if it is still there),
+and `"telemetry": false` in `~/.config/herdr-app/settings.json` if you
+said yes. Herdr App's machines named `forge-local-…` go with
+`hc machine rm <name>`. A remote VM is deleted at your provider. `~/.lima/_config` and `~/.ansible` belong to
+Lima and Ansible, which may use them for other things.
+
+### The local VM day to day
+
+- `limactl stop forge-local` / `limactl start forge-local`. Agents stop with
+  the VM; after a start, `forge team up` starts the containers again, and the
+  orchestrator hands the missions out again (a lost session is resumed on its
+  branch).
+- To start over: fetch every branch you want first (workspaces live in the
+  VM), then `limactl delete forge-local`. The next `forge install` offers to
+  forget the old VM and installs a new one.
+
+## Remote host
+
+The same install, on a VM that you create:
+
+1. **The VM.** Ubuntu 26.04, at least 2 vCPU, 4 GB of memory and a 40 GB disk
+   (more for several agents), with an admin account that has passwordless
+   sudo and that your key can log in to (`ubuntu` on most cloud images). Let
+   SSH (port 22) through the provider's firewall.
+2. **The install**, from a checkout, with the VM's address:
+
+   ```bash
+   ./cli/forge install --remote 203.0.113.10
+   ```
+
+   The prerequisites are the local ones, without Lima. It asks:
+   - the host's name, `forge-<name>` (as `forge-acme`), which is also its SSH
+     alias;
+   - the admin account (default `ubuntu`);
+   - the exposure: `public` for a cloud VM, `lan` for a machine on your
+     network;
+   - your forge user on the host (default: your login on this machine);
+   - the key the admin account accepts: your GitHub key, or a private key
+     file.
+
+   Then it follows the steps of the local install. The first connection shows
+   OpenSSH's own host-key question: check the fingerprint with your provider
+   before you answer. If that first connection never succeeds, the next
+   `forge install --host forge-acme` offers to retry or to forget your
+   answers. An admin account with a sudo password, or other playbook options:
+   see "Installing by hand" in `ansible/README.md`.
+
+`forge team up --host forge-acme` builds its project, `forge open --host forge-acme` opens herdr on it, and
+`forge fetch --host forge-acme` fetches its work (step
+[4](tickets.md#4-get-the-work-back)). With several hosts installed, `forge open` asks which one. `forge install`
+with no option goes to `forge-local` when it is listed, and asks which host
+only when just remote hosts are listed.

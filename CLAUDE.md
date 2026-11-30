@@ -3,7 +3,7 @@
 ## Contexte
 Tu travailles sur `agent-forge`, un repo d'infrastructure pour faire tourner des agents Claude Code dans des containers Incus isolés, sur un hôte provisionné par Ansible : une VM distante (cloud ou LAN), ou une VM Lima locale sur la machine de dev (mode local, macOS ou Ubuntu).
 
-Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). Les cinq sous-projets de la v2 sont livrés : hôte Ansible, runtime Incus, mode strict (liste blanche de sortie), orchestration herdr, mode local et docs ; l'orchestration est ensuite devenue celle des équipes (herdr-core), puis celle d'un projet piloté par des tickets. Le `README.md` est le guide d'installation par mode (local Lima, distant), par `forge install` ; les étapes manuelles sont dans `ansible/README.md`.
+Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). Les cinq sous-projets de la v2 sont livrés : hôte Ansible, runtime Incus, mode strict (liste blanche de sortie), orchestration herdr, mode local et docs ; l'orchestration est ensuite devenue celle des équipes (herdr-core), puis celle d'un projet piloté par des tickets. Le `README.md` présente le forge et renvoie aux pages de `docs/`, une par sujet : `docs/install.md` est le guide d'installation par mode (local Lima, distant), par `forge install` ; les étapes manuelles sont dans `ansible/README.md`.
 
 ## Stack
 - **Hôte** : Ubuntu 26.04 LTS, Incus 7.0 LTS (dépôt Zabbly), nftables (table `inet forge_host`), fail2ban (sauf en `forge_exposure: local`) — provisionné par `ansible/site.yml`. En local, la VM vient du template Lima `ansible/lima/forge.yaml`
@@ -19,7 +19,7 @@ Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). 
 - Fichiers poussés dans les containers dans `container/`
 - Playbooks, rôles et tests Ansible dans `ansible/`, template Lima dans `ansible/lima/`
 - Specs, plans et spikes dans `docs/superpowers/`
-- Documentation utilisateur dans `README.md` et `ansible/README.md`
+- Documentation utilisateur dans `README.md`, les pages de `docs/` (`install.md`, `project.md`, `briefs.md`, `tickets.md`, `commands.md`, `executors.md`, `updating.md`, `troubleshooting.md`, `reading.md`, `connector.md`) et `ansible/README.md`
 
 ## Conventions
 

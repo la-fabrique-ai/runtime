@@ -28,7 +28,7 @@ For example:
   branch outside the ticket being shipped;
 - weaknesses in the host playbook (`ansible/`).
 
-See the "Security model" section of [README.md](README.md) for what the
+See the "Security model" section of [docs/executors.md](docs/executors.md#security-model) for what the
 design is meant to guarantee.
 
 What the shipping of a ticket is meant to guarantee:

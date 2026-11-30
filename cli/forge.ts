@@ -46,7 +46,7 @@ On the forge host:
                                     Show or switch a stopped container's egress
   egress log [<owner/repo>]         Show the proxy's recent requests (old lines may name the
                                     wrong container: addresses are reused)
-  upload-pack <container> [<path>]  Serve a container's repository to git fetch (see the README, "Get the work back")
+  upload-pack <container> [<path>]  Serve a container's repository to git fetch (see docs/tickets.md, "Get the work back")
   team converge                     Create or update the project's containers (the control container and its
                                     orchestrator, the executors and their clones), the repositories' mirrors
   team status [--json]              Each container: its mission, its session, the orchestrator's state

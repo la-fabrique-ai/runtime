@@ -45,7 +45,7 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
   // first, before the host contract asks for changes that weaken the machine.
   if (runsOnBareMetalOutsideAnsible(opts.releaseRoot ?? repoRoot(), (opts.virt ?? detectVirt)())) {
     ctx.err("WARNING: forge runs directly on this machine, not in a VM: an agent that escapes its container " +
-      "lands here, with this machine's keys and sessions. The supported local mode is a Lima VM (see the README).");
+      "lands here, with this machine's keys and sessions. The supported local mode is a Lima VM (see docs/install.md).");
   }
 
   // 1-2. The host contract, then the config. The pool comes from the config,

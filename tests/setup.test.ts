@@ -312,7 +312,7 @@ test("a host address outside the rejected ranges is warned about", async () => {
 
 const BARE_METAL_WARNING =
   "WARNING: forge runs directly on this machine, not in a VM: an agent that escapes its container lands here, " +
-  "with this machine's keys and sessions. The supported local mode is a Lima VM (see the README).";
+  "with this machine's keys and sessions. The supported local mode is a Lima VM (see docs/install.md).";
 
 test("bare metal outside Ansible is warned about", async () => {
   const c = fakeContext({ incus: new FakeIncus(), rules: [NO_HERDR] });
