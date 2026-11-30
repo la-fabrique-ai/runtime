@@ -4,6 +4,8 @@
 // Pilot is told with one line; when every pull request of the stack is merged,
 // the ticket is done. It never merges, never comments on GitHub and never
 // changes a pull request.
+import { selectHost } from "../laptop/state.ts";
+import { pickTicket } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { fetchAgents } from "./fetch.ts";
 import { printable } from "../printable.ts";
@@ -21,6 +23,11 @@ type State = "open" | "merged" | "closed";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export async function cmdComments(ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string } = {}): Promise<number> {
+  if (ticket === undefined) {
+    const h = await selectHost(ctx, opts.host);
+    ticket = await pickTicket(ctx, h, { statuses: ["pr-review"], verb: "read the comments of", usage: USAGE });
+    opts = { ...opts, host: h.name };
+  }
   if (!isTicketId(ticket)) throw new ForgeError(USAGE);
   await requireGh(ctx, opts.cwd ?? process.cwd());
   const { root, ownerRepo, team, host } = await fetchAgents(ctx, { host: opts.host, cwd: opts.cwd });

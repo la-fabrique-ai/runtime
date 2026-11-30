@@ -2,6 +2,7 @@
 // spec, §6.6): read the tickets from the host, never from a session on it.
 // `--json` prints the host's line as it is (docs/reading.md); otherwise a
 // readable form, every text from the ticket base passed through printableText.
+import { pickTicket } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
 import { readTicketWhole, readTickets, Unreachable, type Stuck, type TicketLine } from "../laptop/reading.ts";
@@ -76,9 +77,12 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
   });
 }
 
+const TICKET_USAGE = "forge ticket takes a ticket id, such as T-3: forge ticket <id> [--json] [--spec|--answers|--split]";
+
 export async function cmdTicket(ctx: Context, id: string | undefined, opts: ReadingOptions = {}): Promise<number> {
-  if (!isTicketId(id)) throw new ForgeError("forge ticket takes a ticket id, such as T-3: forge ticket <id> [--json] [--spec|--answers|--split]");
+  if (id !== undefined && !isTicketId(id)) throw new ForgeError(TICKET_USAGE);
   const host = await selectHost(ctx, opts.host);
+  if (id === undefined) id = await pickTicket(ctx, host, { statuses: [], verb: "show", usage: TICKET_USAGE });
   return guarded(ctx, async () => {
     const { raw, reply } = await readTicketWhole(ctx, host, id);
     if (opts.json) {

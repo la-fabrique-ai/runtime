@@ -3,6 +3,7 @@
 // the host (`forge team cancel`). It is the human's gesture, never the
 // Pilot's: it asks first, and does nothing without a terminal to ask. The
 // ticket's branches stay in the team mirror.
+import { pickTicket } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printable } from "../printable.ts";
 import { remoteExec } from "../laptop/remote.ts";
@@ -10,8 +11,10 @@ import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
 
 export async function cmdCancel(ctx: Context, id: string | undefined, opts: { host?: string } = {}): Promise<number> {
-  if (!isTicketId(id)) throw new ForgeError("forge cancel takes a ticket id, such as T-3: forge cancel <ticket>");
+  const usage = "forge cancel takes a ticket id, such as T-3: forge cancel <ticket>";
+  if (id !== undefined && !isTicketId(id)) throw new ForgeError(usage);
   const host = await selectHost(ctx, opts.host);
+  if (id === undefined) id = await pickTicket(ctx, host, { statuses: [], verb: "cancel", usage });
   const read = await remoteExec(ctx, host, ["forge", "team", "ticket", id]);
   if (read.code !== 0) throw new ForgeError(`${host.name}: ${printable(read.stderr.trim()) || `exit code ${read.code}`}`);
   let t: { title?: unknown; status?: unknown };
