@@ -35,7 +35,13 @@ export async function workingClone(
   if (configured !== undefined) {
     const at = await cloneAt(ctx, configured);
     if (at === null || at.root !== configured || !same(at.ownerRepo, repository.repo)) {
-      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: set it again with ${set}`);
+      // Run from a clone of the repository: that one replaces the stale path, and it is said.
+      const here = await cloneAt(ctx, cwd);
+      if (here !== null && same(here.ownerRepo, repository.repo)) {
+        setClone(host.name, repository.name, here.root);
+        return { root: here.root, note: `${configured} is no longer a clone of ${repository.repo}: recorded ${here.root} in its place` };
+      }
+      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: run this from a clone of it, or set it again with ${set}`);
     }
     const here = await cloneAt(ctx, cwd);
     return { root: configured, note: here?.root === configured ? null : `working in ${configured}` };

@@ -53,7 +53,7 @@ test("a configured path that became a clone of another repository is an error na
   const other = clone("other", "acme/api");
   saveHost(host({ web: other }));
   await assert.rejects(workingClone(createContext(), loadHosts()[0]!, WEB, dir),
-    { message: `${other} is no longer a clone of acme/web: set it again with forge project --host forge-local` });
+    { message: `${other} is no longer a clone of acme/web: run this from a clone of it, or set it again with forge project --host forge-local` });
 });
 
 test("no path set, run inside a clone of the repository: that clone is recorded and said", async () => {
@@ -70,4 +70,14 @@ test("no path set, run elsewhere: an error naming the repository and the command
   await assert.rejects(workingClone(createContext(), loadHosts()[0]!, WEB, join(dir, "other")),
     { message: "web (acme/web) has no clone set on this machine: run this from a clone of it, or set its path with forge project --host forge-local" });
   assert.equal(loadHosts()[0]!.clones, undefined);
+});
+
+// Relecture finale : un chemin enregistré qui n'est plus un clone du dépôt est remplacé quand la commande est lancée depuis un clone de ce dépôt, et la commande le dit.
+test("a recorded path that is no longer a clone of the repository is replaced when run from a clone of it, and said", async () => {
+  const gone = join(dir, "gone");
+  const web = clone("web", "acme/web");
+  saveHost(host({ web: gone }));
+  const r = await workingClone(createContext(), loadHosts()[0]!, WEB, join(web, "src"));
+  assert.deepEqual(r, { root: web, note: `${gone} is no longer a clone of acme/web: recorded ${web} in its place` });
+  assert.deepEqual(loadHosts()[0]!.clones, { web });
 });

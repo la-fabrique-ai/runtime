@@ -129,8 +129,9 @@ the ticket's repository, recorded per host and per repository on your machine
 them from your clone: it records it and says so (`recorded <path> as the clone
 of web`). From then on they work in that clone wherever they are run from, and
 say which (`working in <path>`). A recorded path that is no longer a clone of
-its repository is an error that names it, never a silent fallback to the
-current directory.
+its repository (a clone moved or removed) is replaced when the command is run
+from a clone of it, and the command says so; run from anywhere else, it is an
+error that names the path, never a silent fallback to the current directory.
 
 ## Configuration
 

@@ -44,7 +44,7 @@ import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
 import { handedOutSecrets } from "./api.ts";
 import { requireHostLfs } from "./provision.ts";
-import { EMPTY_REPO, learnBase, repoBase } from "../repo-base.ts";
+import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -283,7 +283,13 @@ async function assignCommand(
   if (repository === undefined) {
     throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
   }
-  const base = opts.base ?? record?.base ?? "origin/main";
+  // Sans --base ni fiche : la base du dépôt (sa branche par défaut), jamais `main` d'office.
+  let base = opts.base ?? record?.base;
+  if (base === undefined) {
+    const known = await knownBase(ctx, p, repository, repoOriginMirror(repository));
+    if (known === null) throw new ForgeError(EMPTY_REPO(repository, p.repositories[repository]!.repo));
+    base = `origin/${known}`;
+  }
   if (opts.base !== undefined) validateGitRef(base);
   const instruction = await (opts.stdin ?? readStdin)();
   const mission = {

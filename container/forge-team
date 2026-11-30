@@ -295,6 +295,8 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) {
         return w(JSON.stringify({
           ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
+          // Ce qui bloque le ticket au dernier tour (forge ticket <id> le montre).
+          problems: reply.problems ?? [],
         }));
       }
       const t = reply.ticket;

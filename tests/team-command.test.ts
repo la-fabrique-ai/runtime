@@ -7,6 +7,7 @@ import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { cmdTeam } from "../cli/lib/commands/team.ts";
 import { recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
+import { recordBase } from "../cli/lib/repo-base.ts";
 
 let home: string;
 beforeEach(() => {
@@ -255,6 +256,7 @@ test("assign: the human gives an executor a sub-task, its instruction from stdin
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   const { ctx } = project(fake, FRESH);
+  recordBase("api", "main");
   assert.equal(await cmdTeam(ctx, ["assign", "agent-executor-1", "T-3.1"], { repository: "api", stdin: instruction("Corrige le login") }), 0);
   assert.deepEqual(ctx.out_lines.at(-1), "Assigned T-3.1 to agent-executor-1 (api, from origin/main).");
   const held = JSON.parse(fake.instances.get("agent-forge")!.get("agent-executor-1")!.config["user.forge.mission"]);
@@ -268,6 +270,9 @@ test("assign: the human gives an executor a sub-task, its instruction from stdin
 });
 
 test("assign reads the repository and the base from the branch's record, and refuses what the API would", async () => {
+  // La base de chaque dépôt, retenue au converge.
+  recordBase("web", "main");
+  recordBase("api", "main");
   mkdirSync(join(home, ".local", "share", "agent-forge", "api"), { recursive: true });
   writeFileSync(join(home, ".local", "share", "agent-forge", "api", "branches.json"), JSON.stringify({ version: 1, records: [
     { branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "origin/release", executor: "agent-executor-2" },
@@ -296,6 +301,9 @@ test("assign reads the repository and the base from the branch's record, and ref
 });
 
 test("assign to a busy executor is refused by the host and journaled refused; release frees it, journaled as human", async () => {
+  // La base de chaque dépôt, retenue au converge.
+  recordBase("web", "main");
+  recordBase("api", "main");
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
   const { ctx } = project(fake, FRESH);
@@ -762,4 +770,18 @@ test("converge with a remote it cannot read warns and goes on, keeping the base 
   const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
   assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: cannot read the default branch of o/web: Permission denied (publickey)")), ctx.err_lines.join("\n"));
+});
+
+// Relecture finale : la main de l'humain part de la base du dépôt, pas de `main`.
+test("assign without --base starts from the repository's base: master here; an empty repository is said", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
+  const { ctx } = project(fake, FRESH);
+  recordBase("api", "master");
+  assert.equal(await cmdTeam(ctx, ["assign", "agent-executor-1", "T-3.1"], { repository: "api", stdin: instruction("x") }), 0);
+  assert.deepEqual(ctx.out_lines.at(-1), "Assigned T-3.1 to agent-executor-1 (api, from origin/master).");
+  recordBase("api", null);
+  const empty = project(fake, FRESH).ctx;
+  await assert.rejects(cmdTeam(empty, ["assign", "agent-executor-1", "T-3.2"], { repository: "api", stdin: instruction("x") }),
+    /api \(o\/API\) has no commit yet: push a first commit to it, then run forge team sync api/);
 });
