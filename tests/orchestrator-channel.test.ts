@@ -649,3 +649,31 @@ test("write-brief, create-tickets and link-briefs without the host answer that i
   assert.equal((await tickets.listTickets({})).tickets.length, before);
   assert.ok(!existsSync(join(store, "notes")));
 });
+
+// Plan d des briefs, tâche 1 : la liste des tickets dit tout d'un coup (la dernière QA, les PR, les sous-tâches).
+test("tickets: each ticket carries its last QA, its pull requests and its sub-task counts", async () => {
+  const { d, tickets } = await setup();
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", text: "s2" });
+  await tickets.setSubtaskStatus({ id: s2.id, status: "done" });
+  await tickets.setSubtaskLinks({ id: s2.id, branch: "agent/T-1.2", pr: "https://github.com/o/web/pull/7" });
+  const s3 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.setSubtaskStatus({ id: s3.id, status: "cancelled" });
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge qa] ko event 4: fixes\nSub-tasks done when decided: 1.\n" });
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: Record<string, unknown>[] };
+  const t1 = r.tickets.find((t) => t.id === "T-1")!;
+  assert.deepEqual([t1.lastQa, t1.prs, t1.subtasks], ["ko", ["https://github.com/o/web/pull/7"], { ready: 1, inDev: 0, done: 1, cancelled: 1 }]);
+});
+
+// Plan d des briefs, tâche 3 : l'humain répond depuis sa machine, par le canal réservé.
+test("answer on the reserved channel answers an open request; one already answered or absent is refused, nothing written; the Pilot's channel has no answer", async () => {
+  const { d, tickets, logs } = await setup();
+  const [r] = await tickets.listRequests({ ticket: "T-1", open: true });
+  assert.deepEqual(await human(d, { op: "answer", id: "T-1", request: r!.id, text: "100 per page" }), { ok: true });
+  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, "100 per page");
+  assert.ok(logs.includes(`answer T-1: request ${r!.id}`), logs.join("\n"));
+  const again = await human(d, { op: "answer", id: "T-1", request: r!.id, text: "200" });
+  assert.equal(again.ok, false);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, "100 per page");
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "99", text: "x" })).ok, false);
+  assert.deepEqual(await ask(d, { op: "answer", id: "T-1", request: r!.id, text: "x" }), { ok: false, error: "answer is not a verb of the channel" });
+});

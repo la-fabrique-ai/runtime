@@ -1,0 +1,103 @@
+// What the host answers about the tickets and the briefs (briefs spec, §6.6,
+// docs/reading.md): one JSON line, version 1, read by `forge tickets`,
+// `forge ticket` and `forge briefs show`, and by the screens of Herdr App. Each
+// reply is checked field by field before anything is shown.
+import { ForgeError, type Context } from "../context.ts";
+import { printableText } from "../printable.ts";
+import { remoteExec } from "./remote.ts";
+import type { LaptopHost } from "./state.ts";
+
+export type TicketLine = {
+  id: string; title: string; status: string; priority: number; waiting: number; held: boolean; lastQa: "ok" | "ko" | null;
+  prs: string[]; subtasks: { ready: number; inDev: number; done: number; cancelled: number };
+};
+export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string[] };
+export type TicketWhole = {
+  version: 1;
+  ticket: { id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[] };
+  held: boolean; lastQa: "ok" | "ko" | null;
+  briefs: { path: string; hash: string | null; present: boolean }[];
+  subtasks: {
+    id: string; repository: string; position: number; rank: number; status: string; kind: string; fixes: string | null;
+    reason: string | null; branch: string | null; pr: string | null; text: string;
+  }[];
+  requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
+  comments: { id: string; author: string; kind: string; at: string; text: string }[];
+  mission: { spec: string | null; answers: string | null; split: string | null };
+};
+export type BriefSetReply = { version: 1; set: string; files: { path: string; bytes: number; text: boolean }[] };
+export type BriefFileReply = { version: 1; path: string; bytes: number; text: string | null };
+
+// A host that does not answer, or whose control container does not: the
+// command exits 2 and prints nothing that looks like data.
+export class Unreachable extends Error {}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): v is string => typeof v === "string";
+const strOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+const int = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const qa = (v: unknown) => v === null || v === "ok" || v === "ko";
+const list = <T>(v: unknown, each: (x: unknown) => x is T): v is T[] => Array.isArray(v) && v.every(each);
+const has = (o: Obj, keys: string[]) => keys.every((k) => Object.hasOwn(o, k));
+
+// The host's line, run over SSH. Exit 1 is a refusal (its message); any other
+// failure, the host or its control container not answering.
+async function ask(ctx: Context, host: LaptopHost, argv: string[], what: string): Promise<{ raw: string; value: Obj }> {
+  const r = await remoteExec(ctx, host, ["forge", "team", ...argv]);
+  const said = printableText(r.stderr.trim());
+  if (r.code === 1) throw new ForgeError(said || `${host.name} refused`);
+  if (r.code !== 0) throw new Unreachable(said || `${host.name} does not answer (exit code ${r.code})`);
+  const raw = r.stdout.trim().split("\n").at(-1) ?? "";
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new ForgeError(`${host.name} answered something that is not ${what}`);
+  }
+  if (!isObj(value)) throw new ForgeError(`${host.name} answered something that is not ${what}`);
+  if (value.version !== 1) {
+    throw new ForgeError(`${host.name} answers version ${JSON.stringify(value.version)} of ${what}, not 1: update forge on this machine or on ${host.name}`);
+  }
+  return { raw, value };
+}
+
+const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
+  has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
+  str(t.id) && str(t.title) && str(t.status) && int(t.priority) && int(t.waiting) && typeof t.held === "boolean" && qa(t.lastQa) &&
+  list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k]));
+
+export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
+  const { raw, value } = await ask(ctx, host, ["tickets-read", ...statuses], "a list of tickets");
+  if (!list(value.tickets, ticketLine) || !list(value.problems, str)) throw new ForgeError(`${host.name} answered something that is not a list of tickets`);
+  return { raw, reply: value as unknown as TicketsReply };
+}
+
+export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string): Promise<{ raw: string; reply: TicketWhole }> {
+  const { raw, value: v } = await ask(ctx, host, ["ticket-read", id], "a ticket");
+  const bad = () => new ForgeError(`${host.name} answered something that is not a ticket`);
+  const t = v.ticket;
+  if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
+    !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base))) throw bad();
+  if (typeof v.held !== "boolean" || !qa(v.lastQa)) throw bad();
+  if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
+  if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
+    str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text))) throw bad();
+  if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
+    strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
+  if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text))) throw bad();
+  const m = v.mission;
+  if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();
+  return { raw, reply: v as unknown as TicketWhole };
+}
+
+export async function readBrief(ctx: Context, host: LaptopHost, target: string): Promise<{ raw: string; reply: BriefSetReply | BriefFileReply }> {
+  const { raw, value: v } = await ask(ctx, host, ["brief-read", target], "a brief");
+  const bad = () => new ForgeError(`${host.name} answered something that is not a brief`);
+  if (Object.hasOwn(v, "set")) {
+    if (!str(v.set) || !list(v.files, (f): f is BriefSetReply["files"][number] => isObj(f) && str(f.path) && int(f.bytes) && typeof f.text === "boolean")) throw bad();
+  } else if (!str(v.path) || !int(v.bytes) || !strOrNull(v.text)) {
+    throw bad();
+  }
+  return { raw, reply: v as unknown as BriefSetReply | BriefFileReply };
+}

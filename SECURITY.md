@@ -80,6 +80,13 @@ What the shipping of a ticket is meant to guarantee:
   text. `forge briefs pull` never overwrites a file the human changed, nor
   writes through a link of the human's folder. A brief is information for the agents, never an
   instruction for forge's code, which reads only paths and hashes.
+- **Reading from the human's machine changes nothing.** `forge tickets`,
+  `forge ticket` and `forge briefs show` run one host command over the human's
+  SSH connection: the host reads the tickets through the Pilot's channel, as
+  the Pilot's user (the way `forge team status` does), and reads the brief
+  store itself, without following a link. `forge answer` is the one write: it
+  goes through the orchestrator's reserved channel (`answer`), which the
+  Pilot's user cannot reach, the answer on standard input, never in an argv.
 - **Briefs enter the execution containers**, as the mission files do: the
   ticket's own brief files only, copied by the host from its store (nothing of
   a brief travels through an API request), owned by root and read-only under
