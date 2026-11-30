@@ -8,6 +8,7 @@ import type { Context } from "./context.ts";
 import { HOST_GIT_CWD, GITHUB, remoteDefaultBranch, type GitRemote } from "./mirror.ts";
 import { mirrorsDir } from "./paths.ts";
 import type { ProjectConfig } from "./project-config.ts";
+import { emptyRepo } from "./orchestrator/base-messages.ts";
 
 const basesPath = () => join(mirrorsDir(), "bases.json");
 
@@ -40,8 +41,21 @@ export function repoBase(p: ProjectConfig, name: string): string | null {
 }
 
 // La phrase d'un dépôt sans commit, avec la commande à lancer (le vrai nom du dépôt).
-export const EMPTY_REPO = (name: string, ownerRepo: string, host?: string): string =>
-  `${name} (${ownerRepo}) has no commit yet: push a first commit to it, then run forge team sync ${name}${host ? ` --host ${host}` : ""}`;
+export const EMPTY_REPO = (name: string, ownerRepo: string, host?: string): string => emptyRepo(name, ownerRepo, host);
+
+// La base d'un dépôt pour l'orchestrateur : la déclarée ou la retenue ; à
+// défaut (un hôte qui n'a pas encore relu son distant), la branche que vise le
+// HEAD du miroir d'origine, quand le miroir l'a. null : aucune.
+export async function knownBase(ctx: Context, p: ProjectConfig, name: string, mirror: string): Promise<string | null> {
+  const base = repoBase(p, name);
+  if (base !== null) return base;
+  const head = await ctx.exec(["git", `--git-dir=${mirror}`, "symbolic-ref", "--short", "HEAD"], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" } });
+  const branch = head.code === 0 ? head.stdout.trim() : "";
+  if (branch === "") return null;
+  const has = await ctx.exec(["git", `--git-dir=${mirror}`, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
+    { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" } });
+  return has.code === 0 && has.stdout.trim() !== "" ? branch : null;
+}
 
 // Après un clone ou un fetch du miroir d'origine : la branche par défaut,
 // lue chez le distant quand `always` (converge), quand aucune n'est retenue, ou

@@ -15,6 +15,7 @@ import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, par
 import { createContext } from "../cli/lib/context.ts";
 import { MISSION_DIR } from "../cli/lib/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
+import { recordBase } from "../cli/lib/repo-base.ts";
 import { socketHost, type HeldMission, type MissionSpec } from "../cli/lib/orchestrator/host.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../cli/lib/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../cli/lib/project-provision.ts";
@@ -1204,4 +1205,27 @@ test("refresh: a fetch that times out is reported under failed with its time lim
   assert.deepEqual(await call(CONTROL, { op: "refresh" }), {
     ok: true, refreshed: [], failed: [{ repository: "web", error: "git fetch timed out after 120 s" }],
   });
+});
+
+// ------------------------------------------------------------- le verbe base
+
+// Première installation, plan 1, tâche 2 : la base d'un dépôt, et si elle est dans le miroir d'origine.
+test("base: the repository's default branch and whether the origin mirror has it, without a journal line; an executor may not ask", async () => {
+  recordBase("web", "develop");
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA), tipRule(repoOriginMirror("web"), "refs/heads/release", null)]);
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false });
+  recordBase("api", null);
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
+  assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
+  assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);
+  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true }));
+});
+
+test("assign on a base missing from the executor's origin says so, with the command to run, in place of git's message", async () => {
+  setup([...FRESH, absent("refs/remotes/origin/main")]);
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, /web has no branch main: push it, then run forge team sync web/);
 });

@@ -28,6 +28,7 @@ import { heldForHuman, lastVerdict } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
+import { emptyRepo, noBranch } from "./base-messages.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, setTotals, splitStorePath, type BriefLink,
 } from "./links.ts";
@@ -174,7 +175,8 @@ function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLi
   });
 }
 
-type NewTicket = { title: string; text: string; repository: string; base: string; links: BriefLink[] };
+// `base` null : la branche par défaut du dépôt, que l'hôte dit (première installation, §6.1).
+type NewTicket = { title: string; text: string; repository: string; base: string | null; links: BriefLink[] };
 
 function newTickets(dir: string, v: unknown): NewTicket[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > TICKETS_MAX) {
@@ -188,9 +190,9 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
       throw new ChannelError(`${at}: title must be one line of at most ${TITLE_MAX} bytes`);
     }
     if (!isRepoName(x.repository)) throw new ChannelError(`${at}: repository must be a repository name`);
-    const base = x.base ?? "main";
+    const base = x.base ?? null;
     // Une pile d'un autre ticket (stack:) vient avec la partie 4.
-    if (!isBranchBase(base) || base.startsWith("stack:")) throw new ChannelError(`${at}: base must be a branch name`);
+    if (base !== null && (!isBranchBase(base) || base.startsWith("stack:"))) throw new ChannelError(`${at}: base must be a branch name`);
     return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, links: briefLinks(dir, x.briefs, at, 1) };
   });
 }
@@ -259,13 +261,27 @@ async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 // mêmes liens est repris ; un ticket `todo` du même titre, du même texte et du
 // même dépôt, sans fichier de liens (créé, ses liens pas encore écrits), reçoit
 // ses liens.
+// La base d'un ticket, vérifiée par l'hôte avant toute création : la donnée,
+// ou la branche par défaut du dépôt ; refusée quand le miroir d'origine ne l'a
+// pas (un dépôt vide, une branche jamais poussée), avec la phrase qui dit quoi faire.
+async function checkedBase(host: HostApi, repository: string, given: string | null): Promise<string> {
+  const r = await host.base(repository, given ?? undefined);
+  if (r.base === null && given === null) throw new ChannelError(emptyRepo(repository));
+  const base = given ?? r.base!;
+  if (!r.present) throw new ChannelError(r.base === null ? emptyRepo(repository) : noBranch(repository, base));
+  return base;
+}
+
 async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<ChannelReply> {
   const dir = store(d);
   const host = hostOf(d);
+  // Toutes les bases d'abord : un refus ne laisse aucun ticket à moitié créé.
+  const bases: string[] = [];
+  for (const it of items) bases.push(await checkedBase(host, it.repository, it.base));
   const all = (await d.tickets.listTickets({})).tickets;
   const ids: string[] = [];
   let created = 0;
-  for (const it of items) {
+  for (const [i, it] of items.entries()) {
     const sameTitle = all.filter((t) => t.title === it.title && !ids.includes(t.id));
     const linked = sameTitle.find((t) => samePaths(readLinks(dir, t.id), it.links));
     const orphan = linked ?? sameTitle.find((t) => readLinks(dir, t.id).length === 0 && t.status === "todo" &&
@@ -276,7 +292,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
       continue;
     }
     const t = await d.tickets.createTicket({
-      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: it.base }],
+      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: bases[i]! }],
     });
     await writeLinksBy(host, t.id, it.links);
     all.push(t);
@@ -728,6 +744,12 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`create-stack: ${id} does not declare the repository ${unknown.repository}`);
+  // Pas de pile sur une base que le miroir d'origine n'a pas (première installation, §6.1).
+  const host = hostOf(d);
+  for (const r of ticket.repositories.filter((x) => items.some((it) => it.repository === x.name))) {
+    if (r.base.startsWith("stack:")) continue;
+    await checkedBase(host, r.name, r.base);
+  }
   const existing = await tickets.listSubtasks({ ticket: id });
   const prefix = existing.length <= items.length &&
     existing.every((s, i) => s.repository === items[i]!.repository && s.text === items[i]!.text && s.rank === i + 1);

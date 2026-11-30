@@ -110,6 +110,9 @@ export interface HostApi {
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
+  // La base d'un dépôt (null : aucun commit) et si le miroir d'origine a cette
+  // branche, ou `branch` quand il est donné.
+  base(repository: string, branch?: string): Promise<{ base: string | null; present: boolean }>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -322,6 +325,10 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
+    base: (repository, branch) => run({ op: "base", repository, ...(branch === undefined ? {} : { branch }) }, (r) => {
+      if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");
+      return { base: r.base as string | null, present: r.present };
+    }),
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),

@@ -24,12 +24,26 @@ async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: stri
   await tickets.openRequest({ ticket: t.id, subtask: s.id, text: "Which limit?" });
   const logs: string[] = [];
   const d: ChannelDeps = {
-    tickets, problems: () => ["T-9: something"], log: (l) => void logs.push(l),
+    tickets, problems: () => ["T-9: something"], log: (l) => void logs.push(l), host: basesHost({}),
   };
   return { d, tickets, logs, dir };
 }
 
 const ask = (d: ChannelDeps, req: unknown) => handleChannel(d, JSON.stringify(req));
+
+// L'hôte qui dit la base de chaque dépôt (plan 1 des garde-fous) : `main` et
+// présente par défaut ; `defaults` donne la branche par défaut (null : un dépôt
+// vide), `absent` les branches qui manquent au miroir d'origine.
+function basesHost(defaults: Record<string, string | null>, absent: string[] = [], more: object = {}): HostApi {
+  return {
+    ...more,
+    base: async (repository: string, branch?: string) => {
+      const base = repository in defaults ? defaults[repository]! : "main";
+      const wanted = branch ?? base;
+      return { base, present: base !== null && wanted !== null && !absent.includes(wanted) };
+    },
+  } as unknown as HostApi;
+}
 
 test("ticket returns the ticket, its sub-tasks and its requests; an unknown ticket gives the connector's message", async () => {
   const { d } = await setup();
@@ -403,10 +417,10 @@ test("tickets says when a ticket in human-review is held for the human after two
 // ses vraies fonctions, sur ce dossier, à la place de l'API.
 function useStore(d: ChannelDeps, store: string): void {
   d.briefs = store;
-  d.host = {
+  d.host = basesHost({}, [], {
     writeBrief: async (set: string, path: string, text: string) => writeBriefOnHost(store, set, path, text),
     setLinks: async (ticket: string, briefs: string[]) => setLinksOnHost(store, ticket, briefs),
-  } as unknown as HostApi;
+  });
 }
 
 // Un dossier des briefs : un jeu de deux histoires et une maquette.
@@ -555,6 +569,7 @@ test("brief-changed: a ticket in human-review gets a comment, a done one nothing
 // la spec à jour, crée des correctifs, annule et redécoupe.
 function hostSeeing(seen: string[], held: { name: string; subtask: string }[] = []): HostApi {
   return {
+    base: async () => ({ base: "main", present: true }),
     status: async () => held.map((h) => ({ name: h.name, mission: { kind: "dev", ticket: h.subtask.split(".")[0]!, subtask: h.subtask, repository: "web", branch: `agent/${h.subtask}`, base: "origin/main" }, session: "working" })),
     seen: async (bs: { branch: string }[]) => bs.map((b) => ({ branch: b.branch, seen: seen.includes(b.branch) })),
   } as unknown as HostApi;
@@ -701,4 +716,32 @@ test("pr-states records a merged sub-task once, refuses an id not of the ticket,
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: [s2.id] }), { ok: true, done: true });
   assert.deepEqual(await ask(d, { op: "pr-states", id: "T-1", merged: [] }), { ok: false, error: "pr-states is not a verb of the channel" });
+});
+
+// Première installation, plan 1, tâche 2 : ni ticket ni pile sur une base absente.
+test("create-tickets: a ticket without a base gets its repository's default branch; on an empty repository nothing is created", async () => {
+  const { d, tickets } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  d.host = basesHost({ web: "develop" }, [], d.host as object);
+  const r = await ask(d, { op: "create-tickets", tickets: [{ title: "One", text: "t", repository: "web", briefs: ["shop/stories/s1.md"] }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const id = (r as unknown as { tickets: string[] }).tickets[0]!;
+  assert.deepEqual((await tickets.getTicket({ id })).repositories, [{ name: "web", base: "develop" }]);
+  const before = (await tickets.listTickets({})).tickets.length;
+  d.host = basesHost({ web: null }, [], d.host as object);
+  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: [{ title: "Two", text: "t", repository: "web", briefs: ["shop/stories/s1.md"] }] }),
+    { ok: false, error: "web has no commit yet: push a first commit to it, then run forge team sync web" });
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+});
+
+test("create-stack on a ticket whose base is not in the origin mirror is refused, nothing created, the ticket stays in spec", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  d.host = basesHost({}, ["main"]);
+  assert.deepEqual(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", text: "a" }] }),
+    { ok: false, error: "web has no branch main: push it, then run forge team sync web" });
+  assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
+  assert.equal((await tickets.getTicket({ id })).status, "spec");
 });

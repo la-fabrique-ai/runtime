@@ -10,6 +10,8 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
+import { knownBase } from "../repo-base.ts";
+import { noBranch } from "../orchestrator/base-messages.ts";
 import { refreshKeyed } from "./refresh.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,6 +73,9 @@ export type MissionRequest =
   | { op: "stack"; branches: StackBranch[] }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
+  // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
+  // d'origine a cette branche, ou `branch` quand il est donné (première installation, §6.1).
+  | { op: "base"; repository: string; branch: string | null }
   | { op: "seen"; branches: { repository: string; branch: string }[] }
   // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
   // brief du Pilote, et les liens d'un ticket.
@@ -82,13 +87,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "refresh", "seen", "brief-write", "brief-links"],
+  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"], refresh: [], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -335,6 +340,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "stack", branches: parseStack(json.branches) };
     case "refresh":
       return { op: "refresh" };
+    case "base": {
+      if (typeof json.repository !== "string" || !REPO_NAME.test(json.repository)) throw new ForgeError("base: repository must be a repository name");
+      const branch = json.branch ?? null;
+      if (branch !== null && !isGitRef(branch)) throw new ForgeError("base: branch must be a branch name");
+      return { op: "base", repository: json.repository, branch: branch as string | null };
+    }
     case "seen":
       return { op: "seen", branches: parseSeenBranches(json.branches) };
     // Vérifiés par l'hôte quand il écrit (briefs-host.ts).
@@ -549,6 +560,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       const states = await stackStates(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "base": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      const origin = repoOriginMirror(req.repository);
+      const base = await knownBase(d.ctx, p, req.repository, origin);
+      const wanted = req.branch ?? base;
+      const present = wanted !== null && (await mirrorTip(d.ctx, origin, `refs/heads/${wanted}`)) !== null;
+      return { reply: () => ({ ok: true, base, present }), quiet: true };
     }
     case "refresh": {
       const r = await refreshKeyed(d.ctx, p, d.now());
@@ -816,6 +835,9 @@ async function prepareBranch(ctx: Context, to: string, m: MissionSpec): Promise<
     return;
   }
   if (m.base.startsWith("origin/")) {
+    // Une base absente de l'origine (un dépôt vide, une branche jamais poussée) :
+    // la phrase qui dit quoi faire, pas le `invalid reference` de git.
+    if (!(await has(`refs/remotes/${m.base}`))) throw new ForgeError(noBranch(m.repository, m.base.slice("origin/".length)));
     await mustSucceed(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, m.base));
     return;
   }

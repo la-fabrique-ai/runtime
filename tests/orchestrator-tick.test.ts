@@ -109,6 +109,10 @@ class FakeHost implements HostApi {
     if (this.failRefresh) throw this.failRefresh;
     return this.refreshReply;
   }
+  // Chaque dépôt a `main`, présente.
+  async base(): Promise<{ base: string | null; present: boolean }> {
+    return { base: "main", present: true };
+  }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
     return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, behind: false, ...this.stackStates.get(b.branch) }));
