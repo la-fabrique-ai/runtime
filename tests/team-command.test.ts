@@ -691,7 +691,7 @@ test("converge creates the origin mirror of a repository with a deploy key, and 
   for (const what of ["clone --bare", "lfs fetch"]) {
     const i = ctx.calls.findIndex((c) => c.join(" ").includes(what));
     assert.ok(i >= 0, `${what}: ${ctx.calls.map((c) => c.join(" ")).join("\n")}`);
-    assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", new RegExp(`^ssh -i '${key}' `), what);
+    assert.match(ctx.execOptions[i]?.env?.GIT_SSH_COMMAND ?? "", new RegExp(`^ssh -F /dev/null -i '${key}' `), what);
   }
 });
 

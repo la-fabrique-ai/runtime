@@ -12,6 +12,10 @@ import { repoOriginMirror } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
 
 export const REFRESH_MS = 300_000;
+// The time limits of a refresh: the fetch, then the LFS fetch (each of its two
+// calls). Together under REFRESH_MS, so a refresh never overlaps the next one.
+export const FETCH_MS = 120_000;
+export const LFS_FETCH_MS = 75_000;
 
 // La dernière tentative de chaque miroir, dans ce processus : un fetch qui
 // échoue n'écrit pas FETCH_HEAD, et ne se retente pas avant cinq minutes ; un
@@ -28,6 +32,8 @@ function lastFetched(mirror: string): number {
 }
 
 const firstLine = (s: string, code: number) => (s.trim().split("\n").at(-1) ?? "").slice(0, 500) || `exit code ${code}`;
+const why = (r: { stderr: string; code: number; timedOut?: boolean }, what: string, ms: number) =>
+  r.timedOut ? `${what} timed out after ${ms / 1000} s` : firstLine(r.stderr, r.code);
 
 export async function refreshKeyed(
   ctx: Context, p: ProjectConfig, now: Date,
@@ -45,15 +51,15 @@ export async function refreshKeyed(
       continue;
     }
     const key = hostPath(r.deployKey);
-    const f = await refreshMirror(ctx, mirror, r.repo, undefined, key);
+    const f = await refreshMirror(ctx, mirror, r.repo, undefined, key, FETCH_MS);
     if (f.code !== 0) {
-      failed.push({ repository: name, error: firstLine(f.stderr, f.code) });
+      failed.push({ repository: name, error: why(f, "git fetch", FETCH_MS) });
       continue;
     }
     if (r.lfs) {
-      const l = await fetchMirrorLfs(ctx, mirror, r.repo, undefined, key);
+      const l = await fetchMirrorLfs(ctx, mirror, r.repo, undefined, key, LFS_FETCH_MS);
       if (l.code !== 0) {
-        failed.push({ repository: name, error: `LFS: ${firstLine(l.stderr, l.code)}` });
+        failed.push({ repository: name, error: `LFS: ${why(l, "git lfs fetch", LFS_FETCH_MS)}` });
         continue;
       }
     }
