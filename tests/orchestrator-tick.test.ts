@@ -26,7 +26,7 @@ class FakeHost implements HostApi {
   failStatus: Error | null = null;
   failEvents = false;
   // L'état de chaque branche que rend `stack` (par défaut : à jour, jamais enregistrée).
-  stackStates = new Map<string, { current: boolean; builtOn: string | null }>();
+  stackStates = new Map<string, { current: boolean; builtOn: string | null; behind?: boolean }>();
   // Le plus grand id du journal ; `null` : celui du dernier évènement.
   last: number | null = null;
   constructor(names: string[]) {
@@ -1167,4 +1167,58 @@ test("the verdict marker carries what the QA ran", async () => {
   const marker = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.author === "orchestrator")!.text;
   assert.ok(marker.startsWith("[forge qa] ok event 1: to human review\nSub-tasks done when decided: 2.\n"), marker);
   assert.ok(marker.includes("\nRan:\n- npm start, then the list page in Chrome\n- curl /api/list: 200\n"), marker);
+});
+
+// ------------------------------------------------- conflits et rafraîchissement, tâche 2 (décision 48)
+
+// T-2, ses deux sous-tâches finies, dans le statut donné ; personne ne tient rien.
+async function finished(status: "qa" | "human-review" | "pr-review") {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  for (const id of ["T-2.1", "T-2.2"]) await tickets.setSubtaskStatus({ id, status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status });
+  return { tickets, host: new FakeHost(["a"]), cursor: memCursor() };
+}
+const rebaseNotes = async (tickets: Connector) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge rebase]"));
+
+test("a ticket in qa whose base moved but merges cleanly gets its QA, no rebase", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "old", behind: true });
+  await turn({ tickets, host, cursor });
+  assert.equal(host.assigned.at(-1)?.mission.kind, "qa");
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  // The QA's stack names the top for the trial merge.
+  const stack = host.calls.find((c) => c.startsWith("stack "));
+  assert.ok(stack !== undefined);
+});
+
+for (const status of ["human-review", "pr-review"] as const) {
+  test(`a ticket in ${status} with a branch that conflicts goes back to dev, its bottom sub-task to rebase, with one comment`, async () => {
+    const { tickets, host, cursor } = await finished(status);
+    host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+    const s1 = (await tickets.listSubtasks({ ticket: "T-2" })).find((s) => s.id === "T-2.1")!;
+    // The rebase mission is handed out in the same turn.
+    assert.equal(s1.reason, "rebase");
+    const notes = await rebaseNotes(tickets);
+    assert.deepEqual(notes.map((c) => c.text.split("\n")[0]), ["[forge rebase] agent/T-2.1 conflicts with origin/main: rebased, then QA again."]);
+    // The turn replayed adds no second comment.
+    await tickets.setTicketStatus({ id: "T-2", status });
+    await turn({ tickets, host, cursor });
+    assert.equal((await rebaseNotes(tickets)).length, 1);
+  });
+}
+
+test("a ticket in pr-review that is current is left alone; a host error on its stack is a problem and changes nothing", async () => {
+  const { tickets, host, cursor } = await finished("pr-review");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "old", behind: true });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  host.stack = async () => { throw new HostError("hôte, stack : cannot try the merge of agent/T-2.1 with origin/main: gone"); };
+  const r = await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  assert.ok(r.problems.some((p) => p.startsWith("T-2: stack: ")), r.problems.join("\n"));
+  assert.equal(host.assigned.length, 0);
 });

@@ -124,8 +124,12 @@ export function qaCandidates(
     const stack = repository === undefined ? [] : stackOf(subtasks, repository);
     if (stack.length === 0) continue;
     try {
-      const branches = stack.map((s) => ({ repository: s.repository, branch: `agent/${s.id}`, base: missionBase(ticket, subtasks, s) }));
       const top = stack[stack.length - 1]!;
+      // Une branche posée sur l'origine se fusionne à l'essai par le haut de sa pile (décision 48).
+      const branches = stack.map((s) => {
+        const base = missionBase(ticket, subtasks, s);
+        return { repository: s.repository, branch: `agent/${s.id}`, base, top: base.startsWith("origin/") ? `agent/${top.id}` : null };
+      });
       const fixes = live(subtasks).filter((s) => s.kind === "fix" && s.repository === repository).sort((a, b) => a.rank - b.rank);
       out.push({ ticket, top, base: branches[branches.length - 1]!.base, stack: branches, subtasks: stack, fixes });
     } catch (e) {
@@ -134,4 +138,13 @@ export function qaCandidates(
     }
   }
   return { candidates: out, problems };
+}
+
+// Les tickets à surveiller après leur QA (`human-review`, `pr-review`) : leurs
+// piles, comme pour une QA, pour que l'hôte dise si l'une entre en conflit avec
+// sa base (décision 48).
+export function stacksToWatch(
+  tickets: { ticket: Ticket; subtasks: Subtask[] }[],
+): { candidates: QaCandidate[]; problems: string[] } {
+  return qaCandidates(tickets);
 }

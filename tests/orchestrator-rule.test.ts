@@ -183,8 +183,8 @@ test("qaCandidates : la pile de bas en haut, rien pour un ticket pas fini, un pr
   assert.equal(q.top.id, "T-1.2");
   assert.equal(q.base, "agent/T-1.1");
   assert.deepEqual(q.stack, [
-    { repository: "web", branch: "agent/T-1.1", base: "origin/main" },
-    { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" },
+    { repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.2" },
+    { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1", top: null },
   ]);
   assert.deepEqual(r.problems, ["T-3: several repositories: QA comes with part 4"]);
 });
