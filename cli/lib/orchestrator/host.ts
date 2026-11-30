@@ -92,8 +92,13 @@ export type HostEvent = DoneEvent | AskEvent;
 // Une branche d'une pile, et ce que l'hôte sait d'elle : `builtOn` est le
 // commit de `base` sur lequel elle était posée à son dernier rendu (null :
 // jamais enregistré) ; `current` dit si ce commit est encore la pointe de `base`.
-export type StackBranch = { repository: string; branch: string; base: string };
-export type StackState = { branch: string; current: boolean; builtOn: string | null };
+// `top` : pour une branche posée sur `origin/<b>`, la branche du haut de sa
+// pile (la fusion d'essai la prend), null sinon. `behind` : la base a bougé
+// depuis que la branche y est posée ; `current` faux : la branche doit être
+// rebasée (dans la pile, sa branche d'en dessous a changé ; sur l'origine,
+// le haut de la pile entre en conflit avec la base). Décision 48.
+export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
+export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
@@ -196,11 +201,11 @@ function parseStack(r: Obj, asked: number): StackState[] {
     throw new Error("réponse stack invalide");
   }
   return (r.branches as unknown[]).map((b) => {
-    if (!exact(b, ["branch", "current", "builtOn"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
-      !(b.builtOn === null || isStr(b.builtOn))) {
+    if (!exact(b, ["branch", "current", "builtOn", "behind"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
+      !(b.builtOn === null || isStr(b.builtOn)) || typeof b.behind !== "boolean") {
       throw new Error("état de branche invalide");
     }
-    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null };
+    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind };
   });
 }
 

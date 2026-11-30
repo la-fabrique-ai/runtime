@@ -102,7 +102,7 @@ class FakeHost implements HostApi {
   }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
-    return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, ...this.stackStates.get(b.branch) }));
+    return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, behind: false, ...this.stackStates.get(b.branch) }));
   }
 }
 

@@ -11,7 +11,8 @@ import { parseConfig } from "../cli/lib/config.ts";
 import type { ApiDeps } from "../cli/lib/api/missions.ts";
 import { Journal } from "../cli/lib/api/journal.ts";
 import { hostSocketPath, serveApi } from "../cli/lib/api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport } from "../cli/lib/api/missions.ts";
+import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, stackStates } from "../cli/lib/api/missions.ts";
+import { createContext } from "../cli/lib/context.ts";
 import { MISSION_DIR } from "../cli/lib/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
 import { socketHost, type HeldMission, type MissionSpec } from "../cli/lib/orchestrator/host.ts";
@@ -882,18 +883,20 @@ test("stack: each branch against the tip of its base today, from the host's mirr
   setBuiltOn("web", "agent/T-1.2", OLD);
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TEAM_TIP)]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: STACK }), { ok: true, branches: [
-    { branch: "agent/T-1.1", current: true, builtOn: SHA },
-    { branch: "agent/T-1.2", current: false, builtOn: OLD },
+    { branch: "agent/T-1.1", current: true, builtOn: SHA, behind: false },
+    { branch: "agent/T-1.2", current: false, builtOn: OLD, behind: false },
   ] });
   assert.ok(ctx.calls.every((c) => c[0] !== "incus"), joined().join("\n"));
   assert.deepEqual(d.journal.entries(), []);
   await withHost(async (host) => assert.deepEqual((await host.stack(STACK)).map((x) => x.current), [true, false]));
 });
 
-test("stack: a branch without a record is not current; one the team mirror lacks is refused; an executor may not ask", async () => {
-  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA)]);
+// Décision 48 : une branche sans fiche est derrière sa base ; seule la fusion
+// d'essai qui entre en conflit la dit à rebaser.
+test("stack: a branch without a record is behind, not current when its trial merge conflicts; one the team mirror lacks is refused; an executor may not ask", async () => {
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-tree", code: 1 }]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: [STACK[0]] }), { ok: true, branches: [
-    { branch: "agent/T-1.1", current: false, builtOn: null },
+    { branch: "agent/T-1.1", current: false, builtOn: null, behind: true },
   ] });
   setup([tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", null)]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: STACK }), { ok: false, error: "agent/T-1.2 is not in the team mirror of web" });
@@ -1037,4 +1040,87 @@ test("brief-links: the host sets a ticket's links with the hashes of now; a path
   assert.deepEqual(no, { ok: false, error: "brief-links: shop is not a file of the brief store" });
   assert.deepEqual(readLinks(briefStore(), "T-1").map((l) => l.path), ["shop/a.md", "shop/b.md"]);
   await withHost(async (host) => assert.deepEqual((await host.setLinks("T-2", ["shop/b.md"])).map((l) => l.path), ["shop/b.md"]));
+});
+
+// ------------------------------------------------------------- conflits et rafraîchissement, tâche 1 : une fusion d'essai
+
+// De vrais dépôts : un clone de travail, le miroir d'origine et le miroir des agents de `web`.
+function realMirrors() {
+  const work = join(home, "work");
+  const g = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  mkdirSync(work, { recursive: true });
+  g(work, "init", "-q", "-b", "main");
+  writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\n");
+  writeFileSync(join(work, "b.txt"), "b\n");
+  g(work, "add", ".");
+  g(work, "commit", "-q", "-m", "base");
+  const origin = repoOriginMirror("web");
+  const team = repoTeamMirror("web");
+  mkdirSync(join(home, "mirrors"), { recursive: true });
+  g(home, "clone", "-q", "--bare", work, origin);
+  g(home, "init", "-q", "--bare", team);
+  const base = g(work, "rev-parse", "HEAD");
+  // A sub-task's branch: a commit on top of the base, then copied to the agents' mirror.
+  const branch = (name: string, from: string, file: string, text: string) => {
+    g(work, "checkout", "-q", "-B", name, from);
+    writeFileSync(join(work, file), text);
+    g(work, "commit", "-q", "-am", name);
+    g(work, "push", "-q", team, `${name}:refs/heads/${name}`);
+    return g(work, "rev-parse", "HEAD");
+  };
+  // The base moves on origin/main.
+  const moveBase = (file: string, text: string) => {
+    g(work, "checkout", "-q", "main");
+    writeFileSync(join(work, file), text);
+    g(work, "commit", "-q", "-am", "the base moves");
+    g(work, "push", "-q", origin, "main:main");
+    return g(work, "rev-parse", "HEAD");
+  };
+  return { base, branch, moveBase };
+}
+const counting = () => {
+  const ctx = createContext();
+  let merges = 0;
+  const exec = ctx.exec;
+  ctx.exec = (argv, o) => {
+    if (argv.includes("merge-tree")) merges++;
+    return exec(argv, o);
+  };
+  return { ctx, merges: () => merges };
+};
+
+test("stack: a base that did not move is current; one that moved on another file is behind but current; on the same lines, not current", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.1", m.base);
+  const b = [{ repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.1" }];
+  const { ctx, merges } = counting();
+  assert.deepEqual(await stackStates(ctx, b), [{ branch: "agent/T-1.1", current: true, builtOn: m.base, behind: false }]);
+  m.moveBase("b.txt", "b moved\n");
+  assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, true]]);
+  assert.equal(merges(), 1);
+  // The same tips again: the clean pair is remembered, no merge runs.
+  await stackStates(ctx, b);
+  assert.equal(merges(), 1);
+  m.moveBase("a.txt", "uno\ntwo\nthree\n");
+  assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, false]]);
+});
+
+test("stack: a conflict that comes only from the top sub-task marks the bottom branch not current; a base branch gone is an error naming it", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-1.2", "agent/T-1.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.1", m.base);
+  m.moveBase("a.txt", "uno\ntwo\nthree\n");
+  const ctx = createContext();
+  const [bottom] = await stackStates(ctx, [{ repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.2" }]);
+  assert.deepEqual([bottom!.behind, bottom!.current], [true, false]);
+  await assert.rejects(stackStates(ctx, [{ repository: "web", branch: "agent/T-1.1", base: "origin/gone", top: "agent/T-1.2" }]),
+    /cannot try the merge of agent\/T-1\.1 with origin\/gone/);
 });
