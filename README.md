@@ -31,6 +31,73 @@ your machine                     host (a VM)                          containers
 The [security model](docs/executors.md#security-model) says what this protects against and
 what it does not.
 
+## A ticket's life
+
+1. **A brief**: you deposit what you want built, documents of any format
+   (`forge briefs push <folder>`).
+2. **Tickets**: the Pilot, an agent in the control container, makes tickets
+   from the brief with you.
+3. **A spec and a split**: for each ticket, the Pilot writes them with you, then
+   creates a stack of sub-tasks (`forge pilot <ticket>`).
+4. **Development**: the orchestrator hands each ready sub-task to a free
+   executor, which commits on a branch of its own and never pushes.
+5. **QA**: a free executor tests the top of the stack; each defect becomes a
+   fix, and after two failed QAs in a row the ticket comes back to you.
+6. **Your review**: you fetch the ticket's work into your clone
+   (`forge fetch <ticket>`) and read it with the Pilot.
+7. **Shipping**: `forge ship <ticket>` signs the stack, pushes it and opens one
+   pull request per sub-task.
+8. **The merge**: you merge on GitHub; `forge comments <ticket>` sees it and
+   sets the ticket `done`.
+
+## Quick start
+
+On a Mac (Apple Silicon) or an Ubuntu machine, for a local host in a Lima VM:
+
+```bash
+git clone https://github.com/la-fabrique-ai/runtime.git
+cd runtime
+./cli/forge install
+```
+
+About an hour, most of it waiting for the playbook and the image build. Then
+declare a project on the host and start its team (`forge team up`). Every
+step, and a remote host instead of a local one, are in
+[Installing agent-forge](docs/install.md).
+
+## What you need
+
+- git, and an SSH key that GitHub accepts, loaded in your SSH agent;
+- Lima (local host) or a VM you reach over SSH (remote host), and Ansible;
+- Herdr App and its `hc` (https://herdr.dev);
+- the GitHub CLI, logged in, to ship (`gh auth login`);
+- a Claude account, for the token the agents use (`claude setup-token`).
+
+The exact versions and commands are in [Installing agent-forge](docs/install.md).
+
+## Read more
+
+| Page | What it covers |
+|---|---|
+| [Installing agent-forge](docs/install.md) | Local and remote hosts, what `forge install` changes on your machine, the local VM day to day |
+| [The project and its configuration](docs/project.md) | Declaring a project, another ticket manager, the executors' `.env`, every configuration key |
+| [Working with briefs](docs/briefs.md) | Depositing documents, what the Pilot writes, a brief that changes |
+| [A ticket's life](docs/tickets.md) | Writing tickets, the Pilot, questions, QA, your review, shipping, several tickets at once |
+| [Commands and daily use](docs/commands.md) | Every command, Herdr App, following the project and taking a hand |
+| [Executors, egress and the security model](docs/executors.md) | The channel to the host, strict egress, Docker and the browser, the image, what the design protects against |
+| [Updating and release notes](docs/updating.md) | Updating a host, what changed with the ticket-driven model |
+| [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
+| [Reading the tickets from your machine](docs/reading.md) | The JSON of `forge tickets`, `forge ticket`, `forge briefs show` and `forge sync` |
+| [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
+| [ansible/README.md](ansible/README.md) | Provisioning a host by hand |
+
+## Security
+
+The containers hold no SSH key and no GitHub credential, and only `forge ship`,
+on your machine, pushes. What the design protects against, and what it does
+not, is in [the security model](docs/executors.md#security-model); how to
+report a vulnerability is in [SECURITY.md](SECURITY.md).
+
 ## Developing agent-forge
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and install the

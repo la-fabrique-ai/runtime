@@ -58,7 +58,7 @@ async function refreshPilotClones(ctx: Context, repos: string[]): Promise<void> 
 export async function cmdPilot(ctx: Context, args: string[], opts: { fresh?: boolean }): Promise<number> {
   const id = ticketArg(args);
   const p = loadConfig(configPath()).project;
-  if (p === null) throw new ForgeError(`no project in ${configPath()}: declare "project" there first (see the README).`);
+  if (p === null) throw new ForgeError(`no project in ${configPath()}: declare "project" there first (see docs/project.md).`);
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id], { timeoutMs: TICKET_MS });
   if (r.timedOut || r.code !== 0) {
     const why = r.timedOut ? `no answer from the control container in ${TICKET_MS / 1000} s` : r.stderr.trim().split("\n")[0] || `exit code ${r.code}`;
