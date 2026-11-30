@@ -52,7 +52,8 @@ what it does not.
 
 ## Quick start
 
-On a Mac (Apple Silicon) or an Ubuntu machine, for a local host in a Lima VM:
+On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
+machine), for a local host in a Lima VM:
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
@@ -67,9 +68,11 @@ step, and a remote host instead of a local one, are in
 
 ## What you need
 
-- git, and an SSH key that GitHub accepts, loaded in your SSH agent;
+- Node.js 24 or newer, git, and an SSH key that GitHub accepts, loaded in
+  your SSH agent;
 - Lima (local host) or a VM you reach over SSH (remote host), and Ansible;
-- Herdr App and its `hc` (https://herdr.dev);
+- herdr (the terminal interface `forge install` opens), and Herdr App with its
+  `hc` (https://herdr.dev);
 - the GitHub CLI, logged in, to ship (`gh auth login`);
 - a Claude account, for the token the agents use (`claude setup-token`).
 

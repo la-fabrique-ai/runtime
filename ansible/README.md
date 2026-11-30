@@ -12,7 +12,8 @@ profiles, image) is `forge setup`'s job. Design:
 `docs/superpowers/specs/2026-10-15-v2-host-ansible-design.md`.
 
 The forge user also gets a systemd user service, `forge-api.service` (`forge api
-serve`, the API the team containers call, see the main README), with lingering
+serve`, the API the team containers call, see
+[Executors and the host](../docs/executors.md#executors-and-the-host)), with lingering
 on so that it runs without a login and after a reboot. A new release restarts
 it, and so does `forge team converge`: the unit is the forge user's, not
 root's, for that reason.
@@ -70,12 +71,12 @@ Local mode is the same playbook on a Lima VM, on a Mac or a Linux machine:
   - `forge_exposure` is `local`;
   - sshd stays on 22, the port Lima forwards to.
 
-The main README's "Quick start: local" runs the whole setup with
+[Quick start: local](../docs/install.md#quick-start-local) runs the whole setup with
 `forge install`; the next section is the same setup by hand.
 
 ## Installing by hand
 
-`forge install` (see the main README) does everything below. Do it by hand to
+`forge install` (see [Installing agent-forge](../docs/install.md)) does everything below. Do it by hand to
 run the playbook yourself: other options, a machine forge does not manage, or
 to see what `forge install` runs.
 
@@ -200,14 +201,14 @@ Then `herdr --remote forge-local --remote-keybindings server` (for a remote
 host, your alias: `herdr --remote forge-vm --remote-keybindings server`).
 
 Declare a team in `~/.config/agent-forge/config.json` on the host and run
-`forge team converge` there (README, step 3). To see its agents in Herdr App
+`forge team converge` there ([3. Set up a project](../docs/project.md#3-set-up-a-project)). To see its agents in Herdr App
 without `forge team up`, add each container yourself, on your machine, with
 your `hc` at the version forge pins:
 `hc machine add --name <alias>-<container without agent-> --via '<path to forge> hc-via <alias> <container>'`.
 
 ### Fetch the agents' branches by hand
 
-`forge fetch` (README, "Get the work back") does this for you. By hand, in
+`forge fetch` ([Get the work back](../docs/tickets.md#4-get-the-work-back)) does this for you. By hand, in
 your clone of the repository, with your SSH alias in place of `forge-local`:
 
 ```bash

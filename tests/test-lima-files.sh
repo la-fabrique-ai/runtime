@@ -1,7 +1,7 @@
 #!/bin/bash
 # Vérifie le template Lima du mode local et l'inventaire d'exemple qui va avec :
 # les valeurs que la spec fixe, et le port SSH identique des deux côtés (le
-# README les fait copier tels quels).
+# guide d'installation, docs/install.md, les fait copier tels quels).
 # Lancer : bash tests/test-lima-files.sh
 set -e
 

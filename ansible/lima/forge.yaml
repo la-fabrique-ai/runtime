@@ -1,7 +1,7 @@
 ---
 # Lima template for agent-forge's local mode: an Ubuntu 26.04 VM that
 # ansible/site.yml provisions with forge_exposure: local, then used like a
-# remote host (herdr --remote forge-local). See the README, "Quick start: local".
+# remote host (herdr --remote forge-local). See docs/install.md, "Quick start: local".
 #
 #   limactl create --tty=false --name forge-local ansible/lima/forge.yaml
 #   limactl start forge-local
