@@ -44,6 +44,7 @@ import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
 import { handedOutSecrets } from "./api.ts";
 import { requireHostLfs } from "./provision.ts";
+import { EMPTY_REPO, learnBase, repoBase } from "../repo-base.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -539,6 +540,10 @@ export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: 
   const hint = `Did your SSH agent reach the host? Run forge team sync ${repo} from your machine: it forwards the agent.`;
   const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
   if (r.code !== 0) throw new ForgeError(`refreshing the mirror of ${ownerRepo} failed: ${r.stderr.trim() || `exit code ${r.code}`}\n${hint}`);
+  if ((await learnBase(ctx, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
+    ctx.err(`WARNING: ${EMPTY_REPO(repo, ownerRepo)}`);
+    return;
+  }
   if (lfs) {
     const l = await fetchMirrorLfs(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
     if (l.code !== 0) throw new ForgeError(`fetching the LFS objects of ${ownerRepo} failed: ${l.stderr.trim() || `exit code ${l.code}`}\n${hint}`);
@@ -745,7 +750,7 @@ async function baseState(
 function repositories(ctx: Context, p: ProjectConfig): number {
   ctx.out(JSON.stringify({
     version: 1,
-    repositories: Object.entries(p.repositories).map(([name, r]) => ({ name, repo: r.repo, deployKey: r.deployKey !== null })),
+    repositories: Object.entries(p.repositories).map(([name, r]) => ({ name, repo: r.repo, deployKey: r.deployKey !== null, base: repoBase(p, name) })),
   }));
   return 0;
 }

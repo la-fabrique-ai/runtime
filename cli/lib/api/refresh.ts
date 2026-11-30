@@ -5,7 +5,8 @@
 // rien d'autre. Le contrôle le demande à chaque tour : c'est l'hôte qui décide.
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "../context.ts";
+import { ForgeError, type Context } from "../context.ts";
+import { learnBase } from "../repo-base.ts";
 import { hostPath } from "../host-paths.ts";
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import { repoOriginMirror } from "../project.ts";
@@ -54,6 +55,17 @@ export async function refreshKeyed(
     const f = await refreshMirror(ctx, mirror, r.repo, undefined, key, FETCH_MS);
     if (f.code !== 0) {
       failed.push({ repository: name, error: why(f, "git fetch", FETCH_MS) });
+      continue;
+    }
+    try {
+      // Un dépôt encore vide n'a rien à rafraîchir de plus ; il est rafraîchi quand même.
+      if ((await learnBase(ctx, name, r.repo, mirror, { key })) === null) {
+        refreshed.push(name);
+        continue;
+      }
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      failed.push({ repository: name, error: e.message });
       continue;
     }
     if (r.lfs) {

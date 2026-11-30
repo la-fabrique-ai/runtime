@@ -31,6 +31,8 @@ afterEach(() => {
 });
 
 const RULES: ExecRule[] = [
+  // Chaque dépôt a une branche par défaut, `main`, sauf quand un test dit autre chose.
+  { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" },
   { match: "git config --global --includes user.name", stdout: "Host User\n" },
   { match: "git config --global --includes user.email", stdout: "host@example.com\n" },
 ];
@@ -674,7 +676,7 @@ test("team repositories lists the project's repositories and which ones have a d
   } }));
   assert.equal(await cmdTeam(ctx, ["repositories"]), 0);
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { version: 1, repositories: [
-    { name: "web", repo: "o/web", deployKey: true }, { name: "api", repo: "o/api", deployKey: false },
+    { name: "web", repo: "o/web", deployKey: true, base: null }, { name: "api", repo: "o/api", deployKey: false, base: null },
   ] });
   assert.ok(!ctx.out_lines.join("\n").includes("web-deploy"));
 });
@@ -714,4 +716,31 @@ test("status says when a ticket's base moved", async () => {
   await cmdTeam(json, ["status"], { json: true });
   const t = JSON.parse(json.out_lines[0]).tickets[0];
   assert.deepEqual([t.base, t.baseBranch, "stack" in t, "rebasing" in t], ["behind", "main", false, false]);
+});
+
+// Première installation, plan 1, tâche 1 : un dépôt vide est dit, les autres convergent.
+test("converge warns of a repository with no commit, with the command to run, and still creates the other's mirrors", async () => {
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "" }]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
+  const calls = ctx.calls.map((c) => c.join(" "));
+  assert.ok(calls.some((c) => c.includes("clone --bare") && c.endsWith("/repo-api.git")), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("init --bare") && c.endsWith("/repo-api.agents.git")));
+});
+
+test("team repositories says each repository's base: the remote's default branch, or null for an empty one", async () => {
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "ref: refs/heads/develop\tHEAD\nabc\tHEAD\n" },
+    { match: "ls-remote --symref git@github.com:o/API.git", stdout: "" }]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  const r = project().ctx;
+  assert.equal(await cmdTeam(r, ["repositories"]), 0);
+  const out = JSON.parse(r.out_lines.at(-1)!) as { repositories: { name: string; base: string | null }[] };
+  assert.deepEqual(out.repositories.map((x) => [x.name, x.base]), [["web", "develop"], ["api", null]]);
+});
+
+test("team sync of an empty repository warns with the same sentence, and exits 0", async () => {
+  const { ctx } = project(undefined, [{ match: "ls-remote --symref", stdout: "" }]);
+  mkdirSync(join(home, "mirrors", "repo-web.git"), { recursive: true });
+  assert.equal(await cmdTeam(ctx, ["sync", "web"]), 0);
+  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
 });

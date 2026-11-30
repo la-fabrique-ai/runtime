@@ -112,6 +112,22 @@ function gitOpts(key: string | undefined, timeoutMs?: number) {
   return { ...GIT_OPTS, env: { ...GIT_OPTS.env, ...k.env }, unsetEnv: k.unsetEnv, ...limit };
 }
 
+// The branch the remote's HEAD points to (`git ls-remote --symref <url> HEAD`):
+// the repository's default branch. null: the repository has no commit (the
+// remote then advertises no HEAD). Any other failure is a ForgeError.
+export async function remoteDefaultBranch(
+  ctx: Context, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
+): Promise<string | null> {
+  validateRepo(ownerRepo);
+  const r = await ctx.exec(["git", ...remote.protocol, "ls-remote", "--symref", remote.url(ownerRepo), "HEAD"], gitOpts(key, 60_000));
+  if (r.code !== 0) {
+    const why = r.timedOut ? "timed out after 60 s" : (r.stderr.trim().split("\n").at(-1) ?? "") || `exit code ${r.code}`;
+    throw new ForgeError(`cannot read the default branch of ${ownerRepo}: ${why}`);
+  }
+  const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout);
+  return m ? m[1]! : null;
+}
+
 // The URL is on the command line, not read back from the mirror's config, so
 // a mirror whose config was altered cannot redirect the fetch. The caller
 // decides what a failure means; an invalid repo rejects, like a failed fetch
