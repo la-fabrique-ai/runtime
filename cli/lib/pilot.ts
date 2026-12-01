@@ -11,7 +11,7 @@ import type { Context } from "./context.ts";
 import { sessionState, startSession } from "./hc-session.ts";
 import { CONTROL } from "./project.ts";
 
-export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists, then wait for the human.";
+export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";
 
 // Seules ces sessions sont mortes ou absentes : on en lance une. Une session
 // vivante (blocked : elle attend l'humain à son écran ; unknown : un état
