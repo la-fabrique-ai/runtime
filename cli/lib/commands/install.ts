@@ -33,7 +33,7 @@ import { checkPrerequisites } from "../laptop/prereqs.ts";
 import { adminSsh, HostUnreachable } from "../laptop/remote.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
-  overriddenSettings, removeOldForgeSshConfig, renderForgeSshConfig, writeForgeSshConfig,
+  overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig,
 } from "../laptop/ssh-config.ts";
 import {
   forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, relayClientKeyPath,
@@ -373,12 +373,7 @@ function forgetEntry(name: string): void {
   if (existsSync(forgeSshConfigPath())) writeSshFile();
 }
 
-// forge's own file follows hosts.json: one block per host whose machine was
-// reached (a remote whose first connection failed has no alias yet).
-function writeSshFile(): void {
-  const reached = loadHosts().filter((h) => h.done.includes("vm"));
-  writeForgeSshConfig(renderForgeSshConfig(reached, { knownHosts: knownHostsPath(), keyPath: forgeKeyPath }));
-}
+const writeSshFile = rewriteForgeSshConfig;
 
 // forge never touches a host it did not create: a Host block someone else
 // wrote for this name stops the run (unless forge's own file has it, R7).

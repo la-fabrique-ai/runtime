@@ -7,7 +7,7 @@ import {
 import { join } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
 import { forgeHome, sshDir } from "../paths.ts";
-import type { LaptopHost } from "./state.ts";
+import { forgeKeyPath, knownHostsPath, loadHosts, type LaptopHost } from "./state.ts";
 
 const HEADER = "# Managed by forge install: edits are overwritten.";
 const FILE = "agent-forge.config";
@@ -91,6 +91,13 @@ export function writeForgeSshConfig(text: string): void {
   writeFileSync(tmp, text, { mode: 0o600 });
   chmodSync(tmp, 0o600); // the umask may have narrowed the mode above
   renameSync(tmp, path);
+}
+
+// forge's own file follows hosts.json: one block per host whose machine was
+// reached (a remote whose first connection failed has no alias yet).
+export function rewriteForgeSshConfig(): void {
+  const reached = loadHosts().filter((h) => h.done.includes("vm"));
+  writeForgeSshConfig(renderForgeSshConfig(reached, { knownHosts: knownHostsPath(), keyPath: forgeKeyPath }));
 }
 
 // config.d/agent-forge, the name earlier versions wrote, when forge wrote it

@@ -1,0 +1,148 @@
+// forge remove (first install, §6.2, décision 64) : désinstalle une machine de
+// la machine de dev. La VM Lima d'un hôte local est supprimée ; pour tout hôte,
+// son dossier, son bloc SSH, ses clés dans le known_hosts de forge et ses
+// machines Herdr App. Une machine distante n'est jamais modifiée : ce que forge
+// y a installé est dit, pas défait. Rien n'est supprimé sans une question qui
+// montre ce qui le sera ; du travail rendu et pas récupéré bloque.
+import { existsSync, rmSync } from "node:fs";
+import { ForgeError, type Context } from "../context.ts";
+import { printableText } from "../printable.ts";
+import { tofuStatePath } from "../laptop/cloud.ts";
+import { forgetHostKeys, HOST_KEY_ALIAS, limaInstance } from "../laptop/lima.ts";
+import { forgeMachines, removeMachine } from "../laptop/machines.ts";
+import { readTickets, Unreachable } from "../laptop/reading.ts";
+import { forgeSshConfigPath, rewriteForgeSshConfig } from "../laptop/ssh-config.ts";
+import { forgetHost, hostDir, knownHostsPath, selectHost, type LaptopHost } from "../laptop/state.ts";
+import { isTicketId } from "../tickets/model.ts";
+
+export const REMOVE_USAGE = "Usage: forge remove [--host <name>] [--force]";
+
+export type RemoveOptions = { host?: string; force?: boolean };
+
+// removed : fait ; kept : non à la question ; refused : du travail pas
+// récupéré, ou un refus de l'hôte ; unreachable : l'hôte ne répond pas.
+export type Removal = "removed" | "kept" | "refused" | "unreachable";
+
+export async function cmdRemove(ctx: Context, opts: RemoveOptions = {}): Promise<number> {
+  const host = await selectHost(ctx, opts.host);
+  const r = await removeHost(ctx, host, { force: opts.force === true });
+  return r === "removed" ? 0 : r === "unreachable" ? 2 : 1;
+}
+
+// Ce qui serait perdu : les tickets ni done ni cancelled qui ont une sous-tâche
+// done ou in-dev. null : on ne peut pas savoir (l'hôte ne répond pas).
+type AtRisk = { tickets: { id: string; title: string }[] } | { unknown: string; unreachable: boolean };
+
+async function atRisk(ctx: Context, host: LaptopHost): Promise<AtRisk> {
+  // Un hôte sans forge setup n'a pas d'équipe, un hôte cloud pas de projet.
+  if (host.kind === "cloud" || !host.done.includes("setup")) return { tickets: [] };
+  try {
+    const { reply } = await readTickets(ctx, host, []);
+    const tickets = reply.tickets.filter((t) => t.status !== "done" && t.status !== "cancelled" &&
+      (t.subtasks.done > 0 || t.subtasks.inDev > 0));
+    // Un nom lu de l'hôte est vérifié avant d'entrer dans une commande proposée.
+    const bad = tickets.find((t) => !isTicketId(t.id));
+    if (bad) return { unknown: `${host.name} answered a ticket id that is not one (${printableText(bad.id)})`, unreachable: false };
+    return { tickets: tickets.map((t) => ({ id: t.id, title: printableText(t.title) })) };
+  } catch (e) {
+    if (e instanceof Unreachable) return { unknown: printableText(e.message), unreachable: true };
+    if (!(e instanceof ForgeError)) throw e;
+    // Un hôte sans projet n'a pas de ticket.
+    if (/no project in /.test(e.message)) return { tickets: [] };
+    return { unknown: printableText(e.message), unreachable: false };
+  }
+}
+
+export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: boolean }): Promise<Removal> {
+  // Le dossier d'un hôte cloud porte l'état OpenTofu de ses ressources AWS :
+  // sans lui, forge cloud ne pourrait plus les arrêter.
+  if (host.kind === "cloud" && existsSync(tofuStatePath(host.name))) {
+    ctx.err(`${host.name} is a cloud host: its folder holds the OpenTofu state of its AWS resources (${tofuStatePath(host.name)}), ` +
+      "which forge cloud needs to stop them. forge remove leaves cloud hosts to forge cloud.");
+    return "refused";
+  }
+
+  // 1-2. Ce qui serait perdu.
+  const risk = await atRisk(ctx, host);
+  if ("unknown" in risk) {
+    const why = `${host.name}: forge cannot tell whether work was left there (${risk.unknown})`;
+    if (!opts.force) {
+      ctx.err(`${why}. Start it or check it, then run forge remove --host ${host.name} again; --force removes it without knowing.`);
+      return risk.unreachable ? "unreachable" : "refused";
+    }
+    const go = await ctx.prompt.pick(`${why}. Remove it anyway?`, ["yes", "no"]);
+    if (go === null) throw noTerminal();
+    if (go !== 1) return "kept";
+  } else if (risk.tickets.length > 0) {
+    const names = risk.tickets.map((t) => `${t.id} (${t.title})`).join(", ");
+    if (!opts.force) {
+      throw new ForgeError(
+        `${host.name} holds work not fetched: ${names}. forge fetch ${risk.tickets[0].id} brings a ticket's work to your clone; ` +
+        `forge remove --host ${host.name} --force removes the host anyway.`,
+      );
+    }
+    const go = await ctx.prompt.pick(`${host.name} holds work not fetched: ${names}. Remove it anyway, and lose that work?`, ["yes", "no"]);
+    if (go === null) throw noTerminal();
+    if (go !== 1) return "kept";
+  }
+
+  // 3. La liste de ce qui sera supprimé, puis la question.
+  const vm = host.kind === "lima" ? await limaInstance(ctx, host.name) : null;
+  let machines: string[] = [];
+  let machinesNote = "";
+  try {
+    machines = await forgeMachines(ctx, host);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    machinesNote = `Herdr App's machines: not read (${e.message}), none removed`;
+  }
+  const keys = knownHostKeys(host);
+  ctx.out(`forge remove deletes, on this machine:`);
+  if (vm) ctx.out(`  the Lima VM ${host.name}, its disk and everything in it (limactl delete --force ${host.name})`);
+  ctx.out(`  ${hostDir(host.name)}: its inventory and key`);
+  ctx.out(`  its record in forge's list of hosts`);
+  if (existsSync(forgeSshConfigPath())) ctx.out(`  its block in ${forgeSshConfigPath()} (the alias ${host.name})`);
+  if (existsSync(knownHostsPath())) ctx.out(`  its keys in ${knownHostsPath()} (${keys.join(", ")})`);
+  for (const m of machines) ctx.out(`  the Herdr App machine ${m}`);
+  if (machinesNote) ctx.out(`  ${machinesNote}`);
+  if (host.kind !== "lima") ctx.out(`  nothing on ${host.name} itself`);
+  const yes = await ctx.prompt.pick(`Remove ${host.name} from this machine?`, ["yes", "no"]);
+  if (yes === null) throw noTerminal();
+  if (yes !== 1) {
+    ctx.out(`${host.name} is kept: nothing was removed.`);
+    return "kept";
+  }
+
+  // La VM d'abord : si elle résiste, rien d'autre n'est oublié.
+  if (vm) {
+    const r = await ctx.exec(["limactl", "delete", "--force", host.name]);
+    if (r.code !== 0) throw new ForgeError(`limactl delete ${host.name} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  }
+  for (const m of machines) await removeMachine(ctx, m);
+  await forgetHostKeys(ctx, keys);
+  rmSync(hostDir(host.name), { recursive: true, force: true });
+  forgetHost(host.name);
+  if (existsSync(forgeSshConfigPath())) rewriteForgeSshConfig();
+  ctx.out(`${host.name} is removed from this machine.`);
+  // 4. Une machine distante reste telle quelle.
+  if (host.kind !== "lima") ctx.out(`${host.name} itself was not changed. forge installed there: ${installedThere(host)}.`);
+  return "removed";
+}
+
+// Les noms sous lesquels ssh a pu garder les clés de l'hôte dans le known_hosts de forge.
+function knownHostKeys(host: LaptopHost): string[] {
+  const keys = [host.name, host.port === 22 ? host.address : `[${host.address}]:${host.port}`];
+  if (host.kind === "lima") keys.push(HOST_KEY_ALIAS);
+  if (host.relayAddress) keys.push(host.relayAddress);
+  return keys.filter((k) => k !== "");
+}
+
+function installedThere(host: LaptopHost): string {
+  return [
+    `the forge user ${host.user} and its home`, "forge under /opt/agent-forge", "Incus and its agent-forge project and containers",
+    "the nftables table inet forge_host", ...(host.exposure === "local" ? [] : ["fail2ban"]), "the SSH hardening",
+  ].join(", ");
+}
+
+const noTerminal = (): ForgeError =>
+  new ForgeError(`nothing was removed: forge remove asks before deleting, at a terminal.\n${REMOVE_USAGE}`);

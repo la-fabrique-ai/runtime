@@ -14,6 +14,7 @@ import { cmdCompletion } from "./lib/commands/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdUpdate } from "./lib/commands/update.ts";
+import { cmdRemove } from "./lib/commands/remove.ts";
 import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
@@ -82,6 +83,8 @@ On your laptop:
                                     --ask-again asks the questions answered no before
   update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
                                     what team up does (forge install also updates the system)
+  remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
+                                    not fetched): a local VM is deleted, a remote one is left as it is
   cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
                                     that install)
   cloud start|stop|rebuild [--host <name>]
@@ -154,6 +157,7 @@ function dispatch(
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
+    case "remove": return cmdRemove(ctx, { host: laptop.host, force });
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
     case "fetch": {
       // Without an argument, every branch; with one, a ticket's stack.
@@ -201,8 +205,8 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "update", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, update, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
+    if (values.host !== undefined && !["install", "update", "remove", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, update, remove, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
         "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
