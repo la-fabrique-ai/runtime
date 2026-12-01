@@ -2,6 +2,10 @@
 
 ## Write tickets
 
+Tickets come from your briefs, made with the Pilot (see
+[Working with briefs](briefs.md)): you write no file. This section is the
+format of a ticket, for reading the base or fixing a ticket by hand.
+
 The ticket base is a folder on the host (`project.tickets.base`), mounted into
 the control container. It is plain Markdown: one folder per ticket, named by
 its id (`<prefix>-<n>`, such as `T-1`), with a `ticket.md` and one file per
@@ -44,7 +48,8 @@ takes the sub-task of lowest `rank` that is not `done`; when that one is
 `ready` and an executor is free, it sets it `in-dev` and hands it to the
 executor as a **mission**: a fresh Claude Code session in the repository's
 clone, on a branch `agent/<sub-task>` (`agent/T-1.1`). The first sub-task of a
-repository starts from the ticket's base branch (`origin/main`); the next one
+repository starts from the ticket's base branch (`origin/main`, or the
+repository's own default branch: a ticket made without a base gets it); the next one
 is stacked on the branch of the one before it (`agent/T-1.1`). The executor
 commits, has its branch reviewed by a sub-agent, then runs `forge-team done`:
 the host checks that the branch has commits beyond its base, copies it to the
@@ -53,7 +58,7 @@ frees the executor, and moves on. When every sub-task of the ticket is `done`,
 the ticket goes to `qa` (see QA below). Several tickets advance in parallel,
 one executor each. A ticket lists one repository for now: one with several
 gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
-[Get the work back](#4-get-the-work-back).
+[Get the work back](#get-the-work-back).
 
 ## Follow your tickets
 
@@ -80,9 +85,10 @@ that change a ticket.
 
 ## Open a ticket with the Pilot
 
-You create a ticket by writing its `ticket.md` (or the Pilot creates it from
-your briefs, above), with the `status: todo`, the
-repositories and what you want. Then, from your machine:
+The Pilot creates a ticket from your briefs (see
+[Working with briefs](briefs.md)), with the `status: todo`, the repositories
+and what you want; a ticket written by hand in the base, in the format below
+(see [Write tickets](#write-tickets)), works too. Then, from your machine:
 
 ```bash
 forge pilot T-1            # --fresh: in a new session of the Pilot (between two tickets)
@@ -158,13 +164,13 @@ it.
 `forge tickets` lists the tickets under way and says which wait for you
 (an answer, a review); `forge ticket <id>` reads one whole. `forge fetch <ticket>` brings
 its branches to your clone and shows its stack with the command that reads it
-(see [Get the work back](#4-get-the-work-back)). Tell the Pilot your review (`forge pilot <ticket>`):
+(see [Get the work back](#get-the-work-back)). Tell the Pilot your review (`forge pilot <ticket>`):
 it sorts each point with you (a fix of a sub-task, a new sub-task, or a new
 ticket for what does not hold this one), and creates them only once you
 agree. Any fix sends the ticket through development, the rebases and the QA
 again before it comes back to you.
 
-## 4. Get the work back
+## Get the work back
 
 On your machine, in your own clone of the ticket's repository (not in the VM).
 
@@ -345,7 +351,7 @@ not handled yet.
 - **Never run git yourself in `~/workspaces/<container>` on the host,** and do
   not `cd` there with a git-aware prompt. The agent controls that repository,
   hooks and `.git/config` included, and host git would run its commands as
-  you. Fetch and ship from your machine, as in step 4.
+  you. Fetch and ship from your machine, as in [Get the work back](#get-the-work-back).
 - **Review agent code before running it on your machine.** Checking out an
   agent branch and running its scripts (`npm install`, test runners) runs the
   agent's code there.

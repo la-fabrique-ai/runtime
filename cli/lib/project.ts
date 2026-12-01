@@ -7,6 +7,7 @@ import type { Context } from "./context.ts";
 import { ForgeError } from "./context.ts";
 import { ensureBareTeamMirror, ensureMirror, fetchMirrorLfs } from "./mirror.ts";
 import { mirrorPath, mirrorsDir } from "./paths.ts";
+import { EMPTY_REPO, learnBase } from "./repo-base.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { validateContainerName } from "./validate.ts";
 
@@ -48,6 +49,15 @@ export async function ensureRepoMirrors(ctx: Context, p: ProjectConfig): Promise
     // Avec une clé de déploiement, elle seule (décision 51), dès la création.
     const key = deployKey === null ? undefined : hostPath(deployKey);
     await ensureMirror(ctx, origin, repo, undefined, key);
+    // La branche par défaut, lue chez le distant seulement quand aucune n'est
+    // retenue ou que celle retenue a quitté le miroir (relecture de la PR 226 :
+    // aucune touche de clé matérielle par dépôt à chaque converge) ; un dépôt
+    // sans commit est dit, et les autres convergent (première installation, §6.1).
+    if ((await learnBase(ctx, p, name, repo, origin, { key })) === null) {
+      ctx.err(`WARNING: ${EMPTY_REPO(name, repo)}`);
+      await ensureBareTeamMirror(ctx, repoTeamMirror(name));
+      continue;
+    }
     if (lfs) {
       const r = await fetchMirrorLfs(ctx, origin, repo, undefined, key);
       if (r.code !== 0) throw new ForgeError(`fetch LFS objects of ${repo} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);

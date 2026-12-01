@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError } from "../tickets/model.ts";
 import type { Request, Subtask, Ticket } from "../tickets/model.ts";
+import { asProblem, type Problem } from "./problems.ts";
 import { HostError } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
 import { readLinks } from "./links.ts";
@@ -28,7 +29,7 @@ export type TickReport = {
   completed: string[];
   assigned: { subtask: string; executor: string }[];
   recovered: string[];
-  problems: string[];
+  problems: Problem[];
   // Les QA de ce tour : lancées (`started`) ou rendues (`ok`, `ko`).
   qa: { ticket: string; verdict: "ok" | "ko" | "started" }[];
 };
@@ -89,7 +90,27 @@ const LOST: readonly string[] = ["exited", "lost"];
 // prendrait sinon l'exécuteur à chaque tour et ferait l'aller-retour
 // in-dev/ready dans la base. `refusals` garde, d'un tour à l'autre, l'instant
 // avant lequel chacune n'est pas retentée ; en mémoire, un redémarrage l'oublie.
+export type { Problem } from "./problems.ts";
 export const RETRY_AFTER_REFUSAL_MS = 5 * 60_000;
+
+// Les lignes d'un tour, rangées en problèmes (problems.ts).
+function say(report: TickReport, ...texts: string[]): void {
+  report.problems.push(...texts.map(asProblem));
+}
+
+// `forge retry <ticket>` : oublie les attentes du ticket (ses sous-tâches et sa
+// QA) ; le tour suivant les retente. Rend le nombre d'attentes oubliées.
+export function clearWaits(refusals: Map<string, number>, why: Map<string, Problem>, ticket: string): number {
+  let n = 0;
+  for (const key of [...refusals.keys()]) {
+    if (key === `${ticket} qa` || key.startsWith(`${ticket}.`)) {
+      refusals.delete(key);
+      why.delete(key);
+      n += 1;
+    }
+  }
+  return n;
+}
 // Un exécuteur qui refuse autant de sous-tâches dans un tour en sort : le
 // refus vient sans doute de lui, il ne doit pas consommer toute la file.
 const REFUSALS_PER_EXECUTOR = 2;
@@ -105,6 +126,8 @@ export const SILENT_SESSION_MS = 2 * 60_000;
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
+  // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
+  why?: Map<string, Problem>;
 };
 
 export async function tick(d: TickDeps): Promise<TickReport> {
@@ -114,7 +137,7 @@ export async function tick(d: TickDeps): Promise<TickReport> {
   } catch (e) {
     // HostError, ConnectorError de events/status/listTickets, ou toute autre
     // panne : le tour s'arrête là, la boucle (Task 5) relancera le suivant.
-    report.problems.push(describe(e));
+    say(report, describe(e));
   }
   return report;
 }
@@ -122,6 +145,7 @@ export async function tick(d: TickDeps): Promise<TickReport> {
 async function run(d: TickDeps, report: TickReport): Promise<void> {
   const { tickets, host, cursor } = d;
   const refusals = d.refusals ?? new Map<string, number>();
+  const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
@@ -129,10 +153,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // l'hôte décide s'il est temps ; un échec est un problème, le tour continue.
   try {
     const r = await host.refresh();
-    for (const f of r.failed) report.problems.push(`${f.repository}: refresh: ${f.error}`);
+    for (const f of r.failed) say(report, `${f.repository}: refresh: ${f.error}`);
   } catch (e) {
     if (!(e instanceof HostError)) throw e;
-    report.problems.push(`refresh: ${e.message}`);
+    say(report, `refresh: ${e.message}`);
   }
 
   // 1. Évènements.
@@ -183,9 +207,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         // passagère : un ticket ni lisible ni en problème dans la base n'existe
         // pas, son évènement est signalé et consommé ; sinon il reste en échec.
         if (await absent(ev.ticket)) {
-          report.problems.push(`${ev.ticket}: event ${ev.id} (${ev.subtask}): ticket not found in the base, event dropped`);
+          say(report, `${ev.ticket}: event ${ev.id} (${ev.subtask}): ticket not found in the base, event dropped`);
         } else {
-          report.problems.push(`${ev.ticket}: event ${ev.id} (${ev.subtask}): ${message(e)}`);
+          say(report, `${ev.ticket}: event ${ev.id} (${ev.subtask}): ${message(e)}`);
           pending.add(ev.ticket);
           ok = false;
         }
@@ -205,7 +229,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // 2. Photographie.
   const executors = await host.status();
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
-  for (const p of listed.problems) report.problems.push(`${p.id}: ${p.message}`);
+  for (const p of listed.problems) say(report, `${p.id}: ${p.message}`);
   const picture: Picture[] = [];
   // Un ticket illisible n'est touché par aucune règle (sa QA tenue n'est pas libérée).
   const unreadable = new Set<string>(listed.problems.map((p) => p.id));
@@ -218,7 +242,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
-      report.problems.push(`${ticket.id}: ${e.message}`);
+      say(report, `${ticket.id}: ${e.message}`);
       unreadable.add(ticket.id);
     }
   }
@@ -232,7 +256,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       ticket.status = "dev";
     } catch (e) {
       if (!local(e)) throw e;
-      report.problems.push(`${ticket.id}: back to dev: ${message(e)}`);
+      say(report, `${ticket.id}: back to dev: ${message(e)}`);
     }
   }
 
@@ -250,7 +274,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // Libérée seulement : la branche « in-dev tenue par personne » plus bas
       // remet sa sous-tâche `ready`, pour quand l'humain aura répondu.
       await host.release(ex.name);
-      report.problems.push(`${ex.mission.ticket}: ${ex.mission.subtask} on ${ex.name}: session ${ex.session} while a question waits for the human; released`);
+      say(report, `${ex.mission.ticket}: ${ex.mission.subtask} on ${ex.name}: session ${ex.session} while a question waits for the human; released`);
       ex.mission = null;
       continue;
     }
@@ -270,7 +294,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       continue;
     }
     await host.release(ex.name);
-    report.problems.push(`${m.ticket}: cancelled, ${ex.name} released`);
+    say(report, `${m.ticket}: cancelled, ${ex.name} released`);
     ex.mission = null;
   }
   for (const ex of executors) {
@@ -299,7 +323,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         s.status = "in-dev";
       } catch (e) {
         if (!local(e)) throw e;
-        report.problems.push(`${m.ticket}: ${s.id} to in-dev: ${message(e)}`);
+        say(report, `${m.ticket}: ${s.id} to in-dev: ${message(e)}`);
       }
     }
   }
@@ -312,7 +336,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       ticket.status = "qa";
     } catch (e) {
       if (!local(e)) throw e;
-      report.problems.push(`${ticket.id}: to qa: ${message(e)}`);
+      say(report, `${ticket.id}: to qa: ${message(e)}`);
     }
   }
   const held = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
@@ -324,7 +348,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         s.status = "ready";
       } catch (e) {
         if (!local(e)) throw e;
-        report.problems.push(`${ticket.id}: ${s.id} back to ready: ${message(e)}`);
+        say(report, `${ticket.id}: ${s.id} back to ready: ${message(e)}`);
       }
     }
   }
@@ -333,12 +357,27 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre.
   const free = executors.filter((e) => e.mission === null && e.session !== "unknown").map((e) => e.name).sort();
   const t = now();
-  for (const [id, until] of refusals) if (until <= t) refusals.delete(id);
+  for (const [id, until] of refusals) {
+    if (until <= t) {
+      refusals.delete(id);
+      why.delete(id);
+    }
+  }
   const refusedBy = new Map<string, number>();
   // Un refus de l'hôte : la mission attend son délai, l'exécuteur reste libre
   // pour le tour, en fin de file, sauf s'il a déjà refusé ailleurs dans ce tour.
+  const refusedNow = new Set<string>();
   const refused = (key: string, to: string): void => {
+    refusedNow.add(key);
     refusals.set(key, t + RETRY_AFTER_REFUSAL_MS);
+    // Le problème que le refus vient d'écrire : celui du ticket, le dernier du tour.
+    const ticket = key.endsWith(" qa") ? key.slice(0, -" qa".length) : key.slice(0, key.lastIndexOf("."));
+    const p = report.problems.findLast((x) => x.ticket === ticket);
+    if (p) {
+      p.subtask = key.endsWith(" qa") ? null : key;
+      p.retryAt = new Date(t + RETRY_AFTER_REFUSAL_MS).toISOString();
+      why.set(key, p);
+    }
     const n = (refusedBy.get(to) ?? 0) + 1;
     refusedBy.set(to, n);
     if (n < REFUSALS_PER_EXECUTOR) free.push(to);
@@ -351,7 +390,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   await watchStacks(tickets, host, report, touched);
 
   const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
-  report.problems.push(...qa.problems);
+  say(report, ...qa.problems);
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   for (const q of qa.candidates) {
     const key = `${q.ticket.id} qa`;
@@ -363,7 +402,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       states = await host.stack(q.stack);
     } catch (e) {
       if (!(e instanceof HostError)) throw e;
-      report.problems.push(`${q.ticket.id}: stack: ${e.message}`);
+      say(report, `${q.ticket.id}: stack: ${e.message}`);
       continue;
     }
     const stale = states.findIndex((x) => !x.current);
@@ -384,7 +423,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), held, waiting);
-  report.problems.push(...found.problems);
+  say(report, ...found.problems);
   for (const c of found.candidates) {
     const id = c.subtask.id;
     if (failed.has(id) || refusals.has(id)) continue;
@@ -401,6 +440,23 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
     }
   }
+
+  // Une mission qui attend encore son délai dit pourquoi, à chaque tour, tant
+  // qu'elle est encore à faire : sa sous-tâche (ou la QA de son ticket) est
+  // encore candidate. Assignée à la main, annulée, ou son ticket ailleurs :
+  // son attente est oubliée.
+  const stillQa = new Set(qa.candidates.map((q) => `${q.ticket.id} qa`));
+  const stillDev = new Set(found.candidates.map((c) => c.subtask.id));
+  for (const id of [...refusals.keys()]) {
+    if (refusedNow.has(id)) continue;
+    if (stillQa.has(id) || stillDev.has(id)) {
+      const p = why.get(id);
+      if (p) report.problems.push(p);
+    } else {
+      refusals.delete(id);
+      why.delete(id);
+    }
+  }
 }
 
 // Les missions tenues dont l'agent n'avance plus sans l'humain, et que rien ne
@@ -413,13 +469,13 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     const m = ex.mission;
     // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
     if (!m && ex.session === "unknown") {
-      report.problems.push(`${ex.name}: free but its state is unknown (container stopped, hc unreachable, ` +
+      say(report, `${ex.name}: free but its state is unknown (container stopped, hc unreachable, ` +
         "or a clone with uncommitted changes): it gets no mission; see forge team status");
     }
     if (!m) continue;
     const where = `${m.ticket}: ${m.subtask} on ${ex.name}`;
     if (ex.session === "blocked") {
-      report.problems.push(`${where}: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
+      say(report, `${where}: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
     }
     if (ex.session !== "unknown") continue;
     const key = `${ex.name} ${m.subtask}`;
@@ -427,7 +483,7 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     const since = silent.get(key) ?? t;
     silent.set(key, since);
     if (t - since >= SILENT_SESSION_MS) {
-      report.problems.push(`${where}: no session state for ${SILENT_SESSION_MS / 60_000} minutes ` +
+      say(report, `${where}: no session state for ${SILENT_SESSION_MS / 60_000} minutes ` +
         "(container stopped, hc unreachable, or an agent that announces nothing): read its screen with hc read <machine>/agent");
     }
   }
@@ -443,13 +499,13 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   const s = subtasks.find((x) => x.id === ev.subtask);
   // Un évènement qui ne correspond à rien est signalé mais consommé : le relire
   // ne changerait rien, il ne doit pas bloquer le curseur.
-  if (!s) return void report.problems.push(`${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
+  if (!s) return void say(report, `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
   if (s.status === "done") return;
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   const holds = holder?.mission?.subtask === s.id;
   // `ready` mais tenue par l'émetteur : un assign accepté dont la réponse s'est perdue.
   if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {
-    return void report.problems.push(`${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
+    return void say(report, `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
   }
   // Le lien d'abord : une sous-tâche `done` n'est jamais sans sa branche.
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
@@ -523,7 +579,7 @@ async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: Ti
   if (ev.mission === "qa") return onQaAsk(tickets, host, ev);
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
-  if (!s) return void report.problems.push(`${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
+  if (!s) return void say(report, `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
   if (s.status === "done") return;
   const executors = await host.status();
   const holds = executors.find((e) => e.name === ev.executor)?.mission?.subtask === s.id;
@@ -586,14 +642,14 @@ async function recover(
     // pile (jamais une QA sur une pile périmée).
     await host.release(ex.name);
     ex.mission = null;
-    if (entry?.ticket.status !== "qa") report.problems.push(`${held.ticket}: its QA is no longer to do, ${ex.name} released`);
+    if (entry?.ticket.status !== "qa") say(report, `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
     return;
   }
   const s = entry?.subtasks.find((x) => x.id === held.subtask);
   if (!entry || !s || s.status === "done") {
     await host.release(ex.name);
     ex.mission = null;
-    report.problems.push(`${held.ticket}: ${held.subtask} is no longer to do, ${ex.name} released`);
+    say(report, `${held.ticket}: ${held.subtask} is no longer to do, ${ex.name} released`);
     return;
   }
   let base: string;
@@ -603,7 +659,7 @@ async function recover(
     branch = branchOf(entry.subtasks, s, entry.merged);
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
-    report.problems.push(`${held.ticket}: ${e.message}`);
+    say(report, `${held.ticket}: ${e.message}`);
     return;
   }
   await host.release(ex.name);
@@ -648,7 +704,7 @@ async function launch(
         builtOn = state?.builtOn ?? null;
       } catch (e) {
         if (!(e instanceof HostError)) throw e;
-        report.problems.push(`${c.ticket.id}: ${s.id}: stack: ${e.message}`);
+        say(report, `${c.ticket.id}: ${s.id}: stack: ${e.message}`);
         return false;
       }
       instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs);
@@ -668,7 +724,7 @@ async function launch(
     };
   } catch (e) {
     if (!local(e)) throw e;
-    report.problems.push(`${c.ticket.id}: ${s.id}: mission files: ${message(e)}`);
+    say(report, `${c.ticket.id}: ${s.id}: mission files: ${message(e)}`);
     return false;
   }
   try {
@@ -678,7 +734,7 @@ async function launch(
     }
   } catch (e) {
     if (!local(e)) throw e;
-    report.problems.push(`${c.ticket.id}: ${s.id} to in-dev: ${message(e)}`);
+    say(report, `${c.ticket.id}: ${s.id} to in-dev: ${message(e)}`);
     return false;
   }
   try {
@@ -686,13 +742,13 @@ async function launch(
     return true;
   } catch (e) {
     failed.add(s.id);
-    report.problems.push(`${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
+    say(report, `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     try {
       await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
       s.status = "ready";
     } catch (e2) {
       if (!local(e2)) throw e2;
-      report.problems.push(`${c.ticket.id}: ${s.id} back to ready: ${message(e2)}`);
+      say(report, `${c.ticket.id}: ${s.id} back to ready: ${message(e2)}`);
     }
     return false;
   }
@@ -718,7 +774,7 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
     q.ticket.status = "dev";
   } catch (e) {
     if (!local(e)) throw e;
-    report.problems.push(`${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
+    say(report, `${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
   }
 }
 
@@ -731,7 +787,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
     listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
   } catch (e) {
     if (!local(e)) throw e;
-    report.problems.push(`stacks after QA: ${message(e)}`);
+    say(report, `stacks after QA: ${message(e)}`);
     return;
   }
   for (const ticket of listed.tickets) {
@@ -743,18 +799,18 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
     } catch (e) {
       if (!local(e)) throw e;
-      report.problems.push(`${ticket.id}: ${message(e)}`);
+      say(report, `${ticket.id}: ${message(e)}`);
       continue;
     }
     const watched = stacksToWatch([{ ticket, subtasks, merged }]);
-    report.problems.push(...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
+    say(report, ...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
     for (const q of watched.candidates) {
       let states;
       try {
         states = await host.stack(q.stack);
       } catch (e) {
         if (!(e instanceof HostError)) throw e;
-        report.problems.push(`${q.ticket.id}: stack: ${e.message}`);
+        say(report, `${q.ticket.id}: stack: ${e.message}`);
         continue;
       }
       const stale = states.findIndex((x) => !x.current);
@@ -798,14 +854,14 @@ async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCand
     mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs }), files, briefs };
   } catch (e) {
     if (!local(e)) throw e;
-    report.problems.push(`${q.ticket.id}: qa: mission files: ${message(e)}`);
+    say(report, `${q.ticket.id}: qa: mission files: ${message(e)}`);
     return false;
   }
   try {
     await host.assign(to, mission);
     return true;
   } catch (e) {
-    report.problems.push(`${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
+    say(report, `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }
 }

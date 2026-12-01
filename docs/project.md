@@ -1,6 +1,6 @@
 # The project and its configuration
 
-## 3. Set up a project
+## Set up a project
 
 A host serves one **project**: its repositories, a number of execution
 containers (the **executors**), and a folder of tickets. It lives in the host's
@@ -106,6 +106,34 @@ multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`, `HOME`,
 be readable by group or others (`chmod 600`), or `converge` stops. **Its values
 reach the agent and every command it runs, in clear.**
 
+### The base branch
+
+A ticket's work starts from its repository's base branch. By default it is the
+repository's **default branch** on GitHub, which the host reads the first time
+it needs it (at `forge team converge` or `forge team sync`), and again only when
+the branch it knew has left its mirror: `main`, `master`, `develop`, whatever
+the repository uses. A default branch renamed on GitHub while the old one stays
+is not followed: declare it, with `project.repositories.<name>.base`, which
+also picks another branch. A ticket keeps the base it was created with.
+
+A repository must exist on GitHub and hold a first commit: forge creates no
+repository and pushes nothing. An empty one is said by `forge team converge`
+and `forge team sync`, with the command to run; the other repositories
+converge. No ticket and no stack is created on a base the host's mirror does
+not have.
+
+### The working clone
+
+`forge ship`, `forge fetch <ticket>` and `forge comments` work in your clone of
+the ticket's repository, recorded per host and per repository on your machine
+(in `hosts.json`, under `~/.config/agent-forge/`). The first time, run one of
+them from your clone: it records it and says so (`recorded <path> as the clone
+of web`). From then on they work in that clone wherever they are run from, and
+say which (`working in <path>`). A recorded path that is no longer a clone of
+its repository (a clone moved or removed) is replaced when the command is run
+from a clone of it, and the command says so; run from anywhere else, it is an
+error that names the path, never a silent fallback to the current directory.
+
 ## Configuration
 
 Both files live on the host and are optional; `forge setup` reads them.
@@ -127,10 +155,11 @@ Both files live on the host and are optional; `forge setup` reads them.
     rail, not a hard limit.
 
   - `project` (optional, `null` by default): the project of
-    [step 3](#3-set-up-a-project).
+    [Set up a project](#set-up-a-project).
     - `repositories`: at least one, keyed by a name of lowercase letters,
       digits and single dashes (`web`, `api-2`), each `{"repo": "owner/repo",
-      "lfs": false}`, with an optional `specDir` and an optional `deployKey`
+      "lfs": false}`, with an optional `specDir`, an optional `base` (see
+      [The base branch](#the-base-branch)) and an optional `deployKey`
       (a read-only key file on the host, `~/…` allowed, mode 600: see
       [Several tickets at once](tickets.md#several-tickets-at-once));
     - `executors`: `count` (1 to 16, required), `memory` (a size; the

@@ -19,6 +19,7 @@ import { CONTROL, executorName } from "../../cli/lib/project.ts";
 import { openMarkdownBase } from "../../cli/lib/tickets/markdown-base.ts";
 import { hashBrief, writeLinks } from "../../cli/lib/orchestrator/links.ts";
 import { branchRecord } from "../../cli/lib/branch-records.ts";
+import type { ForgeConfig } from "../../cli/lib/config.ts";
 import { ENABLED, incus, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
@@ -35,6 +36,8 @@ const POLL_MS = 2_000;
 const h: ProjectHarness | null = ENABLED ? projectHarness(PROJECT, SLOT, EXECUTORS.length) : null;
 // Le flux de bout en bout est passé : le test de l'état reprend son contrôle.
 let flowed = false;
+// La config que sert l'API de la suite (le test des garde-fous y ajoute un dépôt).
+let cfg: ForgeConfig;
 
 before((t) => {
   if (!ENABLED) return (t as TestContext).skip("set FORGE_INTEGRATION=1 to run against a test Incus");
@@ -89,7 +92,7 @@ async function heldBy(name: string): Promise<{ kind: string; id: string } | null
 
 test("tickets in a Markdown base become stacked branches through the real orchestrator", { skip: !ENABLED }, async (t: TestContext) => {
   if (!h!.prepareImage()) return t.skip("no agent-base in project agent-forge (run 'forge image build')");
-  const cfg = h!.seed();
+  cfg = h!.seed();
 
   const converged = h!.forge(["team", "converge"]);
   if (converged.status !== 0 && /the image has no forge-orch user/.test(converged.stderr)) {
@@ -349,4 +352,60 @@ test("several tickets on one repository: a base that moved leaves a reviewed tic
     `cd ${clone} && git fetch -q origin && git rebase -q -X theirs origin/main`]));
   must("done the rebase", await h!.asAiuser(rebaser, ["forge-team", "done"]));
   assert.equal(branchRecord(REPO, "agent/T-4.1")?.builtOn, tip);
+});
+
+// Première installation, plan 1 (les garde-fous) : la base d'un dépôt est sa
+// branche par défaut, et un dépôt vide est dit. Le miroir d'origine du harnais
+// vient d'un dépôt local (son distant GitHub n'existe pas) : la branche par
+// défaut est celle que vise son HEAD, et un miroir sans branche est un dépôt vide.
+test("guards: a ticket made without a base starts on the repository's default branch; an empty repository is said, and no stack goes on it", { skip: !ENABLED }, async (t: TestContext) => {
+  if (!flowed) return t.skip("the flow above did not run");
+  const base = openMarkdownBase(h!.ticketBase);
+  // Nothing of the tests above is left under way, and no executor holds a mission.
+  for (const { id, status } of (await base.listTickets({})).tickets) {
+    if (status !== "done" && status !== "cancelled") await base.setTicketStatus({ id, status: "cancelled" });
+  }
+  for (const name of EXECUTORS) h!.forge(["team", "release", name]);
+
+  // `develop` is the default branch: the origin mirror's HEAD points to it.
+  git(["--git-dir", h!.origin, "branch", "-f", "develop", "main"], h!.root);
+  git(["--git-dir", h!.origin, "symbolic-ref", "HEAD", "refs/heads/develop"], h!.root);
+  rmSync(join(h!.root, "mirrors", "bases.json"), { force: true });
+  const made = must("create-tickets", await h!.asAiuser(CONTROL, ["forge-team", "create-tickets"],
+    JSON.stringify([{ title: "On the default branch", text: "No base given.", repository: REPO, briefs: ["shop/story.md"] }])));
+  const id = /T-[0-9]+/.exec(made.stdout)?.[0];
+  assert.ok(id, raw("create-tickets", made));
+  assert.deepEqual((await base.getTicket({ id })).repositories, [{ name: REPO, base: "develop" }]);
+  await base.createSubtask({ ticket: id, repository: REPO, position: 1, rank: 1, kind: "implementation", text: "On develop." });
+  await base.setTicketStatus({ id, status: "dev" });
+  let mission: { base: string; subtask: string } | null = null;
+  const deadline = Date.now() + DEADLINE_MS;
+  while (mission === null && Date.now() < deadline) {
+    const s = JSON.parse(must("team status", h!.forge(["team", "status", "--json"])).stdout) as { members: { mission: { base: string; subtask: string } | null }[] };
+    mission = s.members.map((m) => m.mission).find((m) => m?.subtask === `${id}.1`) ?? null;
+    if (mission === null) await pause(POLL_MS);
+  }
+  assert.ok(mission, `no mission for ${id}.1:\n${dumpBase(h!.ticketBase)}`);
+  assert.equal(mission.base, "origin/develop");
+
+  // A second repository, with no commit: converge says so and converges the rest.
+  const config = join(h!.root, "config", "agent-forge", "config.json");
+  const raw_ = JSON.parse(readFileSync(config, "utf8"));
+  raw_.project.repositories.docs = { repo: "forge-selftest/throwaway-docs" };
+  writeFileSync(config, JSON.stringify(raw_));
+  // The API of this suite runs in this process, with its config: the one forge-api would read again on its restart.
+  cfg.project!.repositories.docs = { repo: "forge-selftest/throwaway-docs", lfs: false, specDir: null, deployKey: null, base: null };
+  const docs = join(h!.root, "mirrors", "repo-docs.git");
+  git(["init", "-q", "--bare", docs], h!.root);
+  git(["--git-dir", docs, "remote", "add", "origin", "git@github.com:forge-selftest/throwaway-docs.git"], h!.root);
+  const converged = must("team converge with an empty repository", h!.forge(["team", "converge"]));
+  assert.match(converged.stderr, /docs \(forge-selftest\/throwaway-docs\) has no commit yet: push a first commit to it, then run forge team sync docs/);
+  // A ticket on it, in spec: no stack goes on a base the origin mirror does not have.
+  const dir = join(h!.ticketBase, "T-90");
+  mkdirSync(join(dir, "subtasks"), { recursive: true });
+  writeFileSync(join(dir, "ticket.md"), "id: T-90\ntitle: On docs\nstatus: spec\npriority: 0\nrepositories: docs:main\n\nOn the empty repository.\n");
+  const refused = await h!.asAiuser(CONTROL, ["forge-team", "create-stack", "T-90"], JSON.stringify([{ repository: "docs", text: "x" }]));
+  assert.notEqual(refused.status, 0, raw("create-stack on an empty repository", refused));
+  assert.match(refused.stderr, /docs has no commit yet: push a first commit to it, then run forge team sync docs/);
+  assert.equal((await base.getTicket({ id: "T-90" })).status, "spec");
 });

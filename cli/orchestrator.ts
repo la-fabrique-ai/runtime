@@ -1,6 +1,7 @@
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/orchestrator-imports.test.ts).
+import { problemText, type Problem } from "./lib/orchestrator/problems.ts";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,7 @@ import { execAdapter } from "./lib/tickets/protocol.ts";
 import { spawnExec } from "./lib/tickets/spawn.ts";
 import { socketHost } from "./lib/orchestrator/host.ts";
 import { serveChannel } from "./lib/orchestrator/channel.ts";
-import { fileCursor, tick } from "./lib/orchestrator/tick.ts";
+import { clearWaits, fileCursor, tick } from "./lib/orchestrator/tick.ts";
 
 export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
@@ -110,7 +111,11 @@ async function main(): Promise<number> {
     const from = cursor.read();
     console.log(`[orchestrator] state: after event ${from.after}${from.seen.length > 0 ? `, seen ${from.seen.join(",")}` : ""}`);
     // Les problèmes du dernier tour, que le canal local sert.
-    let lastProblems: string[] = [];
+    let lastProblems: Problem[] = [];
+    // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
+    // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
+    const refusals = new Map<string, number>();
+    const why = new Map<string, Problem>();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
@@ -128,6 +133,7 @@ async function main(): Promise<number> {
     if (args.human !== null) {
       human = serveChannel({
         tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs,
+        retry: (id) => clearWaits(refusals, why, id),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
         console.error(`[orchestrator] fatal: reserved channel: ${e instanceof Error ? e.message : String(e)}`);
@@ -137,18 +143,16 @@ async function main(): Promise<number> {
     // Les problèmes du tour précédent : une ligne identique n'est imprimée
     // qu'une fois, jusqu'à ce que l'ensemble change.
     let previous = new Set<string>();
-    // Les sous-tâches refusées par l'hôte, et l'instant où les retenter.
-    const refusals = new Map<string, number>();
     // Depuis quand chaque mission tenue n'annonce aucun état de session.
     const silent = new Map<string, number>();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, silent, briefs: args.briefs });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, briefs: args.briefs });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);
       for (const s of r.recovered) console.log(`[orchestrator] recovered ${s}`);
       for (const q of r.qa) console.log(`[orchestrator] qa ${q.ticket}: ${q.verdict}`);
-      const now = new Set(r.problems);
+      const now = new Set(r.problems.map(problemText));
       for (const p of now) if (!previous.has(p)) console.log(`[orchestrator] problem: ${p}`);
       previous = now;
       await sleep(args.pollSeconds * 1000);

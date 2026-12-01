@@ -4,8 +4,10 @@
 // or find one pull request per sub-task, link them as a GitHub stack, then
 // tell the host the ticket is shipped (pr-review). Nothing is signed before
 // every check and question has passed.
+import { selectHost } from "../laptop/state.ts";
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { fetchAgents } from "./fetch.ts";
+import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../printable.ts";
 import { ensurePr, linkStack, prState, requireGh } from "../laptop/pr.ts";
 import { remoteExec } from "../laptop/remote.ts";
@@ -26,10 +28,22 @@ export async function cmdShip(
   ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string; sign?: boolean } = {},
 ): Promise<number> {
   if (ticket !== undefined && isSubtaskId(ticket)) throw new ForgeError(`forge ship takes a ticket: forge ship ${ticket.slice(0, ticket.indexOf("."))}`);
+  // Sans ticket : ceux qui attendent la revue de l'humain, proposés (décision 60).
+  if (ticket === undefined) {
+    const h = await selectHost(ctx, opts.host);
+    const picked = await pickTicketOr2(ctx, h, { statuses: ["human-review"], verb: "ship", usage: USAGE });
+    if (picked === null) return 2;
+    ticket = picked;
+    opts = { ...opts, host: h.name };
+  }
   if (!isTicketId(ticket)) throw new ForgeError(USAGE);
   const sign = opts.sign ?? true;
   await requireGh(ctx, opts.cwd ?? process.cwd());
-  const { root, ownerRepo, remote, team, host } = await fetchAgents(ctx, { host: opts.host, cwd: opts.cwd });
+  const { root, ownerRepo, remote, team, host } = await fetchAgents(ctx, await (async () => {
+    // In the ticket's working clone, whatever the current directory (decision 62).
+    const at = await ticketClone(ctx, ticket, opts);
+    return { host: at.host.name, cwd: at.root };
+  })());
   const t = await readTicket(ctx, host, ticket, team);
 
   // 2. A stack that still moves is not shipped.

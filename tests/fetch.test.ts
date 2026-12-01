@@ -10,7 +10,7 @@ import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.
 
 // The host answers `forge team for-repo` with the team the layout stands for.
 const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>
-  hybridContext({ ...opts, rules: [{ match: "'forge' 'team' 'for-repo'", stdout: "web\n" }, ...(opts.rules ?? [])] });
+  hybridContext({ ...opts, rules: [{ match: "'forge' 'team' 'for-repo'", stdout: "web\n" }, ...(opts.rules ?? []), { match: "'forge' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
 
 const T = "web";
 // The clone's remote for the team.

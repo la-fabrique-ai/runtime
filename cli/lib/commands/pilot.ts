@@ -4,6 +4,7 @@
 // (décision 12), s'assure que la session du Pilote tourne, puis y tape une
 // ligne qui nomme le ticket. C'est le geste de l'humain : la seule ligne, avec
 // `forge notify`, que forge tape dans la session du Pilote (décision 31).
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { loadConfig } from "../config.ts";
@@ -30,8 +31,12 @@ function ticketArg(args: string[]): string {
 // Sur la machine de dev : la même commande sur l'hôte, l'agent SSH transmis
 // (les miroirs se rafraîchissent avec la clé de l'humain).
 export async function cmdPilotLaptop(ctx: Context, args: string[], opts: { host?: string; fresh?: boolean }): Promise<number> {
-  const id = ticketArg(args);
-  return remoteAttachForwarding(ctx, await selectHost(ctx, opts.host), ["forge", "pilot", id, ...(opts.fresh ? ["--fresh"] : [])]);
+  const host = await selectHost(ctx, opts.host);
+  const id = args.length === 0
+    ? await pickTicketOr2(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
+    : ticketArg(args);
+  if (id === null) return 2;
+  return remoteAttachForwarding(ctx, host, ["forge", "pilot", id, ...(opts.fresh ? ["--fresh"] : [])]);
 }
 
 // Les clones du Pilote restent sinon au commit de leur création : chacun, en

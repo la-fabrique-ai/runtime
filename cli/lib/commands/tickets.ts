@@ -2,9 +2,10 @@
 // spec, §6.6): read the tickets from the host, never from a session on it.
 // `--json` prints the host's line as it is (docs/reading.md); otherwise a
 // readable form, every text from the ticket base passed through printableText.
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
-import { readTicketWhole, readTickets, Unreachable, type TicketLine } from "../laptop/reading.ts";
+import { readTicketWhole, readTickets, Unreachable, type Stuck, type TicketLine } from "../laptop/reading.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 
@@ -27,6 +28,16 @@ export function baseNote(t: TicketLine): string | null {
   if (t.base === "behind") return `behind ${p(b)}`;
   if (t.base === "rebasing") return `rebasing on ${p(b)}`;
   return null;
+}
+
+// What keeps a ticket from moving, one line each, indented under it: the
+// orchestrator's text and, when it waits, the minutes to its next try.
+export function stuckLines(problems: Stuck[] | undefined, now: number = Date.now()): string[] {
+  return (problems ?? []).map((x) => {
+    const at = x.retryAt === null ? NaN : Date.parse(x.retryAt);
+    const wait = Number.isFinite(at) && at > now ? ` (next try in ${Math.ceil((at - now) / 60_000)} min)` : "";
+    return `    stuck: ${p(x.text)}${wait}`;
+  });
 }
 
 // A host or a control container that does not answer: exit 2, nothing on stdout.
@@ -56,17 +67,26 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
       const w = waitsFor(t);
       const b = baseNote(t);
       ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}`);
+      for (const l of stuckLines(t.problems)) ctx.out(l);
     }
+    const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));
     const waiting = reply.tickets.filter((t) => waitsFor(t) !== null).length;
     if (waiting > 0) ctx.out(`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} for you.`);
-    for (const pr of reply.problems) ctx.out(`problem: ${p(pr)}`);
+    for (const pr of reply.problems) if (!shown.has(pr)) ctx.out(`problem: ${p(pr)}`);
     return 0;
   });
 }
 
+const TICKET_USAGE = "forge ticket takes a ticket id, such as T-3: forge ticket <id> [--json] [--spec|--answers|--split]";
+
 export async function cmdTicket(ctx: Context, id: string | undefined, opts: ReadingOptions = {}): Promise<number> {
-  if (!isTicketId(id)) throw new ForgeError("forge ticket takes a ticket id, such as T-3: forge ticket <id> [--json] [--spec|--answers|--split]");
+  if (id !== undefined && !isTicketId(id)) throw new ForgeError(TICKET_USAGE);
   const host = await selectHost(ctx, opts.host);
+  if (id === undefined) {
+    const picked = await pickTicketOr2(ctx, host, { statuses: [], verb: "show", usage: TICKET_USAGE });
+    if (picked === null) return 2;
+    id = picked;
+  }
   return guarded(ctx, async () => {
     const { raw, reply } = await readTicketWhole(ctx, host, id);
     if (opts.json) {
@@ -86,6 +106,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     };
     const w = waitsFor(line);
     ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+    for (const l of stuckLines(reply.problems)) ctx.out(l);
     ctx.out("");
     for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
     if (reply.briefs.length > 0) {

@@ -7,7 +7,8 @@
 //
 // Le canal ne rend jamais un chemin, une trace ni une credential : seulement le
 // message d'une ConnectorError, d'une RuleError ou de sa propre validation ;
-// toute autre erreur est `internal error`. Rien ici n'écrit dans une session.
+// un refus de l'hôte est rendu tel quel ; toute autre erreur est `internal error`.
+// Rien ici n'écrit dans une session.
 //
 // Le même code sert une seconde socket, le canal réservé (plan 3d) : ses
 // verbes sont les gestes de l'humain qui changent un statut (`shipped`,
@@ -20,7 +21,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
-import type { HostApi } from "./host.ts";
+import { HostError, type HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
@@ -28,6 +29,8 @@ import { heldForHuman, lastVerdict } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
+import { emptyRepo, noBranch } from "./base-messages.ts";
+import { problemText, type Problem } from "./problems.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, setTotals, splitStorePath, type BriefLink,
 } from "./links.ts";
@@ -36,8 +39,11 @@ import {
 // les verbes des briefs répondent `no brief store`.
 // `host` : l'API de l'hôte, pour `cancel-subtasks` (quelles branches il a vues,
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
+// `retry` : oublie les attentes d'un ticket (forge retry), rend leur nombre ;
+// seul le canal réservé le sert.
 export type ChannelDeps = {
-  tickets: Connector; problems: () => string[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
+  tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
+  retry?: (ticket: string) => number;
 };
 export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
@@ -66,6 +72,7 @@ const HUMAN_VERBS: VerbSet = {
   cancel: { need: ["id"] },
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
+  retry: { need: ["id"] },
 };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
@@ -174,7 +181,8 @@ function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLi
   });
 }
 
-type NewTicket = { title: string; text: string; repository: string; base: string; links: BriefLink[] };
+// `base` null : la branche par défaut du dépôt, que l'hôte dit (première installation, §6.1).
+type NewTicket = { title: string; text: string; repository: string; base: string | null; links: BriefLink[] };
 
 function newTickets(dir: string, v: unknown): NewTicket[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > TICKETS_MAX) {
@@ -188,9 +196,9 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
       throw new ChannelError(`${at}: title must be one line of at most ${TITLE_MAX} bytes`);
     }
     if (!isRepoName(x.repository)) throw new ChannelError(`${at}: repository must be a repository name`);
-    const base = x.base ?? "main";
+    const base = x.base ?? null;
     // Une pile d'un autre ticket (stack:) vient avec la partie 4.
-    if (!isBranchBase(base) || base.startsWith("stack:")) throw new ChannelError(`${at}: base must be a branch name`);
+    if (base !== null && (!isBranchBase(base) || base.startsWith("stack:"))) throw new ChannelError(`${at}: base must be a branch name`);
     return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, links: briefLinks(dir, x.briefs, at, 1) };
   });
 }
@@ -259,13 +267,27 @@ async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 // mêmes liens est repris ; un ticket `todo` du même titre, du même texte et du
 // même dépôt, sans fichier de liens (créé, ses liens pas encore écrits), reçoit
 // ses liens.
+// La base d'un ticket, vérifiée par l'hôte avant toute création : la donnée,
+// ou la branche par défaut du dépôt ; refusée quand le miroir d'origine ne l'a
+// pas (un dépôt vide, une branche jamais poussée), avec la phrase qui dit quoi faire.
+async function checkedBase(host: HostApi, repository: string, given: string | null): Promise<string> {
+  const r = await host.base(repository, given ?? undefined);
+  if (r.base === null && given === null) throw new ChannelError(emptyRepo(repository));
+  const base = given ?? r.base!;
+  if (!r.present) throw new ChannelError(r.base === null ? emptyRepo(repository) : noBranch(repository, base));
+  return base;
+}
+
 async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<ChannelReply> {
   const dir = store(d);
   const host = hostOf(d);
+  // Toutes les bases d'abord : un refus ne laisse aucun ticket à moitié créé.
+  const bases: string[] = [];
+  for (const it of items) bases.push(await checkedBase(host, it.repository, it.base));
   const all = (await d.tickets.listTickets({})).tickets;
   const ids: string[] = [];
   let created = 0;
-  for (const it of items) {
+  for (const [i, it] of items.entries()) {
     const sameTitle = all.filter((t) => t.title === it.title && !ids.includes(t.id));
     const linked = sameTitle.find((t) => samePaths(readLinks(dir, t.id), it.links));
     const orphan = linked ?? sameTitle.find((t) => readLinks(dir, t.id).length === 0 && t.status === "todo" &&
@@ -276,7 +298,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
       continue;
     }
     const t = await d.tickets.createTicket({
-      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: it.base }],
+      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: bases[i]! }],
     });
     await writeLinksBy(host, t.id, it.links);
     all.push(t);
@@ -366,10 +388,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           return none;
         }
       }));
+      // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
+      // nomment aucun restent dans la liste de la réponse seulement.
+      const now = d.problems();
+      const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
-        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i] })),
-        problems,
+        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i], problems: own(t.id) })),
+        problems: [...now.map(problemText), ...problems],
       };
     }
     case "ticket": {
@@ -379,7 +405,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }),
       ]);
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
-      return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs };
+      const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
+      return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs, problems: stuck };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
@@ -492,8 +519,15 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`merged ${id}`);
       return { ok: true };
     }
+    case "retry": {
+      const id = ticketId(req.id);
+      if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
+      const cleared = d.retry(id);
+      d.log(`retry ${id}: ${cleared} wait${cleared === 1 ? "" : "s"} forgotten`);
+      return { ok: true, cleared };
+    }
     default:
-      return { ok: true, problems: d.problems() };
+      return { ok: true, problems: d.problems().map(problemText) };
   }
 }
 
@@ -728,6 +762,12 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`create-stack: ${id} does not declare the repository ${unknown.repository}`);
+  // Pas de pile sur une base que le miroir d'origine n'a pas (première installation, §6.1).
+  const host = hostOf(d);
+  for (const r of ticket.repositories.filter((x) => items.some((it) => it.repository === x.name))) {
+    if (r.base.startsWith("stack:")) continue;
+    await checkedBase(host, r.name, r.base);
+  }
   const existing = await tickets.listSubtasks({ ticket: id });
   const prefix = existing.length <= items.length &&
     existing.every((s, i) => s.repository === items[i]!.repository && s.text === items[i]!.text && s.rank === i + 1);
@@ -786,7 +826,8 @@ export async function handleChannel(d: ChannelDeps, line: string, verbs: Channel
     const { op, req } = parse(line, verbs === "human" ? HUMAN_VERBS : VERBS);
     return await run(d, op, req);
   } catch (e) {
-    if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError) return { ok: false, error: e.message };
+    // Un refus de l'hôte dit quoi faire (une base absente, un dépôt non déclaré) : tel quel.
+    if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError || e instanceof HostError) return { ok: false, error: e.message };
     return { ok: false, error: "internal error" };
   }
 }

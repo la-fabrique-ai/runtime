@@ -39,6 +39,9 @@ export type LaptopHost = {
   // playbook last ran with: an edit after a failed step is deployed again on
   // the next forge install. Absent (an older state) counts as changed.
   deployedInventory?: string;
+  // The working clone of each repository of the host's project, by its name:
+  // an absolute path on this machine (first install, decision 62).
+  clones?: Record<string, string>;
   done: InstallStep[];
 };
 
@@ -95,6 +98,8 @@ function isHost(h: unknown): h is LaptopHost {
     (o.relayAddress === undefined || typeof o.relayAddress === "string") &&
     (o.deployed === undefined || typeof o.deployed === "string") &&
     (o.deployedInventory === undefined || typeof o.deployedInventory === "string") &&
+    (o.clones === undefined || (typeof o.clones === "object" && o.clones !== null && !Array.isArray(o.clones) &&
+      Object.values(o.clones).every((v) => typeof v === "string" && v.startsWith("/")))) &&
     Array.isArray(o.done) && o.done.every((s) => typeof s === "string" && STEPS.includes(s));
 }
 
@@ -152,6 +157,6 @@ export async function selectHost(ctx: Context, wanted?: string): Promise<LaptopH
   if (hosts.length === 0) throw new ForgeError("no forge host yet: run forge install");
   if (hosts.length === 1) return hosts[0];
   const i = await ctx.prompt.pick("Host", hosts.map((h) => h.name));
-  if (i === null) throw new ForgeError("several forge hosts: pass --host <name>");
+  if (i === null) throw new ForgeError(`several forge hosts: pass --host with one of ${hosts.map((h) => h.name).join(", ")}`);
   return hosts[i - 1];
 }

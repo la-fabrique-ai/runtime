@@ -98,3 +98,26 @@ test("a reply of another version is refused with the update hint; a host exit 2 
   assert.deepEqual(down.out_lines, []);
   assert.ok(down.err_lines.some((l) => l.includes("agent-control is not running")), down.err_lines.join("\n"));
 });
+
+// Première installation, plan 1, tâche 3 : un ticket bloqué dit pourquoi, et quand l'orchestrateur réessaie.
+test("forge tickets prints a ticket's problems under it, with the minutes to its next try", async () => {
+  const soon = new Date(Date.now() + 5 * 60_000 - 1_000).toISOString();
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", line({
+    tickets: [{ id: "T-2", title: "Stuck", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+      problems: [{ text: "T-2: assign T-2.1 to agent-executor-1: web has no branch main", retryAt: soon }, { text: "T-2: something else", retryAt: null }] }],
+    problems: [],
+  }))] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  assert.deepEqual(ctx.out_lines, [
+    "T-2  dev  Stuck",
+    "    stuck: T-2: assign T-2.1 to agent-executor-1: web has no branch main (next try in 5 min)",
+    "    stuck: T-2: something else",
+  ]);
+});
+
+// Relecture de la PR 226, point 3.
+test("forge ticket without an id, the host down: exit 2", async () => {
+  const down = fakeContext({ rules: [hostSays("tickets-read", "", 255, "ssh: connect to host: Connection refused")] });
+  assert.equal(await cmdTicket(down, undefined, { host: "forge-local" }), 2);
+  assert.deepEqual(down.out_lines, []);
+});

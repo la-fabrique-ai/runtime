@@ -4,8 +4,10 @@
 // Pilot is told with one line; when every pull request of the stack is merged,
 // the ticket is done. It never merges, never comments on GitHub and never
 // changes a pull request.
+import { selectHost } from "../laptop/state.ts";
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
-import { fetchAgents } from "./fetch.ts";
+import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../printable.ts";
 import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../laptop/github-comments.ts";
 import { prState, requireGh } from "../laptop/pr.ts";
@@ -21,9 +23,20 @@ type State = "open" | "merged" | "closed";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export async function cmdComments(ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string } = {}): Promise<number> {
+  if (ticket === undefined) {
+    const h = await selectHost(ctx, opts.host);
+    const picked = await pickTicketOr2(ctx, h, { statuses: ["pr-review"], verb: "read the comments of", usage: USAGE });
+    if (picked === null) return 2;
+    ticket = picked;
+    opts = { ...opts, host: h.name };
+  }
   if (!isTicketId(ticket)) throw new ForgeError(USAGE);
   await requireGh(ctx, opts.cwd ?? process.cwd());
-  const { root, ownerRepo, team, host } = await fetchAgents(ctx, { host: opts.host, cwd: opts.cwd });
+  const { root, ownerRepo, team, host } = await fetchAgents(ctx, await (async () => {
+    // In the ticket's working clone, whatever the current directory (decision 62).
+    const at = await ticketClone(ctx, ticket, opts);
+    return { host: at.host.name, cwd: at.root };
+  })());
   const t = await readTicket(ctx, host, ticket, team);
   if (t.subtasks.every((s) => s.pr === null)) throw new ForgeError(`${t.id} has no pull request yet: forge ship ${t.id}`);
 

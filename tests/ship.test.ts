@@ -7,14 +7,14 @@ import path from "node:path";
 import { ForgeError } from "../cli/lib/context.ts";
 import { cmdFetch, fetchAgents } from "../cli/lib/commands/fetch.ts";
 import { cmdShip } from "../cli/lib/commands/ship.ts";
-import { saveHost } from "../cli/lib/laptop/state.ts";
+import { loadHosts, saveHost } from "../cli/lib/laptop/state.ts";
 import type { ExecRule, FakeContext } from "./lib/fake-context.ts";
 import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
 
 // The host answers `forge team for-repo` with the team the layout stands for.
 const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>
   hybridContext({ ...opts, rules: [{ match: "'forge' 'team' 'for-repo'", stdout: "web\n" },
-    { match: "'forge' 'team' 'task-base'", stdout: "" }, ...(opts.rules ?? [])] });
+    { match: "'forge' 'team' 'task-base'", stdout: "" }, ...(opts.rules ?? []), { match: "'forge' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
 import { hookScript } from "./lib/hostile-repo.ts";
 
 const T = "web";
@@ -385,3 +385,29 @@ test("a ticket whose last QA is ko ships only after the human validates it", asy
   assert.equal(await shipNow(yes), 0);
   assert.ok(shippedSent(yes));
 });
+
+// Première installation, plan 1, tâche 5 : forge ship travaille dans le clone configuré, d'où qu'il soit lancé.
+test("forge ship T-1 run from the home directory ships from the configured clone, and says which", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  await fetched();
+  const h = loadHosts()[0]!;
+  saveHost({ ...h, clones: { web: layout.clone } });
+  const ctx = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), 0);
+  assert.ok(ctx.err_lines.includes(`working in ${layout.clone}`), ctx.err_lines.join("\n"));
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.1", "HEAD:refs/heads/agent/T-1.2"]);
+});
+
+test("forge ship with a configured path that is now a clone of another repository pushes nothing", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  await fetched();
+  const other = path.join(tmp, "other");
+  fs.mkdirSync(other);
+  git(other, "init", "-q");
+  git(other, "remote", "add", "origin", "git@github.com:acme/api.git");
+  saveHost({ ...loadHosts()[0]!, clones: { web: other } });
+  const ctx = teamContext({ rules: [ticket()], answers: [1] });
+  await assert.rejects(cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), { message: `${other} is no longer a clone of acme/widgets: run this from a clone of it` });
+  assert.deepEqual(pushes(ctx), []);
+});
+

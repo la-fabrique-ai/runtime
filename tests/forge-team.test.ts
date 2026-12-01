@@ -141,6 +141,7 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   const reply = {
     ticket: { id: "T-1", title: "Paginate", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
     subtasks: [], requests: [], comments: [], briefs: [{ path: "shop/s1.md", hash: "h" }],
+    problems: [{ text: "T-1: assign T-1.1 to agent-executor-1: refused", retryAt: "2026-11-30T10:05:00.000Z" }],
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);

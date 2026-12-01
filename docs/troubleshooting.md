@@ -2,6 +2,39 @@
 
 ## Troubleshooting
 
+### Nothing moves
+
+A ticket that stays where it is says why, from your machine:
+
+```bash
+forge tickets          # a stuck ticket has a "stuck:" line under it, with its next try
+forge ticket T-3       # the same, for one ticket
+```
+
+Each `stuck:` line is what the orchestrator could not do at its last turn,
+such as an assign the host refused. A mission the host refused waits five
+minutes before the next try (`next try in <n> min`). Fix what the line says
+(it names the command to run), then try again at once:
+
+```bash
+forge retry T-3        # the orchestrator forgets its waits for T-3 and tries at its next turn
+```
+
+`forge retry` changes no status. Two lines you may meet:
+
+- `web has no commit yet: push a first commit to it, then run forge team sync web`:
+  the repository is empty. forge creates no repository and pushes nothing:
+  push a first commit yourself, then refresh the host's mirror.
+- `web has no branch main: push it, then run forge team sync web`: the
+  ticket's base branch is not on GitHub (or not in the host's mirror yet).
+  A ticket made without a base takes the repository's default branch, so
+  this happens with a base named by hand.
+
+A problem that names no ticket (a refresh that failed, an executor whose
+state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
+of `forge tickets`.
+
+
 - **A container was half provisioned** (provisioning stopped midway):
   `forge team converge` reports it and leaves it alone. Delete it
   (`incus --project agent-forge delete <container> --force`; the mirror and any

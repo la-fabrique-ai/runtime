@@ -24,7 +24,7 @@ test("no project by default", () => {
 
 test("a minimal project gets its defaults", () => {
   assert.deepEqual(parse(proj()).project, {
-    repositories: { web: { repo: "o/web", lfs: false, specDir: null, deployKey: null } },
+    repositories: { web: { repo: "o/web", lfs: false, specDir: null, deployKey: null, base: null } },
     executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     briefs: { dir: "~/.local/share/agent-forge/briefs" },
@@ -47,7 +47,7 @@ test("tickets.adapter: an absolute command, an optional credential file; anythin
 
 test("a full project round-trips", () => {
   const project = {
-    repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs", deployKey: null }, "api-2": { repo: "o/api", lfs: false, specDir: null, deployKey: null } },
+    repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs", deployKey: null, base: null }, "api-2": { repo: "o/api", lfs: false, specDir: null, deployKey: null, base: null } },
     executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     briefs: { dir: "/srv/briefs" },
@@ -98,4 +98,13 @@ test("a deploy key is an absolute path (or ~/…) on the host; a relative one is
   assert.equal(parse(withKey(null)).project!.repositories.web.deployKey, null);
   rejects(withKey("keys/web"), /project\.repositories\.web\.deployKey/);
   rejects(withKey(3), /project\.repositories\.web\.deployKey/);
+});
+
+// Première installation, plan 1 : une base déclarée l'emporte sur la branche par défaut du dépôt.
+test("a repository's base is a branch name, null by default", () => {
+  const withBase = (base: unknown) => proj({ repositories: { web: { repo: "o/web", base } } });
+  assert.equal(parse(withBase("develop")).project!.repositories.web.base, "develop");
+  assert.equal(parse(withBase(null)).project!.repositories.web.base, null);
+  rejects(withBase("a..b"), /project\.repositories\.web\.base/);
+  rejects(withBase("stack:T-1"), /project\.repositories\.web\.base/);
 });

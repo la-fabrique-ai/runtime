@@ -48,7 +48,9 @@ raw to a terminal.
               "waiting": 1, "held": false, "lastQa": null,
               "prs": ["https://github.com/o/web/pull/12"],
               "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0},
-              "base": "behind", "baseBranch": "main", "repository": "o/web"}],
+              "base": "behind", "baseBranch": "main", "repository": "o/web",
+              "problems": [{"text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
+                            "retryAt": "2026-11-30T10:05:00.000Z"}]}],
  "problems": ["T-9: header line 1 is not \"key: value\""]}
 ```
 
@@ -64,10 +66,14 @@ raw to a terminal.
 | `base` | `"current"`, `"behind"`, `"rebasing"` or `null` | the bottom of its stack against its base's tip in the host's origin mirror: on it, behind it, or a rebase under way (a stack behind its base that conflicts with it is sent to a rebase at the orchestrator's next turn once its QA is under way or done); `null` before a branch exists |
 | `baseBranch` | string or `null` | the base branch of its repository |
 | `repository` | string or `null` | its repository, `owner/repo` |
+| `problems` | list of `{text, retryAt}` | what keeps it from moving at the orchestrator's last turn: the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
-`base`, `baseBranch` and `repository` are absent from an older host's answer.
+`base`, `baseBranch`, `repository` and `problems` are absent from an older
+host's answer. The reply's own `problems` holds every line of the
+orchestrator, those of a ticket included, and the tickets the base could not
+read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
 
 ### `forge sync --json`
 

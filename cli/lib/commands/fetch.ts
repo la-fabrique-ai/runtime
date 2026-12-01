@@ -6,6 +6,7 @@ import { remoteExec } from "../laptop/remote.ts";
 import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../laptop/ship-plan.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { readTicket } from "../laptop/ticket.ts";
+import { workingClone, type Repository } from "../laptop/clones.ts";
 import { printable } from "../printable.ts";
 import { isTaskName } from "../validate.ts";
 
@@ -22,6 +23,55 @@ const AGENT_BRANCHES = "+refs/heads/agent/*:refs/remotes/origin/agent/*";
 const TEAM_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 const commits = (n: number): string => `${n} commit${n === 1 ? "" : "s"}`;
+
+// The ticket's repository, from the host: the project's only one, or the one
+// its stack is in (`forge team ticket <id>`).
+async function ticketRepository(ctx: Context, host: LaptopHost, ticket: string): Promise<Repository> {
+  const r = await remoteExec(ctx, host, ["forge", "team", "repositories"]);
+  let list: Repository[] = [];
+  try {
+    const v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { repositories?: { name?: unknown; repo?: unknown }[] };
+    list = (v.repositories ?? []).filter((x): x is Repository => typeof x.name === "string" && typeof x.repo === "string");
+  } catch {}
+  if (r.code !== 0 || list.length === 0) {
+    throw new ForgeError(`forge team repositories failed on ${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
+  }
+  if (list.length === 1) return list[0]!;
+  const t = await remoteExec(ctx, host, ["forge", "team", "ticket", ticket]);
+  let name: unknown;
+  try {
+    name = (JSON.parse(t.stdout) as { stacks?: { repository?: unknown }[] }).stacks?.[0]?.repository;
+  } catch {}
+  const found = list.find((x) => x.name === name);
+  if (!found) throw new ForgeError(`${host.name} does not say which repository ${ticket} is in: ${printable(t.stderr.trim()) || "no stack yet"}`);
+  return found;
+}
+
+// The host and the working clone of a ticket's repository (first install,
+// decision 62): the clone configured on this machine, whatever the current
+// directory; the note that says which goes to stderr.
+export async function ticketClone(
+  ctx: Context, ticket: string, opts: { host?: string; cwd?: string } = {},
+): Promise<{ host: LaptopHost; root: string }> {
+  const cwd = opts.cwd ?? process.cwd();
+  let host: LaptopHost | undefined;
+  if (opts.host === undefined) {
+    // A host the current clone's forge remotes name, as fetchAgents does.
+    const here = await openClone(ctx, cwd).catch((e) => {
+      if (e instanceof ForgeError) return null;
+      throw e;
+    });
+    if (here !== null) {
+      const aliases = await forgeRemoteAliases(ctx, here.root);
+      host = loadHosts().find((h) => aliases.includes(h.name));
+    }
+  }
+  host ??= await selectHost(ctx, opts.host);
+  const repository = await ticketRepository(ctx, host, ticket);
+  const at = await workingClone(ctx, host, repository, cwd);
+  if (at.note !== null) ctx.err(at.note);
+  return { host, root: at.root };
+}
 
 export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: string } = {}): Promise<Fetched> {
   const { root, ownerRepo } = await openClone(ctx, opts.cwd);
@@ -99,6 +149,11 @@ export async function agentTasks(
 // `ticket`: fetch as always, then show that ticket's stack instead of every
 // branch, with the one command that reads the whole ticket.
 export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string; ticket?: string } = {}): Promise<number> {
+  // With a ticket, in its repository's working clone (decision 62); without one, here, as before.
+  if (opts.ticket !== undefined) {
+    const at = await ticketClone(ctx, opts.ticket, opts);
+    opts = { ...opts, host: at.host.name, cwd: at.root };
+  }
   const { root, remote, team, host, bases: recorded } = await fetchAgents(ctx, opts);
   const git = async (...args: string[]) =>
     (await mustSucceed(`git ${args[0]}`, ctx.exec(["git", ...args], { cwd: root }))).stdout;

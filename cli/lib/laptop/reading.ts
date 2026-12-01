@@ -12,7 +12,10 @@ export type TicketLine = {
   prs: string[]; subtasks: { ready: number; inDev: number; done: number; cancelled: number };
   // Conflicts and sync (§5.5): absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
+  // What keeps the ticket from moving at the orchestrator's last turn (first install, §6.1).
+  problems?: Stuck[];
 };
+export type Stuck = { text: string; retryAt: string | null };
 export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string[] };
 export type TicketWhole = {
   version: 1;
@@ -26,6 +29,7 @@ export type TicketWhole = {
   requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
   comments: { id: string; author: string; kind: string; at: string; text: string }[];
   mission: { spec: string | null; answers: string | null; split: string | null };
+  problems?: Stuck[];
 };
 export type BriefSetReply = { version: 1; set: string; files: { path: string; bytes: number; text: boolean }[] };
 export type BriefFileReply = { version: 1; path: string; bytes: number; text: string | null };
@@ -64,12 +68,15 @@ async function ask(ctx: Context, host: LaptopHost, argv: string[], what: string)
   return { raw, value };
 }
 
+const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p.retryAt);
+
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
   str(t.id) && str(t.title) && str(t.status) && int(t.priority) && int(t.waiting) && typeof t.held === "boolean" && qa(t.lastQa) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
   (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
-  (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository));
+  (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository)) &&
+  (t.problems === undefined || list(t.problems, stuck));
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, ["tickets-read", ...statuses], "a list of tickets");

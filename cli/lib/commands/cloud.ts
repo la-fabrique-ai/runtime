@@ -35,7 +35,7 @@ async function selectCloudHost(ctx: Context, wanted?: string): Promise<LaptopHos
   if (clouds.length === 0) throw new ForgeError("no cloud host: run forge cloud create");
   if (clouds.length === 1) return clouds[0];
   const i = await ctx.prompt.pick("Cloud host", clouds.map((h) => h.name));
-  if (i === null) throw new ForgeError("several cloud hosts: pass --host <name>");
+  if (i === null) throw new ForgeError(`several cloud hosts: pass --host with one of ${clouds.map((h) => h.name).join(", ")}`);
   return clouds[i - 1];
 }
 

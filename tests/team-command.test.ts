@@ -7,6 +7,7 @@ import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { cmdTeam } from "../cli/lib/commands/team.ts";
 import { recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
+import { recordBase } from "../cli/lib/repo-base.ts";
 
 let home: string;
 beforeEach(() => {
@@ -31,6 +32,10 @@ afterEach(() => {
 });
 
 const RULES: ExecRule[] = [
+  // Chaque dépôt a une branche par défaut, `main`, sauf quand un test dit autre chose.
+  { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" },
+  // Chaque miroir d'origine a une branche : le dépôt n'est pas vide.
+  { match: "for-each-ref --count=1", stdout: "refs/heads/main\n" },
   { match: "git config --global --includes user.name", stdout: "Host User\n" },
   { match: "git config --global --includes user.email", stdout: "host@example.com\n" },
 ];
@@ -251,6 +256,7 @@ test("assign: the human gives an executor a sub-task, its instruction from stdin
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   const { ctx } = project(fake, FRESH);
+  recordBase("api", "main");
   assert.equal(await cmdTeam(ctx, ["assign", "agent-executor-1", "T-3.1"], { repository: "api", stdin: instruction("Corrige le login") }), 0);
   assert.deepEqual(ctx.out_lines.at(-1), "Assigned T-3.1 to agent-executor-1 (api, from origin/main).");
   const held = JSON.parse(fake.instances.get("agent-forge")!.get("agent-executor-1")!.config["user.forge.mission"]);
@@ -264,6 +270,9 @@ test("assign: the human gives an executor a sub-task, its instruction from stdin
 });
 
 test("assign reads the repository and the base from the branch's record, and refuses what the API would", async () => {
+  // La base de chaque dépôt, retenue au converge.
+  recordBase("web", "main");
+  recordBase("api", "main");
   mkdirSync(join(home, ".local", "share", "agent-forge", "api"), { recursive: true });
   writeFileSync(join(home, ".local", "share", "agent-forge", "api", "branches.json"), JSON.stringify({ version: 1, records: [
     { branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "origin/release", executor: "agent-executor-2" },
@@ -292,6 +301,9 @@ test("assign reads the repository and the base from the branch's record, and ref
 });
 
 test("assign to a busy executor is refused by the host and journaled refused; release frees it, journaled as human", async () => {
+  // La base de chaque dépôt, retenue au converge.
+  recordBase("web", "main");
+  recordBase("api", "main");
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
   const { ctx } = project(fake, FRESH);
@@ -582,7 +594,7 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems"]);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
@@ -674,7 +686,7 @@ test("team repositories lists the project's repositories and which ones have a d
   } }));
   assert.equal(await cmdTeam(ctx, ["repositories"]), 0);
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { version: 1, repositories: [
-    { name: "web", repo: "o/web", deployKey: true }, { name: "api", repo: "o/api", deployKey: false },
+    { name: "web", repo: "o/web", deployKey: true, base: null }, { name: "api", repo: "o/api", deployKey: false, base: null },
   ] });
   assert.ok(!ctx.out_lines.join("\n").includes("web-deploy"));
 });
@@ -714,4 +726,71 @@ test("status says when a ticket's base moved", async () => {
   await cmdTeam(json, ["status"], { json: true });
   const t = JSON.parse(json.out_lines[0]).tickets[0];
   assert.deepEqual([t.base, t.baseBranch, "stack" in t, "rebasing" in t], ["behind", "main", false, false]);
+});
+
+// Première installation, plan 1, tâche 1 : un dépôt vide est dit, les autres convergent.
+test("converge warns of a repository with no commit, with the command to run, and still creates the other's mirrors", async () => {
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "repo-web.git for-each-ref --count=1", stdout: "" }]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
+  const calls = ctx.calls.map((c) => c.join(" "));
+  assert.ok(calls.some((c) => c.includes("clone --bare") && c.endsWith("/repo-api.git")), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("init --bare") && c.endsWith("/repo-api.agents.git")));
+});
+
+test("team repositories says each repository's base: the remote's default branch, or null for an empty one", async () => {
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "ref: refs/heads/develop\tHEAD\nabc\tHEAD\n" },
+    { match: "repo-api.git for-each-ref --count=1", stdout: "" }]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  const r = project().ctx;
+  assert.equal(await cmdTeam(r, ["repositories"]), 0);
+  const out = JSON.parse(r.out_lines.at(-1)!) as { repositories: { name: string; base: string | null }[] };
+  assert.deepEqual(out.repositories.map((x) => [x.name, x.base]), [["web", "develop"], ["api", null]]);
+});
+
+test("team sync of an empty repository warns with the same sentence, and exits 0", async () => {
+  const { ctx } = project(undefined, [{ match: "for-each-ref --count=1", stdout: "" }]);
+  mkdirSync(join(home, "mirrors", "repo-web.git"), { recursive: true });
+  assert.equal(await cmdTeam(ctx, ["sync", "web"]), 0);
+  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
+});
+
+// Première installation, plan 1, tâche 3 : forge team retry, par le canal réservé.
+test("team retry sends retry for the ticket through the reserved channel and prints the count", async () => {
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"cleared":2}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client]);
+  assert.equal(await cmdTeam(ctx, ["retry", "T-1"]), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "retry", id: "T-1" });
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { cleared: 2 });
+});
+
+// Un distant qu'on ne peut pas lire (pas d'agent transmis) n'arrête pas converge : un avertissement, et la base d'avant.
+test("converge with a remote it cannot read warns and goes on, keeping the base it knew", async () => {
+  const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: cannot read the default branch of o/web: Permission denied (publickey)")), ctx.err_lines.join("\n"));
+});
+
+// Relecture finale : la main de l'humain part de la base du dépôt, pas de `main`.
+test("assign without --base starts from the repository's base: master here; an empty repository is said", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
+  const { ctx } = project(fake, FRESH);
+  recordBase("api", "master");
+  assert.equal(await cmdTeam(ctx, ["assign", "agent-executor-1", "T-3.1"], { repository: "api", stdin: instruction("x") }), 0);
+  assert.deepEqual(ctx.out_lines.at(-1), "Assigned T-3.1 to agent-executor-1 (api, from origin/master).");
+  recordBase("api", null);
+  const empty = project(fake, FRESH).ctx;
+  await assert.rejects(cmdTeam(empty, ["assign", "agent-executor-1", "T-3.2"], { repository: "api", stdin: instruction("x") }),
+    /api \(o\/API\) has no commit yet: push a first commit to it, then run forge team sync api/);
+});
+
+// Relecture de la PR 226, point 1 : un converge sur des miroirs qui ont leur base n'ouvre aucune connexion à GitHub.
+test("converge with a recorded base still in the mirror does not read the remote's default branch", async () => {
+  recordBase("web", "main");
+  recordBase("api", "main");
+  const { ctx } = project(undefined, NO_CLONE);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.deepEqual(ctx.calls.filter((c) => c.includes("ls-remote")).map((c) => c.join(" ")), []);
 });

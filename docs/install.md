@@ -21,7 +21,7 @@ after the first image build); change them with `limactl edit`.
 Validated on an Apple Silicon Mac. The Ubuntu 24.04 path is
 **not yet validated** on a real machine: report what breaks.
 
-### 1. Install the tools on your machine
+### Install the tools on your machine
 
 **macOS:**
 
@@ -60,7 +60,7 @@ your repositories with it, through agent forwarding. If that key lives in
 another agent (a hardware key's, a password manager's), point `IdentityAgent`
 at it in your `~/.ssh/config`, in a `Host github.com` block.
 
-### 2. Install
+### Run the install
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
@@ -272,6 +272,6 @@ The same install, on a VM that you create:
 
 `forge team up --host forge-acme` builds its project, `forge open --host forge-acme` opens herdr on it, and
 `forge fetch --host forge-acme` fetches its work (step
-[4](tickets.md#4-get-the-work-back)). With several hosts installed, `forge open` asks which one. `forge install`
+[4](tickets.md#get-the-work-back)). With several hosts installed, `forge open` asks which one. `forge install`
 with no option goes to `forge-local` when it is listed, and asks which host
 only when just remote hosts are listed.
