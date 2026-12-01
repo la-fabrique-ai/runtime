@@ -114,3 +114,10 @@ test("forge tickets prints a ticket's problems under it, with the minutes to its
     "    stuck: T-2: something else",
   ]);
 });
+
+// Relecture de la PR 226, point 3.
+test("forge ticket without an id, the host down: exit 2", async () => {
+  const down = fakeContext({ rules: [hostSays("tickets-read", "", 255, "ssh: connect to host: Connection refused")] });
+  assert.equal(await cmdTicket(down, undefined, { host: "forge-local" }), 2);
+  assert.deepEqual(down.out_lines, []);
+});

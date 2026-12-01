@@ -2,7 +2,7 @@
 // orchestrator forgets its waits for that ticket's sub-tasks and its QA, and
 // tries again at its next turn. It changes no status. Through the host
 // (`forge team retry`) and the orchestrator's reserved channel.
-import { pickTicket } from "../laptop/pick-ticket.ts";
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
 import { remoteExec } from "../laptop/remote.ts";
@@ -16,7 +16,11 @@ export async function cmdRetry(ctx: Context, id: string | undefined, opts: Retry
   const usage = "forge retry takes a ticket id, such as T-3: forge retry <ticket> [--host <name>]";
   if (id !== undefined && !isTicketId(id)) throw new ForgeError(usage);
   const host = await selectHost(ctx, opts.host);
-  if (id === undefined) id = await pickTicket(ctx, host, { statuses: ["dev", "qa"], verb: "retry", usage });
+  if (id === undefined) {
+    const picked = await pickTicketOr2(ctx, host, { statuses: ["dev", "qa"], verb: "retry", usage });
+    if (picked === null) return 2;
+    id = picked;
+  }
   const r = await remoteExec(ctx, host, ["forge", "team", "retry", id]);
   const said = printableText(r.stderr.trim());
   if (r.code === 1) throw new ForgeError(said || `${host.name} refused`);

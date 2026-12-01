@@ -1286,3 +1286,22 @@ test("un assign refusé est un problème du ticket et de la sous-tâche, avec sa
   assert.ok(r3.assigned.some((a) => a.subtask === "T-2.1") || host.calls.includes("assign a T-2.1"), host.calls.join("\n"));
   assert.ok(!r3.problems.some((p) => p.ticket === "T-2" && p.retryAt !== null));
 });
+
+// Relecture de la PR 226, point 5 : un refus n'est redit que tant que sa mission est encore à faire.
+test("un refus n'est plus redit une fois son ticket annulé, et son attente est oubliée", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.failAssign = (m) => (m.ticket === "T-2" ? new HostError("refused") : null);
+  const cursor = memCursor();
+  const refusals = new Map<string, number>();
+  const why = new Map<string, Problem>();
+  let t = Date.parse("2026-12-01T10:00:00Z");
+  const now = () => t;
+  const r1 = await turn({ tickets, host, cursor, refusals, why, now });
+  assert.ok(r1.problems.some((p) => p.subtask === "T-2.1"));
+  await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
+  t += 60_000;
+  const r2 = await turn({ tickets, host, cursor, refusals, why, now });
+  assert.deepEqual(r2.problems.filter((p) => p.ticket === "T-2"), []);
+  assert.ok(!refusals.has("T-2.1") && !why.has("T-2.1"));
+});

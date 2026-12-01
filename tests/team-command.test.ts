@@ -785,3 +785,12 @@ test("assign without --base starts from the repository's base: master here; an e
   await assert.rejects(cmdTeam(empty, ["assign", "agent-executor-1", "T-3.2"], { repository: "api", stdin: instruction("x") }),
     /api \(o\/API\) has no commit yet: push a first commit to it, then run forge team sync api/);
 });
+
+// Relecture de la PR 226, point 1 : un converge sur des miroirs qui ont leur base n'ouvre aucune connexion à GitHub.
+test("converge with a recorded base still in the mirror does not read the remote's default branch", async () => {
+  recordBase("web", "main");
+  recordBase("api", "main");
+  const { ctx } = project(undefined, NO_CLONE);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.deepEqual(ctx.calls.filter((c) => c.includes("ls-remote")).map((c) => c.join(" ")), []);
+});

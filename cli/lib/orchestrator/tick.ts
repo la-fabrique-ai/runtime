@@ -363,15 +363,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       why.delete(id);
     }
   }
-  // Une mission qui attend encore son délai dit pourquoi, à chaque tour.
-  for (const id of refusals.keys()) {
-    const p = why.get(id);
-    if (p) report.problems.push(p);
-  }
   const refusedBy = new Map<string, number>();
   // Un refus de l'hôte : la mission attend son délai, l'exécuteur reste libre
   // pour le tour, en fin de file, sauf s'il a déjà refusé ailleurs dans ce tour.
+  const refusedNow = new Set<string>();
   const refused = (key: string, to: string): void => {
+    refusedNow.add(key);
     refusals.set(key, t + RETRY_AFTER_REFUSAL_MS);
     // Le problème que le refus vient d'écrire : celui du ticket, le dernier du tour.
     const ticket = key.endsWith(" qa") ? key.slice(0, -" qa".length) : key.slice(0, key.lastIndexOf("."));
@@ -441,6 +438,23 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       refused(id, to);
     } else {
       free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
+    }
+  }
+
+  // Une mission qui attend encore son délai dit pourquoi, à chaque tour, tant
+  // qu'elle est encore à faire : sa sous-tâche (ou la QA de son ticket) est
+  // encore candidate. Assignée à la main, annulée, ou son ticket ailleurs :
+  // son attente est oubliée.
+  const stillQa = new Set(qa.candidates.map((q) => `${q.ticket.id} qa`));
+  const stillDev = new Set(found.candidates.map((c) => c.subtask.id));
+  for (const id of [...refusals.keys()]) {
+    if (refusedNow.has(id)) continue;
+    if (stillQa.has(id) || stillDev.has(id)) {
+      const p = why.get(id);
+      if (p) report.problems.push(p);
+    } else {
+      refusals.delete(id);
+      why.delete(id);
     }
   }
 }

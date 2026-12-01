@@ -53,7 +53,7 @@ test("a configured path that became a clone of another repository is an error na
   const other = clone("other", "acme/api");
   saveHost(host({ web: other }));
   await assert.rejects(workingClone(createContext(), loadHosts()[0]!, WEB, dir),
-    { message: `${other} is no longer a clone of acme/web: run this from a clone of it, or set it again with forge project --host forge-local` });
+    { message: `${other} is no longer a clone of acme/web: run this from a clone of it` });
 });
 
 test("no path set, run inside a clone of the repository: that clone is recorded and said", async () => {
@@ -68,7 +68,7 @@ test("no path set, run elsewhere: an error naming the repository and the command
   clone("other", "acme/api");
   saveHost(host());
   await assert.rejects(workingClone(createContext(), loadHosts()[0]!, WEB, join(dir, "other")),
-    { message: "web (acme/web) has no clone set on this machine: run this from a clone of it, or set its path with forge project --host forge-local" });
+    { message: "web (acme/web) has no clone set on this machine: run this from a clone of it" });
   assert.equal(loadHosts()[0]!.clones, undefined);
 });
 
@@ -79,5 +79,17 @@ test("a recorded path that is no longer a clone of the repository is replaced wh
   saveHost(host({ web: gone }));
   const r = await workingClone(createContext(), loadHosts()[0]!, WEB, join(web, "src"));
   assert.deepEqual(r, { root: web, note: `${gone} is no longer a clone of acme/web: recorded ${web} in its place` });
+  assert.deepEqual(loadHosts()[0]!.clones, { web });
+});
+
+// Relecture de la PR 226, point 4 : lancé depuis un worktree lié, c'est l'arbre de travail principal qui est enregistré.
+test("run from a linked worktree, the main working tree is recorded as the clone", async () => {
+  const web = clone("web", "acme/web");
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: web });
+  const wt = join(dir, "web-wt");
+  execFileSync("git", ["worktree", "add", "-q", wt], { cwd: web });
+  saveHost(host());
+  const r = await workingClone(createContext(), loadHosts()[0]!, WEB, wt);
+  assert.deepEqual(r, { root: web, note: `recorded ${web} as the clone of web (the main working tree of ${wt})` });
   assert.deepEqual(loadHosts()[0]!.clones, { web });
 });

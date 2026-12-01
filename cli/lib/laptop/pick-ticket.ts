@@ -4,10 +4,22 @@
 // asked: the usage, with those tickets listed.
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
-import { readTickets } from "./reading.ts";
+import { readTickets, Unreachable } from "./reading.ts";
 import type { LaptopHost } from "./state.ts";
 
 export type PickOptions = { statuses: string[]; verb: string; usage: string };
+
+// The same, for a command that exits 2 when the host does not answer: null
+// once that is said on stderr (the caller returns 2).
+export async function pickTicketOr2(ctx: Context, host: LaptopHost, opts: PickOptions): Promise<string | null> {
+  try {
+    return await pickTicket(ctx, host, opts);
+  } catch (e) {
+    if (!(e instanceof Unreachable)) throw e;
+    ctx.err(e.message);
+    return null;
+  }
+}
 
 export async function pickTicket(ctx: Context, host: LaptopHost, opts: PickOptions): Promise<string> {
   const { reply } = await readTickets(ctx, host, opts.statuses);

@@ -21,6 +21,19 @@ async function cloneAt(ctx: Context, dir: string): Promise<{ root: string; owner
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+// The main working tree of a clone (`git worktree list --porcelain`, its first
+// entry): a linked worktree is never recorded, it goes away with its task
+// (relecture de la PR 226). A bare main entry, or an answer it cannot read: the clone itself.
+async function mainTree(ctx: Context, root: string): Promise<string> {
+  const r = await ctx.exec(["git", "worktree", "list", "--porcelain"], { cwd: root });
+  if (r.code !== 0) return root;
+  const [first, ...rest] = r.stdout.split("\n\n")[0]!.split("\n");
+  if (!first?.startsWith("worktree ") || rest.includes("bare")) return root;
+  return first.slice("worktree ".length);
+}
+
+const linked = (main: string, here: string) => (main === here ? "" : ` (the main working tree of ${here})`);
+
 export function setClone(hostName: string, name: string, path: string): void {
   const host = loadHosts().find((h) => h.name === hostName);
   if (!host) throw new ForgeError(`no host ${hostName} on this machine`);
@@ -30,7 +43,6 @@ export function setClone(hostName: string, name: string, path: string): void {
 export async function workingClone(
   ctx: Context, host: LaptopHost, repository: Repository, cwd: string,
 ): Promise<{ root: string; note: string | null }> {
-  const set = `forge project --host ${host.name}`;
   const configured = host.clones?.[repository.name];
   if (configured !== undefined) {
     const at = await cloneAt(ctx, configured);
@@ -38,19 +50,20 @@ export async function workingClone(
       // Run from a clone of the repository: that one replaces the stale path, and it is said.
       const here = await cloneAt(ctx, cwd);
       if (here !== null && same(here.ownerRepo, repository.repo)) {
-        setClone(host.name, repository.name, here.root);
-        return { root: here.root, note: `${configured} is no longer a clone of ${repository.repo}: recorded ${here.root} in its place` };
+        const main = await mainTree(ctx, here.root);
+        setClone(host.name, repository.name, main);
+        return { root: main, note: `${configured} is no longer a clone of ${repository.repo}: recorded ${main} in its place${linked(main, here.root)}` };
       }
-      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: run this from a clone of it, or set it again with ${set}`);
+      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: run this from a clone of it`);
     }
     const here = await cloneAt(ctx, cwd);
     return { root: configured, note: here?.root === configured ? null : `working in ${configured}` };
   }
   const here = await cloneAt(ctx, cwd);
   if (here !== null && same(here.ownerRepo, repository.repo)) {
-    setClone(host.name, repository.name, here.root);
-    return { root: here.root, note: `recorded ${here.root} as the clone of ${repository.name}` };
+    const main = await mainTree(ctx, here.root);
+    setClone(host.name, repository.name, main);
+    return { root: main, note: `recorded ${main} as the clone of ${repository.name}${linked(main, here.root)}` };
   }
-  throw new ForgeError(`${repository.name} (${repository.repo}) has no clone set on this machine: ` +
-    `run this from a clone of it, or set its path with ${set}`);
+  throw new ForgeError(`${repository.name} (${repository.repo}) has no clone set on this machine: run this from a clone of it`);
 }

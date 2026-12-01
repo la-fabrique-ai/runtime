@@ -4,7 +4,7 @@
 // (décision 12), s'assure que la session du Pilote tourne, puis y tape une
 // ligne qui nomme le ticket. C'est le geste de l'humain : la seule ligne, avec
 // `forge notify`, que forge tape dans la session du Pilote (décision 31).
-import { pickTicket } from "../laptop/pick-ticket.ts";
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { loadConfig } from "../config.ts";
@@ -33,8 +33,9 @@ function ticketArg(args: string[]): string {
 export async function cmdPilotLaptop(ctx: Context, args: string[], opts: { host?: string; fresh?: boolean }): Promise<number> {
   const host = await selectHost(ctx, opts.host);
   const id = args.length === 0
-    ? await pickTicket(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
+    ? await pickTicketOr2(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
     : ticketArg(args);
+  if (id === null) return 2;
   return remoteAttachForwarding(ctx, host, ["forge", "pilot", id, ...(opts.fresh ? ["--fresh"] : [])]);
 }
 

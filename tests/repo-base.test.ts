@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../cli/lib/context.ts";
+import { fakeContext } from "./lib/fake-context.ts";
 import { remoteDefaultBranch, type GitRemote } from "../cli/lib/mirror.ts";
 import { learnBase, recordBase, repoBase } from "../cli/lib/repo-base.ts";
 import type { ProjectConfig } from "../cli/lib/project-config.ts";
@@ -60,14 +61,20 @@ test("learnBase: a mirror with no branch is an empty repository, without asking 
   const ctx = createContext();
   // A remote that cannot be reached: never asked for an empty mirror.
   const nowhere = local(join(dir, "nowhere.git"));
-  assert.equal(await learnBase(ctx, project(null), "web", "o/web", join(dir, "empty.git"), { always: true, remote: nowhere }), null);
+  assert.equal(await learnBase(ctx, project(null), "web", "o/web", join(dir, "empty.git"), { remote: nowhere }), null);
   git(["init", "-q", "-b", "trunk", "work"]);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], join(dir, "work"));
   git(["clone", "-q", "--bare", "work", "full.git"]);
-  assert.equal(await learnBase(ctx, project("release"), "web", "o/web", join(dir, "full.git"), { always: true, remote: nowhere }), "release");
+  assert.equal(await learnBase(ctx, project("release"), "web", "o/web", join(dir, "full.git"), { remote: nowhere }), "release");
   // Unreadable remote, nothing recorded: the mirror's own HEAD, with a warning.
   const warned: string[] = [];
   const quiet = { ...ctx, err: (l: string) => void warned.push(l) };
-  assert.equal(await learnBase(quiet, project(null), "web", "o/web", join(dir, "full.git"), { always: true, remote: nowhere }), "trunk");
+  assert.equal(await learnBase(quiet, project(null), "web", "o/web", join(dir, "full.git"), { remote: nowhere }), "trunk");
   assert.match(warned.join("\n"), /cannot read the default branch of o\/web/);
+});
+
+// Relecture de la PR 226, point 6 : un nom de branche que git refuserait n'est pas retenu.
+test("remoteDefaultBranch refuses a name that is not a branch name", async () => {
+  const ctx = fakeContext({ rules: [{ match: "ls-remote --symref", stdout: "ref: refs/heads/-x..y\tHEAD\n" }] });
+  await assert.rejects(remoteDefaultBranch(ctx, "o/web"), /cannot read the default branch of o\/web: .*not a branch name/);
 });

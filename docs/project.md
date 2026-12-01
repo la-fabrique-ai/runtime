@@ -109,11 +109,12 @@ reach the agent and every command it runs, in clear.**
 ### The base branch
 
 A ticket's work starts from its repository's base branch. By default it is the
-repository's **default branch** on GitHub, which the host reads at
-`forge team converge` (and again when the one it knew is gone): `main`,
-`master`, `develop`, whatever the repository uses. Set
-`project.repositories.<name>.base` to use another branch. A ticket keeps the
-base it was created with.
+repository's **default branch** on GitHub, which the host reads the first time
+it needs it (at `forge team converge` or `forge team sync`), and again only when
+the branch it knew has left its mirror: `main`, `master`, `develop`, whatever
+the repository uses. A default branch renamed on GitHub while the old one stays
+is not followed: declare it, with `project.repositories.<name>.base`, which
+also picks another branch. A ticket keeps the base it was created with.
 
 A repository must exist on GitHub and hold a first commit: forge creates no
 repository and pushes nothing. An empty one is said by `forge team converge`

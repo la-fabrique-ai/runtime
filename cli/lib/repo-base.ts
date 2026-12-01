@@ -61,15 +61,16 @@ export async function knownBase(ctx: Context, p: ProjectConfig, name: string, mi
 // - Un miroir sans aucune branche est un dépôt sans commit : null, sans
 //   demander au distant.
 // - Une base déclarée dans la config se passe du distant.
-// - Sinon, la branche par défaut, lue chez le distant quand `always` (converge),
-//   quand aucune n'est retenue, ou quand celle retenue n'est plus dans le
-//   miroir ; gardée telle quelle autrement, pour ne pas ouvrir une connexion de
-//   plus (une touche de clé matérielle) à chaque rafraîchissement.
+// - Sinon, la branche par défaut, lue chez le distant seulement quand aucune
+//   n'est retenue, ou quand celle retenue n'est plus dans le miroir ; gardée
+//   telle quelle autrement, pour ne pas ouvrir une connexion de plus (une
+//   touche de clé matérielle) à chaque converge ou rafraîchissement. Une branche
+//   par défaut renommée, l'ancienne restant, se règle en déclarant `base`.
 // - Un distant illisible (pas d'agent transmis) est un avertissement : la base
 //   retenue, ou à défaut celle que vise le HEAD du miroir.
 export async function learnBase(
   ctx: Context, p: ProjectConfig, name: string, ownerRepo: string, mirror: string,
-  opts: { always?: boolean; key?: string; remote?: GitRemote } = {},
+  opts: { key?: string; remote?: GitRemote } = {},
 ): Promise<string | null> {
   const git = (args: string[]) => ctx.exec(["git", `--git-dir=${mirror}`, ...args], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" } });
   const heads = await git(["for-each-ref", "--count=1", "--format=%(refname)", "refs/heads"]);
@@ -80,7 +81,7 @@ export async function learnBase(
   const configured = p.repositories[name]?.base ?? null;
   if (configured !== null) return configured;
   const known = readBases()[name];
-  if (!opts.always && typeof known === "string" && (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${known}`])).code === 0) {
+  if (typeof known === "string" && (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${known}`])).code === 0) {
     return known;
   }
   try {

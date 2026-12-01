@@ -38,3 +38,11 @@ test("forge retry asks the host to forget the ticket's waits, and says whether o
   assert.equal(await cmdRetry(down, "T-2", { host: "forge-local" }), 2);
   assert.deepEqual(down.out_lines, []);
 });
+
+// Relecture de la PR 226, point 3 : ticket omis et hôte injoignable, la sortie 2, comme avec un ticket.
+test("forge retry without a ticket, the host down: exit 2 and nothing on stdout", async () => {
+  const down = fakeContext({ rules: [{ match: "'forge' 'team'", code: 255, stderr: "ssh: connect to host: Connection refused" }] });
+  assert.equal(await cmdRetry(down, undefined, { host: "forge-local" }), 2);
+  assert.deepEqual(down.out_lines, []);
+  assert.ok(down.err_lines.some((l) => l.includes("Connection refused")), down.err_lines.join("\n"));
+});

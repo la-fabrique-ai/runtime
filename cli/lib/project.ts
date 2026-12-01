@@ -49,9 +49,11 @@ export async function ensureRepoMirrors(ctx: Context, p: ProjectConfig): Promise
     // Avec une clé de déploiement, elle seule (décision 51), dès la création.
     const key = deployKey === null ? undefined : hostPath(deployKey);
     await ensureMirror(ctx, origin, repo, undefined, key);
-    // La branche par défaut, relue à chaque converge ; un dépôt sans commit est
-    // dit, et les autres convergent (première installation, §6.1).
-    if ((await learnBase(ctx, p, name, repo, origin, { always: true, key })) === null) {
+    // La branche par défaut, lue chez le distant seulement quand aucune n'est
+    // retenue ou que celle retenue a quitté le miroir (relecture de la PR 226 :
+    // aucune touche de clé matérielle par dépôt à chaque converge) ; un dépôt
+    // sans commit est dit, et les autres convergent (première installation, §6.1).
+    if ((await learnBase(ctx, p, name, repo, origin, { key })) === null) {
       ctx.err(`WARNING: ${EMPTY_REPO(name, repo)}`);
       await ensureBareTeamMirror(ctx, repoTeamMirror(name));
       continue;

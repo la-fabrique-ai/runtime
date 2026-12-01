@@ -5,7 +5,7 @@
 // tell the host the ticket is shipped (pr-review). Nothing is signed before
 // every check and question has passed.
 import { selectHost } from "../laptop/state.ts";
-import { pickTicket } from "../laptop/pick-ticket.ts";
+import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../printable.ts";
@@ -31,7 +31,9 @@ export async function cmdShip(
   // Sans ticket : ceux qui attendent la revue de l'humain, proposés (décision 60).
   if (ticket === undefined) {
     const h = await selectHost(ctx, opts.host);
-    ticket = await pickTicket(ctx, h, { statuses: ["human-review"], verb: "ship", usage: USAGE });
+    const picked = await pickTicketOr2(ctx, h, { statuses: ["human-review"], verb: "ship", usage: USAGE });
+    if (picked === null) return 2;
+    ticket = picked;
     opts = { ...opts, host: h.name };
   }
   if (!isTicketId(ticket)) throw new ForgeError(USAGE);

@@ -12,6 +12,7 @@ import { ForgeError } from "./context.ts";
 import { deviceNames, execAsAgentArgv } from "./incus.ts";
 import { forgeHome } from "./paths.ts";
 import { validateRepo } from "./validate.ts";
+import { isGitRef } from "./tickets/model.ts";
 
 export const MIRROR_MOUNT = "/forge/origin.git";
 export const ORIGIN_DEVICE = "origin";
@@ -125,7 +126,12 @@ export async function remoteDefaultBranch(
     throw new ForgeError(`cannot read the default branch of ${ownerRepo}: ${why}`);
   }
   const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout);
-  return m ? m[1]! : null;
+  if (!m) return null;
+  // Le nom vient du distant : il devient la base d'un ticket et une part de `origin/<base>`.
+  const name = m[1]!;
+  const shown = JSON.stringify(name.slice(0, 80));
+  if (!isGitRef(name)) throw new ForgeError(`cannot read the default branch of ${ownerRepo}: ${shown} is not a branch name`);
+  return name;
 }
 
 // The URL is on the command line, not read back from the mirror's config, so
