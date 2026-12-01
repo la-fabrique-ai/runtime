@@ -46,11 +46,15 @@ deploy key) and its default branch; a repository it cannot read stops the
 guide before the team, with what to check. It ends on
 `Next: forge team up --host <host>`.
 
-Run again on a host that has a project, `forge project` shows it (the
+Run again on a host that has a project, `forge project` first checks the
+repositories the host has never read (showing a deploy key's public half
+again), then shows the project (the
 repositories with their base, their clone and how they are refreshed; the
 size; the briefs folder; the keys the guide does not change, named as kept)
 and offers to add a repository, change the size, change how a repository is
-refreshed, change a clone's path or change the briefs folder. A size changed
+refreshed, change a clone's path, change the briefs folder or remove a
+repository. While a repository does not read, it ends on 1, and `forge init`
+comes back to it rather than going on to the team. A size changed
 there reaches the running containers at the next `forge team up`, without
 recreating them. `forge project --json` prints the project as the host has it,
 without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).

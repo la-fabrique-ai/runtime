@@ -53,11 +53,7 @@ const realDeps: InitDeps = {
   },
   resizeVm: (ctx, size) => resizeLimaVm(ctx, LIMA_NAME, size),
   install: (ctx, opts) => cmdInstall(ctx, opts),
-  hasProject: async (ctx, host) => {
-    const r = answered(host, await remoteExec(ctx, host, ["forge", "team", "project-read"]));
-    if (r.code !== 0) return false;
-    try { return (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { project?: unknown }).project != null; } catch { return false; }
-  },
+  hasProject: (ctx, host) => projectReady(ctx, host),
   project: (ctx, opts) => cmdProject(ctx, opts),
   teamReady: (ctx, host) => teamReady(ctx, host),
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
@@ -82,6 +78,21 @@ const realDeps: InitDeps = {
     return text === "" ? "" : `${text}\n`;
   },
 };
+
+// Le projet est fait quand l'hôte en a un et a lu chacun de ses dépôts : un
+// dépôt qu'il ne lit pas encore ramène forge init à forge project, jamais à
+// l'équipe.
+export async function projectReady(ctx: Context, host: LaptopHost): Promise<boolean> {
+  const r = answered(host, await remoteExec(ctx, host, ["forge", "team", "project-read"]));
+  if (r.code !== 0) return false;
+  try {
+    const v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { project?: unknown; read?: unknown };
+    if (v.project == null || typeof v.read !== "object" || v.read === null) return false;
+    return Object.values(v.read).every((x) => x === true);
+  } catch {
+    return false;
+  }
+}
 
 type Step = { id: string; label: string; done: boolean; detail: string };
 const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9.:-]*$/;
@@ -124,7 +135,7 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
     ? { id: "size", label: "Size", done: project, detail: "chosen with the project, from the host's memory" }
     : { id: "size", label: "Size", done: vm !== null, detail: vm ? `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs` : "no VM yet" });
   steps.push({ id: "install", label: "Install", done: installed, detail: installed ? `${host!.name} installed` : host ? `resumes ${host.name}'s install` : "not started" });
-  steps.push({ id: "project", label: "Project", done: project, detail: project ? `a project on ${host!.name}` : "none yet" });
+  steps.push({ id: "project", label: "Project", done: project, detail: project ? `a project on ${host!.name}, every repository read` : "none yet, or a repository not read" });
   const team = project ? await deps.teamReady(ctx, host!) : false;
   steps.push({ id: "team", label: "Team", done: team, detail: team ? "every container is up" : "not up" });
   steps.push({ id: "brief", label: "What to build", done: false, detail: "asked at the end" });
@@ -171,7 +182,7 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
       kind = "remote";
       for (;;) {
         const a = await ctx.prompt.ask("Address of the machine (a host name or an IP address)");
-        if (a === null) return 1;
+        if (a === null) { ctx.err("No address: run forge init again with the machine's address at hand."); return 1; }
         if (ADDRESS.test(a)) { remote = a; break; }
         ctx.err(`${a} is not a host name or an IP address.`);
       }
@@ -205,7 +216,8 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
       const size = { memoryGiB: line.vmBytes! / 2 ** 30, cpus: line.vmCpus! };
       if (vm !== null && vm.memoryBytes < line.vmBytes!) {
         if ((await ctx.prompt.pick(`Resize ${LIMA_NAME} to ${size.memoryGiB} GiB? It is stopped and started.`, ["yes", "no"])) !== 1) {
-          ctx.err(`${LIMA_NAME} keeps ${gib(vm.memoryBytes)}: forge init stops at the size.`);
+          ctx.err(`${LIMA_NAME} keeps ${gib(vm.memoryBytes)}: forge init stops at the size. Run it again and say yes, or choose another size ` +
+            "(\"another size\", down to 2 GiB per executor) that fits the VM.");
           return 1;
         }
         await deps.resizeVm(ctx, size).catch(stop);

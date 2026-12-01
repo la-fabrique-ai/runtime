@@ -161,3 +161,26 @@ test("without a terminal it prints the steps as --json does", async () => {
   assert.equal(JSON.parse(ctx.out_lines.at(-1)!).version, 1);
   assert.deepEqual(ran, []);
 });
+
+// Relecture finale : le projet n'est fait que quand l'hôte lit chacun de ses dépôts.
+import { projectReady } from "../cli/lib/commands/init.ts";
+
+test("projectReady needs a project whose every repository the host has read", async () => {
+  const reply = (read: Record<string, boolean>, project: unknown = { repositories: {} }) =>
+    fakeContext({ rules: [{ match: "'project-read'", stdout: `${JSON.stringify({ version: 1, project, read })}\n` }] });
+  assert.equal(await projectReady(reply({ web: true, app: true }), LOCAL), true);
+  assert.equal(await projectReady(reply({ web: true, app: false }), LOCAL), false);
+  assert.equal(await projectReady(reply({}, null), LOCAL), false);
+});
+
+test("an empty address says how to go on, and the refused resize names another size", async () => {
+  const { deps } = world();
+  const ctx = fakeContext({ answers: [2, null] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 1);
+  assert.match(ctx.err_lines.join("\n"), /No address: run forge init again/);
+  const small = world({ vmBytes: 4 * GIB });
+  saveHost({ ...LOCAL, done: ["vm"] });
+  const c2 = fakeContext({ answers: [1, 1, 2] });
+  assert.equal(await cmdInit(c2, { tty: true, deps: small.deps, platform: "darwin" }), 1);
+  assert.match(c2.err_lines.join("\n"), /another size/);
+});

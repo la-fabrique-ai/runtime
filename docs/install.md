@@ -41,7 +41,9 @@ order:
    you confirm each executor's size (2 GiB at least, see
    [Set up a project](project.md#set-up-a-project)). An existing VM smaller
    than the line is resized after a yes (it is stopped and started). For
-   another machine, the size is asked at the project step, from its memory.
+   another machine, the size is asked at the project step, from its memory;
+   one too small for the control container and one executor of 2 GiB is told
+   so right after its first connection, before the playbook.
 4. **Install**: what `forge install` does (below), with the VM's size.
 5. **Project**: `forge project`'s first run (see
    [Set up a project](project.md#set-up-a-project)).

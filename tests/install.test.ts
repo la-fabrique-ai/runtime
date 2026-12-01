@@ -1381,3 +1381,20 @@ test("a host that does not answer at a step is said unreachable, not refused", a
   const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1], attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
   await assert.rejects(cmdInstall(remote, REMOTE), (e: Error) => e instanceof HostUnreachable);
 });
+
+// Relecture finale : un hôte distant trop petit pour un exécuteur de 2 GiB est
+// dit après sa première connexion, avant le playbook (spec first-install, §6.3, étape 3).
+test("a remote host too small for one executor of 2 GiB is told so after its first connection, before the playbook", async () => {
+  const world: World = { vm: null };
+  mkdirSync(join(home, "keys"));
+  writeFileSync(join(home, "keys/admin"), "PRIVATE KEY\n", { mode: 0o600 });
+  const rules: ExecRule[] = [
+    { match: "ssh -G github.com", stdout: "user git\n" },
+    { match: "'/proc/meminfo'", stdout: "MemTotal:        3900000 kB\nMemFree: 1 kB\n" },
+    { match: "'nproc'", stdout: "2\n" },
+  ];
+  const ctx = laptop(world, { rules, answers: ["acme", "", 2, "alice", 2, "~/keys/admin"] });
+  await assert.rejects(cmdInstall(ctx, REMOTE), /forge-acme has 3\.7 GiB[^]*one executor of 2 GiB/);
+  assert.ok(!called(ctx).some((c) => c.startsWith("ansible-galaxy collection") || (c.startsWith("ansible-playbook") && !c.endsWith("--version"))), called(ctx).join("\n"));
+  assert.deepEqual(loadHosts()[0].done, []);
+});

@@ -24,6 +24,9 @@ export const LAPTOP_KEEPS_CPUS = 2;
 // Le système d'une VM locale (Ubuntu, Incus, forge et sa réserve) : avec lui,
 // deux exécuteurs font une VM de 12 GiB, comme dans l'exemple de la spec.
 export const VM_SYSTEM = 2 * GIB;
+// Ce qu'un hôte garde pour lui avant qu'Ansible l'ait réglé : la somme des
+// MemoryMin du rôle forge_memory_watchdog (384M + 256M).
+export const HOST_RESERVE = 640 * 2 ** 20;
 // Le plafond de project.executors.count.
 const MAX_EXECUTORS = 16;
 

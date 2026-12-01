@@ -26,10 +26,14 @@ export type GuideProject = {
   executors: { count: number; memory: string | null };
   control: { memory: string | null };
 };
+// `read` : les dépôts dont l'hôte a le miroir d'origine (il les a lus une
+// fois) ; `publicKeys` : la moitié publique des clés de déploiement qu'il a
+// créées, pour la montrer de nouveau tant que le dépôt ne se lit pas.
 export type ProjectRead = {
   version: 1; project: GuideProject | null; kept: string[];
   host: { memoryBytes: number; cpus: number; reserveBytes: number };
   bases: Record<string, string | null>;
+  read: Record<string, boolean>; publicKeys: Record<string, string>;
 };
 
 type Raw = Record<string, unknown>;
@@ -74,7 +78,7 @@ export async function readProject(ctx: Context, path: string): Promise<ProjectRe
   const cfg = parseConfig(path, readRaw(path).raw);
   const host = { memoryBytes: totalmem(), cpus: cpus().length, reserveBytes: await hostReserveBytes(ctx) };
   const p = cfg.project;
-  if (p === null) return { version: 1, project: null, kept: [], host, bases: {} };
+  if (p === null) return { version: 1, project: null, kept: [], host, bases: {}, read: {}, publicKeys: {} };
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
       [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base }])),
@@ -82,7 +86,15 @@ export async function readProject(ctx: Context, path: string): Promise<ProjectRe
     control: { memory: p.control.memory },
   };
   const bases = Object.fromEntries(Object.keys(p.repositories).map((name) => [name, repoBase(p, name)]));
-  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), host, bases };
+  const read = Object.fromEntries(Object.keys(p.repositories).map((name) => [name, existsSync(repoOriginMirror(name))]));
+  const publicKeys: Record<string, string> = {};
+  for (const [name, r] of Object.entries(p.repositories)) {
+    const created = deployKeyPath(path, name);
+    if (r.deployKey !== null && hostPath(r.deployKey) === created && existsSync(`${created}.pub`)) {
+      publicKeys[name] = readFileSync(`${created}.pub`, "utf8").trim();
+    }
+  }
+  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), host, bases, read, publicKeys };
 }
 
 // La forme reçue, vérifiée avant toute fusion : rien d'autre n'entre.
@@ -163,7 +175,7 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
     }
     publicKeys[name] = readFileSync(`${key}.pub`, "utf8").trim();
   }
-  for (const r of Object.values(cfg.project!.repositories)) if (r.deployKey !== null) checkDeployKey(hostPath(r.deployKey));
+  for (const [name, r] of Object.entries(cfg.project!.repositories)) if (r.deployKey !== null) checkKeyOf(name, r.deployKey);
 
   // Fichier temporaire puis rename ; l'ancien gardé à côté.
   mkdirSync(dirname(path), { recursive: true });
@@ -173,6 +185,18 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
   if (oldText !== null) copyFileSync(path, `${path}.before`);
   renameSync(tmp, path);
   return { publicKeys };
+}
+
+// La clé d'un dépôt vérifiée ; le refus la nomme par son dépôt, jamais par
+// son chemin, que le guide montrerait sur la machine de l'humain.
+function checkKeyOf(name: string, path: string): void {
+  try {
+    checkDeployKey(hostPath(path));
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    const full = hostPath(path);
+    throw new ForgeError(`the deploy key of ${name} ${e.message.replace(`the deploy key ${full} `, "")}`);
+  }
 }
 
 // L'hôte lit-il le dépôt, avec ce que dit la config (sa clé de déploiement, ou
@@ -186,6 +210,7 @@ export async function checkRepository(ctx: Context, path: string, name: string):
   const key = deployKey === null ? undefined : hostPath(deployKey);
   const mirror = repoOriginMirror(name);
   try {
+    if (deployKey !== null) checkKeyOf(name, deployKey);
     if ((await ensureMirror(ctx, mirror, repo, undefined, key)) === "kept") {
       const r = await refreshMirror(ctx, mirror, repo, undefined, key);
       if (r.code !== 0) throw new ForgeError(r.stderr.trim() || `git fetch exited with ${r.code}`);

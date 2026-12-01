@@ -35,6 +35,12 @@ async function listMachines(ctx: Context): Promise<Machine[]> {
     }));
 }
 
+// The machines of `containers` that Herdr App does not have, by name.
+export async function missingMachines(ctx: Context, host: LaptopHost, containers: string[]): Promise<string[]> {
+  const targets = new Map((await listMachines(ctx)).map((m) => [m.name, m.target]));
+  return containers.filter((c) => targets.get(machineName(host.name, c)) !== viaCommand(host.name, c)).map((c) => machineName(host.name, c));
+}
+
 // hc pins the identity of each machine's core: a container that was recreated
 // has a new core, and the machine reads "unreachable" (a different core answers).
 const isRebuilt = (m: Machine) => m.state === "unreachable" && m.why.includes("a different core answers");

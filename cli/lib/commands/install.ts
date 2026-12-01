@@ -30,7 +30,8 @@ import {
 } from "../laptop/lima.ts";
 import { anchorForgeBar } from "../laptop/herdr-bar.ts";
 import { checkPrerequisites } from "../laptop/prereqs.ts";
-import { adminSsh, HostUnreachable } from "../laptop/remote.ts";
+import { adminExec, adminSsh, HostUnreachable } from "../laptop/remote.ts";
+import { CONTROL, EXECUTOR_MIN, gib, HOST_RESERVE, sizeLines } from "../sizing.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
   overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig, writeKeepingMode,
@@ -609,7 +610,23 @@ async function firstConnection(ctx: Context, host: LaptopHost, address: string):
   if (code !== 0) {
     throw new ForgeError(`ssh ${host.admin}@${address} failed (exit code ${code}): check the address, the admin account and its key`);
   }
+  await requireRoom(ctx, host, address);
   return "done";
+}
+
+// Un hôte qui ne tient pas le contrôle et un exécuteur au minimum est dit dès
+// sa première connexion, avant le playbook (spec first-install, §6.3, étape 3).
+// Une mémoire illisible ne bloque rien : le projet la relira.
+async function requireRoom(ctx: Context, host: LaptopHost, address: string): Promise<void> {
+  const mem = await adminExec(ctx, host, address, ["cat", "/proc/meminfo"]);
+  const kb = /^MemTotal:\s+(\d+) kB/m.exec(mem.stdout)?.[1];
+  if (mem.code !== 0 || kb === undefined) return;
+  const cpus = Number((await adminExec(ctx, host, address, ["nproc"])).stdout.trim()) || 1;
+  const memoryBytes = Number(kb) * 1024;
+  if (sizeLines({ memoryBytes, cpus, local: false }, HOST_RESERVE).length > 0) return;
+  throw new ForgeError(
+    `${host.name} has ${gib(memoryBytes)} of memory: too small for the control container (${gib(CONTROL)}) and one executor of ` +
+    `${gib(EXECUTOR_MIN)}, with ${gib(HOST_RESERVE)} kept for the host. Use a machine with more memory.`);
 }
 
 // From the checkout, whose HEAD the playbook deploys (its directory too: an

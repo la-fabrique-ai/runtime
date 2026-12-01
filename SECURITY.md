@@ -127,8 +127,10 @@ What the shipping of a ticket is meant to guarantee:
   `forge project`: `ssh-keygen` there (ed25519, no passphrase), a file of the
   forge user of mode 600 under its configuration folder, `deploy-keys/<name>`
   (a name the configuration accepts, checked before it enters a path). Only
-  its public half comes back, for the human to add read-only on GitHub; a key
-  file already there is kept.
+  its public half comes back (in `project-read` too, until the repository
+  reads), for the human to add read-only on GitHub; a key file already there
+  is kept. The guide shows the `ssh-keygen` command in its summary, before the
+  write is asked. A refusal names a key by its repository, never by its path.
 - **Nothing is installed without a yes.** `forge init` offers to install
   what Homebrew can, in one question that shows the whole command, and runs it
   only after a yes; it never runs anything that needs `sudo` (it prints it).

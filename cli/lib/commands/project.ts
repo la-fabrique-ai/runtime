@@ -28,7 +28,12 @@ export type ProjectOptions = {
 
 type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
 type Project = { repositories: Record<string, Repo>; executors: { count: number; memory: string | null }; control: { memory: string | null } };
-type Read = { project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number }; bases: Record<string, string | null> };
+type Read = {
+  project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number }; bases: Record<string, string | null>;
+  read: Record<string, boolean>; publicKeys: Record<string, string>;
+};
+// La moitié publique d'une clé ed25519, telle que ssh-keygen l'écrit.
+const PUBLIC_KEY = /^ssh-ed25519 [A-Za-z0-9+/=]+ [\x21-\x7e]+$/;
 
 const yes = async (ctx: Context, q: string) => (await ctx.prompt.pick(q, ["yes", "no"])) === 1;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -57,6 +62,8 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
   if (!isObj(v.host) || !nonNegative(v.host.memoryBytes) || !nonNegative(v.host.cpus) || !nonNegative(v.host.reserveBytes)) throw bad();
   if (!Array.isArray(v.kept) || !v.kept.every((k) => typeof k === "string")) throw bad();
   if (!isObj(v.bases) || !Object.entries(v.bases).every(([k, b]) => REPO_NAME.test(k) && branch(b))) throw bad();
+  if (!isObj(v.read) || !Object.entries(v.read).every(([k, b]) => REPO_NAME.test(k) && typeof b === "boolean")) throw bad();
+  if (!isObj(v.publicKeys) || !Object.entries(v.publicKeys).every(([k, b]) => REPO_NAME.test(k) && typeof b === "string" && PUBLIC_KEY.test(b))) throw bad();
   let project: Project | null = null;
   if (v.project !== null) {
     const p = v.project;
@@ -78,6 +85,7 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
   return {
     project, kept: (v.kept as string[]).map((k) => printable(k)),
     host: v.host as Read["host"], bases: v.bases as Record<string, string | null>,
+    read: v.read as Record<string, boolean>, publicKeys: v.publicKeys as Record<string, string>,
   };
 }
 
@@ -284,7 +292,9 @@ async function askBriefs(ctx: Context, clone: string | null, cwd: string): Promi
 function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<string, string>, briefs: LaptopHost["briefs"], read: Read): void {
   ctx.out(`Project on ${host.name}:`);
   for (const [name, r] of Object.entries(p.repositories)) {
-    const how = r.deployKey === false ? "refreshed from this machine" : r.deployKey === "create" ? "a deploy key (to create)" : "a deploy key";
+    const how = r.deployKey === false ? "refreshed from this machine"
+      : r.deployKey === "create" ? `a deploy key, created on ${host.name} by: ssh-keygen -t ed25519 -N "" -C forge-deploy-${name} -f <forge's configuration folder>/deploy-keys/${name}`
+      : "a deploy key";
     const base = r.base ?? read.bases[name] ?? null;
     ctx.out(`  ${name}: ${r.repo}, ${how}${base ? `, base ${base}` : ""}${clones[name] ? `, clone ${clones[name]}` : ", no clone on this machine"}`);
   }
@@ -295,19 +305,27 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
 }
 
 // L'écriture, puis chaque clé de déploiement créée ajoutée par l'humain.
-async function write(ctx: Context, host: LaptopHost, p: Project): Promise<boolean> {
+function showKey(ctx: Context, host: LaptopHost, name: string, repo: string, pub: string): void {
+  ctx.out(`The deploy key of ${name}, created on ${host.name}. Add it to ${repo}, read-only (do not allow write access):`);
+  ctx.out(`  ${pub}`);
+  ctx.out(`  https://github.com/${repo}/settings/keys/new`);
+}
+
+// `written` : ce qui est de cette machine (les clones, le dossier des briefs),
+// retenu dès que l'hôte a écrit, avant d'attendre une clé : un guide
+// interrompu là ne perd rien.
+async function write(ctx: Context, host: LaptopHost, p: Project, written: () => void = () => {}): Promise<boolean> {
   if (!(await yes(ctx, `Write this project on ${host.name}?`))) return false;
   const { value } = await hostLine(ctx, host, ["project-write"], JSON.stringify(p));
+  written();
   const keys = isObj(value.publicKeys) ? value.publicKeys : {};
   for (const [name, r] of Object.entries(p.repositories)) {
     if (r.deployKey !== "create") continue;
     const pub = keys[name];
-    if (typeof pub !== "string" || !/^ssh-ed25519 [A-Za-z0-9+/=]+ [\x21-\x7e]+$/.test(pub.trim())) {
+    if (typeof pub !== "string" || !PUBLIC_KEY.test(pub.trim())) {
       throw new ForgeError(`${host.name} did not give the public half of ${name}'s deploy key`);
     }
-    ctx.out(`The deploy key of ${name}, created on ${host.name}. Add it to ${r.repo}, read-only (do not allow write access):`);
-    ctx.out(`  ${pub.trim()}`);
-    ctx.out(`  https://github.com/${r.repo}/settings/keys/new`);
+    showKey(ctx, host, name, r.repo, pub.trim());
     for (;;) {
       if ((await ctx.prompt.pick("Added?", ["check", "stop"])) !== 1) break;
       const c = await repoCheck(ctx, host, name, true);
@@ -320,13 +338,14 @@ async function write(ctx: Context, host: LaptopHost, p: Project): Promise<boolea
 
 // Après l'écriture : l'hôte lit-il chaque dépôt ? Un dépôt qu'il ne lit pas
 // arrête le guide avant l'équipe, avec ce qu'il faut vérifier.
-async function checkAll(ctx: Context, host: LaptopHost, p: Project): Promise<boolean> {
+async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<boolean> {
   let ok = true;
   for (const [name, r] of Object.entries(p.repositories)) {
     const c = await repoCheck(ctx, host, name, r.deployKey !== false);
     if (!c.readable) {
       ok = false;
       ctx.err(`${host.name} cannot read ${r.repo}: ${c.error ?? "no reason given"}`);
+      if (r.deployKey !== false && publicKeys[name] !== undefined) showKey(ctx, host, name, r.repo, publicKeys[name]);
       ctx.err(r.deployKey === false
         ? `Check the name, and that the key in your SSH agent can read it (ssh-add -l), then run forge project --host ${host.name} again.`
         : `Check the name, and that the deploy key is added to ${r.repo}, then run forge project --host ${host.name} again.`);
@@ -371,8 +390,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   };
   const clones = Object.fromEntries(declared.map((d) => [d.name, d.clone]));
   summary(ctx, host, p, clones, briefs ?? undefined, read);
-  if (!(await write(ctx, host, p))) return 1;
-  record(host, clones, briefs ?? undefined);
+  if (!(await write(ctx, host, p, () => record(host, clones, briefs ?? undefined)))) return 1;
   if (!(await checkAll(ctx, host, p))) return 1;
   ctx.out(`Next: forge team up --host ${host.name}`);
   return 0;
@@ -380,13 +398,30 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
 
 async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string): Promise<number> {
   let p = read.project!;
+  // Les dépôts que l'hôte n'a jamais lus (une clé pas encore ajoutée, un accès
+  // qui manquait) : vérifiés d'abord, et ils retiennent le guide tant qu'ils ne
+  // se lisent pas (forge init ne passe pas à l'équipe).
+  const unread = new Set(Object.keys(p.repositories).filter((n) => read.read[n] !== true));
+  const recheck = async (names: string[]) => {
+    for (const name of names) {
+      const one = { ...p, repositories: { [name]: p.repositories[name] } };
+      if (await checkAll(ctx, host, one, read.publicKeys)) unread.delete(name); else unread.add(name);
+    }
+  };
+  await recheck([...unread]);
+  // Ce que l'hôte retient après une écriture : une clé créée devient une clé gardée.
+  const settled = (q: Project): Project => ({
+    ...q, repositories: Object.fromEntries(Object.entries(q.repositories).map(([n, r]) => [n, { ...r, deployKey: r.deployKey !== false }])),
+  });
   for (;;) {
     const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
     summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
+    for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     const i = await ctx.prompt.pick("What do you want to change?", [
-      "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder", "nothing",
+      "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder",
+      "remove a repository", "nothing",
     ]);
-    if (i === null || i === 6) break;
+    if (i === null || i === 7) break;
     const names = Object.keys(p.repositories);
     const pickRepo = async () => {
       if (names.length === 1) return names[0];
@@ -397,7 +432,10 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const d = await askRepository(ctx, cwd, new Set(names), null);
       if (d === "stop" || d === null) continue;
       const next = { ...p, repositories: { ...p.repositories, [d.name]: d.repo } };
-      if (await write(ctx, host, next)) { p = next; record(host, { [d.name]: d.clone }, undefined); await checkAll(ctx, host, { ...p, repositories: { [d.name]: d.repo } }); }
+      if (await write(ctx, host, next, () => record(host, { [d.name]: d.clone }, undefined))) {
+        p = settled(next);
+        await recheck([d.name]);
+      }
     } else if (i === 2) {
       const line = await askSize(ctx, { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false }, read.host.reserveBytes);
       if (line === null) continue;
@@ -411,18 +449,35 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         "a deploy key the host uses by itself (read-only, created on the host)",
       ]);
       if (how === null) continue;
-      const next = { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], deployKey: how === 2 ? "create" as const : false } } };
-      if (await write(ctx, host, next)) p = { ...next, repositories: { ...next.repositories, [name]: { ...next.repositories[name], deployKey: how === 2 } } };
+      // Une clé déjà là est gardée ; une autre est créée.
+      const had = p.repositories[name].deployKey !== false;
+      const deployKey = how === 1 ? false : had ? true : "create" as const;
+      const next = { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], deployKey } } };
+      if (await write(ctx, host, next)) {
+        p = settled(next);
+        await recheck([name]);
+      }
     } else if (i === 4) {
       const name = await pickRepo();
       if (name === null) continue;
       const clone = await askClone(ctx, name, p.repositories[name].repo, cwd);
       if (clone !== null) record(host, { [name]: clone }, undefined);
-    } else {
+    } else if (i === 5) {
       const clone = fresh.clones?.[Object.keys(p.repositories)[0]] ?? null;
       const briefs = await askBriefs(ctx, clone, cwd);
       if (briefs !== null) record(host, {}, briefs);
+    } else {
+      if (names.length === 1) { ctx.err("A project keeps at least one repository."); continue; }
+      const name = await pickRepo();
+      if (name === null) continue;
+      const rest = Object.fromEntries(Object.entries(p.repositories).filter(([n]) => n !== name));
+      const next = { ...p, repositories: rest };
+      if (await write(ctx, host, next)) { p = next; unread.delete(name); }
     }
+  }
+  if (unread.size > 0) {
+    ctx.err(`${[...unread].join(", ")}: ${host.name} cannot read ${unread.size > 1 ? "them" : "it"} yet. Fix it, then run forge project --host ${host.name} again.`);
+    return 1;
   }
   ctx.out(`Next: forge team up --host ${host.name}`);
   return 0;

@@ -145,7 +145,9 @@ The project as the host has it, from `forge team project-read`:
              "executors": {"count": 1, "memory": "4GiB"}, "control": {"memory": "2GiB"}},
  "kept": ["tickets.adapter", "repositories.web.specDir"],
  "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
- "bases": {"web": "main"}}
+ "bases": {"web": "main"},
+ "read": {"web": true},
+ "publicKeys": {}}
 ```
 
 - `project`: `null` when the host has none. Only the keys `forge project`
@@ -160,6 +162,11 @@ The project as the host has it, from `forge team project-read`:
   are built.
 - `bases`: each repository's base branch, the configured or the recorded one,
   `null` when none is known yet.
+- `read`: whether the host has read each repository once (its origin mirror
+  exists). `forge init` counts the project as done only when every one is
+  `true`; `forge project` checks the others again first.
+- `publicKeys`: the public half of each deploy key the host created, so that
+  the guide can show it again while the repository does not read.
 
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it

@@ -34,8 +34,8 @@ const HOST: LaptopHost = {
 };
 const GIB = 2 ** 30;
 const HOST_FIGURES = { memoryBytes: 16 * GIB, cpus: 4, reserveBytes: 640 * 2 ** 20 };
-const read = (project: unknown, kept: string[] = [], bases: Record<string, string | null> = {}) =>
-  JSON.stringify({ version: 1, project, kept, host: HOST_FIGURES, bases });
+const read = (project: unknown, kept: string[] = [], bases: Record<string, string | null> = {}, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ version: 1, project, kept, host: HOST_FIGURES, bases, read: {}, publicKeys: {}, ...extra });
 
 // The current directory is a clone of o/web.
 const IN_CLONE = (): ExecRule[] => [
@@ -47,10 +47,11 @@ const GH_READY: ExecRule[] = [{ match: "gh auth status", code: 0 }, { match: "gh
 const GH_NONE: ExecRule[] = [{ match: "gh auth status", code: 1 }];
 
 type Host = { written: unknown[]; checks: string[][] };
-function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record<string, string>; readable?: boolean } = {}): { rules: ExecRule[]; host: Host } {
+function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record<string, string>; readable?: boolean; read?: Record<string, boolean>; known?: Record<string, string> } = {}): { rules: ExecRule[]; host: Host } {
   const host: Host = { written: [], checks: [] };
+  const allRead = project === null ? {} : Object.fromEntries(Object.keys((project as { repositories: object }).repositories).map((n) => [n, true]));
   const rules: ExecRule[] = [
-    { match: "'project-read'", stdout: `${read(project, opts.kept)}\n` },
+    { match: "'project-read'", stdout: `${read(project, opts.kept, {}, { read: opts.read ?? allRead, publicKeys: opts.known ?? {} })}\n` },
     {
       match: "'project-write'",
       stdout: `${JSON.stringify({ version: 1, written: true, publicKeys: opts.publicKeys ?? {} })}\n`,
@@ -148,7 +149,7 @@ test("an existing project shows the kept keys as kept; a change of size sends th
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE()],
     // change the size, the first line, keep it, write, then nothing.
-    answers: [2, 1, 1, 1, 6],
+    answers: [2, 1, 1, 1, 7],
   });
   assert.equal(await run(ctx), 0);
   assert.match(text(ctx), /tickets\.adapter[^\n]*kept|kept[^\n]*tickets\.adapter/);
@@ -183,6 +184,60 @@ test("a host that does not answer is HostUnreachable (exit 2)", async () => {
 test("a reply that names a repository forge would refuse is refused before it is used", async () => {
   const bad = { ...EXISTING, repositories: { "../x": { repo: "o/web", deployKey: false, base: null } } };
   const { rules } = fakeHost(bad);
-  const ctx = fakeContext({ rules, answers: [6] });
+  const ctx = fakeContext({ rules, answers: [7] });
   await assert.rejects(run(ctx), /not a forge project/);
+});
+
+// Relecture finale : un dépôt que l'hôte n'a pas encore lu est vérifié de
+// nouveau, se retire, et retient forge init avant l'équipe.
+test("a repository the host has not read is checked again; still unreadable, the guide ends on 1 and can remove it", async () => {
+  const two = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
+  const unread = fakeHost(two, { read: { web: true, app: false }, readable: false });
+  const ctx = fakeContext({ rules: [...unread.rules, ...IN_CLONE()], answers: [7] });
+  assert.equal(await run(ctx), 1);
+  const checks = ctx.calls.filter((c) => c.join(" ").includes("'repo-check'"));
+  assert.equal(checks.length, 1);
+  assert.ok(checks[0].join(" ").includes("'app'"));
+  assert.match(text(ctx), /cannot read o\/app/);
+  assert.doesNotMatch(text(ctx), /Next: forge team up/);
+
+  // Remove it: the project is written without it, and the guide ends well.
+  const again = fakeHost(two, { read: { web: true, app: false }, readable: false });
+  const ctx2 = fakeContext({ rules: [...again.rules, ...IN_CLONE()], answers: [6, 2, 1, 7] });
+  assert.equal(await run(ctx2), 0);
+  assert.deepEqual(Object.keys((again.host.written[0] as typeof two).repositories), ["web"]);
+});
+
+test("a deploy key the host still cannot read shows its public half again", async () => {
+  const withKey = { ...EXISTING, repositories: { web: { repo: "o/web", deployKey: true, base: null } } };
+  const h = fakeHost(withKey, { read: { web: false }, readable: false, known: { web: "ssh-ed25519 AAAAPUB forge-deploy-web" } });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [7] });
+  assert.equal(await run(ctx), 1);
+  assert.match(text(ctx), /ssh-ed25519 AAAAPUB forge-deploy-web/);
+  assert.match(text(ctx), /settings\/keys\/new/);
+});
+
+test("the clones and the briefs folder are recorded as soon as the project is written, before the deploy-key wait", async () => {
+  const { rules } = fakeHost(null, { publicKeys: { web: "ssh-ed25519 AAAAPUB forge-deploy-web" } });
+  // The host stops answering at the key's check.
+  const ctx = fakeContext({ rules: [{ match: "'repo-check'", code: 255 }, ...rules, ...IN_CLONE(), ...GH_NONE], answers: [null, null, 1, 2, 2, 1, 1, 1, null, null, 1, 1] });
+  await assert.rejects(run(ctx), HostUnreachable);
+  const saved = loadHosts()[0]!;
+  assert.equal(saved.clones?.web, clone);
+  assert.equal(saved.briefs?.set, "briefs");
+});
+
+test("a deploy key to create is shown with its command before the write", async () => {
+  const { rules } = fakeHost(null, { publicKeys: { web: "ssh-ed25519 AAAAPUB forge-deploy-web" } });
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_NONE], answers: [null, null, 1, 2, 2, 1, 1, 3, 2] });
+  assert.equal(await run(ctx), 1);
+  assert.match(text(ctx), /ssh-keygen -t ed25519 -N "" -C forge-deploy-web/);
+});
+
+test("switching a repository that has a deploy key to a deploy key keeps it", async () => {
+  const withKey = { ...EXISTING, repositories: { web: { repo: "o/web", deployKey: true, base: null } } };
+  const h = fakeHost(withKey);
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [3, 2, 1, 7] });
+  assert.equal(await run(ctx), 0);
+  assert.equal((h.host.written[0] as typeof withKey).repositories.web.deployKey, true);
 });

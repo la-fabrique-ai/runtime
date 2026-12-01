@@ -184,3 +184,31 @@ test("repo-check of a repository the host cannot read says so, with the error", 
   assert.equal(r.base, null);
   assert.match(r.error, /Repository not found/);
 });
+
+// Relecture finale : project-read dit quels dépôts l'hôte a lus (leur miroir
+// d'origine existe) et rend la moitié publique des clés qu'il a créées ; aucun
+// message ne nomme le chemin d'une clé.
+test("project-read says which repositories have an origin mirror, and the public half of the keys it created", async () => {
+  mkdirSync(join(home, "mirrors", "repo-web.git"), { recursive: true });
+  const first = ctxOf(JSON.stringify({ ...NEW, repositories: { web: { repo: "o/web", deployKey: false, base: null }, api: { repo: "o/api", deployKey: "create", base: null } } }));
+  assert.equal(await cmdTeam(first.ctx, ["project-write"], first.opts), 0);
+  const { ctx } = ctxOf();
+  assert.equal(await cmdTeam(ctx, ["project-read"]), 0);
+  const r = lastJson(ctx);
+  assert.deepEqual(r.read, { web: true, api: false });
+  assert.deepEqual(r.publicKeys, { api: "ssh-ed25519 AAAAPUB forge-deploy-api" });
+});
+
+test("a deploy key file gone is refused naming its repository, never its path", async () => {
+  const gone = join(home, "secret-place", "web-key");
+  writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web", deployKey: gone } }, executors: { count: 1 } } }));
+  const w = ctxOf(JSON.stringify({ ...NEW, repositories: { web: { repo: "o/web", deployKey: true, base: null } } }));
+  await assert.rejects(cmdTeam(w.ctx, ["project-write"], w.opts), (e: Error) => /the deploy key of web/.test(e.message) && !e.message.includes("secret-place"));
+  const c = fakeContext({ rules: [] });
+  assert.equal(await cmdTeam(c, ["repo-check", "web"]), 0);
+  const r = lastJson(c);
+  assert.equal(r.readable, false);
+  assert.match(r.error, /the deploy key of web/);
+  assert.ok(!c.out_lines.join("\n").includes("secret-place"));
+  assert.ok(!c.calls.some((x) => x[0] === "git"), "no fetch with a missing key");
+});
