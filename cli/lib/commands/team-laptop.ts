@@ -6,7 +6,7 @@ import { ForgeError } from "../context.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
 import { checkLocalHc } from "../hc.ts";
 import { syncMachines } from "../laptop/machines.ts";
-import { HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
+import { answered, HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { printableText } from "../printable.ts";
 import type { ProjectStatus } from "./team.ts";
@@ -131,6 +131,15 @@ const STATUS = ["forge", "team", "status", "--json", "--quick"];
 // last line). A host that cannot say counts as one without.
 export async function hasProject(ctx: Context, host: LaptopHost): Promise<boolean> {
   return (await remoteExec(ctx, host, STATUS)).code === 0;
+}
+
+// Every container of the project is there (forge init's team step): read by
+// the status line, without a session or a GitHub connection.
+export async function teamReady(ctx: Context, host: LaptopHost): Promise<boolean> {
+  const r = answered(host, await remoteExec(ctx, host, STATUS));
+  if (r.code !== 0) return false;
+  const members = parseMembers(r.stdout);
+  return members !== null && members.length > 0 && members.every((m) => m.present === true);
 }
 
 type StatusRow = { name: string; present?: boolean };

@@ -117,7 +117,7 @@ test("Review Focus 1: a ticket the channel does not know is refused before any g
   const ctx = setup([{ match: "forge-team ticket T-9", code: 1, stderr: "forge-team: ticket T-9 not found\n" }]);
   await assert.rejects(cmdPilot(ctx, ["T-9"], {}), /^ForgeError: ticket T-9: forge-team: ticket T-9 not found$|ticket T-9: forge-team: ticket T-9 not found/);
   assert.ok(!lines(ctx).some((c) => c.startsWith("git ")), lines(ctx).join("\n"));
-  await assert.rejects(cmdPilot(setup([]), ["nope"], {}), /usage: forge pilot <ticket>/);
+  await assert.rejects(cmdPilot(setup([]), ["nope"], {}), /usage: forge pilot \[<ticket>\]/);
 }));
 
 test("Review Focus 2: with a dead Pilot session, hc run comes before hc send", withProject(async () => {
@@ -150,4 +150,36 @@ test("forge pilot brings the control's clones up to date as aiuser, after the mi
   assert.equal(await cmdPilot(failing, ["T-3"], {}), 0);
   assert.ok(failing.err_lines.some((x) => x.startsWith("WARNING:") && x.includes("/workspace/web")), failing.err_lines.join("\n"));
   assert.ok(lines(failing).some((c) => c.includes("-- hc send ")));
+}));
+
+// ---------------------------------------------------------------- forge pilot, sans ticket (forge init)
+
+test("forge pilot without a ticket starts the Pilot's session on none, and types nothing", withProject(async () => {
+  const ctx = setup([state("none"), SENT]);
+  assert.equal(await cmdPilot(ctx, [], {}), 0);
+  assert.equal(runs(ctx).length, 1);
+  assert.ok(!lines(ctx).some((c) => c.includes("-- hc send ")), lines(ctx).join("\n"));
+  // No mirror refreshed: no GitHub connection.
+  assert.ok(!lines(ctx).some((c) => c.startsWith("git ") && c.includes("repo-")), lines(ctx).join("\n"));
+}));
+
+test("forge pilot without a ticket while a session runs: exit 3, nothing started; with a brief, one line naming it", withProject(async () => {
+  const running = setup([state("working"), SENT]);
+  assert.equal(await cmdPilot(running, [], {}), 3);
+  assert.deepEqual(runs(running), []);
+  const told = setup([state("working"), SENT]);
+  assert.equal(await cmdPilot(told, [], { brief: "product/first-brief.md" }), 0);
+  const send = told.calls.find((c) => c.join(" ").includes("-- hc send "))!;
+  assert.match(send.at(-1)!, /^\[forge\] brief product\/first-brief\.md: /);
+  await assert.rejects(cmdPilot(setup([]), [], { brief: "../x" }), /not a brief/);
+}));
+
+test("from the laptop, forge pilot without a ticket goes without the agent; a running session falls back to the ticket menu", withProject(async () => {
+  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
+  const ctx = fakeContext();
+  assert.equal(await cmdPilotLaptop(ctx, [], {}), 0);
+  const sent = lines(ctx).find((c) => c.endsWith("'forge' 'pilot'"))!;
+  assert.ok(sent && !sent.includes(" -A "), lines(ctx).join("\n"));
+  const busy = fakeContext({ attachRules: [{ match: "'forge' 'pilot'", code: 3 }], rules: [{ match: "'tickets-read'", code: 1, stderr: "no ticket" }] });
+  await assert.rejects(cmdPilotLaptop(busy, [], {}), /no ticket/);
 }));

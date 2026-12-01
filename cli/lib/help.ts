@@ -7,6 +7,9 @@ import type { Side } from "./side.ts";
 const LAPTOP = `Usage: forge <command> [args]   (on your computer)
 
 Start
+  init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
+                                    its size, the install, the project, the team, the first brief; run again,
+                                    it resumes at the first step not done (--json: each step's state)
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
@@ -28,9 +31,10 @@ Work
                                     without one, the briefs folder forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
-  pilot <ticket> [--fresh] [--host <name>]
+  pilot [<ticket>] [--fresh] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
-                                    (--fresh: in a new session)
+                                    (--fresh: in a new session); without a ticket, start the Pilot on none
+                                    when its session is not running
   tickets [<status>…] [--json] [--host <name>]
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]

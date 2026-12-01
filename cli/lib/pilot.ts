@@ -3,8 +3,9 @@
 // 31) : `forge pilot` (son geste), `forge comments` (son geste : une ligne
 // avec un ticket et un nombre de commentaires des pairs), `forge briefs push`
 // (son geste : une ligne avec un jeu de briefs et un nombre de tickets qu'un
-// changement touche, jamais un chemin ni un texte) et `forge notify` (le
-// surveillant de mémoire), rien d'autre ; aucune question de développeur,
+// changement touche, jamais un chemin ni un texte), `forge init` (son geste :
+// une ligne qui nomme le brief qu'il vient d'écrire, par `forge pilot --brief`)
+// et `forge notify` (le surveillant de mémoire), rien d'autre ; aucune question de développeur,
 // aucun message de l'orchestrateur.
 import type { Context } from "./context.ts";
 import { sessionState, startSession } from "./hc-session.ts";
@@ -20,6 +21,11 @@ const DEAD: readonly string[] = ["none", "exited", "lost"];
 // La session du Pilote, lancée si elle ne tourne pas (jamais lancée, sortie,
 // perdue après un redémarrage de l'hôte) ou si `fresh` le demande (un contexte
 // vidé entre deux tickets, décision 9).
+// Une session vivante, qu'on ne coupe pas.
+export async function pilotRunning(ctx: Context): Promise<boolean> {
+  return !DEAD.includes(await sessionState(ctx, CONTROL));
+}
+
 export async function ensurePilot(ctx: Context, opts: { fresh?: boolean } = {}): Promise<"started" | "running"> {
   if (!opts.fresh && !DEAD.includes(await sessionState(ctx, CONTROL))) return "running";
   await startSession(ctx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: "auto" });

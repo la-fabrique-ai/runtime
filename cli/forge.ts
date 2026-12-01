@@ -21,6 +21,7 @@ import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
 import { cmdBriefs } from "./lib/commands/briefs.ts";
 import { cmdProject } from "./lib/commands/project.ts";
+import { cmdInit } from "./lib/commands/init.ts";
 import { cmdCancel } from "./lib/commands/cancel.ts";
 import { cmdTicket, cmdTickets } from "./lib/commands/tickets.ts";
 import { cmdSync } from "./lib/commands/sync.ts";
@@ -43,7 +44,7 @@ import { HostUnreachable } from "./lib/laptop/remote.ts";
 const usage = (): string => helpFor(currentSide());
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string };
 type NoticeArgs = { pid?: string; rssKib?: string };
@@ -68,8 +69,8 @@ function dispatch(
     case "hc-via": return cmdHcVia(ctx, a, b, positionals[3]);
     case "hc-exec": return cmdHcExec(ctx, a, b);
     case "pilot": return currentSide() === "laptop"
-      ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh })
-      : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh });
+      ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, brief: laptop.brief })
+      : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, brief: laptop.brief });
     case "image": return cmdImage(ctx, a, b);
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
@@ -85,6 +86,7 @@ function dispatch(
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
+    case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
@@ -114,7 +116,7 @@ async function main(): Promise<number> {
         remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
         title: { type: "string" }, "body-file": { type: "string" },
         json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
-        pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, name: { type: "string" },
+        pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
         spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
         "ask-again": { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -132,11 +134,12 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "update", "remove", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, update, remove, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
+    if (values.host !== undefined && !["install", "update", "remove", "init", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
         "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
+    if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
     if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
     if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
       throw new ForgeError("--title and --body-file only go with relay: forge relay pr <task> --title <text> --body-file <file>");
@@ -145,8 +148,8 @@ async function main(): Promise<number> {
     if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
       throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
     }
-    if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project"].includes(cmd)) {
-      throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync and project: forge team status --json, forge tickets --json");
+    if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init"].includes(cmd)) {
+      throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project and init: forge team status --json, forge tickets --json");
     }
     if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
     const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
@@ -160,7 +163,7 @@ async function main(): Promise<number> {
       throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
     }
     const laptop = {
-      remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, name: values.name, file: picked[0],
+      remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, name: values.name, file: picked[0],
       watch: values.watch === true, askAgain: values["ask-again"] === true,
     };
     return await dispatch(ctx, positionals, values.force === true, laptop,

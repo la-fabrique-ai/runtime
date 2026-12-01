@@ -234,7 +234,7 @@ async function nextLine(ctx: Context, host: LaptopHost): Promise<string> {
   if (host.kind === "cloud") return `Next: herdr --remote ${host.name} --remote-keybindings server`;
   return (await hasProject(ctx, host))
     ? `Next: forge team up --host ${host.name}`
-    : `Next: declare a project (docs/project.md), then forge team up --host ${host.name}`;
+    : `Next: forge project --host ${host.name}`;
 }
 
 // No option: forge-local when it is listed or nothing is (a first install),

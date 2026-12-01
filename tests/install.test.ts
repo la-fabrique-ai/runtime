@@ -1344,7 +1344,7 @@ test("install opens nothing and ends on the line that says what comes next", asy
   const ctx = laptop(world, { rules: [noProject], answers: [1, 1, 1] });
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.ok(!ctx.attachCalls.some((a) => a.argv[0] === "herdr"), attached(ctx).join("\n"));
-  assert.equal(ctx.out_lines.at(-1), "Next: declare a project (docs/project.md), then forge team up --host forge-local");
+  assert.equal(ctx.out_lines.at(-1), "Next: forge project --host forge-local");
 
   const again = laptop(world);
   assert.equal(await cmdInstall(again, OPTS), 0);

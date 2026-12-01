@@ -1,0 +1,163 @@
+// forge init (spec first-install, §6.3) : chaque étape lit d'abord si elle est
+// faite. Toutes les étapes sont fausses ici : on vérifie l'enchaînement, la
+// reprise, et la dernière question.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeContext } from "./lib/fake-context.ts";
+import { ForgeError } from "../cli/lib/context.ts";
+import { cmdInit, type InitDeps } from "../cli/lib/commands/init.ts";
+import type { Prerequisite } from "../cli/lib/laptop/prereqs.ts";
+import { loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
+const saved: Record<string, string | undefined> = {};
+let dir: string;
+beforeEach(() => {
+  for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
+  dir = mkdtempSync(join(tmpdir(), "forge-init-"));
+  process.env.FORGE_HOME = join(dir, "home");
+  mkdirSync(process.env.FORGE_HOME);
+});
+afterEach(() => {
+  for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const GIB = 2 ** 30;
+const tool = (id: string, state: Prerequisite["state"] = "present"): Prerequisite =>
+  ({ id, label: id, state, found: null, needs: null, required: true, brew: null, manual: `install ${id}` });
+const LOCAL: LaptopHost = {
+  name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge", admin: "me",
+  adminKey: "/k", exposure: "local", done: ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"],
+};
+
+// Une machine qui avance à mesure que les fausses étapes tournent.
+function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null }> = {}) {
+  const ran: string[] = [];
+  const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[] };
+  const deps: InitDeps = {
+    machine: () => ({ memoryBytes: 32 * GIB, cpus: 10 }),
+    prerequisites: async () => over.tools ?? [tool("git"), tool("lima")],
+    installMissing: async (_c, list) => { ran.push("tools"); return list; },
+    limaVm: async () => (state.vm === null ? null : { memoryBytes: state.vm, cpus: 4 }),
+    resizeVm: async (_c, size) => { ran.push(`resize ${size.memoryGiB}`); state.vm = size.memoryGiB * GIB; },
+    install: async (_c, opts) => {
+      ran.push(`install ${opts.lima?.size ? `${opts.lima.size.memoryGiB}GiB` : "-"}`);
+      if (over.installFails) throw new ForgeError("limactl create failed\nThe VM step failed: run forge install to resume there.");
+      state.vm ??= (opts.lima?.size?.memoryGiB ?? 6) * GIB;
+      saveHost(LOCAL);
+      return 0;
+    },
+    hasProject: async () => state.project,
+    project: async (_c, opts) => { ran.push(`project ${opts.size ? opts.size.executors : "-"}`); state.project = true; return 0; },
+    teamReady: async () => state.team,
+    teamUp: async () => { ran.push("team"); state.team = true; return 0; },
+    briefsPush: async () => { ran.push("push"); return 0; },
+    pilot: async (_c, _h, brief) => { ran.push(`pilot ${brief ?? "-"}`); state.pilot.push(brief ?? null); return 0; },
+    typeText: async () => "",
+  };
+  return { ran, state, deps };
+}
+
+test("a first run goes through the seven steps in order", async () => {
+  const { ran, deps } = world();
+  // A VM on this machine, the first size line, keep its size.
+  const ctx = fakeContext({ answers: [1, 1, 1] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.deepEqual(ran, ["install 8GiB", "project 1", "team", "pilot -"]);
+  assert.match(ctx.out_lines.join("\n"), /Open Herdr App, machine forge-local-control, terminal agent\./);
+});
+
+test("a second run prints the steps already done and asks nothing but the last question", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  const done = ctx.out_lines.filter((l) => /: already done \(/.test(l));
+  assert.equal(done.length, 6, ctx.out_lines.join("\n"));
+  assert.deepEqual(ran, ["pilot -"]);
+  assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0, ctx.err_lines.join("\n"));
+});
+
+test("a failed install stops there with the resume command; the next run starts at the install", async () => {
+  const first = world({ installFails: true });
+  const ctx = fakeContext({ answers: [1, 1, 1] });
+  await assert.rejects(cmdInit(ctx, { tty: true, deps: first.deps, platform: "darwin" }), /run forge init again/);
+  assert.deepEqual(first.ran, ["install 8GiB"]);
+  // The same machine, the install working now: the size is asked again (no VM yet), then install.
+  const second = world();
+  const again = fakeContext({ answers: [1, 1, 1] });
+  assert.equal(await cmdInit(again, { tty: true, deps: second.deps, platform: "darwin" }), 0);
+  assert.equal(second.ran[0], "install 8GiB");
+});
+
+test("a required tool still missing stops at the tools", async () => {
+  const { ran, deps } = world({ tools: [tool("git", "missing"), tool("lima")] });
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 1);
+  assert.deepEqual(ran, ["tools"]);
+  assert.match(ctx.err_lines.join("\n"), /git still missing/);
+});
+
+// Before the machine is chosen, Lima is needed only for a VM on this machine.
+test("a missing Lima does not stop the tools; choosing a VM on this machine then stops with what to install", async () => {
+  const { ran, deps } = world({ tools: [tool("git"), tool("lima", "missing")] });
+  const ctx = fakeContext({ answers: [1] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 1);
+  assert.deepEqual(ran, []);
+  assert.match(ctx.err_lines.join("\n"), /A VM on this machine needs Lima: install lima/);
+});
+
+test("an existing VM smaller than the line chosen is resized after a yes", async () => {
+  const { ran, deps } = world({ vmBytes: 4 * GIB });
+  saveHost({ ...LOCAL, done: ["vm"] });
+  // The first size line, keep it, resize yes.
+  const ctx = fakeContext({ answers: [1, 1, 1] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.equal(ran[0], "resize 8");
+  assert.match(ctx.err_lines.join("\n"), /Resize forge-local to 8 GiB\? It is stopped and started\./);
+});
+
+test("a typed answer is written as first-brief.md, pushed, and named to the Pilot; an existing one is never overwritten", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB });
+  const folder = join(dir, "briefs");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "first-brief.md"), "mine\n");
+  saveHost({ ...LOCAL, briefs: { folder, set: "product" } });
+  state.project = true;
+  state.team = true;
+  deps.typeText = async () => "A shop for second-hand bikes.\n";
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.equal(readFileSync(join(folder, "first-brief.md"), "utf8"), "mine\n");
+  assert.equal(readFileSync(join(folder, "first-brief-2.md"), "utf8"), "A shop for second-hand bikes.\n");
+  assert.deepEqual(ran, ["push", "pilot product/first-brief-2.md"]);
+});
+
+test("--json prints the steps and asks nothing, runs nothing", async () => {
+  const { ran, deps } = world();
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { json: true, deps, platform: "darwin" }), 0);
+  const r = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.equal(r.version, 1);
+  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["tools", "machine", "size", "install", "project", "team", "brief"]);
+  assert.equal(r.steps[0].done, true);
+  assert.equal(r.steps[1].done, false);
+  assert.deepEqual(ran, []);
+  assert.equal(ctx.err_lines.filter((l) => l.includes("> ")).length, 0);
+  assert.ok(!existsSync(join(process.env.FORGE_HOME!, "never")));
+  assert.equal(loadHosts().length, 0);
+});
+
+test("without a terminal it prints the steps as --json does", async () => {
+  const { ran, deps } = world();
+  const ctx = fakeContext({ answers: [], tty: false });
+  assert.equal(await cmdInit(ctx, { tty: false, deps, platform: "darwin" }), 0);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).version, 1);
+  assert.deepEqual(ran, []);
+});
