@@ -114,6 +114,28 @@ What the shipping of a ticket is meant to guarantee:
   the config declares, with time limits (`ConnectTimeout`, `ServerAliveInterval`,
   and 120 s for a `refresh` fetch). It never enters a container, and no command
   prints it. The host still cannot push.
+- **The project is written from the human's machine.** `forge project`
+  sends the project to `forge team project-write` on the host's standard
+  input, over the human's SSH connection: no new power, since that human has a
+  shell on the host. The host validates the whole configuration as forge reads
+  it before it replaces anything, writes it by a temporary file and a rename,
+  keeps the old one as `config.json.before`, and keeps every key the guide does
+  not change. Its replies (`project-read`, `project-write`) never carry a
+  key's path, nor any value of the keys they keep. Every name read back from
+  the host is checked on the human's machine before it is shown or used.
+- **A deploy key can be created on the host**, after the human chose it in
+  `forge project`: `ssh-keygen` there (ed25519, no passphrase), a file of the
+  forge user of mode 600 under its configuration folder, `deploy-keys/<name>`
+  (a name the configuration accepts, checked before it enters a path). Only
+  its public half comes back, for the human to add read-only on GitHub; a key
+  file already there is kept.
+- **Nothing is installed without a yes.** `forge init` offers to install
+  what Homebrew can, in one question that shows the whole command, and runs it
+  only after a yes; it never runs anything that needs `sudo` (it prints it).
+  It creates no repository and pushes nothing: a missing or empty repository
+  is said, with the commands for the human to run. A `git clone` of a working
+  clone, a VM resized, a deploy key created: each after a yes that says what
+  it does.
 - **`base` answers the control container** with a repository's base branch
   and whether the host's origin mirror has a branch: a read of the mirror,
   for declared repositories only, nothing written.

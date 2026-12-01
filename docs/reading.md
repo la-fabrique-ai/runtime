@@ -135,6 +135,49 @@ A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most
 1 MiB, and `null` otherwise (a PDF, an image, a large file): `forge briefs
 pull` brings it to the machine.
 
+### `forge project --json`
+
+The project as the host has it, from `forge team project-read`:
+
+```json
+{"version": 1,
+ "project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
+             "executors": {"count": 1, "memory": "4GiB"}, "control": {"memory": "2GiB"}},
+ "kept": ["tickets.adapter", "repositories.web.specDir"],
+ "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
+ "bases": {"web": "main"}}
+```
+
+- `project`: `null` when the host has none. Only the keys `forge project`
+  changes: a repository's `repo`, `deployKey` (a boolean, never the key's
+  path) and `base` (the configured one, `null` for the default branch);
+  `executors.count` and `memory`; `control.memory`. A size is `null` when the
+  profile's limit applies.
+- `kept`: the other keys of the host's project, by their dotted path, never
+  their value (an adapter's command or credential is a path of the host).
+- `host`: the host's memory and CPUs, and what it keeps for itself
+  (`reserveBytes`, the sum of its reserved slices), from which the size lines
+  are built.
+- `bases`: each repository's base branch, the configured or the recorded one,
+  `null` when none is known yet.
+
+`forge team project-write` reads the same shape on its standard input, a
+`deployKey` being `true` (keep it), `false` (none) or `"create"` (create it
+on the host); its line adds `"publicKeys"`, the public half of each key
+created. `forge team repo-check <repository>` prints
+`{"version": 1, "readable": true, "base": "main", "error": null}`.
+
+### `forge init --json`
+
+```json
+{"version": 1, "steps": [{"id": "tools", "done": true, "detail": "12 present"}, {"id": "machine", "done": false, "detail": "none yet"}]}
+```
+
+The seven steps in order, `tools`, `machine`, `size`, `install`, `project`,
+`team`, `brief`, each with whether it is done and what was found. Nothing is
+asked and nothing is run; without a terminal, `forge init` prints the same
+line.
+
 ## What "waits for the human" means
 
 In this order of precedence, the first that holds:
@@ -160,3 +203,4 @@ channel), `forge cancel` (a whole ticket) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
 that change a ticket. No status is set from the machine, and nothing
 here writes to a session: talking with the Pilot stays in its terminal.
+`forge project` writes the host's configuration, never a ticket.

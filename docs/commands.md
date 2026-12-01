@@ -70,6 +70,8 @@ link):
 
 | Command | What it does |
 |---|---|
+| `forge init [--json] [--host <name>]` | From nothing to a Pilot that knows what to build: the tools, the machine, its size, the install, the project, the team, the first brief (see [Installing agent-forge](install.md)); run again, it says what is done and resumes at the first step that is not; `--json` prints each step's state and asks nothing |
+| `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge setup`, then what `forge team up` does (see [Updating](updating.md)) |
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
@@ -80,8 +82,8 @@ link):
 | `forge fetch [<ticket>] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`) |
 | `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; needs `gh auth login` (`gh-stack` optional) |
 | `forge comments <ticket> [--host <name>]` | In your clone: hand the members' new comments on the ticket's pull requests to the Pilot; every pull request merged, the ticket is `done`; needs `gh auth login` |
-| `forge briefs push <folder> [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched |
-| `forge briefs pull <folder> [--name <set>] [--host <name>]` | Bring back the briefs the Pilot wrote, never over a file you changed since your last push |
+| `forge briefs push [<folder>] [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched; without a folder, the one `forge project` set |
+| `forge briefs pull [<folder>] [--name <set>] [--host <name>]` | Bring back the briefs the Pilot wrote, never over a file you changed since your last push; without a folder, the one `forge project` set |
 | `forge briefs [--host <name>]` | The brief sets on the host: files, size, date, and what the Pilot wrote that you have not pulled |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | A set's files with their size, or one text file |
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
@@ -95,7 +97,9 @@ link):
 and `forge retry` take a ticket, which can be left out: at a terminal, the
 command offers the tickets it applies to (for `ship`, those in
 `human-review`), the only one directly; in a script, it prints its usage with
-those tickets. `forge ship`, `forge fetch <ticket>` and `forge comments` work
+those tickets. `forge pilot` without a ticket first starts the Pilot on none
+when its session is not running (without your SSH agent: it refreshes no
+mirror), and offers the tickets only when the session runs. `forge ship`, `forge fetch <ticket>` and `forge comments` work
 in the ticket's repository's clone recorded on this machine, wherever they
 are run from (see [The working clone](project.md#the-working-clone)).
 

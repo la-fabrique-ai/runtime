@@ -58,12 +58,15 @@ machine), for a local host in a Lima VM:
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
 cd runtime
-./cli/forge install
+./cli/forge init
 ```
 
-About an hour, most of it waiting for the playbook and the image build. Then
-declare a project on the host and start its team (`forge team up`). Every
-step, and a remote host instead of a local one, are in
+It lists the tools you need and offers to install what is missing, after a
+yes; asks whether the forge runs in a VM on this machine or on another one,
+and how big; installs it (about an hour, most of it the playbook and the image
+build); asks for your repositories, where their clones are and where your
+briefs live; then starts the team and asks what you want to build, which the
+Pilot reads first. Run again, it resumes where it stopped. Every step is in
 [Installing agent-forge](docs/install.md).
 
 ## What you need
