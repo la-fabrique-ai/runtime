@@ -10,7 +10,8 @@
 
 Both are one command, `forge install`, run from a checkout of this
 repository on your machine. It provisions the host, logs Claude Code in and
-builds the image, then opens herdr (the TUI, `forge open`).
+builds the image, then ends on a summary and the line that says what comes
+next. It opens nothing.
 
 ## Quick start: local
 
@@ -46,7 +47,7 @@ an `hc` of the 0.x line, no older than the minimum forge names
 (`HC_MIN_VERSION` in `cli/lib/hc.ts`; `hc --version` shows yours): Herdr
 App's own updates within 0.x are fine. It refuses to add machines to Herdr
 App with an older `hc`, a 1.x or later one, or an `hc --version` it cannot
-read, and says what to do. `forge open` also needs the herdr TUI.
+read, and says what to do.
 
 To ship a ticket's work and read its pull requests' comments (`forge ship`,
 `forge comments`), install the GitHub CLI and log it in (`gh auth login`,
@@ -119,8 +120,12 @@ In between it does, in order:
 9. turns Herdr App's telemetry off, if you say yes: it is a setting of your
    machine's app, not of the host; and, if the layout Herdr App shows is one it
    ships, copies it so that the forge bar can anchor there (see
-   [the forge mod](commands.md#see-the-project-take-a-hand));
-10. prints a summary and opens herdr (the TUI).
+   [the forge mod](commands.md#see-the-project-take-a-hand)). A no to one of
+   these questions, or to linking `~/.local/bin/forge`, is remembered and not
+   asked again: the summary lists it, and `forge install --ask-again` asks
+   again;
+10. prints a summary, then what comes next: `forge team up`, or declaring a
+   project first ([Declare a project](project.md)).
 
 What step 3 writes and replays, under `~/.config/agent-forge/hosts/<name>/`
 (`<name>` is `forge-local` for the local VM):
@@ -192,7 +197,7 @@ Host forge-local
 - An `IdentityAgent` line comes before `ForwardAgent` when your ssh uses
   another agent than `SSH_AUTH_SOCK`'s for `github.com`.
 - `ControlMaster`, `ControlPath`, `ControlPersist`: one connection per host,
-  shared by forge's commands and herdr, opened by the first and kept for the
+  shared by forge's commands and Herdr App's machines, opened by the first and kept for the
   time `ControlPersist` says (`forge install --ssh-persist` sets it). While it
   lives, a program running under your account can open sessions on the host
   without a touch. Signatures with your forwarded agent still ask for one each.
@@ -270,8 +275,46 @@ The same install, on a VM that you create:
    answers. An admin account with a sudo password, or other playbook options:
    see "Installing by hand" in `ansible/README.md`.
 
-`forge team up --host forge-acme` builds its project, `forge open --host forge-acme` opens herdr on it, and
-`forge fetch --host forge-acme` fetches its work (step
-[4](tickets.md#get-the-work-back)). With several hosts installed, `forge open` asks which one. `forge install`
+`forge team up --host forge-acme` builds its project, and
+`forge fetch --host forge-acme` fetches its work (see
+[Get the work back](tickets.md#get-the-work-back)). With several hosts
+installed, a command without `--host` asks which one. `forge install`
 with no option goes to `forge-local` when it is listed, and asks which host
 only when just remote hosts are listed.
+
+## Updating
+
+`git pull`, then `forge update`: see [Updating](updating.md).
+
+## Uninstalling
+
+From your machine, in the agent-forge checkout:
+
+- `forge remove [--host <name>]` uninstalls one machine from this computer.
+  It first reads the host's tickets: while one that is neither `done` nor
+  `cancelled` holds a sub-task `done` or `in-dev`, it refuses and names the
+  tickets (`forge fetch <ticket>` brings their work to your clone;
+  `--force` removes the host anyway, after a question that names them). A
+  host that does not answer is refused the same way, as forge cannot tell.
+  Then it shows what it will delete and asks: for the local host, the Lima VM
+  and everything in it; for every host, its folder under
+  `~/.config/agent-forge/hosts/`, its SSH alias, its keys in forge's
+  `known_hosts` and its Herdr App machines.
+- `forge destroy` uninstalls forge from this computer: it offers to remove
+  each machine as `forge remove` does (a machine you keep stops it there),
+  then shows what forge put on this computer and asks once more: its
+  configuration and data folders, `~/.ssh/config.d/agent-forge.config`, the
+  `Include` line it added to `~/.ssh/config` (that line only), the
+  `~/.local/bin/forge` link when it points to this checkout, and the forge
+  mod of Herdr App.
+
+Neither runs anything without a terminal to ask at. Neither undoes:
+
+- what forge installed on a remote machine, which is left as it is and
+  listed: the forge user and its home, forge under `/opt/agent-forge`, Incus
+  with its containers, the firewall table `inet forge_host`, fail2ban, the SSH
+  hardening;
+- a cloud host's AWS resources: `forge remove` refuses a cloud host while its
+  OpenTofu state is there;
+- the tools (Lima, Ansible, `gh`, Herdr App), your clones, and this checkout;
+- Herdr App's telemetry setting, and a layout copied for the forge bar.

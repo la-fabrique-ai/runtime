@@ -84,3 +84,15 @@ export async function syncMachines(
   }
   return result;
 }
+
+// Herdr App's machines forge added for `host` (forge remove lists, then removes them).
+export async function forgeMachines(ctx: Context, host: LaptopHost): Promise<string[]> {
+  const alias = host.name;
+  return (await listMachines(ctx))
+    .filter((m) => m.name.startsWith(`${alias}-`) && m.target.includes(` hc-via ${alias} `)).map((m) => m.name);
+}
+
+export async function removeMachine(ctx: Context, name: string): Promise<void> {
+  const r = await ctx.exec(["hc", "machine", "rm", name]);
+  if (r.code !== 0) throw new ForgeError(`hc machine rm ${name} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+}

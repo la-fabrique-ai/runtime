@@ -1,0 +1,52 @@
+// L'aide montre les commandes de la machine où l'on est (décision 71) : le vrai
+// binaire, sur chaque côté.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+
+const ENTRY = resolve("cli/forge.ts");
+
+function forge(args: string[], side: "host" | "laptop") {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_")));
+  return spawnSync("node", [ENTRY, ...args], { encoding: "utf8", input: "", env: { ...env, FORGE_SIDE: side } });
+}
+// A command line of the help: two spaces, the command.
+const lists = (text: string, cmd: string) => new RegExp(`^ {2}${cmd}\\b`, "m").test(text);
+
+test("on the human's machine the help lists the laptop's commands only", () => {
+  for (const args of [[], ["--help"]]) {
+    const r = forge(args, "laptop");
+    assert.equal(r.status, 0);
+    for (const cmd of ["install", "update", "ship", "fetch", "remove", "destroy", "team up"]) assert.ok(lists(r.stdout, cmd), cmd);
+    for (const cmd of ["setup", "api serve", "team converge", "upload-pack", "open"]) assert.ok(!lists(r.stdout, cmd), cmd);
+    assert.match(r.stdout, /^forge help host: the commands the host runs$/m);
+  }
+});
+
+test("on the host the help lists what a human runs there, not what forge calls", () => {
+  const r = forge([], "host");
+  assert.equal(r.status, 0);
+  for (const cmd of ["setup", "team converge", "image build", "list"]) assert.ok(lists(r.stdout, cmd), cmd);
+  for (const cmd of ["api serve", "install", "hc-exec"]) assert.ok(!lists(r.stdout, cmd), cmd);
+  assert.match(r.stdout, /^forge help internal: the commands forge itself calls$/m);
+});
+
+test("forge help internal and forge help host, on either side", () => {
+  for (const side of ["laptop", "host"] as const) {
+    const internal = forge(["help", "internal"], side);
+    assert.equal(internal.status, 0);
+    assert.ok(lists(internal.stdout, "api serve"), side);
+    assert.ok(lists(internal.stdout, "team tickets-read"), side);
+    assert.ok(!lists(internal.stdout, "setup"), side);
+    const host = forge(["help", "host"], side);
+    assert.equal(host.status, 0);
+    assert.ok(lists(host.stdout, "setup"), side);
+  }
+});
+
+test("a host command typed on the human's machine says where it runs and what does it from here", () => {
+  const r = forge(["setup"], "laptop");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^Error: forge setup runs on the host \(.*forge install.*\)$/m);
+});

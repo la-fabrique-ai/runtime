@@ -57,8 +57,14 @@ of `forge tickets`.
   read. Do what the message says (update herdr-core from https://herdr.dev,
   or update forge for a newer line), then run it again: the machines are
   added at that second run.
-- **`herdr --remote` fails the first time:** run it in a real terminal; it
-  asks before installing herdr on the host.
+- **`forge update` refuses a host whose install is not finished:** run the
+  command it names (`forge install`, or `forge install --host <name>`), which
+  resumes the install where it stopped; `forge update` works once it is done.
+- **`forge remove` says it cannot tell whether work was left on a host:** the
+  host, or its control container, did not answer (exit code 2). Start it (a
+  local VM after a reboot: `limactl start forge-local`), check with
+  `forge tickets`, then run `forge remove` again; `--force` removes it without
+  knowing, after a question.
 - **A clone stops on `smudge filter lfs failed`** (a repository with Git LFS
   files, without `lfs`): the container was provisioned by an older
   forge, whose git-lfs configuration downloads LFS objects the mirror does not

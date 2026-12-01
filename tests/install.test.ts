@@ -9,10 +9,11 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { cmdInstall } from "../cli/lib/commands/install.ts";
 import { ForgeError } from "../cli/lib/context.ts";
+import { HostUnreachable } from "../cli/lib/laptop/remote.ts";
 import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../cli/lib/laptop/cloud.ts";
 import {
-  forgeKeyPath, hostDir, inventoryPath, knownHostsPath, loadHosts, relayClientKeyPath, relayInventoryPath, relayLinkPath,
-  saveHost, type InstallStep, type LaptopHost,
+  forgeKeyPath, hostDir, inventoryPath, knownHostsPath, loadHosts, preferencesPath, relayClientKeyPath, relayInventoryPath,
+  relayLinkPath, saveHost, type InstallStep, type LaptopHost,
 } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
 import { hostKeyOf, withKnownHosts } from "./lib/fake-known-hosts.ts";
@@ -43,7 +44,6 @@ const KEY2 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKeyTwo alice@work";
 const OPTS = { checkout: CHECKOUT, lima: { sleep: async () => {}, freePort: async () => 60022 } };
 const REMOTE = { ...OPTS, remote: "203.0.113.10" };
 const ALL: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"];
-const HERDR_LOCAL = ["herdr", "--remote", "forge-local", "--remote-keybindings", "server"];
 const INCLUDE = "Add `Include config.d/agent-forge.config` at the top of ~/.ssh/config?";
 const LINK = `Link ~/.local/bin/forge to ${CHECKOUT}/cli/forge?`;
 const RETRY = "forge-acme: the first connection never succeeded";
@@ -136,7 +136,7 @@ async function finishedLocal(world: World): Promise<void> {
   assert.deepEqual(loadHosts()[0].done, ALL);
 }
 
-test("a first local install runs every step in order and ends in herdr", async () => {
+test("a first local install runs every step in order", async () => {
   const world: World = { vm: null };
   const ctx = laptop(world, { rules: [NO_TOKEN], answers: [1, "tok-123", 1] });
   assert.equal(await cmdInstall(ctx, OPTS), 0);
@@ -149,7 +149,6 @@ test("a first local install runs every step in order and ends in herdr", async (
     ["ansible-playbook", "-i", inventoryPath("forge-local"), `${CHECKOUT}/ansible/site.yml`],
     ["ssh", "-o", "ForwardAgent=no", "forge-local", "--", "'forge' 'setup'"],
     ["ssh", "-o", "ForwardAgent=no", "-t", "forge-local", "--", "'forge' 'image' 'build'"],
-    HERDR_LOCAL,
   ]);
   // From the checkout: an ansible.cfg in the developer's current directory is
   // never read. Pipelining: one SSH session per task instead of several.
@@ -167,6 +166,9 @@ test("a first local install runs every step in order and ends in herdr", async (
   assert.ok(called(ctx).some((c) => c.includes("forge-local -- 'git' 'config' '--global' 'user.name' 'Alice Example'")));
 
   const [h] = loadHosts();
+  // When the whole playbook ran: forge update reads it.
+  assert.ok(Number.isFinite(Date.parse(h.playbookAt ?? "")), JSON.stringify(h));
+  delete h.playbookAt;
   assert.deepEqual(h, {
     name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge", admin: "alice",
     adminKey: join(home, ".lima/_config/user"), exposure: "local", done: ALL, deployed: HEAD,
@@ -273,7 +275,6 @@ test("a re-run of a finished host updates it", async () => {
     `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
     "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
     "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
-    HERDR_LOCAL.join(" "),
   ]);
   assert.ok(called(ctx).some((c) => c.includes("forge-local -- 'forge' 'image' 'commit'")));
   // VM, inventory, identity and login are skipped.
@@ -332,7 +333,6 @@ test("a resume after a setup failure with the same checkout skips the playbook",
   assert.deepEqual(attached(ctx), [
     "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
     "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
-    HERDR_LOCAL.join(" "),
   ]);
 });
 
@@ -341,7 +341,6 @@ const replayed = (): string[] => [
   `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
   "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
   "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
-  HERDR_LOCAL.join(" "),
 ];
 
 test("a resume after a setup failure with an inventory edited since re-runs the playbook", async () => {
@@ -380,7 +379,6 @@ test("a resume after a setup failure with a new checkout commit re-runs playbook
       `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
       "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
       "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
-      HERDR_LOCAL.join(" "),
     ], rule.stdout ?? rule.stderr);
     assert.ok(!called(ctx).some((c) => c.includes("'git' 'config'") || c.includes("'test' '-e'")));
     const h = loadHosts()[0];
@@ -527,7 +525,7 @@ test("a remote install asks its questions once and saves them first", async () =
   assert.equal(await cmdInstall(second, REMOTE), 0);
   assert.deepEqual(asked(second), [RETRY, INCLUDE, LINK, TELEMETRY()]);
   assert.ok(!called(second).some((c) => c.startsWith("limactl")));
-  assert.deepEqual(second.attachCalls.at(-1)?.argv, ["herdr", "--remote", "forge-acme", "--remote-keybindings", "server"]);
+  assert.match(second.out_lines.at(-1) ?? "", /^Next: .*forge team up --host forge-acme$/);
   // The agent and the admin key reach the inventory, the agent the SSH block.
   const inventory = readFileSync(inventoryPath("forge-acme"), "utf8");
   assert.match(inventory, /-o 'IdentityAgent=\/run\/agent.sock'/);
@@ -629,7 +627,7 @@ test("a remote re-run finds its host by address or by name", async () => {
     const ctx = laptop(world);
     assert.equal(await cmdInstall(ctx, opts), 0);
     assert.deepEqual(asked(ctx), []);
-    assert.equal(ctx.attachCalls.at(-1)?.argv[2], "forge-acme");
+    assert.match(ctx.out_lines.at(-1) ?? "", /--host forge-acme$/);
   }
   assert.equal(loadHosts().length, 1);
 });
@@ -673,7 +671,7 @@ test("no option updates forge-local when it is listed, without asking", async ()
   const ctx = laptop(world);
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.ok(!asked(ctx).includes(WHICH));
-  assert.deepEqual(ctx.attachCalls.at(-1)?.argv, HERDR_LOCAL);
+  assert.match(ctx.out_lines.at(-1) ?? "", /--host forge-local$/);
 });
 
 test("no option and only remote hosts listed asks which host", async () => {
@@ -683,7 +681,7 @@ test("no option and only remote hosts listed asks which host", async () => {
   assert.equal(await cmdInstall(update, OPTS), 0);
   assert.equal(update.err_lines.find((l) => l.startsWith(WHICH)), `${WHICH}> [forge-acme | a new local VM (forge-local)]`);
   assert.ok(!called(update).some((c) => c.startsWith("limactl")));
-  assert.equal(update.attachCalls.at(-1)?.argv[2], "forge-acme");
+  assert.match(update.out_lines.at(-1) ?? "", /--host forge-acme$/);
 
   const local = laptop(world, { answers: [2, 2] });
   assert.equal(await cmdInstall(local, OPTS), 0);
@@ -959,9 +957,9 @@ test("nothing is written outside forge's directories without a confirmation", as
   assert.deepEqual(diff.outside, []);
   assert.equal(existsSync(join(home, ".local/bin")), false);
 
-  // A yes for Herdr App's telemetry: its settings file, and nothing else outside.
+  // A yes for Herdr App's telemetry, asked again: its settings file, and nothing else outside.
   before = snapshot(home);
-  assert.equal(await cmdInstall(laptop(world, { answers: [2, 1] }), OPTS), 0);
+  assert.equal(await cmdInstall(laptop(world, { answers: [2, 1] }), { ...OPTS, askAgain: true }), 0);
   assert.deepEqual(changedOutsideForge(before, snapshot(home)).outside, [".config/herdr-app/settings.json"]);
 });
 
@@ -975,13 +973,12 @@ test("a yes turns Herdr App's telemetry off in a new settings file, once", async
   assert.deepEqual(asked(ctx), [LINK, TELEMETRY()]);
   assert.deepEqual(JSON.parse(readFileSync(settingsFile(), "utf8")), { telemetry: false });
   assert.ok(ctx.out_lines.includes("  Herdr App telemetry: off"), ctx.out_lines.join("\n"));
-  assert.deepEqual(ctx.attachCalls.at(-1)?.argv, HERDR_LOCAL);
 
-  // Already off: not asked again, not written again.
+  // Already off: not asked again, not written again (the link's no is remembered).
   const before = statSync(settingsFile());
-  const again = laptop(world, { answers: [2] });
+  const again = laptop(world);
   assert.equal(await cmdInstall(again, OPTS), 0);
-  assert.deepEqual(asked(again), [LINK]);
+  assert.deepEqual(asked(again), []);
   assert.equal(statSync(settingsFile()).ino, before.ino);
   assert.equal(statSync(settingsFile()).mtimeMs, before.mtimeMs);
   assert.ok(again.out_lines.includes("  Herdr App telemetry: already off"), again.out_lines.join("\n"));
@@ -999,13 +996,18 @@ test("a no, or no answer, leaves Herdr App's settings alone and goes on", async 
   writeFileSync(join(home, ".ssh/config"), "Include config.d/*\n");
   const world: World = { vm: null };
   for (const answer of [2, null]) {
+    // Each answer from no answers on record.
+    rmSync(preferencesPath(), { force: true });
     const ctx = laptop(world, { answers: [2, answer] });
     assert.equal(await cmdInstall(ctx, OPTS), 0);
     assert.deepEqual(asked(ctx), [LINK, TELEMETRY()]);
     assert.equal(existsSync(settingsFile()), false);
     assert.ok(ctx.out_lines.includes("  Herdr App telemetry: declined"), ctx.out_lines.join("\n"));
-    assert.deepEqual(ctx.attachCalls.at(-1)?.argv, HERDR_LOCAL);
   }
+  // No answer (no terminal) is not a no: asked again on the next run.
+  const next = laptop(world);
+  assert.equal(await cmdInstall(next, OPTS), 0);
+  assert.deepEqual(asked(next), [TELEMETRY()]);
 });
 
 test("a settings file forge cannot read as a JSON object is left alone, without a question", async () => {
@@ -1109,7 +1111,6 @@ test("a new cloud host: settings asked, infra applied, address recorded, contrib
     ...playbooks(),
     `ssh -o UserKnownHostsFile=${knownHostsPath()} -o IdentitiesOnly=yes -o ForwardAgent=no -i ${forgeKeyPath("forge-dev")} ` +
     "ubuntu@203.0.113.21 -- 'sudo' '-u' 'forge-relay' '/usr/local/bin/forge-relay' 'setup'",
-    "herdr --remote forge-dev --remote-keybindings server",
   ]);
   // No forge setup, no image, and never this machine's git identity: the dev VM commits as the bot.
   assert.ok(!called(ctx).some((c) =>
@@ -1268,7 +1269,6 @@ test("a re-run of a finished cloud host applies OpenTofu, the playbooks and the 
     galaxy(),
     ...playbooks(),
     relaySetupCall(),
-    "herdr --remote forge-dev --remote-keybindings server",
   ]);
   // This machine's address may have moved since the last run.
   assert.equal(loadCloudSettings("forge-dev").sshCidr, "198.51.100.8/32");
@@ -1285,7 +1285,8 @@ test("a re-run of a finished cloud host applies OpenTofu, the playbooks and the 
     `-o ForwardAgent=no -i ${forgeKeyPath("forge-dev")} ubuntu@203.0.113.21 true`), called(ctx).join("\n"));
   // The tokens kept: their files are only checked.
   assert.ok(!called(ctx).some((c) => c.includes("cat > .config/agent-forge/claude-token") || c.includes("github-token.new")), called(ctx).join("\n"));
-  assert.deepEqual(asked(ctx), [KEEP_OR_PASTE, LINK, TELEMETRY()]);
+  // The link and the telemetry, declined at the first run, are not asked again.
+  assert.deepEqual(asked(ctx), [KEEP_OR_PASTE]);
   assert.ok(ctx.out_lines.includes("  relay setup: already there"), ctx.out_lines.join("\n"));
   assert.deepEqual(loadHosts()[0].done, CLOUD_ALL);
 });
@@ -1333,4 +1334,50 @@ test("an install copies the forge mod on every run and leaves an existing keys.j
     assert.equal(readFileSync(join(app, "mods/forge", f), "utf8"), readFileSync(join("herdr/mods/forge", f), "utf8"), f);
   }
   assert.equal(readFileSync(join(app, "keys.json"), "utf8"), '{ "my": "shortcuts" }\n');
+});
+
+// The terminal interface goes (decision 59): install ends on its summary and
+// one line saying what comes next, by whether the host has a project.
+test("install opens nothing and ends on the line that says what comes next", async () => {
+  const noProject: ExecRule = { match: "'forge' 'team' 'status' '--json' '--quick'", code: 1, stderr: "Error: no project in /x/config.json\n" };
+  const world: World = { vm: null };
+  const ctx = laptop(world, { rules: [noProject], answers: [1, 1, 1] });
+  assert.equal(await cmdInstall(ctx, OPTS), 0);
+  assert.ok(!ctx.attachCalls.some((a) => a.argv[0] === "herdr"), attached(ctx).join("\n"));
+  assert.equal(ctx.out_lines.at(-1), "Next: declare a project (docs/project.md), then forge team up --host forge-local");
+
+  const again = laptop(world);
+  assert.equal(await cmdInstall(again, OPTS), 0);
+  assert.equal(again.out_lines.at(-1), "Next: forge team up --host forge-local");
+});
+
+test("a question answered no is not asked again, and the summary says how to answer it", async () => {
+  const world: World = { vm: null };
+  const first = laptop(world, { answers: [1, 2, 1] });
+  assert.equal(await cmdInstall(first, OPTS), 0);
+  assert.deepEqual(asked(first), [INCLUDE, LINK, TELEMETRY()]);
+
+  const second = laptop(world);
+  assert.equal(await cmdInstall(second, OPTS), 0);
+  assert.ok(!asked(second).includes(LINK), asked(second).join("\n"));
+  assert.ok(second.out_lines.includes("  declined: the ~/.local/bin/forge link (forge install --ask-again asks again)"),
+    second.out_lines.join("\n"));
+
+  const third = laptop(world, { answers: [1] });
+  assert.equal(await cmdInstall(third, { ...OPTS, askAgain: true }), 0);
+  assert.ok(asked(third).includes(LINK), asked(third).join("\n"));
+  assert.equal(readlinkSync(join(home, ".local/bin/forge")), `${CHECKOUT}/cli/forge`);
+});
+
+// A host that does not answer (ssh's 255) is HostUnreachable: forge exits 2 (the maintainer's rule).
+test("a host that does not answer at a step is said unreachable, not refused", async () => {
+  const world: World = { vm: null };
+  await finishedLocal(world);
+  const ctx = laptop(world, { rules: [{ match: TOKEN_PROBE, code: 255, stderr: "ssh: connect to host: Connection refused" }] });
+  await assert.rejects(cmdInstall(ctx, OPTS), (e: Error) => e instanceof HostUnreachable && /does not answer/.test(e.message));
+  // No token is asked of a host that did not answer.
+  assert.ok(!asked(ctx).includes("Claude token"), asked(ctx).join("\n"));
+
+  const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1], attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
+  await assert.rejects(cmdInstall(remote, REMOTE), (e: Error) => e instanceof HostUnreachable);
 });

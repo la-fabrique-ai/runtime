@@ -1,0 +1,139 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cmdUpdate } from "../cli/lib/commands/update.ts";
+import { HC_MIN_VERSION } from "../cli/lib/hc.ts";
+import { inventoryPath, loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "forge-update-"));
+  process.env.FORGE_HOME = home;
+  delete process.env.XDG_CONFIG_HOME;
+  delete process.env.XDG_DATA_HOME;
+});
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+  delete process.env.FORGE_HOME;
+});
+
+const CHECKOUT = "/src/agent-forge";
+const OLD = "1111111111111111111111111111111111111111";
+const NEW = "2222222222222222222222222222222222222222";
+const NOW = new Date("2026-12-01T12:00:00Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+
+function host(o: Partial<LaptopHost> = {}): LaptopHost {
+  const h: LaptopHost = {
+    name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge", admin: "alice",
+    adminKey: "/keys/lima", exposure: "local", done: ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"],
+    deployed: OLD, playbookAt: daysAgo(3), ...o,
+  };
+  saveHost(h);
+  return h;
+}
+
+const ROWS = JSON.stringify({ members: [{ name: "agent-control", present: true }] });
+const rules = (head = NEW, ancestor = 1): ExecRule[] => [
+  { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${head}\n` },
+  { match: `merge-base --is-ancestor ${OLD} ${head}`, code: ancestor === 0 ? 1 : 0 },
+  { match: `merge-base --is-ancestor ${head} ${OLD}`, code: ancestor },
+  { match: "hc --version", stdout: `hc ${HC_MIN_VERSION}\n` },
+  { match: "'forge' 'team' 'status' '--json'", stdout: ROWS },
+  { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
+];
+const run = (ctx: FakeContext, o: { host?: string } = {}) => cmdUpdate(ctx, { checkout: CHECKOUT, now: () => NOW, ...o });
+const attached = (ctx: FakeContext) => ctx.attachCalls.map((a) => a.argv.join(" "));
+
+test("update deploys with the forge-deploy tag only, then runs setup, then converges", async () => {
+  host();
+  const ctx = fakeContext({ rules: rules() });
+  assert.equal(await run(ctx), 0);
+  const a = attached(ctx);
+  const plays = a.filter((c) => c.startsWith("ansible-playbook"));
+  assert.deepEqual(plays, [
+    `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml --tags forge-deploy --skip-tags always`,
+  ]);
+  const play = a.indexOf(plays[0]);
+  const setup = a.findIndex((c) => c.endsWith("'forge' 'setup'"));
+  const converge = a.findIndex((c) => c.endsWith("'forge' 'team' 'converge'"));
+  assert.ok(play >= 0 && play < setup && setup < converge, a.join("\n"));
+  assert.ok(ctx.out_lines.includes("forge-local: forge 1111111 → 2222222"), ctx.out_lines.join("\n"));
+  assert.equal(loadHosts()[0].deployed, NEW);
+  assert.ok(!ctx.out_lines.some((l) => l.includes("the whole playbook")), ctx.out_lines.join("\n"));
+});
+
+test("a host whose install is not finished is refused before any call", async () => {
+  host({ done: ["vm", "inventory"] });
+  const ctx = fakeContext({ rules: rules() });
+  await assert.rejects(run(ctx), /forge-local's install is not finished: forge install/);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test("an older checkout asks before going back, and stops on no", async () => {
+  host({ deployed: OLD });
+  const ctx = fakeContext({ rules: rules(NEW, 0), answers: [2] });
+  assert.equal(await run(ctx), 1);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith("Deploy an older forge on forge-local?")), ctx.err_lines.join("\n"));
+  assert.ok(ctx.out_lines.some((l) => l.includes("2222222") && l.includes("1111111")), ctx.out_lines.join("\n"));
+  assert.deepEqual(ctx.attachCalls, []);
+});
+
+test("a whole playbook older than 30 days is pointed out; one of 3 days is not", async () => {
+  host({ playbookAt: daysAgo(40) });
+  const ctx = fakeContext({ rules: rules() });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.out_lines.includes("the whole playbook last ran 40 days ago: forge install --host forge-local also updates the system"),
+    ctx.out_lines.join("\n"));
+});
+
+test("a host that does not answer the playbook exits 2", async () => {
+  host();
+  const ctx = fakeContext({ rules: rules(), attachRules: [{ match: "ansible-playbook", code: 4 }] });
+  assert.equal(await run(ctx), 2);
+  assert.ok(!attached(ctx).some((c) => c.endsWith("'forge' 'setup'")));
+});
+
+test("a cloud host is deployed and nothing more", async () => {
+  host({ name: "forge-dev", kind: "cloud", done: ["vm", "inventory", "playbook", "ssh", "claude", "relay"] });
+  const ctx = fakeContext({ rules: rules() });
+  assert.equal(await run(ctx, { host: "forge-dev" }), 0);
+  const a = attached(ctx);
+  assert.ok(a.some((c) => c.startsWith("ansible-playbook") && c.includes("--tags forge-deploy")), a.join("\n"));
+  assert.ok(!a.some((c) => c.includes("'forge' 'setup'") || c.includes("converge")), a.join("\n"));
+  assert.ok(ctx.out_lines.some((l) => l.includes("cloud host")), ctx.out_lines.join("\n"));
+});
+
+test("a host running a commit this checkout does not know asks too, with both versions", async () => {
+  host({ deployed: OLD });
+  const ctx = fakeContext({ rules: [
+    { match: `merge-base --is-ancestor`, code: 128, stderr: "fatal: Not a valid commit name" }, ...rules(NEW),
+  ], answers: [2] });
+  assert.equal(await run(ctx), 1);
+  assert.ok(ctx.out_lines.some((l) => l.includes("2222222") && l.includes("1111111")), ctx.out_lines.join("\n"));
+  assert.deepEqual(ctx.attachCalls, []);
+});
+
+test("a host that stops answering after the converge exits 2", async () => {
+  host();
+  let status = 0;
+  const ctx = fakeContext({ rules: [
+    { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${NEW}\n` },
+    { match: `merge-base --is-ancestor ${OLD} ${NEW}`, code: 0 },
+    { match: "hc --version", stdout: `hc ${HC_MIN_VERSION}\n` },
+    { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
+  ] });
+  const exec = ctx.exec;
+  // The status before the converge answers; the one after does not.
+  ctx.exec = async (argv, o) => {
+    if (argv.join(" ").includes("'forge' 'team' 'status' '--json'")) {
+      ctx.calls.push(argv);
+      return ++status === 1 ? { code: 0, stdout: ROWS, stderr: "" } : { code: 255, stdout: "", stderr: "ssh: connect to host: Connection refused" };
+    }
+    return exec(argv, o);
+  };
+  assert.equal(await run(ctx), 2);
+});

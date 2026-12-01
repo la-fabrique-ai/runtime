@@ -50,30 +50,30 @@ test("ansible core 2.19.1 is too old", async () => {
   assert.match(msg, /brew install ansible\b/);
 });
 
-test("missing herdr on darwin suggests brew install herdr", async () => {
-  const msg = await problem(with_("herdr --version", { code: 127 }), "remote", "darwin");
+// herdr is a cloud host's prerequisite only: forge cloud start opens its agent in it.
+test("missing herdr for a cloud host on darwin suggests brew install herdr", async () => {
+  const msg = await problem(CLOUD.map((r) => (r.match === "herdr --version" ? { match: r.match, code: 127 } : r)), "cloud", "darwin");
   assert.match(msg, /brew install herdr/);
   assert.doesNotMatch(msg, /brew install .*(lima|ansible)/);
 });
 
 test("on darwin the missing tools share one brew line", async () => {
-  const rules = with_("herdr --version", { code: 127 });
+  const rules = with_("ansible-galaxy --version", { code: 127 });
   const both = rules.map((r) => (r.match === "limactl --version" ? { match: r.match, code: 127 } : r));
   const msg = await problem(both, "lima", "darwin");
   assert.equal(msg.match(/brew install/g)?.length, 1);
-  assert.match(msg, /brew install lima herdr/);
+  assert.match(msg, /brew install lima ansible/);
 });
 
 test("on linux the install lines come from the README", async () => {
   const rules = GOOD.map((r) =>
-    r.match === "limactl --version" || r.match === "herdr --version" || r.match === "ansible-galaxy --version"
+    r.match === "limactl --version" || r.match === "ansible-galaxy --version"
       ? { match: r.match, code: 127 }
       : r);
   const msg = await problem(rules, "lima", "linux");
   assert.match(msg, /github\.com\/lima-vm\/lima\/releases/);
   assert.match(msg, /2\.1\.2/);
   assert.match(msg, /pipx install ansible-core/);
-  assert.match(msg, /https:\/\/herdr\.dev/);
   assert.doesNotMatch(msg, /brew/);
 });
 
@@ -89,10 +89,10 @@ test("a missing git is reported without an install line", async () => {
 });
 
 test("two problems are both listed", async () => {
-  const rules = with_("herdr --version", { code: 127 }).map((r) =>
+  const rules = with_("git --version", { code: 127 }).map((r) =>
     r.match === "ssh -V" ? { match: r.match, code: 127 } : r);
   const msg = await problem(rules, "remote", "darwin");
-  assert.match(msg, /herdr/);
+  assert.match(msg, /git/);
   assert.match(msg, /ssh/);
 });
 
@@ -121,4 +121,9 @@ test("cloud: tofu older than 1.10.0 and aws-cli v1 are refused", async () => {
   assert.match(await problem(old, "cloud", "linux"), /1\.9\.2[^]*1\.10\.0/);
   const v1 = CLOUD.map((r) => (r.match === "aws --version" ? { match: r.match, stdout: "aws-cli/1.32.0 Python/3.9\n" } : r));
   assert.match(await problem(v1, "cloud", "linux"), /AWS CLI/);
+});
+
+// The terminal interface left the laptop (decision 59): herdr is no prerequisite.
+test("a machine without herdr passes the prerequisites", async () => {
+  await checkPrerequisites(fakeContext({ rules: with_("herdr --version", { code: 127 }) }), "lima", "darwin");
 });

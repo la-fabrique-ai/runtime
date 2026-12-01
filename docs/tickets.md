@@ -98,7 +98,7 @@ It refreshes the origin mirrors with your forwarded SSH agent, brings the
 Pilot's clones up to date from them, starts the **Pilot** if its session does
 not run, and tells it you open `T-1`. The Pilot
 is a Claude Code session in the control container (its `agent` terminal: open
-it in Herdr App, or with `forge open`); `forge team up` starts it too. It
+it in Herdr App); `forge team up` starts it too. It
 reads the code in its own clones, asks you its questions in rounds, each with
 the answer it proposes, and writes three files in the ticket's folder:
 `spec.md` (the spec), `answers.md` (your answers) and `split.md` (the split it

@@ -51,7 +51,11 @@ const cloneArgs = (name: string, as: string): string => JSON.stringify({ name, a
 // What the install does about the bar, as a line for its summary. Nothing is
 // written unless the displayed layout is one the app ships, without the bar, and
 // the person agrees: in every other case, the command or the block to add is shown.
-export async function anchorForgeBar(ctx: Context): Promise<string> {
+// `declined`: the human answered no to the copy once (preferences.json): not
+// asked again, `decline` records a new no.
+export async function anchorForgeBar(
+  ctx: Context, prefs: { declined: boolean; decline: () => void } = { declined: false, decline: () => {} },
+): Promise<string> {
   const status = await ctx.exec(["herdr-app", "status"], { timeoutMs: 10_000 });
   let layout: unknown;
   try {
@@ -76,7 +80,10 @@ export async function anchorForgeBar(ctx: Context): Promise<string> {
   const as = copyName();
   const command = `herdr-app do layout.clone '${cloneArgs(layout, as)}'`;
   const question = `Herdr App shows the layout ${layout}, which it ships and which cannot take the forge bar. Copy it as ${as} and show the copy? The app never updates a copy again.`;
-  if ((await ctx.prompt.pick(question, ["yes", "no"])) !== 1) {
+  if (prefs.declined) return "declined";
+  const answer = await ctx.prompt.pick(question, ["yes", "no"]);
+  if (answer !== 1) {
+    if (answer === 2) prefs.decline();
     ctx.out(`The forge bar stays out: to show it, run ${command}`);
     return "declined";
   }

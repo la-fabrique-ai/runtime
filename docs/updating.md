@@ -6,22 +6,28 @@ From your machine, in the agent-forge checkout:
 
 ```bash
 git pull
-./cli/forge install
+forge update
 ```
 
-For a remote host, `forge install --host forge-acme`. On a finished host,
-`forge install` updates it: the playbook (which deploys the checkout's
-`forge` and upgrades Incus within its channel), `forge setup`, and the image
-build when the image's inputs changed (it asks when it cannot tell).
+`forge update` (`--host <name>` for a host other than the only one) deploys
+the checkout's `forge` on the host and nothing else of the playbook, runs
+`forge setup`, then does what `forge team up` does: the project's containers
+and their Herdr App machines. It ends on one summary, `<host>: forge <old> →
+<new>`, after the team's own lines. When the checkout is older than what the
+host runs, it says both versions and asks before going back. A host whose
+install did not finish is refused, with the command that resumes it.
 
-From a project of the ticket-driven forge's part 2: its branches do not record
-what they stand on yet, so a stack under way is rebased once, from the bottom,
-before its QA. A ticket left in `qa` gets these rebases, then its QA.
+When it says that the Pilot's instructions changed, `forge pilot <ticket>
+--fresh` gives the Pilot a new session that reads them.
 
-`forge ship` takes a ticket now, no longer a sub-task. A branch shipped before
-this version is shipped again by its ticket: `forge ship <ticket>`. Your clone
-has no record yet of what it pushed, so a branch that must be rewritten shows
-the commits it would replace and asks first.
+`forge install` keeps the whole playbook: the system's own updates (packages,
+Incus within its channel, the hardening, the firewall), `forge setup`, and the
+`agent-base` image when its inputs changed (it asks when it cannot tell).
+`forge update` builds no image. Run `forge install --host <name>`:
+
+- when `forge update` says the whole playbook last ran more than 30 days ago;
+- after a change to the host's inventory;
+- when a release changes what builds the image.
 
 ## Release notes: the ticket-driven model
 

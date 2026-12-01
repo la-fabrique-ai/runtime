@@ -9,6 +9,8 @@
     password: "!"   # locked: SSH keys only
     create_home: true
   register: forge_users_account
+  # forge update aussi : la release et forge-api lisent son home et son uid.
+  tags: [forge-deploy]
 
 - name: Restrict the forge user's home to its owner
   # os_hardening sets existing homes to 0700 on every run. A home created

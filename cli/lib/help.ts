@@ -1,0 +1,134 @@
+// L'aide par machine (first install, §6.2, décision 71) : sur la machine de
+// l'humain, ses commandes, groupées par moment ; sur l'hôte, celles qu'un
+// humain y lance. Les commandes que forge appelle lui-même sont une troisième
+// liste. `forge help laptop|host|internal` montre chacune, des deux côtés.
+import type { Side } from "./side.ts";
+
+const LAPTOP = `Usage: forge <command> [args]   (on your computer)
+
+Start
+  install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
+                                    Install or update a forge host, its system included: the local Lima VM
+                                    by default, a new remote VM with --remote, an installed host with --host;
+                                    the shared SSH connection lasts 8h after its last use, or --ssh-persist
+                                    (30m, 2d); --ask-again asks the questions answered no before
+  update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
+                                    what team up does (forge install also updates the system)
+  team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
+                                    (team assign, release, status and sync also work from here, over SSH)
+
+Work
+  briefs [--host <name>]            The brief sets on the host
+  briefs show <set>[/<path>] [--json] [--host <name>]
+                                    A set's files, or one text file
+  briefs push <folder> [--name <set>] [--host <name>]
+                                    Deposit a folder as a brief set (without .git nor what .gitignore ignores)
+  briefs pull <folder> [--name <set>] [--host <name>]
+                                    Bring back the briefs the Pilot wrote, never over a file you changed
+  pilot <ticket> [--fresh] [--host <name>]
+                                    Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
+                                    (--fresh: in a new session)
+  tickets [<status>…] [--json] [--host <name>]
+                                    The tickets under way, and what waits for you
+  ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
+                                    One ticket whole: briefs, sub-tasks, requests, comments
+  answer <ticket> <n> [--host <name>]
+                                    Answer a request (the answer on stdin, or typed at the terminal)
+  retry <ticket> [--host <name>]    The orchestrator tries a stuck ticket again at its next turn (forge tickets
+                                    says why it is stuck)
+  cancel <ticket> [--host <name>]   Cancel a ticket (asks first): its executor is released, its branches stay
+  team status [--json] [--host <name>]
+                                    Each container: its mission, its session, the orchestrator's state
+
+Ship
+  fetch [<ticket>] [--host <name>]  Fetch the agents' branches into this clone and list the sub-tasks (with a
+                                    ticket, its stack)
+  ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
+                                    sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
+  comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
+  sync [--watch [<minutes>]] [--json] [--host <name>]
+                                    Refresh the host's mirrors (those without a deploy key, through
+                                    your SSH agent) and tell it which pull requests are merged; --watch
+                                    repeats it every 5 minutes (or <minutes>, 1 to 60)
+
+Machines
+  remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
+                                    not fetched): a local VM is deleted, a remote one is left as it is
+  destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what
+                                    forge put here (asks first); the tools and this checkout stay
+  cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
+                                    that install)
+  cloud start|stop|rebuild [--host <name>]
+                                    Start the VMs and open herdr, stop them (disks kept), or replace
+                                    the dev VM with a new one (its disk is lost)
+  cloud rebuild-relay [--host <name>]
+                                    Replace the relay with a new one: a new bot token, push key and
+                                    signing key
+
+A bracketed argument is asked for when you leave it out, as a numbered menu.
+With no terminal on stdin (scripts, CI) nothing is asked and the command
+exits with this usage instead.
+forge help host: the commands the host runs`;
+
+const HOST = `Usage: forge <command> [args]   (on the forge host)
+
+  setup                             Create or update forge's Incus project, bridge, ACLs and profiles,
+                                    the egress proxy (forge-proxy) and its allowlist
+  team converge                     Create or update the project's containers (the control container and its
+                                    orchestrator, the executors and their clones), the repositories' mirrors
+  team status [--json] [--quick]    Each container: its mission, its session, the orchestrator's state
+  team assign <executor> <sub-task> [--repository <name>] [--base <ref>]
+                                    The human's hand: give an executor a sub-task, the instruction read from stdin
+                                    (a fresh session), without the orchestrator
+  team release <executor>           Free an executor (its branch and clone stay)
+  team sync <repository>            Refresh a repository's origin mirror (needs the forwarded SSH agent)
+  image build                       Build the agent-base image (Ansible, through Incus)
+  egress [<owner/repo>] [strict|open]
+                                    Show or switch a stopped container's egress
+  egress log [<owner/repo>]         Show the proxy's recent requests (old lines may name the
+                                    wrong container: addresses are reused)
+  list                              Show all containers: repo, mode, egress, state, build
+  stop [<owner/repo>] [--force]     Stop a container (blocked on dirty/unpushed WIP unless --force)
+  delete [<owner/repo>] [--force]   Delete a container (blocked on dirty/unpushed WIP unless --force; --force also skips
+                                    the "no forge metadata" confirmation)
+  completion bash                   Print a bash completion function (eval it in ~/.bashrc)
+
+forge help internal: the commands forge itself calls`;
+
+const INTERNAL = `The commands forge itself calls (a human seldom types them)
+
+  api serve                         Answer the project containers' requests (the forge-api user service runs it)
+  notify <container> memory-kill --pid <n> --rss-kib <n>
+                                    Tell an executor's session that the memory watchdog killed one of its
+                                    processes (the watchdog runs it; the agents have no such verb)
+  upload-pack <container> [<path>]  Serve a container's repository to git fetch (forge fetch calls it)
+  hc-exec <container> <line>        The host's end of a Herdr App machine (forge hc-via calls it)
+  hc-via <host alias> <container> <line>
+                                    The computer's end of a Herdr App machine (Herdr App runs it)
+  image commit                      Print the commit agent-base was built from (forge install reads it)
+  completion repos                  List managed owner/repo, one per line (the completion reads it)
+  team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
+  team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>
+                                    Read by forge fetch and forge ship
+  team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket> | answer <ticket> <n>
+                                    Read by forge fetch, forge ship, forge comments, forge cancel and forge answer
+  team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+                                    Called by forge briefs: an archive on stdin or stdout
+  team pr-states <ticket>           Called by forge sync: a JSON array of merged sub-tasks on stdin
+  team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
+                                    Called by forge tickets, forge ticket and forge briefs: one JSON line, version 1
+  team retry <ticket>               Called by forge retry: forget the orchestrator's waits for a ticket
+  relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
+  relay pr <task> --title <text> --body-file <file|->
+  relay comment <pr> --body-file <file|->
+  relay reply <pr> <comment-id> --body-file <file|->
+  relay read <number>
+  relay ci <pr> [<job-id>]          The dev VM agent's pull requests, comments and CI, through the relay`;
+
+export type HelpList = "laptop" | "host" | "internal";
+
+export function help(list: HelpList): string {
+  return list === "laptop" ? LAPTOP : list === "host" ? HOST : INTERNAL;
+}
+
+export const helpFor = (side: Side): string => help(side);

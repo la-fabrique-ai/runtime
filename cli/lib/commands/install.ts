@@ -7,7 +7,7 @@
 // (playbook, setup and image again; a cloud host's are OpenTofu, the
 // playbooks and the relay's setup).
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync,
   statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -30,22 +30,23 @@ import {
 } from "../laptop/lima.ts";
 import { anchorForgeBar } from "../laptop/herdr-bar.ts";
 import { checkPrerequisites } from "../laptop/prereqs.ts";
-import { adminSsh } from "../laptop/remote.ts";
+import { adminSsh, HostUnreachable } from "../laptop/remote.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
-  overriddenSettings, removeOldForgeSshConfig, renderForgeSshConfig, writeForgeSshConfig,
+  overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig, writeKeepingMode,
 } from "../laptop/ssh-config.ts";
 import {
-  forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadHosts, relayClientKeyPath, relayInventoryPath,
-  PERSIST, relayLinkPath, saveHost, selectHost, validHostName, type InstallStep, type LaptopHost,
+  forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, relayClientKeyPath,
+  relayInventoryPath, PERSIST, relayLinkPath, saveDeclined, saveHost, selectHost, validHostName, type InstallStep,
+  type LaptopHost, type Question,
 } from "../laptop/state.ts";
-import { cmdOpen } from "./open.ts";
+import { hasProject } from "./team-laptop.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
 export type InstallOptions = {
   remote?: string; host?: string; cloud?: boolean; checkout?: string; lima?: LimaOptions; sshPersist?: string;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>; now?: () => Date; askAgain?: boolean;
 };
 
 type Outcome = "done" | "already there";
@@ -58,7 +59,7 @@ const STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", 
 // credentials: a host installed before the relay existed lacks it, so start
 // and stop send it back to forge cloud create --host, which adds the relay.
 export const CLOUD_STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "claude", "relay"];
-const stepsFor = (kind: LaptopHost["kind"]): InstallStep[] => (kind === "cloud" ? CLOUD_STEPS : STEPS);
+export const stepsFor = (kind: LaptopHost["kind"]): InstallStep[] => (kind === "cloud" ? CLOUD_STEPS : STEPS);
 // What a re-run of a finished host runs again: re-running is updating. Only
 // a cloud host has the relay step: the bot's token has no expiry, but a
 // revoked one is replaced here, so its update asks to keep the stored token
@@ -83,7 +84,7 @@ const label = (step: InstallStep, kind: LaptopHost["kind"]): string =>
   step === "vm" && kind === "remote" ? "first SSH connection" : LABELS[step];
 
 // The command that resumes a host's install.
-const resumeCommand = (host: LaptopHost): string =>
+export const resumeCommand = (host: LaptopHost): string =>
   host.kind === "remote" ? `forge install --host ${host.name}`
     : host.kind === "cloud" ? `forge cloud create --host ${host.name}`
     : "forge install";
@@ -135,7 +136,8 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
       outcome = await run();
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
-      throw new ForgeError(`${e.message}\nThe ${label(s, host.kind)} step failed: ${next(s)}`);
+      const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
+      throw new Failure(`${e.message}\nThe ${label(s, host.kind)} step failed: ${next(s)}`);
     }
     host.done = steps.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
@@ -178,6 +180,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   }
   await step("playbook", async () => {
     await playbook(ctx, host, checkout);
+    host.playbookAt = (opts.now ?? (() => new Date()))().toISOString();
     if (head) host.deployed = head; else delete host.deployed;
     if (inventories) host.deployedInventory = inventories; else delete host.deployedInventory;
     return "done";
@@ -195,19 +198,43 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   // A cloud host's relay: the bot's token, then its setup, as the admin.
   await step("relay", async () => ((await ensureRelayCredentials(ctx, host)) === "stored" ? "done" : "already there"));
   // 11. Not recorded steps: asked while the link, or Herdr App's telemetry
-  // setting, are missing.
-  await linkForge(ctx, checkout);
-  const telemetry = await herdrAppTelemetry(ctx);
+  // setting, are missing, unless the human answered no once (preferences.json;
+  // --ask-again forgets those answers).
+  if (opts.askAgain) saveDeclined([]);
+  const declined = new Set(loadDeclined());
+  const decline = (q: Question): void => { declined.add(q); saveDeclined([...declined]); };
+  await linkForge(ctx, checkout, declined.has("link"), () => decline("link"));
+  const telemetry = await herdrAppTelemetry(ctx, declined.has("telemetry"), () => decline("telemetry"));
   const mod = installForgeMod();
-  const bar = await anchorForgeBar(ctx);
+  const bar = await anchorForgeBar(ctx, { declined: declined.has("layout"), decline: () => decline("layout") });
 
-  // 12. What was done, what was already there; then herdr.
+  // 12. What was done, what was already there, what was declined; then what
+  // comes next. Nothing is opened (decision 59).
   ctx.out(`${host.name}:`);
   for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind)}: ${outcome}`);
   ctx.out(`  Herdr App telemetry: ${telemetry}`);
   ctx.out(`  Herdr App forge mod: ${mod}`);
   ctx.out(`  Herdr App forge bar: ${bar}`);
-  return cmdOpen(ctx, { host: host.name });
+  if (declined.size > 0) {
+    const what = QUESTION_LABELS.filter(([q]) => declined.has(q)).map(([, l]) => l).join(", ");
+    ctx.out(`  declined: ${what} (forge install --ask-again asks again)`);
+  }
+  ctx.out(await nextLine(ctx, host));
+  return 0;
+}
+
+const QUESTION_LABELS: [Question, string][] = [
+  ["link", "the ~/.local/bin/forge link"], ["telemetry", "turning Herdr App's telemetry off"],
+  ["layout", "the layout that shows the forge bar"],
+];
+
+// What comes after an install: the team, once the host has a project. A cloud
+// host has none: its agent is reached in herdr, as forge cloud start does.
+async function nextLine(ctx: Context, host: LaptopHost): Promise<string> {
+  if (host.kind === "cloud") return `Next: herdr --remote ${host.name} --remote-keybindings server`;
+  return (await hasProject(ctx, host))
+    ? `Next: forge team up --host ${host.name}`
+    : `Next: declare a project (docs/project.md), then forge team up --host ${host.name}`;
 }
 
 // No option: forge-local when it is listed or nothing is (a first install),
@@ -254,7 +281,7 @@ function inventoryFingerprint(host: LaptopHost): string {
 }
 
 // The commit the playbook deploys; "" when the checkout cannot tell (not a git checkout).
-async function checkoutHead(ctx: Context, checkout: string): Promise<string> {
+export async function checkoutHead(ctx: Context, checkout: string): Promise<string> {
   const r = await ctx.exec(["git", "-C", checkout, "rev-parse", "HEAD"]);
   return r.code === 0 ? r.stdout.trim() : "";
 }
@@ -346,12 +373,7 @@ function forgetEntry(name: string): void {
   if (existsSync(forgeSshConfigPath())) writeSshFile();
 }
 
-// forge's own file follows hosts.json: one block per host whose machine was
-// reached (a remote whose first connection failed has no alias yet).
-function writeSshFile(): void {
-  const reached = loadHosts().filter((h) => h.done.includes("vm"));
-  writeForgeSshConfig(renderForgeSshConfig(reached, { knownHosts: knownHostsPath(), keyPath: forgeKeyPath }));
-}
+const writeSshFile = rewriteForgeSshConfig;
 
 // forge never touches a host it did not create: a Host block someone else
 // wrote for this name stops the run (unless forge's own file has it, R7).
@@ -581,6 +603,9 @@ async function waitForSsh(
 async function firstConnection(ctx: Context, host: LaptopHost, address: string): Promise<Outcome> {
   mkdirSync(dirname(knownHostsPath()), { recursive: true, mode: 0o700 });
   const code = await ctx.attach(adminSsh(host, address));
+  if (code === 255) {
+    throw new HostUnreachable(`ssh ${host.admin}@${address} failed (exit code 255): ${address} did not answer, or refused the admin's key; check the address, the admin account and its key`);
+  }
   if (code !== 0) {
     throw new ForgeError(`ssh ${host.admin}@${address} failed (exit code ${code}): check the address, the admin account and its key`);
   }
@@ -591,7 +616,10 @@ async function firstConnection(ctx: Context, host: LaptopHost, address: string):
 // ansible.cfg wherever forge was run from is never read); the collections
 // live in forge's data directory. A cloud host's playbook is site.yml plus the
 // agent's role, then its relay's.
-async function playbook(ctx: Context, host: LaptopHost, checkout: string): Promise<void> {
+// With `tags` (forge update), site.yml alone, on any host: its tagged tasks
+// deploy forge, the contributor's role and the relay are left as they are.
+// --skip-tags always: devsec's roles tag tasks `always`, which --tags alone runs.
+export async function playbook(ctx: Context, host: LaptopHost, checkout: string, popts: { tags?: string[] } = {}): Promise<void> {
   const collections = join(laptopDataDir(), "collections");
   const opts = { env: { ANSIBLE_COLLECTIONS_PATH: collections, ANSIBLE_PIPELINING: "True" }, cwd: checkout };
   const requirements = join(checkout, "ansible", "requirements.yml");
@@ -599,8 +627,13 @@ async function playbook(ctx: Context, host: LaptopHost, checkout: string): Promi
   if (galaxy !== 0) throw new ForgeError(`ansible-galaxy collection install failed (exit code ${galaxy})`);
   const run = async (inventory: string, file: string, ...extra: string[]): Promise<void> => {
     const play = await ctx.attach(["ansible-playbook", "-i", inventory, join(checkout, "ansible", file), ...extra], opts);
+    // 4: a host did not answer.
+    if (play === 4) throw new HostUnreachable(`${host.name} does not answer: ansible-playbook ${file} could not reach it (exit code 4)`);
     if (play !== 0) throw new ForgeError(`ansible-playbook ${file} failed (exit code ${play})`);
   };
+  if (popts.tags) {
+    return run(inventoryPath(host.name), "site.yml", "--tags", popts.tags.join(","), "--skip-tags", "always");
+  }
   if (host.kind !== "cloud") return run(inventoryPath(host.name), "site.yml");
   // contributor.yml makes the dev VM's relay client key and fetches its public
   // half to this machine; relay.yml lets that key in. The key file goes as
@@ -669,16 +702,6 @@ async function addIncludeOrStop(ctx: Context, path: string, text: string, refusa
   writeKeepingMode(path, addInclude(text));
 }
 
-// Atomic, next to the real file (a symlinked ~/.ssh/config stays a symlink),
-// with its mode kept; a new file is 0600.
-function writeKeepingMode(path: string, text: string): void {
-  const target = existsSync(path) ? realpathSync(path) : path;
-  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
-  const tmp = `${target}.forge-tmp`;
-  writeFileSync(tmp, text, { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, target);
-}
 
 // Herdr App sends anonymous usage data unless its settings file says
 // `"telemetry": false`: ~/.config/herdr-app/settings.json, the key and the path
@@ -687,7 +710,7 @@ function writeKeepingMode(path: string, text: string): void {
 // written after a confirmation, the other settings of the file kept, and a file
 // forge cannot read as a JSON object left alone. Declining is not an error. Not a
 // recorded step: asked on each run until it is there.
-async function herdrAppTelemetry(ctx: Context): Promise<string> {
+async function herdrAppTelemetry(ctx: Context, declined: boolean, decline: () => void): Promise<string> {
   const file = herdrAppSettingsPath();
   let settings: Record<string, unknown> = {};
   if (existsSync(file)) {
@@ -701,7 +724,11 @@ async function herdrAppTelemetry(ctx: Context): Promise<string> {
     }
     if (settings.telemetry === false) return "already off";
   }
-  if ((await ctx.prompt.pick(herdrAppQuestion(), ["yes", "no"])) !== 1) {
+  if (declined) return "declined";
+  const answer = await ctx.prompt.pick(herdrAppQuestion(), ["yes", "no"]);
+  if (answer !== 1) {
+    // Without a terminal there is no answer: asked again next time.
+    if (answer === 2) decline();
     ctx.out("Herdr App's telemetry stays as it is: it sends anonymous usage data until it is turned off in its Settings.");
     return "declined";
   }
@@ -738,14 +765,17 @@ export const herdrAppQuestion = (): string => `Turn Herdr App's telemetry off in
 
 // ~/.local/bin/forge → the checkout's cli/forge, after a confirmation; any
 // other file there is left alone.
-async function linkForge(ctx: Context, checkout: string): Promise<void> {
+async function linkForge(ctx: Context, checkout: string, declined: boolean, decline: () => void): Promise<void> {
   const bin = join(forgeHome(), ".local", "bin");
   const link = join(bin, "forge");
   const target = join(checkout, "cli", "forge");
   let present = true;
   try { lstatSync(link); } catch { present = false; }
   if (!present) {
-    if ((await ctx.prompt.pick(`Link ~/.local/bin/forge to ${target}?`, ["yes", "no"])) !== 1) return;
+    if (declined) return;
+    const answer = await ctx.prompt.pick(`Link ~/.local/bin/forge to ${target}?`, ["yes", "no"]);
+    if (answer === 2) decline();
+    if (answer !== 1) return;
     mkdirSync(bin, { recursive: true });
     symlinkSync(target, link);
   } else if (!lstatSync(link).isSymbolicLink() || resolve(bin, readlinkSync(link)) !== target) {

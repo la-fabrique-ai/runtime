@@ -73,6 +73,6 @@ export async function cmdPilot(ctx: Context, args: string[], opts: { fresh?: boo
   await refreshPilotClones(ctx, Object.keys(p.repositories));
   await ensurePilot(ctx, { fresh: opts.fresh });
   await typeNotice(ctx, CONTROL, `[forge] ticket ${id}: the human opens it with you`);
-  ctx.out(`The Pilot is on ${id}: talk to it in its terminal (forge open, or its Herdr App machine).`);
+  ctx.out(`The Pilot is on ${id}: talk to it in its terminal (its Herdr App machine).`);
   return 0;
 }

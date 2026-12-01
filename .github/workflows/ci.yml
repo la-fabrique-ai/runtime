@@ -58,6 +58,10 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y pipx
           pipx install 'ansible-core>=2.20,<2.21'
+      # Le test du tag forge-deploy liste les tâches de site.yml, qui importe
+      # les rôles de ces collections.
+      - name: Install site.yml's collections
+        run: ansible-galaxy collection install -r ansible/requirements.yml
       - name: Run the controller-only unit tests
         run: ansible-playbook -i ansible/tests/unit-inventory.yml ansible/tests/unit.yml
 
