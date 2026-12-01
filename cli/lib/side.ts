@@ -1,5 +1,5 @@
 // Which machine a command runs on: the forge host (Incus, herdr server) or the
-// maintainer's laptop (install, open, and later fetch and ship). The same CLI
+// maintainer's laptop (install, update, fetch, ship…). The same CLI
 // runs on both, so each command states its side and the wrong one gets a
 // one-line pointer instead of a confusing failure further down.
 import { existsSync } from "node:fs";
@@ -17,7 +17,7 @@ export function currentSide(env: NodeJS.ProcessEnv = process.env, exists: (path:
   return exists(HOST_ROOT) ? "host" : "laptop";
 }
 
-export const LAPTOP_COMMANDS = ["install", "update", "open", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "hc-via"] as const;
+export const LAPTOP_COMMANDS = ["install", "update", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "hc-via"] as const;
 
 const HOST_COMMANDS = [
   "setup", "start", "resume", "finish", "stop", "delete", "list", "egress", "attach", "upload-pack", "image", "relay", "team", "hc-exec", "api", "notify",

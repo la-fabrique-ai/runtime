@@ -127,6 +127,12 @@ async function summary(ctx: Context, opts: TeamLaptopOptions): Promise<number> {
 
 const STATUS = ["forge", "team", "status", "--json", "--quick"];
 
+// Whether the host has a project: its team status answers (forge install's
+// last line). A host that cannot say counts as one without.
+export async function hasProject(ctx: Context, host: LaptopHost): Promise<boolean> {
+  return (await remoteExec(ctx, host, STATUS)).code === 0;
+}
+
 type StatusRow = { name: string; present?: boolean };
 
 // The host's status is an object with `members`; an older host printed the

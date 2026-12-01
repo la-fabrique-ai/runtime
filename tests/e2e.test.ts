@@ -74,7 +74,7 @@ test("a missing argument with no TTY prints the usage instead of hanging", () =>
   assert.match(r.stderr, /Usage: forge stop/);
 });
 
-// --remote ne vaut que pour install, --host pour install, open, fetch et ship.
+// --remote ne vaut que pour install, --host pour install, update, fetch et ship.
 test("--remote and --host are refused outside the laptop commands that take them", () => {
   for (const cmd of ["list", "stop"]) {
     const remote = forge([cmd, "--remote", "203.0.113.10"]);
@@ -82,11 +82,15 @@ test("--remote and --host are refused outside the laptop commands that take them
     assert.match(remote.stderr, /^Error: --remote only goes with install/m, cmd);
     const host = forge([cmd, "--host", "forge-acme"]);
     assert.equal(host.status, 1, `${cmd}: ${host.stderr}`);
-    assert.match(host.stderr, /^Error: --host only goes with install, update, open, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: .*forge ship <ticket> --host <name>, forge cloud start --host <name>$/m, cmd);
+    assert.match(host.stderr, /^Error: --host only goes with install, update, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: .*forge ship <ticket> --host <name>, forge cloud start --host <name>$/m, cmd);
   }
-  const open = forge(["open", "--remote", "203.0.113.10"], "", { FORGE_SIDE: "laptop" });
+  const open = forge(["fetch", "--remote", "203.0.113.10"], "", { FORGE_SIDE: "laptop" });
   assert.equal(open.status, 1);
   assert.match(open.stderr, /^Error: --remote only goes with install/m);
+  // forge open est retiré (décision 59) : une commande inconnue.
+  const gone = forge(["open"], "", { FORGE_SIDE: "laptop" });
+  assert.equal(gone.status, 1);
+  assert.match(gone.stderr, /^Error: unknown command 'open'/m);
 });
 
 test("an unknown option fails cleanly rather than crashing", () => {

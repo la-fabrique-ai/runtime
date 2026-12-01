@@ -14,7 +14,6 @@ import { cmdCompletion } from "./lib/commands/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdUpdate } from "./lib/commands/update.ts";
-import { cmdOpen } from "./lib/commands/open.ts";
 import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
@@ -76,13 +75,13 @@ On the forge host:
   completion repos                  List managed owner/repo, one per line (machine-readable)
 
 On your laptop:
-  install [--remote <address>] [--host <name>] [--ssh-persist <duration>]
+  install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host: the local Lima VM by default, a new
                                     remote VM with --remote, an installed host with --host; the shared
-                                    SSH connection lasts 8h after its last use, or --ssh-persist (30m, 2d)
+                                    SSH connection lasts 8h after its last use, or --ssh-persist (30m, 2d);
+                                    --ask-again asks the questions answered no before
   update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
                                     what team up does (forge install also updates the system)
-  open [--host <name>]              Open herdr on a forge host
   cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
                                     that install)
   cloud start|stop|rebuild [--host <name>]
@@ -124,7 +123,7 @@ With no terminal on stdin (scripts, CI) nothing is asked and the command
 exits with this usage instead.`;
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; fresh?: boolean; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string };
 type NoticeArgs = { pid?: string; rssKib?: string };
@@ -156,7 +155,6 @@ function dispatch(
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
-    case "open": return cmdOpen(ctx, { host: laptop.host });
     case "fetch": {
       // Without an argument, every branch; with one, a ticket's stack.
       if (a !== undefined && !isTicketId(a)) throw new ForgeError(`forge fetch takes a ticket id, such as T-3: forge fetch [<ticket>]\n${USAGE}`);
@@ -187,6 +185,7 @@ async function main(): Promise<number> {
         json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
         pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, name: { type: "string" },
         spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
+        "ask-again": { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
       allowPositionals: true,
@@ -202,9 +201,9 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "update", "open", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, update, open, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
-        "forge open --host <name>, forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
+    if (values.host !== undefined && !["install", "update", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, update, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
+        "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
     if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
@@ -225,12 +224,13 @@ async function main(): Promise<number> {
     if ((values.pid !== undefined || values["rss-kib"] !== undefined) && cmd !== "notify") {
       throw new ForgeError("--pid and --rss-kib only go with notify");
     }
+    if (values["ask-again"] && cmd !== "install") throw new ForgeError("--ask-again only goes with install: forge install --ask-again");
     if (values["ssh-persist"] !== undefined && cmd !== "install") {
       throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
     }
     const laptop = {
       remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, name: values.name, file: picked[0],
-      watch: values.watch === true,
+      watch: values.watch === true, askAgain: values["ask-again"] === true,
     };
     return await dispatch(ctx, positionals, values.force === true, laptop,
       { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base },

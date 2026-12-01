@@ -164,3 +164,43 @@ export async function selectHost(ctx: Context, wanted?: string): Promise<LaptopH
   if (i === null) throw new ForgeError(`several forge hosts: pass --host with one of ${hosts.map((h) => h.name).join(", ")}`);
   return hosts[i - 1];
 }
+
+// The questions forge install asks without needing the answer, which a no
+// silences (first install, §6.2): the ~/.local/bin/forge link, Herdr App's
+// telemetry, the layout that shows the forge bar. Kept in
+// <state>/preferences.json, `{ "declined": [...] }`; forge install --ask-again
+// clears the list.
+export const QUESTIONS = ["link", "telemetry", "layout"] as const;
+export type Question = (typeof QUESTIONS)[number];
+
+export function preferencesPath(): string {
+  return join(laptopStateDir(), "preferences.json");
+}
+
+export function loadDeclined(): Question[] {
+  const path = preferencesPath();
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { parsed = null; }
+  const declined = (parsed as { declined?: unknown } | null)?.declined;
+  if (!Array.isArray(declined) || !declined.every((q) => (QUESTIONS as readonly unknown[]).includes(q))) {
+    throw new ForgeError(`${path}: not forge's preferences ({ "declined": [${QUESTIONS.map((q) => `"${q}"`).join(", ")}] }); fix or remove the file`);
+  }
+  return declined as Question[];
+}
+
+export function saveDeclined(declined: Question[]): void {
+  const path = preferencesPath();
+  const dir = laptopStateDir();
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${path}.forge-tmp`;
+  writeFileSync(tmp, JSON.stringify({ declined: [...new Set(declined)] }, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
+}

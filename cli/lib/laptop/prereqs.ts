@@ -51,7 +51,9 @@ export async function checkPrerequisites(
   }
   await versioned("ansible", ["ansible-playbook", "--version"], /\[core (\d+(?:\.\d+)*)/, ANSIBLE_FLOOR, "ansible-playbook (ansible-core)");
   await present("ansible", ["ansible-galaxy", "--version"], "ansible-galaxy");
-  await present("herdr", ["herdr", "--version"], "herdr");
+  // L'interface terminal a quitté la machine de dev (décision 59) : herdr ne
+  // sert plus qu'à l'hôte cloud, dont forge cloud start ouvre l'agent.
+  if (kind === "cloud") await present("herdr", ["herdr", "--version"], "herdr");
   await present("git", ["git", "--version"], "git");
   await present("ssh", ["ssh", "-V"], "ssh");
 

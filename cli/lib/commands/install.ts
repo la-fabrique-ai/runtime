@@ -36,16 +36,17 @@ import {
   overriddenSettings, removeOldForgeSshConfig, renderForgeSshConfig, writeForgeSshConfig,
 } from "../laptop/ssh-config.ts";
 import {
-  forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadHosts, relayClientKeyPath, relayInventoryPath,
-  PERSIST, relayLinkPath, saveHost, selectHost, validHostName, type InstallStep, type LaptopHost,
+  forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, relayClientKeyPath,
+  relayInventoryPath, PERSIST, relayLinkPath, saveDeclined, saveHost, selectHost, validHostName, type InstallStep,
+  type LaptopHost, type Question,
 } from "../laptop/state.ts";
-import { cmdOpen } from "./open.ts";
+import { hasProject } from "./team-laptop.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
 export type InstallOptions = {
   remote?: string; host?: string; cloud?: boolean; checkout?: string; lima?: LimaOptions; sshPersist?: string;
-  sleep?: (ms: number) => Promise<void>; now?: () => Date;
+  sleep?: (ms: number) => Promise<void>; now?: () => Date; askAgain?: boolean;
 };
 
 type Outcome = "done" | "already there";
@@ -197,19 +198,43 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   // A cloud host's relay: the bot's token, then its setup, as the admin.
   await step("relay", async () => ((await ensureRelayCredentials(ctx, host)) === "stored" ? "done" : "already there"));
   // 11. Not recorded steps: asked while the link, or Herdr App's telemetry
-  // setting, are missing.
-  await linkForge(ctx, checkout);
-  const telemetry = await herdrAppTelemetry(ctx);
+  // setting, are missing, unless the human answered no once (preferences.json;
+  // --ask-again forgets those answers).
+  if (opts.askAgain) saveDeclined([]);
+  const declined = new Set(loadDeclined());
+  const decline = (q: Question): void => { declined.add(q); saveDeclined([...declined]); };
+  await linkForge(ctx, checkout, declined.has("link"), () => decline("link"));
+  const telemetry = await herdrAppTelemetry(ctx, declined.has("telemetry"), () => decline("telemetry"));
   const mod = installForgeMod();
-  const bar = await anchorForgeBar(ctx);
+  const bar = await anchorForgeBar(ctx, { declined: declined.has("layout"), decline: () => decline("layout") });
 
-  // 12. What was done, what was already there; then herdr.
+  // 12. What was done, what was already there, what was declined; then what
+  // comes next. Nothing is opened (decision 59).
   ctx.out(`${host.name}:`);
   for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind)}: ${outcome}`);
   ctx.out(`  Herdr App telemetry: ${telemetry}`);
   ctx.out(`  Herdr App forge mod: ${mod}`);
   ctx.out(`  Herdr App forge bar: ${bar}`);
-  return cmdOpen(ctx, { host: host.name });
+  if (declined.size > 0) {
+    const what = QUESTION_LABELS.filter(([q]) => declined.has(q)).map(([, l]) => l).join(", ");
+    ctx.out(`  declined: ${what} (forge install --ask-again asks again)`);
+  }
+  ctx.out(await nextLine(ctx, host));
+  return 0;
+}
+
+const QUESTION_LABELS: [Question, string][] = [
+  ["link", "the ~/.local/bin/forge link"], ["telemetry", "turning Herdr App's telemetry off"],
+  ["layout", "the layout that shows the forge bar"],
+];
+
+// What comes after an install: the team, once the host has a project. A cloud
+// host has none: its agent is reached in herdr, as forge cloud start does.
+async function nextLine(ctx: Context, host: LaptopHost): Promise<string> {
+  if (host.kind === "cloud") return `Next: herdr --remote ${host.name} --remote-keybindings server`;
+  return (await hasProject(ctx, host))
+    ? `Next: forge team up --host ${host.name}`
+    : `Next: declare a project (docs/project.md), then forge team up --host ${host.name}`;
 }
 
 // No option: forge-local when it is listed or nothing is (a first install),
@@ -697,7 +722,7 @@ function writeKeepingMode(path: string, text: string): void {
 // written after a confirmation, the other settings of the file kept, and a file
 // forge cannot read as a JSON object left alone. Declining is not an error. Not a
 // recorded step: asked on each run until it is there.
-async function herdrAppTelemetry(ctx: Context): Promise<string> {
+async function herdrAppTelemetry(ctx: Context, declined: boolean, decline: () => void): Promise<string> {
   const file = herdrAppSettingsPath();
   let settings: Record<string, unknown> = {};
   if (existsSync(file)) {
@@ -711,7 +736,11 @@ async function herdrAppTelemetry(ctx: Context): Promise<string> {
     }
     if (settings.telemetry === false) return "already off";
   }
-  if ((await ctx.prompt.pick(herdrAppQuestion(), ["yes", "no"])) !== 1) {
+  if (declined) return "declined";
+  const answer = await ctx.prompt.pick(herdrAppQuestion(), ["yes", "no"]);
+  if (answer !== 1) {
+    // Without a terminal there is no answer: asked again next time.
+    if (answer === 2) decline();
     ctx.out("Herdr App's telemetry stays as it is: it sends anonymous usage data until it is turned off in its Settings.");
     return "declined";
   }
@@ -748,14 +777,17 @@ export const herdrAppQuestion = (): string => `Turn Herdr App's telemetry off in
 
 // ~/.local/bin/forge → the checkout's cli/forge, after a confirmation; any
 // other file there is left alone.
-async function linkForge(ctx: Context, checkout: string): Promise<void> {
+async function linkForge(ctx: Context, checkout: string, declined: boolean, decline: () => void): Promise<void> {
   const bin = join(forgeHome(), ".local", "bin");
   const link = join(bin, "forge");
   const target = join(checkout, "cli", "forge");
   let present = true;
   try { lstatSync(link); } catch { present = false; }
   if (!present) {
-    if ((await ctx.prompt.pick(`Link ~/.local/bin/forge to ${target}?`, ["yes", "no"])) !== 1) return;
+    if (declined) return;
+    const answer = await ctx.prompt.pick(`Link ~/.local/bin/forge to ${target}?`, ["yes", "no"]);
+    if (answer === 2) decline();
+    if (answer !== 1) return;
     mkdirSync(bin, { recursive: true });
     symlinkSync(target, link);
   } else if (!lstatSync(link).isSymbolicLink() || resolve(bin, readlinkSync(link)) !== target) {

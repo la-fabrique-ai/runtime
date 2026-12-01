@@ -13,7 +13,6 @@ import { forgetHostKeys } from "../laptop/lima.ts";
 import { remoteExec } from "../laptop/remote.ts";
 import { loadHosts, saveHost, type LaptopHost } from "../laptop/state.ts";
 import { CLOUD_STEPS, cmdInstall, relayReached } from "./install.ts";
-import { cmdOpen } from "./open.ts";
 
 export type CloudOptions = { host?: string; checkout?: string; sleep?: (ms: number) => Promise<void> };
 
@@ -88,7 +87,8 @@ async function start(ctx: Context, host: LaptopHost, checkout: string, sleep: (m
   await applyQuiet(ctx, infraFor(host.name, checkout), true);
   for (let i = 0; i < SSH_TRIES; i++) {
     if (i > 0) await sleep(SSH_WAIT_MS);
-    if ((await remoteExec(ctx, host, ["true"])).code === 0) return cmdOpen(ctx, { host: host.name });
+    // L'agent du contributeur se parle dans herdr, sur la VM.
+    if ((await remoteExec(ctx, host, ["true"])).code === 0) return ctx.attach(["herdr", "--remote", host.name, "--remote-keybindings", "server"]);
   }
   throw new ForgeError(
     `${host.name} did not answer on SSH within ${(SSH_TRIES * SSH_WAIT_MS) / 60000} minutes: ` +
