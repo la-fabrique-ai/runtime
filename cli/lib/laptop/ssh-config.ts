@@ -2,7 +2,7 @@
 // so that ~/.ssh/config itself gains at most one `Include` line, and none when
 // an Include of the developer's (`config.d/*.config`, say) already reads it.
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
@@ -288,6 +288,37 @@ export function includeState(configText: string): "covered" | "missing" {
 // that host); every byte of the input follows unchanged.
 export function addInclude(configText: string): string {
   return configText === "" ? `${INCLUDE_LINE}\n` : `${INCLUDE_LINE}\n\n${configText}`;
+}
+
+// forge destroy : retire la ligne exacte qu'ajoute addInclude, et rien d'autre
+// du fichier (la ligne vide qui la suivait est laissée : elle peut être à l'humain).
+export function removeInclude(path: string): "removed" | "absent" {
+  let text: string;
+  try { text = readFileSync(path, "utf8"); } catch { return "absent"; }
+  const lines = text.split("\n");
+  const i = lines.indexOf(INCLUDE_LINE);
+  if (i === -1) return "absent";
+  lines.splice(i, 1);
+  writeKeepingMode(path, lines.join("\n"));
+  return "removed";
+}
+
+// Atomic, next to the real file (a symlinked ~/.ssh/config stays a symlink),
+// with its mode kept; a new file is 0600.
+export function writeKeepingMode(path: string, text: string): void {
+  const target = existsSync(path) ? realpathSync(path) : path;
+  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
+  const tmp = `${target}.forge-tmp`;
+  writeFileSync(tmp, text, { mode });
+  chmodSync(tmp, mode);
+  renameSync(tmp, target);
+}
+
+// What forge's SSH setup left in the SSH folder, for forge destroy: its file,
+// the file of earlier versions when forge wrote it, the shared connections' sockets.
+export function forgeSshPaths(): string[] {
+  const old = oldForgeFile();
+  return [forgeSshConfigPath(), ...(old ? [old.path] : []), controlDir()].filter((p) => existsSync(p));
 }
 
 // Before forge's block exists for `name`: does `ssh -G` already resolve it to

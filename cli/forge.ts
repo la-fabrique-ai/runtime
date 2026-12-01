@@ -15,6 +15,7 @@ import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdUpdate } from "./lib/commands/update.ts";
 import { cmdRemove } from "./lib/commands/remove.ts";
+import { cmdDestroy } from "./lib/commands/destroy.ts";
 import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
@@ -85,6 +86,8 @@ On your laptop:
                                     what team up does (forge install also updates the system)
   remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
                                     not fetched): a local VM is deleted, a remote one is left as it is
+  destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what
+                                    forge put here (asks first); the tools and this checkout stay
   cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
                                     that install)
   cloud start|stop|rebuild [--host <name>]
@@ -158,6 +161,7 @@ function dispatch(
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });
+    case "destroy": return cmdDestroy(ctx, { force });
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
     case "fetch": {
       // Without an argument, every branch; with one, a ticket's stack.

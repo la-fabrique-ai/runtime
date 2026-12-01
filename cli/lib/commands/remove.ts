@@ -53,7 +53,10 @@ async function atRisk(ctx: Context, host: LaptopHost): Promise<AtRisk> {
   }
 }
 
-export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: boolean }): Promise<Removal> {
+// `usage` : celui de la commande qui l'appelle (remove ou destroy), dit sans terminal.
+export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: boolean; usage?: string }): Promise<Removal> {
+  const noTerminal = (): ForgeError =>
+    new ForgeError(`nothing was removed: forge asks before deleting, at a terminal.\n${opts.usage ?? REMOVE_USAGE}`);
   // Le dossier d'un hôte cloud porte l'état OpenTofu de ses ressources AWS :
   // sans lui, forge cloud ne pourrait plus les arrêter.
   if (host.kind === "cloud" && existsSync(tofuStatePath(host.name))) {
@@ -143,6 +146,3 @@ function installedThere(host: LaptopHost): string {
     "the nftables table inet forge_host", ...(host.exposure === "local" ? [] : ["fail2ban"]), "the SSH hardening",
   ].join(", ");
 }
-
-const noTerminal = (): ForgeError =>
-  new ForgeError(`nothing was removed: forge remove asks before deleting, at a terminal.\n${REMOVE_USAGE}`);

@@ -7,7 +7,7 @@
 // (playbook, setup and image again; a cloud host's are OpenTofu, the
 // playbooks and the relay's setup).
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync,
   statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -33,7 +33,7 @@ import { checkPrerequisites } from "../laptop/prereqs.ts";
 import { adminSsh, HostUnreachable } from "../laptop/remote.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
-  overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig,
+  overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig, writeKeepingMode,
 } from "../laptop/ssh-config.ts";
 import {
   forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, relayClientKeyPath,
@@ -699,16 +699,6 @@ async function addIncludeOrStop(ctx: Context, path: string, text: string, refusa
   writeKeepingMode(path, addInclude(text));
 }
 
-// Atomic, next to the real file (a symlinked ~/.ssh/config stays a symlink),
-// with its mode kept; a new file is 0600.
-function writeKeepingMode(path: string, text: string): void {
-  const target = existsSync(path) ? realpathSync(path) : path;
-  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
-  const tmp = `${target}.forge-tmp`;
-  writeFileSync(tmp, text, { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, target);
-}
 
 // Herdr App sends anonymous usage data unless its settings file says
 // `"telemetry": false`: ~/.config/herdr-app/settings.json, the key and the path
