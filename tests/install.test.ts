@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { cmdInstall } from "../cli/lib/commands/install.ts";
 import { ForgeError } from "../cli/lib/context.ts";
+import { HostUnreachable } from "../cli/lib/laptop/remote.ts";
 import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../cli/lib/laptop/cloud.ts";
 import {
   forgeKeyPath, hostDir, inventoryPath, knownHostsPath, loadHosts, preferencesPath, relayClientKeyPath, relayInventoryPath,
@@ -1366,4 +1367,17 @@ test("a question answered no is not asked again, and the summary says how to ans
   assert.equal(await cmdInstall(third, { ...OPTS, askAgain: true }), 0);
   assert.ok(asked(third).includes(LINK), asked(third).join("\n"));
   assert.equal(readlinkSync(join(home, ".local/bin/forge")), `${CHECKOUT}/cli/forge`);
+});
+
+// A host that does not answer (ssh's 255) is HostUnreachable: forge exits 2 (the maintainer's rule).
+test("a host that does not answer at a step is said unreachable, not refused", async () => {
+  const world: World = { vm: null };
+  await finishedLocal(world);
+  const ctx = laptop(world, { rules: [{ match: TOKEN_PROBE, code: 255, stderr: "ssh: connect to host: Connection refused" }] });
+  await assert.rejects(cmdInstall(ctx, OPTS), (e: Error) => e instanceof HostUnreachable && /does not answer/.test(e.message));
+  // No token is asked of a host that did not answer.
+  assert.ok(!asked(ctx).includes("Claude token"), asked(ctx).join("\n"));
+
+  const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1], attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
+  await assert.rejects(cmdInstall(remote, REMOTE), (e: Error) => e instanceof HostUnreachable);
 });

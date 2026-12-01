@@ -38,12 +38,16 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
 async function update(ctx: Context, host: LaptopHost, checkout: string, now: Date): Promise<number> {
   const old = host.deployed;
   const head = await checkoutHead(ctx, checkout);
-  // Un checkout en retard sur l'hôte (un ancêtre de ce qu'il fait tourner) : on
-  // demande avant de revenir en arrière.
-  if (head && old && head !== old &&
-    (await ctx.exec(["git", "-C", checkout, "merge-base", "--is-ancestor", head, old])).code === 0) {
-    ctx.out(`This checkout is at ${short(head)}, older than what ${host.name} runs (${short(old)}).`);
-    if ((await ctx.prompt.pick(`Deploy an older forge on ${host.name}?`, ["yes", "no"])) !== 1) {
+  // Tout checkout qui ne descend pas de ce que l'hôte fait tourner (plus ancien,
+  // divergent, ou d'un commit que ce clone n'a jamais vu) : on demande avant.
+  const git = (...args: string[]) => ctx.exec(["git", "-C", checkout, "merge-base", "--is-ancestor", ...args]);
+  if (head && old && head !== old && (await git(old, head)).code !== 0) {
+    const older = (await git(head, old)).code === 0;
+    ctx.out(older
+      ? `This checkout is at ${short(head)}, older than what ${host.name} runs (${short(old)}).`
+      : `This checkout is at ${short(head)}, which does not contain what ${host.name} runs (${short(old)}).`);
+    const question = older ? `Deploy an older forge on ${host.name}?` : `Deploy ${short(head)} on ${host.name} in place of ${short(old)}?`;
+    if ((await ctx.prompt.pick(question, ["yes", "no"])) !== 1) {
       ctx.out(`Nothing was deployed on ${host.name}: git pull, then forge update --host ${host.name}.`);
       return 1;
     }

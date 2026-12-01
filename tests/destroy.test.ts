@@ -110,3 +110,14 @@ test("removeInclude takes forge's line only", () => {
   assert.equal(removeInclude(path), "absent");
   assert.equal(removeInclude(join(home, "missing")), "absent");
 });
+
+// A machine that runs forge setup without Ansible is no laptop: its config and
+// data folders hold a project, which forge destroy never deletes.
+test("a computer that holds a forge host's data is refused before anything is deleted", async () => {
+  installedForge();
+  writeFileSync(join(home, ".config/agent-forge/config.json"), "{}\n");
+  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [1, 1] });
+  await assert.rejects(run(ctx), /config\.json/);
+  assert.deepEqual(asked(ctx), []);
+  assert.equal(existsSync(join(home, ".config/agent-forge/hosts.json")), true);
+});

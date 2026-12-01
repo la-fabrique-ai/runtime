@@ -6,7 +6,7 @@
 import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { forgeHome, herdrAppModsDir, laptopDataDir, laptopStateDir, repoRoot, sshDir } from "../paths.ts";
+import { configPath, forgeHome, herdrAppModsDir, laptopDataDir, laptopStateDir, mirrorsDir, repoRoot, sshDir } from "../paths.ts";
 import { forgeSshPaths, INCLUDE_LINE, removeInclude } from "../laptop/ssh-config.ts";
 import { loadHosts } from "../laptop/state.ts";
 import { removeHost } from "./remove.ts";
@@ -19,6 +19,12 @@ const TOOLS: [string, string[]][] = [["lima", ["limactl", "--version"]], ["ansib
 
 export async function cmdDestroy(ctx: Context, opts: DestroyOptions = {}): Promise<number> {
   const checkout = opts.checkout ?? repoRoot();
+  // Une machine qui fait tourner forge setup sans Ansible passe pour un laptop :
+  // ses dossiers portent alors un projet, que forge destroy ne supprime jamais.
+  const hostData = [configPath(), mirrorsDir()].filter((p) => existsSync(p));
+  if (hostData.length > 0) {
+    throw new ForgeError(`this computer also holds a forge host's data (${hostData.join(", ")}): forge destroy deletes nothing here`);
+  }
   // 1. Les machines, une à une, comme forge remove.
   for (const host of loadHosts()) {
     const r = await removeHost(ctx, host, { force: opts.force === true, usage: DESTROY_USAGE });

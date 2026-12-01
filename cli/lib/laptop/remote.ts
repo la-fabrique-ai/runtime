@@ -10,6 +10,13 @@ import { knownHostsPath, type LaptopHost } from "./state.ts";
 // command that meets it exits 2, as forge tickets does.
 export class HostUnreachable extends ForgeError {}
 
+// ssh's own failure (255, the host never answered) as HostUnreachable; any
+// other result as it is.
+export function answered<T extends { code: number }>(host: { name: string }, r: T): T {
+  if (r.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  return r;
+}
+
 // ssh joins its arguments with spaces and hands them to the remote shell: each
 // word is quoted so it arrives as one.
 export const remoteCommand = (argv: string[]): string => argv.map(shellQuote).join(" ");

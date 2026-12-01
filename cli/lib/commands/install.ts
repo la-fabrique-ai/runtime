@@ -603,6 +603,9 @@ async function waitForSsh(
 async function firstConnection(ctx: Context, host: LaptopHost, address: string): Promise<Outcome> {
   mkdirSync(dirname(knownHostsPath()), { recursive: true, mode: 0o700 });
   const code = await ctx.attach(adminSsh(host, address));
+  if (code === 255) {
+    throw new HostUnreachable(`ssh ${host.admin}@${address} failed (exit code 255): ${address} did not answer, or refused the admin's key; check the address, the admin account and its key`);
+  }
   if (code !== 0) {
     throw new ForgeError(`ssh ${host.admin}@${address} failed (exit code ${code}): check the address, the admin account and its key`);
   }
