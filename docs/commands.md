@@ -52,8 +52,6 @@ asked while Herdr App runs): the copy is yours, and the app never updates it
 again. Restart Herdr App if the bar does not appear by itself.
 Check the mod with `herdr-app check ~/.config/herdr-app/mods/forge`.
 
-`forge open` still opens the herdr TUI on the host, for as long as it is kept.
-
 ## Daily use
 
 ### Herdr App
@@ -72,8 +70,10 @@ link):
 
 | Command | What it does |
 |---|---|
-| `forge install [--remote <address>] [--host <name>]` | Install or update a host: the local VM by default, a new remote VM with `--remote`, an installed host with `--host` |
-| `forge open [--host <name>]` | Open the herdr TUI on a host |
+| `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
+| `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge setup`, then what `forge team up` does (see [Updating](updating.md)) |
+| `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
+| `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
 | `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
 | `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
 | `forge team summary --json` | Every installed host's executors, one line of JSON (what the Herdr App bar reads) |
@@ -116,8 +116,17 @@ Run on the host, over `ssh`:
 
 A bracketed argument left out is asked for, as a numbered menu.
 
+`forge --help` lists the commands of the machine it runs on: on your machine,
+yours, grouped by moment (start, work, ship, machines); on the host, the ones
+a human runs there. `forge help host` and `forge help internal` show the
+host's list and the commands forge calls itself (`api serve`, `notify`,
+`upload-pack`, `hc-exec`, `hc-via`, the `forge team` verbs the laptop's
+commands read). A host command typed on your machine says where it runs and
+what does it for you from here.
+
 `forge start`, `forge attach`, `forge resume` and `forge finish`, and the herdr
-tabs, popups and key bindings that went with them, are gone, and so are the
+tabs, popups and key bindings that went with them, are gone, as is `forge open`
+(the herdr TUI), and so are the
 teams that replaced them (see [Release notes](updating.md#release-notes-the-ticket-driven-model)).
 A host set up before keeps its single-agent containers, which `forge list`,
 `stop`, `delete` and `egress` still manage; `forge setup` removes the old
