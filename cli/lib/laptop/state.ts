@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
 import { laptopStateDir } from "../paths.ts";
+import { isSetName } from "../briefs.ts";
 
 export type InstallStep = "vm" | "inventory" | "playbook" | "ssh" | "identity" | "claude" | "setup" | "image" | "relay";
 
@@ -45,6 +46,9 @@ export type LaptopHost = {
   // The working clone of each repository of the host's project, by its name:
   // an absolute path on this machine (first install, decision 62).
   clones?: Record<string, string>;
+  // Where the project's briefs live on this machine, and the set they are
+  // deposited as (forge project): forge briefs push and pull need no argument.
+  briefs?: { folder: string; set: string };
   done: InstallStep[];
 };
 
@@ -104,6 +108,9 @@ function isHost(h: unknown): h is LaptopHost {
     (o.playbookAt === undefined || typeof o.playbookAt === "string") &&
     (o.clones === undefined || (typeof o.clones === "object" && o.clones !== null && !Array.isArray(o.clones) &&
       Object.values(o.clones).every((v) => typeof v === "string" && v.startsWith("/")))) &&
+    (o.briefs === undefined || (typeof o.briefs === "object" && o.briefs !== null &&
+      typeof (o.briefs as Record<string, unknown>).folder === "string" && ((o.briefs as Record<string, unknown>).folder as string).startsWith("/") &&
+      typeof (o.briefs as Record<string, unknown>).set === "string" && isSetName((o.briefs as Record<string, unknown>).set as string))) &&
     Array.isArray(o.done) && o.done.every((s) => typeof s === "string" && STEPS.includes(s));
 }
 

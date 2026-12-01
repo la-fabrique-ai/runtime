@@ -1,0 +1,188 @@
+// forge project, le guide qui déclare un projet depuis la machine de l'humain
+// (spec first-install, §6.3, étape 5). Un faux hôte (les lignes de forge team
+// project-read, project-write et repo-check) et des réponses préparées.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
+import { cmdProject } from "../cli/lib/commands/project.ts";
+import { HostUnreachable } from "../cli/lib/laptop/remote.ts";
+import { loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
+const saved: Record<string, string | undefined> = {};
+let dir: string;
+let clone: string;
+beforeEach(() => {
+  for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
+  dir = mkdtempSync(join(tmpdir(), "forge-project-cmd-"));
+  process.env.FORGE_HOME = join(dir, "home");
+  mkdirSync(process.env.FORGE_HOME);
+  clone = join(dir, "web");
+  saveHost(HOST);
+});
+afterEach(() => {
+  for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const HOST: LaptopHost = {
+  name: "forge-test", kind: "remote", address: "203.0.113.10", port: 22, user: "alice", admin: "ubuntu",
+  adminKey: "/keys/admin", exposure: "public", done: [],
+};
+const GIB = 2 ** 30;
+const HOST_FIGURES = { memoryBytes: 16 * GIB, cpus: 4, reserveBytes: 640 * 2 ** 20 };
+const read = (project: unknown, kept: string[] = [], bases: Record<string, string | null> = {}) =>
+  JSON.stringify({ version: 1, project, kept, host: HOST_FIGURES, bases });
+
+// The current directory is a clone of o/web.
+const IN_CLONE = (): ExecRule[] => [
+  { match: "git rev-parse --show-toplevel", stdout: `${clone}\n` },
+  { match: "git config --get remote.origin.url", stdout: "git@github.com:o/web.git\n" },
+  { match: "git worktree list --porcelain", code: 1 },
+];
+const GH_READY: ExecRule[] = [{ match: "gh auth status", code: 0 }, { match: "gh repo view", stdout: '{"isEmpty":false}\n' }];
+const GH_NONE: ExecRule[] = [{ match: "gh auth status", code: 1 }];
+
+type Host = { written: unknown[]; checks: string[][] };
+function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record<string, string>; readable?: boolean } = {}): { rules: ExecRule[]; host: Host } {
+  const host: Host = { written: [], checks: [] };
+  const rules: ExecRule[] = [
+    { match: "'project-read'", stdout: `${read(project, opts.kept)}\n` },
+    {
+      match: "'project-write'",
+      stdout: `${JSON.stringify({ version: 1, written: true, publicKeys: opts.publicKeys ?? {} })}\n`,
+      respond: (o) => { host.written.push(JSON.parse(o?.input ?? "null")); },
+    },
+    { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null })}\n` },
+  ];
+  return { rules, host };
+}
+const run = (ctx: FakeContext, extra: Partial<Parameters<typeof cmdProject>[1]> = {}) =>
+  cmdProject(ctx, { cwd: clone, tty: true, ...extra });
+const text = (ctx: FakeContext) => [...ctx.out_lines, ...ctx.err_lines].join("\n");
+
+test("a first run with one repository, the default size and a briefs folder in the clone writes the project and records the clone and the folder", async () => {
+  const { rules, host } = fakeHost(null);
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE(), ...GH_READY],
+    // repository (the clone's, offered), its name, this clone, refreshed from this machine,
+    // no other repository, the first size line, keep its size, a folder of the clone,
+    // docs/briefs, its set name, write.
+    answers: [null, null, 1, 1, 2, 1, 1, 1, null, null, 1],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.equal(host.written.length, 1);
+  assert.deepEqual(host.written[0], {
+    repositories: { web: { repo: "o/web", deployKey: false, base: null } },
+    executors: { count: 1, memory: "4GiB" }, control: { memory: "2GiB" },
+  });
+  const saved = loadHosts()[0]!;
+  assert.equal(saved.clones?.web, clone);
+  assert.deepEqual(saved.briefs, { folder: join(clone, "docs", "briefs"), set: "briefs" });
+  // The host reads the repository with the forwarded agent, once the project is written.
+  const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
+  assert.ok(check.includes("-A"), check.join(" "));
+  assert.match(text(ctx), /Next: forge team up --host forge-test/);
+});
+
+test("an empty repository shows the sentence with the commands; skipped, it is not written", async () => {
+  const { rules, host } = fakeHost(null);
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE(), { match: "gh auth status", code: 0 }, { match: "gh repo view", stdout: '{"isEmpty":true}\n' }],
+    // repository, name, then skip it, and no other repository.
+    answers: [null, null, 2, 2],
+  });
+  assert.equal(await run(ctx), 1);
+  assert.match(text(ctx), /o\/web has no commit yet/);
+  assert.match(text(ctx), /git push/);
+  assert.match(text(ctx), /check again \| skip this repository \| stop/);
+  assert.equal(host.written.length, 0);
+});
+
+test("an executor of 1 GiB is refused and asked again", async () => {
+  const { rules, host } = fakeHost(null);
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE(), ...GH_NONE],
+    answers: [null, null, 1, 1, 2, 1, 2, "1", "3", 3, 1],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.match(text(ctx), /an executor needs at least 2 GiB/);
+  assert.deepEqual((host.written[0] as { executors: unknown }).executors, { count: 1, memory: "3GiB" });
+});
+
+test("a deploy key: its public half and the keys page are shown, and check calls repo-check without the agent", async () => {
+  const { rules, host } = fakeHost(null, { publicKeys: { web: "ssh-ed25519 AAAAPUB forge-deploy-web" } });
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE(), ...GH_NONE],
+    // ..., a deploy key, no other repository, size, keep, briefs later, write, then check.
+    answers: [null, null, 1, 2, 2, 1, 1, 3, 1, 1],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.equal((host.written[0] as { repositories: { web: { deployKey: unknown } } }).repositories.web.deployKey, "create");
+  const t = text(ctx);
+  assert.match(t, /ssh-ed25519 AAAAPUB forge-deploy-web/);
+  assert.match(t, /https:\/\/github\.com\/o\/web\/settings\/keys\/new/);
+  assert.match(t, /read-only/);
+  const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
+  assert.ok(!check.includes("-A"), check.join(" "));
+});
+
+test("a repository the host cannot read is said, with what to check, and the guide does not go on to the team", async () => {
+  const { rules } = fakeHost(null, { readable: false });
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_NONE], answers: [null, null, 1, 1, 2, 1, 1, 3, 1] });
+  assert.equal(await run(ctx), 1);
+  assert.match(text(ctx), /cannot read o\/web: Repository not found/);
+  assert.doesNotMatch(text(ctx), /Next: forge team up/);
+});
+
+const EXISTING = {
+  repositories: { web: { repo: "o/web", deployKey: true, base: null } },
+  executors: { count: 2, memory: "4GiB" }, control: { memory: "2GiB" },
+};
+
+test("an existing project shows the kept keys as kept; a change of size sends the rest back unchanged", async () => {
+  const { rules, host } = fakeHost(EXISTING, { kept: ["tickets.adapter"] });
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE()],
+    // change the size, the first line, keep it, write, then nothing.
+    answers: [2, 1, 1, 1, 6],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.match(text(ctx), /tickets\.adapter[^\n]*kept|kept[^\n]*tickets\.adapter/);
+  assert.equal(host.written.length, 1);
+  const w = host.written[0] as typeof EXISTING;
+  assert.deepEqual(w.repositories, EXISTING.repositories);
+  assert.deepEqual(w.executors, { count: 1, memory: "4GiB" });
+  assert.deepEqual(w.control, { memory: "2GiB" });
+});
+
+test("--json prints the host's line and asks nothing", async () => {
+  const { rules } = fakeHost(EXISTING);
+  const ctx = fakeContext({ rules });
+  assert.equal(await run(ctx, { json: true }), 0);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).version, 1);
+  assert.equal(ctx.err_lines.filter((l) => l.endsWith("> ") || l.includes("> [")).length, 0);
+});
+
+test("without a terminal nothing is asked", async () => {
+  const { rules, host } = fakeHost(null);
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], tty: false });
+  assert.equal(await run(ctx, { tty: false }), 1);
+  assert.equal(ctx.err_lines.filter((l) => l.endsWith("> ") || l.includes("> [")).length, 0);
+  assert.equal(host.written.length, 0);
+});
+
+test("a host that does not answer is HostUnreachable (exit 2)", async () => {
+  const ctx = fakeContext({ rules: [{ match: "'project-read'", code: 255, stderr: "ssh: connect to host: Connection refused" }] });
+  await assert.rejects(run(ctx), HostUnreachable);
+});
+
+test("a reply that names a repository forge would refuse is refused before it is used", async () => {
+  const bad = { ...EXISTING, repositories: { "../x": { repo: "o/web", deployKey: false, base: null } } };
+  const { rules } = fakeHost(bad);
+  const ctx = fakeContext({ rules, answers: [6] });
+  await assert.rejects(run(ctx), /not a forge project/);
+});

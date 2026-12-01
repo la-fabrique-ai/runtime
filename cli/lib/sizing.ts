@@ -67,7 +67,7 @@ export function sizeLines(m: Machine, reserveBytes: number): SizeLine[] {
 
 // La même arithmétique pour une taille que l'humain a tapée.
 export function lineFor(m: Machine, reserveBytes: number, executorBytes: number, executors: number): SizeLine {
-  if (executorBytes < EXECUTOR_MIN) throw new ForgeError(`an executor needs at least ${gib(EXECUTOR_MIN)}`);
+  if (!(executorBytes >= EXECUTOR_MIN)) throw new ForgeError(`an executor needs at least ${gib(EXECUTOR_MIN)}`);
   if (!Number.isInteger(executors) || executors < 1 || executors > MAX_EXECUTORS) {
     throw new ForgeError(`the number of executors goes from 1 to ${MAX_EXECUTORS}`);
   }

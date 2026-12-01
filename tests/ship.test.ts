@@ -407,7 +407,7 @@ test("forge ship with a configured path that is now a clone of another repositor
   git(other, "remote", "add", "origin", "git@github.com:acme/api.git");
   saveHost({ ...loadHosts()[0]!, clones: { web: other } });
   const ctx = teamContext({ rules: [ticket()], answers: [1] });
-  await assert.rejects(cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), { message: `${other} is no longer a clone of acme/widgets: run this from a clone of it` });
+  await assert.rejects(cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), { message: `${other} is no longer a clone of acme/widgets: run this from a clone of it, or set its path with forge project --host forge-local` });
   assert.deepEqual(pushes(ctx), []);
 });
 

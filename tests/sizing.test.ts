@@ -62,3 +62,7 @@ test("lineFor refuses an executor under the minimum, accepts the minimum", () =>
 test("lineFor refuses what the machine cannot hold, with the figures", () => {
   assert.throws(() => lineFor(remote(8), RESERVE, 4 * GIB, 3), (e: Error) => e instanceof ForgeError && /3 executors of 4 GiB/.test(e.message) && /8 GiB/.test(e.message));
 });
+
+test("lineFor refuses a size that is not a number", () => {
+  assert.throws(() => lineFor(remote(16), RESERVE, Number("lots") * GIB, 1), /an executor needs at least 2 GiB/);
+});

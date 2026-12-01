@@ -15,8 +15,8 @@ import { selectHost } from "../laptop/state.ts";
 import { laptopDataDir } from "../paths.ts";
 
 const USAGE = `Usage: forge briefs [--host <name>]
-       forge briefs push <folder> [--name <set>] [--host <name>]
-       forge briefs pull <folder> [--name <set>] [--host <name>]
+       forge briefs push [<folder>] [--name <set>] [--host <name>]
+       forge briefs pull [<folder>] [--name <set>] [--host <name>]
        forge briefs show <set>[/<path>] [--json] [--host <name>]`;
 
 // What a push sent, per host and set, in forge's data on this machine: never in
@@ -39,7 +39,18 @@ export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOption
     if (folder === undefined || args.length > 2) throw new ForgeError(USAGE);
     return show(ctx, folder, opts);
   }
-  if ((sub !== "push" && sub !== "pull") || folder === undefined || args.length > 2) throw new ForgeError(USAGE);
+  if ((sub !== "push" && sub !== "pull") || args.length > 2) throw new ForgeError(USAGE);
+  // Sans dossier : celui que forge project a retenu pour l'hôte, et son jeu.
+  if (folder === undefined) {
+    const host = await selectHost(ctx, opts.host);
+    if (host.briefs === undefined) throw new ForgeError(`${USAGE}\nor set the folder with forge project --host ${host.name}`);
+    const set = opts.name === undefined ? host.briefs.set : setName(host.briefs.folder, opts.name);
+    const dir = host.briefs.folder;
+    if (sub === "push" && (!existsSync(dir) || !lstatSync(dir).isDirectory())) throw new ForgeError(`${dir}, the briefs folder of ${host.name}, is not a folder`);
+    if (sub === "pull") mkdirSync(dir, { recursive: true });
+    ctx.out(`The briefs folder of ${host.name}: ${dir}, as ${set}.`);
+    return sub === "push" ? push(ctx, dir, set, { ...opts, host: host.name }) : pull(ctx, dir, set, { ...opts, host: host.name });
+  }
   const dir = resolve(folder);
   if (!existsSync(dir) || !lstatSync(dir).isDirectory()) throw new ForgeError(`${printable(folder)} is not a folder`);
   const set = setName(dir, opts.name);

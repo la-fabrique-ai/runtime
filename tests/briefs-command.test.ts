@@ -138,3 +138,17 @@ test("a pull of one file says 1 file written", async () => {
   assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0);
   assert.ok(ctx.out_lines.includes("specs: 1 file written."), ctx.out_lines.join("\n"));
 });
+
+// forge project records the briefs folder (first install, §6.3, step 5): push and pull need no argument.
+test("push without a folder uses the configured one and its set, and says so; with none, the usage names forge project", async () => {
+  const dir = folder("docs/briefs", { "a.md": "a" });
+  saveHost({ ...host, briefs: { folder: dir, set: "product" } });
+  let sent: string[] = [];
+  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'product'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
+  assert.equal(await cmdBriefs(ctx, ["push"], { host: "forge-local" }), 0);
+  assert.deepEqual(sent, ["a.md"]);
+  assert.ok(ctx.out_lines.some((l) => l.includes(dir) && l.includes("product")), ctx.out_lines.join("\n"));
+
+  saveHost(host);
+  await assert.rejects(cmdBriefs(hybridContext({ rules: [] }), ["pull"], { host: "forge-local" }), /or set the folder with forge project/);
+});
