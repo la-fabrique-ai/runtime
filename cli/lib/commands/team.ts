@@ -45,6 +45,7 @@ import { validateGitRef } from "../validate.ts";
 import { handedOutSecrets } from "./api.ts";
 import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
+import { checkRepository, readProject, writeProject } from "../project-write.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -58,6 +59,7 @@ const USAGE = `Usage: forge team converge
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
        forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
        forge team retry <ticket>   (forget the orchestrator's waits for a ticket: forge retry)
+       forge team project-read | project-write | repo-check <repository>   (called by forge project; project-write reads the project on stdin)
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
@@ -90,6 +92,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read", "repositories",
+  "project-read", "project-write", "repo-check",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -99,6 +102,18 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if (opts.quick && sub !== "status") throw new ForgeError(`--quick only goes with status: forge team status --quick\n${USAGE}`);
   if ((opts.repository !== undefined || opts.base !== undefined) && sub !== "assign") {
     throw new ForgeError(`--repository and --base only go with assign\n${USAGE}`);
+  }
+  // forge project : avec ou sans projet, une ligne JSON.
+  if (sub === "project-read") return void ctx.out(JSON.stringify(await readProject(ctx, configPath()))), 0;
+  if (sub === "project-write") {
+    const { publicKeys } = await writeProject(ctx, configPath(), await (opts.stdin ?? readStdin)());
+    ctx.out(JSON.stringify({ version: 1, written: true, publicKeys }));
+    return 0;
+  }
+  if (sub === "repo-check") {
+    if (a === undefined) throw new ForgeError(`a repository name is required.\n${USAGE}`);
+    ctx.out(JSON.stringify({ version: 1, ...(await checkRepository(ctx, configPath(), a)) }));
+    return 0;
   }
   const cfg = loadConfig(configPath());
   // Lu par une machine (forge fetch) : sans projet, pas de message sur stdout.

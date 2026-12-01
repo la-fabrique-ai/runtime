@@ -67,6 +67,13 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     if (base !== null && !isGitRef(base)) throw invalid(`${at}.base`, "null or a branch name, such as develop", r.base);
     repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null };
   }
+  // Un dépôt GitHub déclaré deux fois aurait deux miroirs et deux piles.
+  const seen = new Map<string, string>();
+  for (const [name, r] of Object.entries(repositories)) {
+    const other = seen.get(r.repo.toLowerCase());
+    if (other !== undefined) throw invalid(`project.repositories.${name}.repo`, `a repository not declared already (${other} is ${r.repo})`, r.repo);
+    seen.set(r.repo.toLowerCase(), name);
+  }
   if (Object.keys(repositories).length === 0) {
     throw invalid("project.repositories", "an object with at least one repository", p.repositories);
   }
