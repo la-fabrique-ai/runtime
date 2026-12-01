@@ -6,6 +6,10 @@ import { shellQuote } from "../shell.ts";
 import { sshOption } from "./ssh-config.ts";
 import { knownHostsPath, type LaptopHost } from "./state.ts";
 
+// A host that does not answer (ssh's 255, ansible-playbook's 4): the laptop
+// command that meets it exits 2, as forge tickets does.
+export class HostUnreachable extends ForgeError {}
+
 // ssh joins its arguments with spaces and hands them to the remote shell: each
 // word is quoted so it arrives as one.
 export const remoteCommand = (argv: string[]): string => argv.map(shellQuote).join(" ");

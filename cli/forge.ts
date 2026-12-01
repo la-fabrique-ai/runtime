@@ -13,6 +13,7 @@ import { cmdUploadPack } from "./lib/commands/upload-pack.ts";
 import { cmdCompletion } from "./lib/commands/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
+import { cmdUpdate } from "./lib/commands/update.ts";
 import { cmdOpen } from "./lib/commands/open.ts";
 import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
@@ -33,6 +34,7 @@ import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdPilot, cmdPilotLaptop } from "./lib/commands/pilot.ts";
 import { cmdHcExec } from "./lib/commands/hc-exec.ts";
 import { currentSide, requireSide } from "./lib/side.ts";
+import { HostUnreachable } from "./lib/laptop/remote.ts";
 
 const USAGE = `Usage: forge <command> [args]
 
@@ -78,6 +80,8 @@ On your laptop:
                                     Install or update a forge host: the local Lima VM by default, a new
                                     remote VM with --remote, an installed host with --host; the shared
                                     SSH connection lasts 8h after its last use, or --ssh-persist (30m, 2d)
+  update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
+                                    what team up does (forge install also updates the system)
   open [--host <name>]              Open herdr on a forge host
   cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
                                     that install)
@@ -150,6 +154,7 @@ function dispatch(
     case "image": return cmdImage(ctx, a, b);
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
+    case "update": return cmdUpdate(ctx, { host: laptop.host });
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
     case "open": return cmdOpen(ctx, { host: laptop.host });
     case "fetch": {
@@ -197,8 +202,8 @@ async function main(): Promise<number> {
     if (values.remote !== undefined && cmd !== "install") {
       throw new ForgeError("--remote only goes with install: forge install --remote <address>");
     }
-    if (values.host !== undefined && !["install", "open", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, open, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
+    if (values.host !== undefined && !["install", "update", "open", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+      throw new ForgeError("--host only goes with install, update, open, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
         "forge open --host <name>, forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
     }
     if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
@@ -234,7 +239,8 @@ async function main(): Promise<number> {
     // Le préfixe "Error: " est ajouté ici, une seule fois : une ForgeError ne
     // porte que son message.
     ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);
-    return 1;
+    // Un hôte qui ne répond pas : 2, comme forge tickets.
+    return e instanceof HostUnreachable ? 2 : 1;
   }
 }
 

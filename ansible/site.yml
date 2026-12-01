@@ -7,6 +7,9 @@
 - name: Preflight
   hosts: all
   gather_facts: false
+  # forge update (`--tags forge-deploy`) vérifie l'inventaire et l'hôte comme
+  # le playbook entier, et se connecte sur le même port.
+  tags: [forge-deploy]
   tasks:
     - name: Check and normalize the inventory's variables
       ansible.builtin.import_tasks: preflight/inputs.yml

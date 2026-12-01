@@ -4,7 +4,7 @@
 // the admin.
 import { ForgeError, mustSucceed } from "../context.ts";
 import type { Context } from "../context.ts";
-import { adminAttach, adminExec, remoteAttach, remoteExec } from "./remote.ts";
+import { adminAttach, adminExec, HostUnreachable, remoteAttach, remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 
 type Identity = { name: string; email: string };
@@ -128,9 +128,10 @@ async function storeBotToken(ctx: Context, host: LaptopHost, relay: string): Pro
 }
 
 export async function runSetup(ctx: Context, host: LaptopHost): Promise<void> {
-  if ((await remoteAttach(ctx, host, ["forge", "setup"])) !== 0) {
-    throw new ForgeError("forge setup failed on the host: fix the error above");
-  }
+  const code = await remoteAttach(ctx, host, ["forge", "setup"]);
+  // 255 : ssh n'a pas atteint l'hôte.
+  if (code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  if (code !== 0) throw new ForgeError("forge setup failed on the host: fix the error above");
 }
 
 // Does the host's agent-base predate the last change to what builds it? When

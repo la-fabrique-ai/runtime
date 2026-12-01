@@ -167,6 +167,9 @@ test("a first local install runs every step in order and ends in herdr", async (
   assert.ok(called(ctx).some((c) => c.includes("forge-local -- 'git' 'config' '--global' 'user.name' 'Alice Example'")));
 
   const [h] = loadHosts();
+  // When the whole playbook ran: forge update reads it.
+  assert.ok(Number.isFinite(Date.parse(h.playbookAt ?? "")), JSON.stringify(h));
+  delete h.playbookAt;
   assert.deepEqual(h, {
     name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge", admin: "alice",
     adminKey: join(home, ".lima/_config/user"), exposure: "local", done: ALL, deployed: HEAD,

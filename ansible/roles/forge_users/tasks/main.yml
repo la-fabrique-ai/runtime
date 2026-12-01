@@ -5,7 +5,11 @@
   ansible.builtin.import_tasks: github.yml
 - name: Forge user's tools
   ansible.builtin.import_tasks: tools.yml
+# forge update joue ces deux-là seuls (`--tags forge-deploy`, avec le
+# preflight et la création du forge user, dont le handler de forge-api lit l'uid).
 - name: Forge release
   ansible.builtin.import_tasks: forge.yml
+  tags: [forge-deploy]
 - name: The API between containers
   ansible.builtin.import_tasks: api.yml
+  tags: [forge-deploy]

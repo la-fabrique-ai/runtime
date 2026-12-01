@@ -54,3 +54,41 @@
              | map('dict2items') | flatten
              | selectattr('key', 'equalto', 'ansible.builtin.import_tasks')
              | map(attribute='value') | list }}
+
+# forge update ne joue que le déploiement de forge : le tag forge-deploy
+# sélectionne les vérifications du preflight, le compte du forge user (son
+# uid, que le handler de forge-api lit), la release et le service forge-api,
+# et rien du système (paquets, durcissement, pare-feu, fail2ban, Incus).
+# --skip-tags always : les rôles de devsec marquent des tâches `always`, que
+# --tags seul jouerait.
+- name: The forge-deploy tag
+  hosts: render
+  gather_facts: false
+  tasks:
+    - name: List site.yml's tasks under the forge-deploy tag  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        argv: [ansible-playbook, -i, "localhost,", --list-tasks, --tags, forge-deploy, --skip-tags, always, "{{ playbook_dir }}/../../site.yml"]
+      register: unit_deploy_list
+      changed_when: false
+
+    - name: Check the tag selects the deployment and nothing of the system
+      ansible.builtin.assert:
+        that:
+          - unit_provisioned | length > 0
+          - "unit_provisioned | reject('match', 'forge_users : ') | list == []"
+          - "'forge_users : Switch current to this release' in unit_provisioned"
+          - "'forge_users : Make a scratch directory on the controller' in unit_provisioned"
+          - "'forge_users : Enable and start forge-api' in unit_provisioned"
+          - "'forge_users : Create the forge user' in unit_provisioned"
+          - '"forge_users : Install the forge user''s SSH keys (the inventory is authoritative)" not in unit_provisioned'
+          - "'forge_users : Install Node 24, Claude Code and Ansible' not in unit_provisioned"
+          - "'Connect on forge_ssh_port, or on 22 while sshd has not moved yet' in unit_tasks"
+        fail_msg: "forge-deploy selects {{ unit_provisioned }}"
+      vars:
+        # Une tâche listée : six espaces, son nom, une tabulation, ses tags.
+        unit_tasks: >-
+          {{ unit_deploy_list.stdout_lines | select('match', '^      \S.*\tTAGS: ') | map('regex_replace', '\tTAGS: .*$', '')
+             | map('trim') | list }}
+        unit_provisioned: >-
+          {{ (unit_deploy_list.stdout.split('Provision the host')[1] | default('')).splitlines()
+             | select('match', '^      \S.*\tTAGS: ') | map('regex_replace', '\tTAGS: .*$', '') | map('trim') | list }}

@@ -30,7 +30,7 @@ import {
 } from "../laptop/lima.ts";
 import { anchorForgeBar } from "../laptop/herdr-bar.ts";
 import { checkPrerequisites } from "../laptop/prereqs.ts";
-import { adminSsh } from "../laptop/remote.ts";
+import { adminSsh, HostUnreachable } from "../laptop/remote.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
   overriddenSettings, removeOldForgeSshConfig, renderForgeSshConfig, writeForgeSshConfig,
@@ -45,7 +45,7 @@ import { cmdOpen } from "./open.ts";
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
 export type InstallOptions = {
   remote?: string; host?: string; cloud?: boolean; checkout?: string; lima?: LimaOptions; sshPersist?: string;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>; now?: () => Date;
 };
 
 type Outcome = "done" | "already there";
@@ -58,7 +58,7 @@ const STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", 
 // credentials: a host installed before the relay existed lacks it, so start
 // and stop send it back to forge cloud create --host, which adds the relay.
 export const CLOUD_STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "claude", "relay"];
-const stepsFor = (kind: LaptopHost["kind"]): InstallStep[] => (kind === "cloud" ? CLOUD_STEPS : STEPS);
+export const stepsFor = (kind: LaptopHost["kind"]): InstallStep[] => (kind === "cloud" ? CLOUD_STEPS : STEPS);
 // What a re-run of a finished host runs again: re-running is updating. Only
 // a cloud host has the relay step: the bot's token has no expiry, but a
 // revoked one is replaced here, so its update asks to keep the stored token
@@ -83,7 +83,7 @@ const label = (step: InstallStep, kind: LaptopHost["kind"]): string =>
   step === "vm" && kind === "remote" ? "first SSH connection" : LABELS[step];
 
 // The command that resumes a host's install.
-const resumeCommand = (host: LaptopHost): string =>
+export const resumeCommand = (host: LaptopHost): string =>
   host.kind === "remote" ? `forge install --host ${host.name}`
     : host.kind === "cloud" ? `forge cloud create --host ${host.name}`
     : "forge install";
@@ -135,7 +135,8 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
       outcome = await run();
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
-      throw new ForgeError(`${e.message}\nThe ${label(s, host.kind)} step failed: ${next(s)}`);
+      const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
+      throw new Failure(`${e.message}\nThe ${label(s, host.kind)} step failed: ${next(s)}`);
     }
     host.done = steps.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
@@ -178,6 +179,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   }
   await step("playbook", async () => {
     await playbook(ctx, host, checkout);
+    host.playbookAt = (opts.now ?? (() => new Date()))().toISOString();
     if (head) host.deployed = head; else delete host.deployed;
     if (inventories) host.deployedInventory = inventories; else delete host.deployedInventory;
     return "done";
@@ -254,7 +256,7 @@ function inventoryFingerprint(host: LaptopHost): string {
 }
 
 // The commit the playbook deploys; "" when the checkout cannot tell (not a git checkout).
-async function checkoutHead(ctx: Context, checkout: string): Promise<string> {
+export async function checkoutHead(ctx: Context, checkout: string): Promise<string> {
   const r = await ctx.exec(["git", "-C", checkout, "rev-parse", "HEAD"]);
   return r.code === 0 ? r.stdout.trim() : "";
 }
@@ -591,7 +593,10 @@ async function firstConnection(ctx: Context, host: LaptopHost, address: string):
 // ansible.cfg wherever forge was run from is never read); the collections
 // live in forge's data directory. A cloud host's playbook is site.yml plus the
 // agent's role, then its relay's.
-async function playbook(ctx: Context, host: LaptopHost, checkout: string): Promise<void> {
+// With `tags` (forge update), site.yml alone, on any host: its tagged tasks
+// deploy forge, the contributor's role and the relay are left as they are.
+// --skip-tags always: devsec's roles tag tasks `always`, which --tags alone runs.
+export async function playbook(ctx: Context, host: LaptopHost, checkout: string, popts: { tags?: string[] } = {}): Promise<void> {
   const collections = join(laptopDataDir(), "collections");
   const opts = { env: { ANSIBLE_COLLECTIONS_PATH: collections, ANSIBLE_PIPELINING: "True" }, cwd: checkout };
   const requirements = join(checkout, "ansible", "requirements.yml");
@@ -599,8 +604,13 @@ async function playbook(ctx: Context, host: LaptopHost, checkout: string): Promi
   if (galaxy !== 0) throw new ForgeError(`ansible-galaxy collection install failed (exit code ${galaxy})`);
   const run = async (inventory: string, file: string, ...extra: string[]): Promise<void> => {
     const play = await ctx.attach(["ansible-playbook", "-i", inventory, join(checkout, "ansible", file), ...extra], opts);
+    // 4: a host did not answer.
+    if (play === 4) throw new HostUnreachable(`${host.name} does not answer: ansible-playbook ${file} could not reach it (exit code 4)`);
     if (play !== 0) throw new ForgeError(`ansible-playbook ${file} failed (exit code ${play})`);
   };
+  if (popts.tags) {
+    return run(inventoryPath(host.name), "site.yml", "--tags", popts.tags.join(","), "--skip-tags", "always");
+  }
   if (host.kind !== "cloud") return run(inventoryPath(host.name), "site.yml");
   // contributor.yml makes the dev VM's relay client key and fetches its public
   // half to this machine; relay.yml lets that key in. The key file goes as

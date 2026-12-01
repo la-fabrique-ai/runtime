@@ -6,7 +6,7 @@ import { ForgeError } from "../context.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
 import { checkLocalHc } from "../hc.ts";
 import { syncMachines } from "../laptop/machines.ts";
-import { remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
+import { HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { printableText } from "../printable.ts";
 import type { ProjectStatus } from "./team.ts";
@@ -142,13 +142,15 @@ function parseMembers(stdout: string): StatusRow[] | null {
 }
 
 // hc first: a Mac whose hc is not the pinned version converges nothing, so that
-// the host is never changed for machines that cannot be added.
-async function up(ctx: Context, host: LaptopHost): Promise<number> {
+// the host is never changed for machines that cannot be added. forge update
+// runs it too, after deploying forge.
+export async function up(ctx: Context, host: LaptopHost): Promise<number> {
   await checkLocalHc(ctx);
   // Which containers exist before the host converges: the ones that appear were
   // created by this `team up`, and their machines (if any) hold an old core.
   const before = await presentContainers(ctx, host);
   const converged = await remoteAttachForwarding(ctx, host, ["forge", "team", "converge"]);
+  if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (converged !== 0) return converged;
   const status = await remoteExec(ctx, host, STATUS);
   if (status.code !== 0) {
