@@ -18,9 +18,11 @@ base:
 # agent that escapes its container finds nothing of your machine in the VM.
 plain: true
 
-# Validated on a 16 GiB Mac. The disk is sparse: it grows with use (about
-# 11 GiB after the first image build). Change these later with
-# `limactl edit forge-local --cpus 6 --memory 10` while the VM is stopped.
+# Defaults only: forge init creates the VM with the memory and CPUs of the
+# size chosen (cli/lib/sizing.ts), and offers to resize a smaller one. The
+# disk is sparse: it grows with use (about 11 GiB after the first image
+# build). Change these later with `limactl edit forge-local --cpus 6
+# --memory 10` while the VM is stopped.
 cpus: 4
 memory: 6GiB
 disk: 60GiB

@@ -28,8 +28,17 @@ test("a minimal project gets its defaults", () => {
     executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     briefs: { dir: "~/.local/share/agent-forge/briefs" },
+    control: { memory: null },
     gitIdentity: null,
   });
+});
+
+// The control container's own limit (first-install spec, §6.3, step 3).
+test("control.memory: null or a size; anything else is refused", () => {
+  assert.equal(parse(proj({ control: { memory: "2GiB" } })).project!.control.memory, "2GiB");
+  assert.equal(parse(proj({ control: {} })).project!.control.memory, null);
+  rejects(proj({ control: { memory: "lots" } }), /project\.control\.memory/);
+  rejects(proj({ control: { cpu: 2 } }), /project\.control/);
 });
 
 // Un connecteur de tickets hors de ce dépôt (docs/connector.md) : son
@@ -51,6 +60,7 @@ test("a full project round-trips", () => {
     executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     briefs: { dir: "/srv/briefs" },
+    control: { memory: "2GiB" },
     gitIdentity: { name: "N", email: "n@example.com" },
   };
   assert.deepEqual(parse({ project }).project, project);

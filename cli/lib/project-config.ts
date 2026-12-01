@@ -19,6 +19,8 @@ export type ProjectConfig = {
   tickets: { base: string; prefix: string; adapter: { command: string; credential: string | null } | null };
   // Le dossier des briefs sur l'hôte (spec des briefs, §6.1), `~/` permis.
   briefs: { dir: string };
+  // La limite du container de contrôle ; null : celle du profil (limits.memory).
+  control: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
 };
 
@@ -39,7 +41,7 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "gitIdentity"]);
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "gitIdentity"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
@@ -120,5 +122,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (typeof dir !== "string" || !(dir.startsWith("/") || dir.startsWith("~/")) || dir.includes("\0")) {
     throw invalid("project.briefs.dir", "an absolute path (or ~/…)", b.dir);
   }
-  return { repositories, executors, tickets: { base, prefix, adapter }, briefs: { dir }, gitIdentity };
+  const c = fields(p.control ?? {}, "project.control", ["memory"]);
+  const control = { memory: memory(invalid, "project.control.memory", c.memory) };
+  return { repositories, executors, tickets: { base, prefix, adapter }, briefs: { dir }, control, gitIdentity };
 }

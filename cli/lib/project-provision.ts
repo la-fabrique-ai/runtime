@@ -14,7 +14,7 @@ import { briefsDir } from "./briefs.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
-  configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
+  configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
@@ -263,6 +263,17 @@ async function finish(ctx: Context, m: AgentFiles, workspace: boolean): Promise<
   ctx.out(`Container ${m.name} provisioned.`);
 }
 
+// La limite mémoire de la config sur un container déjà là : une taille changée
+// par forge project l'atteint au converge suivant, sans le recréer (Incus
+// l'applique à chaud). null : la limite du profil, la clé du container retirée.
+async function applyMemory(ctx: Context, name: string, wanted: string | null): Promise<void> {
+  const current = await configGet(ctx, name, "limits.memory");
+  if (current === (wanted ?? "")) return;
+  ctx.out(wanted === null ? `Giving ${name} the profile's memory limit...` : `Setting ${name}'s memory limit to ${wanted}...`);
+  await mustSucceed(`set ${name}'s memory limit`,
+    wanted === null ? configUnset(ctx, name, "limits.memory") : configSet(ctx, name, "limits.memory", wanted));
+}
+
 // ---------------------------------------------------------------- exécuteurs
 
 export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
@@ -308,6 +319,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
 export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
   await ensureRunning(ctx, m.name);
+  await applyMemory(ctx, m.name, p.executors.memory);
   const present = new Set(await deviceNames(ctx, m.name));
   const added = Object.fromEntries(Object.entries(p.repositories)
     .filter(([name]) => !present.has(originDevice(name)) || !present.has(teamDevice(name))));
@@ -390,7 +402,8 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   requireTickets(p);
   briefsDir(p);
 
-  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control"], []);
+  const limit = p.control.memory !== null ? ["-c", `limits.memory=${p.control.memory}`] : [];
+  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", ...limit], []);
   // L'utilisateur de l'orchestrateur et setfacl ne se voient que dans un
   // container de l'image : sans eux, celui qu'on vient de lancer est retiré, rien
   // n'y a été monté ni poussé.
@@ -421,6 +434,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   const p = requireProject(cfg);
   requireTickets(p);
   await ensureRunning(ctx, m.name);
+  await applyMemory(ctx, m.name, p.control.memory);
   await requireOrchestratorImage(ctx, m.name);
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
