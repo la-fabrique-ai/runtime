@@ -117,7 +117,7 @@ test("the bash shim runs the TypeScript entry", () => {
 test("a host command on the laptop says where it runs", () => {
   const r = forge(["list"], "", { FORGE_SIDE: "laptop" });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /runs on the forge host/);
+  assert.match(r.stderr, /forge list runs on the host \(/);
 });
 
 test("setup appears in the usage", () => {

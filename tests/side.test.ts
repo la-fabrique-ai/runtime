@@ -31,14 +31,14 @@ test("commandSide: laptop commands, host commands, completion", () => {
 test("another host command on the laptop names ssh", () => {
   assert.throws(() => requireSide("list", "laptop"), (e: unknown) =>
     e instanceof ForgeError &&
-    e.message === "forge list runs on the forge host: ssh <host> forge list.");
+    e.message === "forge list runs on the host (nothing does it from here: ssh <host> forge list)");
 });
 
 test("the host command that forge fetch calls over SSH says where it runs", () => {
   for (const cmd of ["upload-pack"]) {
     assert.throws(() => requireSide(cmd, "laptop"), (e: unknown) =>
       e instanceof ForgeError &&
-      e.message === `forge ${cmd} runs on the forge host: ssh <host> forge ${cmd}.`);
+      e.message === `forge ${cmd} runs on the host (forge fetch calls it from here)`);
     requireSide(cmd, "host");
   }
 });
@@ -62,4 +62,13 @@ test("team runs on both sides, each its own", () => {
   assert.equal(commandSide("team"), currentSide());
   requireSide("team", "host");
   requireSide("team", "laptop");
+});
+
+// start, resume, finish et attach, du modèle d'avant les projets, n'ont plus de
+// commande : aucun message ne les nomme comme s'ils existaient sur l'hôte.
+test("the commands of the pre-project model are unknown on both sides", () => {
+  for (const cmd of ["start", "resume", "finish", "attach"]) {
+    requireSide(cmd, "laptop");
+    requireSide(cmd, "host");
+  }
 });

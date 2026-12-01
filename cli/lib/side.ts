@@ -20,8 +20,19 @@ export function currentSide(env: NodeJS.ProcessEnv = process.env, exists: (path:
 export const LAPTOP_COMMANDS = ["install", "update", "remove", "destroy", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "hc-via"] as const;
 
 const HOST_COMMANDS = [
-  "setup", "start", "resume", "finish", "stop", "delete", "list", "egress", "attach", "upload-pack", "image", "relay", "team", "hc-exec", "api", "notify",
+  "setup", "stop", "delete", "list", "egress", "upload-pack", "image", "relay", "team", "hc-exec", "api", "notify",
 ] as const;
+
+// What does a host command for the human from their machine, when something does.
+const FROM_HERE: Record<string, string> = {
+  setup: "forge install and forge update run it from here",
+  image: "forge install builds the image from here",
+  "upload-pack": "forge fetch calls it from here",
+  relay: "the agent of the contributor's dev VM runs it there",
+  api: "the forge-api service runs it",
+  notify: "the memory watchdog runs it",
+  "hc-exec": "Herdr App's machines call it, through forge hc-via",
+};
 
 // `completion`, `team` and `pilot` are for both sides: each is the current side's own
 // (on the laptop, `team` and `pilot` forward to the host, `team up` also registers Herdr App's machines).
@@ -38,5 +49,5 @@ export function requireSide(cmd: string, side: Side): void {
   if (side === "host") {
     throw new ForgeError(`forge ${cmd} runs on your laptop, in the agent-forge checkout.`);
   }
-  throw new ForgeError(`forge ${cmd} runs on the forge host: ssh <host> forge ${cmd}.`);
+  throw new ForgeError(`forge ${cmd} runs on the host (${FROM_HERE[cmd] ?? `nothing does it from here: ssh <host> forge ${cmd}`})`);
 }

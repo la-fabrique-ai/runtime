@@ -110,7 +110,7 @@ test("forge pilot T-3: the ticket asked to the channel, each mirror refreshed, t
   assert.ok(ticket >= 0 && web > ticket && api > ticket && send > Math.max(web, api), l.join("\n"));
   assert.equal(ctx.calls[send].at(-1), "[forge] ticket T-3: the human opens it with you");
   assert.deepEqual(runs(ctx), []);
-  assert.deepEqual(ctx.out_lines.at(-1), "The Pilot is on T-3: talk to it in its terminal (forge open, or its Herdr App machine).");
+  assert.deepEqual(ctx.out_lines.at(-1), "The Pilot is on T-3: talk to it in its terminal (its Herdr App machine).");
 }));
 
 test("Review Focus 1: a ticket the channel does not know is refused before any git call; a bad id is a usage error", withProject(async () => {
