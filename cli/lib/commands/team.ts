@@ -31,7 +31,7 @@ import {
   type OrchestratorState,
 } from "../project-provision.ts";
 import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Subtask, type Ticket } from "../tickets/model.ts";
-import { heldForHuman, lastVerdict } from "../orchestrator/verdicts.ts";
+import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -800,6 +800,8 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
       repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })) },
     held: heldForHuman(tk, comments),
+    // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
+    heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
@@ -809,6 +811,8 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],
+    // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
+    qa: qaPasses(comments),
   }));
   return 0;
 }

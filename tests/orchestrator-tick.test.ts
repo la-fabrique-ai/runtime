@@ -647,7 +647,9 @@ test("QA ko : un correctif à la position de A, une sous-tâche en haut, le tick
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.deepEqual(comments.map((c) => [c.kind, c.author, c.text]), [
-    ["qa-report", "a", "ran the checks"], ["note", "orchestrator", "[forge qa] ko event 1: fixes\nSub-tasks done when decided: 2.\n"],
+    // #240 : la sous-tâche testée, les correctifs créés et les défauts, lisibles par forge ticket --json.
+    ["qa-report", "a", "ran the checks"], ["note", "orchestrator",
+      `[forge qa] ko event 1: fixes\nSub-tasks done when decided: 2.\nTested: T-2.2.\nFixes: T-2.3, T-2.4.\nReport: ${comments[0].id}.\n\nDefects:\n- T-2.1: the list is empty\n- (transverse): slow\n`],
   ]);
   assert.ok(host.calls.includes("release a"));
   cursor.value = 0;
