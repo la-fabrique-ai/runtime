@@ -594,7 +594,7 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
@@ -677,6 +677,28 @@ test("team tickets-read says, from the host's mirrors, whether each ticket's sta
     ["T-5", "behind", "main", "o/web"], ["T-6", "current", "main", "o/web"], ["T-7", "rebasing", "main", "o/web"], ["T-8", null, "main", "o/web"],
   ]);
   assert.ok(out.tickets.every((t) => !("stack" in t) && !("rebasing" in t)));
+});
+
+// #240, lot 2 : le détail d'un ticket dit où en est sa pile face à sa base, comme la liste.
+test("team ticket-read says whether the ticket's stack is on its base's tip, behind it, or being rebased, and its owner/repo", async () => {
+  project();
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: "agent-executor-1" });
+  setBuiltOn("web", "agent/T-1.1", "1".repeat(40));
+  const read = async (reply: object) => {
+    const { ctx } = project(inControl(), [
+      { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+      { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+      { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"2".repeat(40)}\n` },
+    ]);
+    assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+    const out = JSON.parse(ctx.out_lines.at(-1)!);
+    return [out.base, out.baseBranch, out.repository];
+  };
+  assert.deepEqual(await read(TICKET_REPLY), ["behind", "main", "o/web"]);
+  const rebasing = { ...TICKET_REPLY, subtasks: [...TICKET_REPLY.subtasks,
+    { id: "T-1.5", ticket: "T-1", repository: "web", position: 1, rank: 5, status: "ready", kind: "fix", fixes: "T-1.1", reason: "rebase", branch: null, pr: null, text: "Rebase" }] };
+  assert.deepEqual(await read(rebasing), ["rebasing", "main", "o/web"]);
+  assert.deepEqual(await read({ ...TICKET_REPLY, subtasks: [] }), [null, null, null]);
 });
 
 test("team repositories lists the project's repositories and which ones have a deploy key, never the key's path", async () => {

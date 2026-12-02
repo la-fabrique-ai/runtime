@@ -32,6 +32,8 @@ import {
 } from "../project-provision.ts";
 import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Subtask, type Ticket } from "../tickets/model.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
+import { mergedOf } from "../orchestrator/merged.ts";
+import { stackOf } from "../orchestrator/rule.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -795,6 +797,13 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   const comments = ticketComments(id, t);
   const store = briefsDir(p);
   const tk = reply.ticket;
+  // Où en est sa pile face à sa base (#240, lot 2), comme dans la liste : le bas
+  // de la pile sans les sous-tâches fusionnées, et un rebase pas fini.
+  const repo = tk.repositories[0];
+  const bottom = repo === undefined ? undefined : stackOf(reply.subtasks, repo.name, mergedOf(comments))[0];
+  const stack = repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base };
+  const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
+  const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
   ctx.out(JSON.stringify({
     version: 1,
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
@@ -803,6 +812,7 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
+    base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, text: s.text })),
