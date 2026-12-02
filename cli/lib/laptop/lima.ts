@@ -17,7 +17,10 @@ export const HOST_KEY_ALIAS = "forge-local-admin";
 const SSH_TRIES = 60;
 const SSH_DELAY_MS = 5000;
 
-export type LimaInstance = { status: string; port: number; user: string };
+// `memoryBytes` et `cpus` : 0 quand limactl ne les dit pas.
+export type LimaInstance = { status: string; port: number; user: string; memoryBytes: number; cpus: number };
+// La taille d'une VM, en GiB et en CPU (forge init, sizing.ts).
+export type LimaSize = { memoryGiB: number; cpus: number };
 
 // null quand l'instance n'existe pas (limactl sort en 1, "No instance matching").
 export async function limaInstance(ctx: Context, name: string): Promise<LimaInstance | null> {
@@ -29,7 +32,7 @@ export async function limaInstance(ctx: Context, name: string): Promise<LimaInst
   // Un objet JSON par ligne : le premier suffit pour une instance nommée.
   const line = r.stdout.split("\n").find((l) => l.trim() !== "");
   if (!line) return null;
-  let data: { status?: unknown; sshLocalPort?: unknown; config?: { user?: { name?: unknown } } };
+  let data: { status?: unknown; sshLocalPort?: unknown; memory?: unknown; cpus?: unknown; config?: { user?: { name?: unknown } } };
   try {
     data = JSON.parse(line);
   } catch {
@@ -45,6 +48,8 @@ export async function limaInstance(ctx: Context, name: string): Promise<LimaInst
     status: typeof data.status === "string" ? data.status : "",
     port: typeof data.sshLocalPort === "number" ? data.sshLocalPort : 0,
     user,
+    memoryBytes: typeof data.memory === "number" ? data.memory : 0,
+    cpus: typeof data.cpus === "number" ? data.cpus : 0,
   };
 }
 
@@ -68,6 +73,8 @@ export async function freePort(preferred: number): Promise<number> {
 }
 
 export type LimaOptions = {
+  // La taille d'une VM neuve ; absente : celle du template.
+  size?: LimaSize;
   sleep?: (ms: number) => Promise<void>;
   freePort?: (preferred: number) => Promise<number>;
 };
@@ -91,7 +98,8 @@ export async function ensureLimaVm(
     // anciens alias (une première installation arrêtée après l'attente SSH,
     // puis limactl delete) : on les oublie avant de la créer.
     await forgetHostKeys(ctx, [LIMA_NAME, HOST_KEY_ALIAS]);
-    await run(ctx, "limactl create", ["limactl", "create", "--tty=false", "--name", LIMA_NAME, "--set", `.ssh.localPort = ${expected}`, template]);
+    const size = opts.size ? ["--memory", String(opts.size.memoryGiB), "--cpus", String(opts.size.cpus)] : [];
+    await run(ctx, "limactl create", ["limactl", "create", "--tty=false", "--name", LIMA_NAME, "--set", `.ssh.localPort = ${expected}`, ...size, template]);
   } else {
     if (existing.port === 0) {
       throw new ForgeError(`${LIMA_NAME} picks a new SSH port at each start: it was not created by forge install`);
@@ -133,6 +141,14 @@ export async function ensureLimaVm(
     throw new ForgeError(`cloud-init failed in ${LIMA_NAME} (exit ${ci.code})`);
   }
   return { port: vm.port, admin: vm.user, adminKey };
+}
+
+// Une VM trop petite pour la taille choisie, après un oui : arrêtée, agrandie,
+// redémarrée (limactl ne change la taille que d'une VM arrêtée).
+export async function resizeLimaVm(ctx: Context, name: string, size: LimaSize): Promise<void> {
+  await run(ctx, "limactl stop", ["limactl", "stop", name]);
+  await run(ctx, "limactl edit", ["limactl", "edit", "--tty=false", "--memory", String(size.memoryGiB), "--cpus", String(size.cpus), name]);
+  await run(ctx, "limactl start", ["limactl", "start", "--tty=false", name]);
 }
 
 // Retire ces entrées du known_hosts de forge (une entrée absente n'est pas une

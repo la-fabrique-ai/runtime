@@ -29,6 +29,7 @@ const project = (lfs = false): ProjectConfig => ({
   executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
   tickets: { base: "/t", prefix: "T", adapter: null },
   briefs: { dir: "~/.local/share/agent-forge/briefs" },
+  control: { memory: null },
   gitIdentity: null,
 });
 

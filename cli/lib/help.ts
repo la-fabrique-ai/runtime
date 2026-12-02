@@ -7,6 +7,9 @@ import type { Side } from "./side.ts";
 const LAPTOP = `Usage: forge <command> [args]   (on your computer)
 
 Start
+  init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
+                                    its size, the install, the project, the team, the first brief; run again,
+                                    it resumes at the first step not done (--json: each step's state)
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
@@ -14,6 +17,8 @@ Start
                                     (30m, 2d); --ask-again asks the questions answered no before
   update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
                                     what team up does (forge install also updates the system)
+  project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
+                                    clones here, its size, where the briefs live (--json: the project as it is)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
                                     (team assign, release, status and sync also work from here, over SSH)
 
@@ -21,13 +26,15 @@ Work
   briefs [--host <name>]            The brief sets on the host
   briefs show <set>[/<path>] [--json] [--host <name>]
                                     A set's files, or one text file
-  briefs push <folder> [--name <set>] [--host <name>]
-                                    Deposit a folder as a brief set (without .git nor what .gitignore ignores)
-  briefs pull <folder> [--name <set>] [--host <name>]
+  briefs push [<folder>] [--name <set>] [--host <name>]
+                                    Deposit a folder as a brief set (without .git nor what .gitignore ignores);
+                                    without one, the briefs folder forge project set
+  briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
-  pilot <ticket> [--fresh] [--host <name>]
+  pilot [<ticket>] [--fresh] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
-                                    (--fresh: in a new session)
+                                    (--fresh: in a new session); without a ticket, start the Pilot on none
+                                    when its session is not running
   tickets [<status>…] [--json] [--host <name>]
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
@@ -118,6 +125,9 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
                                     Called by forge tickets, forge ticket and forge briefs: one JSON line, version 1
   team retry <ticket>               Called by forge retry: forget the orchestrator's waits for a ticket
+  team project-read | project-write | repo-check <repository>
+                                    Called by forge project: the project as one JSON line, written from stdin
+                                    (validated whole, the old file kept as config.json.before), a repository read
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
   relay pr <task> --title <text> --body-file <file|->
   relay comment <pr> --body-file <file|->

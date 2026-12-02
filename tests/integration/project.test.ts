@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { hcArgv } from "../../cli/lib/hc-session.ts";
 import { CONTROL, executorName } from "../../cli/lib/project.ts";
-import { ENABLED, incus, must, raw, run } from "./lib.ts";
+import { ENABLED, FORGE, SENTINEL, incus, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
 const PROJECT = "forge-selftest-project";
@@ -64,6 +64,8 @@ const mission = (subtask: string, base: string) => ({
   files: { spec: `# Spec de ${subtask}\n`, answers: null, split: null }, briefs: [],
 });
 const hc = (name: string, args: string[]) => run("incus", hcArgv(name, args).slice(1));
+// Vrai une fois que le premier test a posé un projet : le second en part.
+let seeded = false;
 
 before((t) => {
   if (!ENABLED) return (t as TestContext).skip("set FORGE_INTEGRATION=1 to run against a test Incus");
@@ -80,6 +82,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   // La config : un projet d'un dépôt et deux exécuteurs (une sous-tâche reprise
   // ailleurs demande un second exécuteur) ; le miroir d'origine tiré d'un dépôt local.
   const cfg = h!.seed();
+  seeded = true;
   const teamMirror = h!.teamMirror;
 
   const converged = forge(["team", "converge"]);
@@ -321,4 +324,32 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   // A ko without `ran` is accepted: the event carries an empty list.
   assert.deepEqual([last.mission, last.subtask, last.qa], ["qa", "T-2.2", { verdict: qa.verdict, defects: qa.defects, ran: [] }]);
   assert.equal((await orch({ op: "release", to: EX1 })).ok, true);
+});
+
+// forge project écrit la config de l'hôte par forge team project-write (spec
+// first-install, §6.3) : la taille choisie atteint les containers au converge,
+// et une écriture refusée laisse le projet tel qu'il tourne.
+test("project-write: the control's and the executors' sizes reach the containers at converge; a refused write changes nothing", { skip: !ENABLED }, async (t: TestContext) => {
+  if (!seeded) return t.skip("the project test above did not set up a project");
+  const write = (project: unknown) => run(FORGE, ["team", "project-write"], {
+    input: JSON.stringify(project), env: { FORGE_INCUS_PROJECT: PROJECT, FORGE_SIDE: "host" },
+  });
+  const project = {
+    repositories: { [REPO]: { repo: SENTINEL, deployKey: false, base: null } },
+    executors: { count: 2, memory: "2GiB" }, control: { memory: "2GiB" },
+  };
+  must("project-write", write(project));
+  const converged = must("team converge", forge(["team", "converge"]));
+  assert.doesNotMatch(`${converged.stdout}${converged.stderr}`, /memory limits add up/, raw("converge", converged));
+  const limit = (name: string) => incus(PROJECT, ["config", "get", name, "limits.memory"]).stdout.trim();
+  for (const name of [CONTROL, EX1, EX2]) assert.equal(limit(name), "2GiB", name);
+
+  // The same repository twice: refused, the file byte for byte, the containers as they were.
+  const file = join(root, "config", "agent-forge", "config.json");
+  const before = readFileSync(file, "utf8");
+  const refused = write({ ...project, repositories: { ...project.repositories, again: { repo: SENTINEL, deployKey: false, base: null } }, executors: { count: 2, memory: "3GiB" } });
+  assert.notEqual(refused.status, 0, raw("a refused write", refused));
+  assert.equal(readFileSync(file, "utf8"), before);
+  must("team converge", forge(["team", "converge"]));
+  for (const name of [CONTROL, EX1, EX2]) assert.equal(limit(name), "2GiB", name);
 });

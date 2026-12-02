@@ -3,9 +3,73 @@
 ## Set up a project
 
 A host serves one **project**: its repositories, a number of execution
-containers (the **executors**), and a folder of tickets. It lives in the host's
-`~/.config/agent-forge/config.json`, next to the settings of
-[Configuration](#configuration):
+containers (the **executors**), and a folder of tickets. Declare it from your
+machine, in a clone of your repository:
+
+```bash
+forge project
+```
+
+`forge init` runs it for you on a first install. It asks, in order:
+
+- **the repositories**: the GitHub repository of the current clone is offered
+  first, then "another?". Each gets a short name derived from its own (shown,
+  editable). When the GitHub CLI is logged in, the guide checks that the
+  repository exists and has a commit; one that does not is said, with the
+  commands that push a first commit, and the guide waits for you to do it and
+  checks again. It never creates a repository or pushes anything;
+- **its working clone** on your machine: the current clone, the path of
+  another one, or a `git clone` into a folder you name, after a yes (see
+  [The working clone](#the-working-clone));
+- **how the host refreshes it**: from your machine (`forge sync`, through your
+  SSH agent), or with a deploy key the host uses by itself. A deploy key is
+  created on the host; the guide shows its public half and the repository's
+  deploy-keys page, `https://github.com/<owner>/<repo>/settings/keys/new`: add
+  it **read-only** (leave write access off), then answer `check`, and the host
+  fetches with it;
+- **the size**: from the host's memory and CPUs, up to three lines such as
+  `1 executor of 4 GiB, the control container 2 GiB`, one executor first. Then
+  you confirm each executor's size, or type another, down to 2 GiB: a small
+  project runs in less, and an executor too small for its project has its work
+  killed mid-mission. A host that cannot hold one executor of 2 GiB is told so
+  before anything is written;
+- **where the briefs live**: a folder of the working clone (`docs/briefs`
+  offered), a folder of its own, or later, and the set's name. It is kept on
+  your machine, so that `forge briefs push` and `forge briefs pull` need no
+  argument.
+
+Then a summary, and `Write this project on <host>?`. The host validates the
+whole configuration before it replaces the old one, which it keeps as
+`config.json.before`; a refusal writes nothing and shows the host's sentence.
+Once written, the host reads each repository (with your forwarded agent, or its
+deploy key) and its default branch; a repository it cannot read stops the
+guide before the team, with what to check. It ends on
+`Next: forge team up --host <host>`.
+
+Run again on a host that has a project, `forge project` first checks the
+repositories the host has never read (showing a deploy key's public half
+again), then shows the project (the
+repositories with their base, their clone and how they are refreshed; the
+size; the briefs folder; the keys the guide does not change, named as kept)
+and offers to add a repository, change the size, change how a repository is
+refreshed, change a clone's path, change the briefs folder or remove a
+repository. While a repository does not read, it ends on 1, and `forge init`
+comes back to it rather than going on to the team. A size changed
+there reaches the running containers at the next `forge team up`, without
+recreating them; a limit lowered under what a container uses at that moment
+can kill a mission under way. On a VM of this machine, a size that does not
+fit is refused with the `limactl` commands that make the VM bigger. A
+repository with tickets under way (neither `done` nor `cancelled`) is not
+removed: the guide names them, since their missions would be refused without
+it; when the tickets cannot be read (the control container stopped), it asks
+first. `forge project --json` prints the project as the host has it,
+without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
+
+The guide writes the host's `~/.config/agent-forge/config.json`, next to the
+settings of [Configuration](#configuration), which stays the reference: the
+keys it does not ask about (an adapter, `specDir`, `plugins`, `env`, `lfs`,
+`strict`, `tickets`, `gitIdentity`) are yours to set there, and it keeps them.
+A project written by hand looks like this:
 
 ```json
 {
@@ -15,6 +79,7 @@ containers (the **executors**), and a folder of tickets. It lives in the host's
       "api": { "repo": "acme/widgets-api" }
     },
     "executors": { "count": 2, "memory": "2GiB" },
+    "control": { "memory": "2GiB" },
     "tickets": { "base": "~/.local/share/agent-forge/tickets", "prefix": "T" }
   }
 }
@@ -25,11 +90,20 @@ the orchestrator runs as its own user (`forge-orch`) and keeps the ticket base;
 and `agent-executor-1` and `agent-executor-2`, which each hold a clone of every
 repository under `/workspace/<repository>`. One host serves one client: never
 put two clients' repositories in the same project. Give the executors a
-`memory`: without one, each container gets the profile's 75% of the host's
-memory, and a few of those add up to more than the host has. These 2 × 2 GiB,
-plus the control container's profile limit, are what `forge team converge`
-adds up, and it warns when they exceed the host's memory minus what the host
-keeps for itself (640 MiB by default). Create them from your machine:
+`memory`, and the control container one (`control.memory`): without them, each
+container gets the profile's 75% of the host's memory, and a few of those add
+up to more than the host has. These 2 × 2 GiB, plus the control container's
+2 GiB, are what `forge team converge` adds up, and it warns when they exceed
+the host's memory minus what the host keeps for itself (640 MiB by default).
+
+The sizes `forge project` offers rest on one measure, on a real host after two
+days of small tickets with QA in a browser: a peak of 1.54 GiB for the control
+container, 2.36 GiB for the executor that did the work (file cache included,
+which a limit reclaims), 0.79 GiB for an executor that never worked. Hence
+4 GiB offered and 2 GiB at least per executor, and 2 GiB for the control
+container (`cli/lib/sizing.ts`). A larger project needs its own measure.
+
+Create the containers from your machine:
 
 ```bash
 forge team up
@@ -133,6 +207,7 @@ say which (`working in <path>`). A recorded path that is no longer a clone of
 its repository (a clone moved or removed) is replaced when the command is run
 from a clone of it, and the command says so; run from anywhere else, it is an
 error that names the path, never a silent fallback to the current directory.
+`forge project` records the clones too, and changes a clone's path.
 
 ## Configuration
 
@@ -158,12 +233,14 @@ Both files live on the host and are optional; `forge setup` reads them.
     [Set up a project](#set-up-a-project).
     - `repositories`: at least one, keyed by a name of lowercase letters,
       digits and single dashes (`web`, `api-2`), each `{"repo": "owner/repo",
-      "lfs": false}`, with an optional `specDir`, an optional `base` (see
+      "lfs": false}`, one GitHub repository declared once, with an optional `specDir`, an optional `base` (see
       [The base branch](#the-base-branch)) and an optional `deployKey`
       (a read-only key file on the host, `~/…` allowed, mode 600: see
       [Several tickets at once](tickets.md#several-tickets-at-once));
     - `executors`: `count` (1 to 16, required), `memory` (a size; the
       profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`;
+    - `control`: `memory`, the control container's limit (a size; the
+      profile's limit otherwise);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its
       own, default `~/.local/share/agent-forge/tickets`; forge refuses one that
       holds your home, its config, its mirrors, workspaces or memories) and

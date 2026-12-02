@@ -661,3 +661,34 @@ test("a ticket base that holds the orchestrator's state is refused", () => {
     tickets: { base: "~/.local/share/agent-forge/orchestrator" } } });
   assert.throws(() => ticketsBase(cfg.project!), /holds forge's orchestrator state/);
 });
+
+// The size chosen by forge project (first-install spec, §6.3, step 3).
+test("project.control.memory is the control container's limit at its launch", async () => {
+  const cfg = parseConfig("/c.json", {
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets" }, control: { memory: "2GiB" } },
+  });
+  const { ctx } = setup(NO_CLONE);
+  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  const launch = flat(ctx).find((l) => l.includes(" launch "))!;
+  assert.ok(launch.includes("-c limits.memory=2GiB"), launch);
+});
+
+test("a size changed since reaches the running containers at the next converge; an unchanged one is not set again", async () => {
+  const cfg = parseConfig("/c.json", {
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1, memory: "2GiB" }, tickets: { base: "~/tickets" }, control: { memory: "3GiB" } },
+  });
+  const { fake, ctx } = setup();
+  const name = executorName(1);
+  fake.addInstance("agent-forge", name, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "executor", "limits.memory": "4GiB" },
+    devices: { "origin-web": { type: "disk" }, "team-web": { type: "disk" } },
+  });
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control", "limits.memory": "3GiB" },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
+  });
+  await convergeExecutor(ctx, cfg, member(cfg, name));
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  assert.equal(fake.instances.get("agent-forge")!.get(name)!.config["limits.memory"], "2GiB");
+  assert.ok(!flat(ctx).some((c) => c.includes(`config set ${CONTROL} limits.memory`)), flat(ctx).join("\n"));
+});

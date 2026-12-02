@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { ForgeError } from "../cli/lib/context.ts";
-import { checkPrerequisites } from "../cli/lib/laptop/prereqs.ts";
+import { allPrerequisites, checkPrerequisites } from "../cli/lib/laptop/prereqs.ts";
 
 const GOOD: ExecRule[] = [
   { match: "limactl --version", stdout: "limactl version 2.1.2\n" },
@@ -126,4 +126,59 @@ test("cloud: tofu older than 1.10.0 and aws-cli v1 are refused", async () => {
 // The terminal interface left the laptop (decision 59): herdr is no prerequisite.
 test("a machine without herdr passes the prerequisites", async () => {
   await checkPrerequisites(fakeContext({ rules: with_("herdr --version", { code: 127 }) }), "lima", "darwin");
+});
+
+// forge install keeps its own list: neither gh nor claude stops it.
+test("checkPrerequisites runs neither gh nor claude", async () => {
+  const ctx = fakeContext({ rules: GOOD });
+  await checkPrerequisites(ctx, "lima", "darwin");
+  assert.ok(!ctx.calls.some((c) => c[0] === "gh" || c[0] === "claude" || c[0] === "hc"), JSON.stringify(ctx.calls));
+});
+
+// Every prerequisite of a first install, listed at once (decision 54).
+const ALL: ExecRule[] = [
+  ...GOOD,
+  { match: "ssh -G github.com", stdout: "hostname github.com\n" },
+  { match: "ssh-add -L", stdout: "ssh-ed25519 AAAA key@laptop\n" },
+  { match: "hc --version", stdout: "hc 0.1.30\n" },
+  { match: "gh --version", stdout: "gh version 2.80.0 (2026-10-01)\n" },
+  { match: "gh auth status", stdout: "" },
+  { match: "gh stack --help", code: 127 },
+  { match: "claude --version", stdout: "2.1.0 (Claude Code)\n" },
+];
+
+test("allPrerequisites lists every tool with its state, gh-stack not required", async () => {
+  const list = await allPrerequisites(fakeContext({ rules: ALL }), "lima", "darwin");
+  const ids = list.map((p) => p.id);
+  for (const id of ["git", "ssh", "ssh-key", "lima", "ansible-playbook", "ansible-galaxy", "hc", "gh", "gh-auth", "gh-stack", "claude"]) {
+    assert.ok(ids.includes(id), id);
+  }
+  const stack = list.find((p) => p.id === "gh-stack")!;
+  assert.equal(stack.state, "missing");
+  assert.equal(stack.required, false);
+  assert.ok(list.filter((p) => p.id !== "gh-stack").every((p) => p.state === "present" && p.required), JSON.stringify(list));
+  assert.equal(list.find((p) => p.id === "lima")!.found, "2.1.2");
+  assert.equal(list.find((p) => p.id === "lima")!.needs, "2.1.2");
+});
+
+test("allPrerequisites: an empty agent, an old hc and a gh not logged in", async () => {
+  const rules: ExecRule[] = [
+    { match: "ssh-add -L", code: 1 },
+    { match: "hc --version", stdout: "hc 0.1.2\n" },
+    { match: "gh auth status", code: 1 },
+    ...ALL,
+  ];
+  const list = await allPrerequisites(fakeContext({ rules }), "remote", "linux");
+  assert.equal(list.find((p) => p.id === "ssh-key")!.state, "missing");
+  assert.equal(list.find((p) => p.id === "hc")!.state, "old");
+  assert.equal(list.find((p) => p.id === "gh-auth")!.state, "missing");
+  assert.match(list.find((p) => p.id === "gh-auth")!.manual ?? "", /gh auth login/);
+  assert.ok(!list.some((p) => p.id === "lima"));
+});
+
+// Checking the key opens no connection to GitHub (each one is a key touch).
+test("allPrerequisites never connects to GitHub", async () => {
+  const ctx = fakeContext({ rules: ALL });
+  await allPrerequisites(ctx, "lima", "darwin");
+  assert.ok(!ctx.calls.some((c) => c[0] === "ssh" && c.some((a) => /git@github\.com/.test(a))), JSON.stringify(ctx.calls));
 });

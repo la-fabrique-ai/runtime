@@ -49,6 +49,7 @@ raw to a terminal.
               "prs": ["https://github.com/o/web/pull/12"],
               "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0},
               "base": "behind", "baseBranch": "main", "repository": "o/web",
+              "repositories": ["web"],
               "problems": [{"text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
                             "retryAt": "2026-11-30T10:05:00.000Z"}]}],
  "problems": ["T-9: header line 1 is not \"key: value\""]}
@@ -66,12 +67,13 @@ raw to a terminal.
 | `base` | `"current"`, `"behind"`, `"rebasing"` or `null` | the bottom of its stack against its base's tip in the host's origin mirror: on it, behind it, or a rebase under way (a stack behind its base that conflicts with it is sent to a rebase at the orchestrator's next turn once its QA is under way or done); `null` before a branch exists |
 | `baseBranch` | string or `null` | the base branch of its repository |
 | `repository` | string or `null` | its repository, `owner/repo` |
+| `repositories` | strings | its repositories, by their name in the project |
 | `problems` | list of `{text, retryAt}` | what keeps it from moving at the orchestrator's last turn: the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
-`base`, `baseBranch`, `repository` and `problems` are absent from an older
-host's answer. The reply's own `problems` holds every line of the
+`base`, `baseBranch`, `repository`, `repositories` and `problems` are absent
+from an older host's answer. The reply's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
 
@@ -135,6 +137,56 @@ A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most
 1 MiB, and `null` otherwise (a PDF, an image, a large file): `forge briefs
 pull` brings it to the machine.
 
+### `forge project --json`
+
+The project as the host has it, from `forge team project-read`:
+
+```json
+{"version": 1,
+ "project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
+             "executors": {"count": 1, "memory": "4GiB"}, "control": {"memory": "2GiB"}},
+ "kept": ["tickets.adapter", "repositories.web.specDir"],
+ "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
+ "bases": {"web": "main"},
+ "read": {"web": true},
+ "publicKeys": {}}
+```
+
+- `project`: `null` when the host has none. Only the keys `forge project`
+  changes: a repository's `repo`, `deployKey` (a boolean, never the key's
+  path) and `base` (the configured one, `null` for the default branch);
+  `executors.count` and `memory`; `control.memory`. A size is `null` when the
+  profile's limit applies.
+- `kept`: the other keys of the host's project, by their dotted path, never
+  their value (an adapter's command or credential is a path of the host).
+- `host`: the host's memory and CPUs, and what it keeps for itself
+  (`reserveBytes`, the sum of its reserved slices), from which the size lines
+  are built.
+- `bases`: each repository's base branch, the configured or the recorded one,
+  `null` when none is known yet.
+- `read`: whether the host has read each repository once (its origin mirror
+  exists). `forge init` counts the project as done only when every one is
+  `true`; `forge project` checks the others again first.
+- `publicKeys`: the public half of each deploy key the host created, so that
+  the guide can show it again while the repository does not read.
+
+`forge team project-write` reads the same shape on its standard input, a
+`deployKey` being `true` (keep it), `false` (none) or `"create"` (create it
+on the host); its line adds `"publicKeys"`, the public half of each key
+created. `forge team repo-check <repository>` prints
+`{"version": 1, "readable": true, "base": "main", "error": null}`.
+
+### `forge init --json`
+
+```json
+{"version": 1, "steps": [{"id": "tools", "done": true, "detail": "12 present"}, {"id": "machine", "done": false, "detail": "none yet"}]}
+```
+
+The seven steps in order, `tools`, `machine`, `size`, `install`, `project`,
+`team`, `brief`, each with whether it is done and what was found. Nothing is
+asked and nothing is run; without a terminal, `forge init` prints the same
+line.
+
 ## What "waits for the human" means
 
 In this order of precedence, the first that holds:
@@ -160,3 +212,4 @@ channel), `forge cancel` (a whole ticket) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
 that change a ticket. No status is set from the machine, and nothing
 here writes to a session: talking with the Pilot stays in its terminal.
+`forge project` writes the host's configuration, never a ticket.

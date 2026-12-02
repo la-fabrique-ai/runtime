@@ -17,6 +17,14 @@ forge briefs                                              # the sets on the host
 forge briefs pull ~/work/specs/checkout --name checkout   # bring back what the Pilot wrote
 ```
 
+When `forge project` set a briefs folder for the host (a folder of your
+working clone, `docs/briefs` offered, or one of its own, and the set's name),
+`forge briefs push` and `forge briefs pull` need no argument: they use that
+folder and that set, and say so. `--name` still names another set. Without a
+folder set, they ask for one, as above. `forge init` writes your first brief
+there (`first-brief.md`, or `first-brief-2.md` when that one exists: never over
+a file), pushes it, and names it to the Pilot.
+
 `push` sends the folder as an archive over your SSH connection, without
 `.git` and without what a `.gitignore` at its root ignores (in a git work
 tree, what `git ls-files` lists). The set's name is `--name`, or the folder's

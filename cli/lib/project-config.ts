@@ -19,6 +19,8 @@ export type ProjectConfig = {
   tickets: { base: string; prefix: string; adapter: { command: string; credential: string | null } | null };
   // Le dossier des briefs sur l'hôte (spec des briefs, §6.1), `~/` permis.
   briefs: { dir: string };
+  // La limite du container de contrôle ; null : celle du profil (limits.memory).
+  control: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
 };
 
@@ -39,7 +41,7 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "gitIdentity"]);
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "gitIdentity"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
@@ -64,6 +66,13 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     const base = r.base ?? null;
     if (base !== null && !isGitRef(base)) throw invalid(`${at}.base`, "null or a branch name, such as develop", r.base);
     repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null };
+  }
+  // Un dépôt GitHub déclaré deux fois aurait deux miroirs et deux piles.
+  const seen = new Map<string, string>();
+  for (const [name, r] of Object.entries(repositories)) {
+    const other = seen.get(r.repo.toLowerCase());
+    if (other !== undefined) throw invalid(`project.repositories.${name}.repo`, `a repository not declared already (${other} is ${r.repo})`, r.repo);
+    seen.set(r.repo.toLowerCase(), name);
   }
   if (Object.keys(repositories).length === 0) {
     throw invalid("project.repositories", "an object with at least one repository", p.repositories);
@@ -120,5 +129,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (typeof dir !== "string" || !(dir.startsWith("/") || dir.startsWith("~/")) || dir.includes("\0")) {
     throw invalid("project.briefs.dir", "an absolute path (or ~/…)", b.dir);
   }
-  return { repositories, executors, tickets: { base, prefix, adapter }, briefs: { dir }, gitIdentity };
+  const c = fields(p.control ?? {}, "project.control", ["memory"]);
+  const control = { memory: memory(invalid, "project.control.memory", c.memory) };
+  return { repositories, executors, tickets: { base, prefix, adapter }, briefs: { dir }, control, gitIdentity };
 }

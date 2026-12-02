@@ -44,12 +44,14 @@ const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 export function memoryWarning(cfg: ForgeConfig, reserveBytes: number, ramBytes: number = totalmem()): string | null {
   if (cfg.project === null) return null;
   const all = projectMembers(cfg.project);
-  const limitOf = (kind: string) => (kind === "executor" ? cfg.project!.executors.memory : null) ?? cfg.limits.memory;
+  const p = cfg.project;
+  const limitOf = (kind: string) => (kind === "executor" ? p.executors.memory : p.control.memory) ?? cfg.limits.memory;
   const promised = all.reduce((sum, m) => sum + limitBytes(limitOf(m.kind), ramBytes), 0);
   const room = Math.max(0, ramBytes - reserveBytes);
   if (promised <= room) return null;
   return `WARNING: the ${all.length} containers' memory limits add up to ${gib(promised)}, more than the ${gib(room)} this host ` +
     `has for them (${gib(ramBytes)} of RAM, ${gib(reserveBytes)} kept for the host). Containers that all fill their limit ` +
     `at once leave the host out of memory. Without project.executors.memory, an executor gets the profile's limit ` +
-    `(limits.memory, ${cfg.limits.memory}), as the control container does: lower one of them, lower executors.count, or use a bigger host.`;
+    `(limits.memory, ${cfg.limits.memory}), and so does the control container without project.control.memory: ` +
+    `lower one of them, lower executors.count, or use a bigger host.`;
 }

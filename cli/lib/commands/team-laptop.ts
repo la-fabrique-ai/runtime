@@ -5,8 +5,8 @@ import type { Context, ExecResult } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
 import { checkLocalHc } from "../hc.ts";
-import { syncMachines } from "../laptop/machines.ts";
-import { HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
+import { missingMachines, syncMachines } from "../laptop/machines.ts";
+import { answered, HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { printableText } from "../printable.ts";
 import type { ProjectStatus } from "./team.ts";
@@ -133,7 +133,25 @@ export async function hasProject(ctx: Context, host: LaptopHost): Promise<boolea
   return (await remoteExec(ctx, host, STATUS)).code === 0;
 }
 
-type StatusRow = { name: string; present?: boolean };
+// Every container of the project is there (forge init's team step): read by
+// the status line, without a session or a GitHub connection.
+export async function teamReady(ctx: Context, host: LaptopHost): Promise<boolean> {
+  const r = answered(host, await remoteExec(ctx, host, STATUS));
+  if (r.code !== 0) return false;
+  const members = parseMembers(r.stdout);
+  if (members === null || members.length === 0 || !members.every((m) => m.present === true)) return false;
+  // The orchestrator runs only in a running control container.
+  if (members.find((m) => m.kind === "control")?.orchestrator !== "active") return false;
+  // Each container is a machine of Herdr App (a team up stopped before it adds them is not done).
+  try {
+    return (await missingMachines(ctx, host, members.map((m) => m.name))).length === 0;
+  } catch (e) {
+    if (e instanceof ForgeError) return false;
+    throw e;
+  }
+}
+
+type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string };
 
 // The host's status is an object with `members`; an older host printed the
 // members as a bare array, which still gives the names (and no `present`).

@@ -1,0 +1,68 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ForgeError } from "../cli/lib/context.ts";
+import { CONTROL, EXECUTOR_MIN, EXECUTOR_OFFERED, GIB, LAPTOP_KEEPS, VM_SYSTEM, lineFor, sizeLines } from "../cli/lib/sizing.ts";
+
+const RESERVE = 640 * 2 ** 20;
+const local = (gib: number, cpus = 10) => ({ memoryBytes: gib * GIB, cpus, local: true });
+const remote = (gib: number, cpus = 4) => ({ memoryBytes: gib * GIB, cpus, local: false });
+
+test("the constants hold the spec's starting values", () => {
+  assert.equal(EXECUTOR_OFFERED, 4 * GIB);
+  assert.equal(EXECUTOR_MIN, 2 * GIB);
+  assert.equal(CONTROL, 2 * GIB);
+  assert.equal(LAPTOP_KEEPS, 6 * GIB);
+});
+
+test("a local machine of 32 GiB: one executor first, then the largest, then one between, all fitting", () => {
+  const lines = sizeLines(local(32), VM_SYSTEM);
+  assert.equal(lines[0].executors, 1);
+  assert.equal(lines[0].executorBytes, 4 * GIB);
+  assert.equal(lines[0].controlBytes, CONTROL);
+  assert.ok(lines.length >= 2 && lines.length <= 3);
+  const largest = lines[1].executors;
+  assert.ok(largest > 1);
+  for (const l of lines) {
+    assert.ok(l.vmBytes! <= 32 * GIB - LAPTOP_KEEPS, JSON.stringify(l));
+    assert.ok(l.vmBytes! >= VM_SYSTEM + CONTROL + l.executors * l.executorBytes);
+    assert.ok(l.vmCpus! >= 1 && l.vmCpus! <= 10);
+  }
+  // One more executor would not fit in what the machine gives.
+  assert.ok(VM_SYSTEM + CONTROL + (largest + 1) * EXECUTOR_OFFERED > 32 * GIB - LAPTOP_KEEPS);
+  if (lines.length === 3) assert.ok(lines[2].executors > 1 && lines[2].executors < largest);
+});
+
+test("a remote host of 8 GiB gives one executor at the offered size, no VM", () => {
+  const lines = sizeLines(remote(8), RESERVE);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].executors, 1);
+  assert.equal(lines[0].executorBytes, 4 * GIB);
+  assert.equal(lines[0].vmBytes, null);
+  assert.equal(lines[0].vmCpus, null);
+});
+
+test("a local machine of 6 GiB gives no line", () => {
+  assert.deepEqual(sizeLines(local(6), VM_SYSTEM), []);
+});
+
+test("a host that holds one executor only below the offered size gets one line at what fits", () => {
+  const lines = sizeLines(remote(6), RESERVE);
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].executorBytes >= EXECUTOR_MIN && lines[0].executorBytes < EXECUTOR_OFFERED);
+  assert.ok(RESERVE + CONTROL + lines[0].executorBytes <= 6 * GIB);
+});
+
+test("lineFor refuses an executor under the minimum, accepts the minimum", () => {
+  assert.throws(() => lineFor(remote(16), RESERVE, 1 * GIB, 2), (e: Error) => e instanceof ForgeError && /an executor needs at least 2 GiB/.test(e.message));
+  const l = lineFor(remote(16), RESERVE, 2 * GIB, 2);
+  assert.equal(l.executors, 2);
+  assert.equal(l.executorBytes, 2 * GIB);
+});
+
+test("lineFor refuses what the machine cannot hold, with the figures", () => {
+  assert.throws(() => lineFor(remote(8), RESERVE, 4 * GIB, 3), (e: Error) => e instanceof ForgeError && /3 executors of 4 GiB/.test(e.message) && /8 GiB/.test(e.message));
+});
+
+test("lineFor refuses a size that is not a number", () => {
+  assert.throws(() => lineFor(remote(16), RESERVE, Number("lots") * GIB, 1), /an executor needs at least 2 GiB/);
+});

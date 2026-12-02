@@ -54,7 +54,7 @@ export async function workingClone(
         setClone(host.name, repository.name, main);
         return { root: main, note: `${configured} is no longer a clone of ${repository.repo}: recorded ${main} in its place${linked(main, here.root)}` };
       }
-      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: run this from a clone of it`);
+      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: run this from a clone of it, or set its path with forge project --host ${host.name}`);
     }
     const here = await cloneAt(ctx, cwd);
     return { root: configured, note: here?.root === configured ? null : `working in ${configured}` };
@@ -65,5 +65,5 @@ export async function workingClone(
     setClone(host.name, repository.name, main);
     return { root: main, note: `recorded ${main} as the clone of ${repository.name}${linked(main, here.root)}` };
   }
-  throw new ForgeError(`${repository.name} (${repository.repo}) has no clone set on this machine: run this from a clone of it`);
+  throw new ForgeError(`${repository.name} (${repository.repo}) has no clone set on this machine: run this from a clone of it, or set its path with forge project --host ${host.name}`);
 }

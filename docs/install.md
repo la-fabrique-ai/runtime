@@ -8,16 +8,67 @@
 | Best for | Trying agent-forge, working on one machine | Agents that keep running while your laptop is off |
 | Guide | [Quick start: local](#quick-start-local) | [Remote host](#remote-host) |
 
-Both are one command, `forge install`, run from a checkout of this
-repository on your machine. It provisions the host, logs Claude Code in and
+Both start with one command, run from a checkout of this repository on your
+machine:
+
+```bash
+git clone https://github.com/la-fabrique-ai/runtime.git
+cd runtime
+./cli/forge init
+```
+
+## `forge init`
+
+`forge init` takes you from nothing to a Pilot that knows what you want to
+build. Each step first reads whether it is done; run again, it prints
+`<step>: already done (…)` for each one that is, and resumes at the first that
+is not. A step that fails stops there, with the command that resumes. In
+order:
+
+1. **Tools**: one table of everything, up to shipping: git, ssh and a key
+   GitHub accepts in your SSH agent (seen in the agent, without connecting to
+   GitHub), Lima for a VM on this machine, Ansible, Herdr App's `hc`, the
+   GitHub CLI logged in, `gh-stack` (optional), `claude`. What Homebrew can
+   install, it offers in one question that shows the whole command
+   (`brew install lima ansible gh`), run only after a yes. For the rest (Herdr
+   App, `ssh-add`, `gh auth login`, the Ubuntu commands), it says what to do,
+   waits, and checks again. It never runs anything that needs `sudo`.
+2. **Machine**: a VM on this machine (Lima), or another machine, by its
+   address; `forge install`'s own questions follow.
+3. **Size**: for a VM on this machine, from its memory and CPUs, up to three
+   lines such as `1 executor of 4 GiB, the control container 2 GiB: a VM of
+   8 GiB, 4 CPUs`, one executor first, leaving 6 GiB to your machine; then
+   you confirm each executor's size (2 GiB at least, see
+   [Set up a project](project.md#set-up-a-project)). An existing VM smaller
+   than the line is resized after a yes (it is stopped and started). For
+   another machine, the size is asked at the project step, from its memory;
+   one too small for the control container and one executor of 2 GiB is told
+   so right after its first connection, before the playbook.
+4. **Install**: what `forge install` does (below), with the VM's size.
+5. **Project**: `forge project`'s first run (see
+   [Set up a project](project.md#set-up-a-project)).
+6. **Team**: what `forge team up` does.
+7. **What to build**: when the project has a briefs folder, a few lines typed
+   there (ended by a line holding only a dot) become your first brief,
+   written to the folder (`first-brief.md`, never over a file), deposited
+   (`forge briefs push`) and named to the Pilot. Either way the Pilot's session
+   is started, and the guide says where: `Open Herdr App, machine
+   <host>-control, terminal agent.`
+
+`forge init --json`, or `forge init` without a terminal, asks nothing and
+prints each step's state (see [Reading the tickets from your machine](reading.md#forge-init---json)).
+
+`forge install` remains the command `forge init` runs, and the one to update a
+host (or `forge update`). It provisions the host, logs Claude Code in and
 builds the image, then ends on a summary and the line that says what comes
 next. It opens nothing.
 
 ## Quick start: local
 
 About an hour, most of it waiting for the playbook and the image build. The
-VM takes 4 CPUs, 6 GiB of memory and a sparse 60 GiB disk (about 11 GiB used
-after the first image build); change them with `limactl edit`.
+VM takes the size `forge init` offers (`forge install` alone: 4 CPUs and
+6 GiB), and a sparse 60 GiB disk (about 11 GiB used after the first image
+build); change them with `limactl edit` while it is stopped.
 
 Validated on an Apple Silicon Mac. The Ubuntu 24.04 path is
 **not yet validated** on a real machine: report what breaks.
@@ -71,7 +122,8 @@ cd runtime
 
 With no option, and no host installed yet, `forge install` sets up the local
 VM `forge-local`. It never installs anything on your machine: when a tool is
-missing it prints the command to run and stops. Run it again afterwards.
+missing it prints the command to run and stops (`forge init` offers to install
+it, after a yes). Run it again afterwards.
 
 It asks little:
 
@@ -124,8 +176,8 @@ In between it does, in order:
    these questions, or to linking `~/.local/bin/forge`, is remembered and not
    asked again: the summary lists it, and `forge install --ask-again` asks
    again;
-10. prints a summary, then what comes next: `forge team up`, or declaring a
-   project first ([Declare a project](project.md)).
+10. prints a summary, then what comes next: `forge team up`, or
+   `forge project` first ([Set up a project](project.md#set-up-a-project)).
 
 What step 3 writes and replays, under `~/.config/agent-forge/hosts/<name>/`
 (`<name>` is `forge-local` for the local VM):
@@ -252,7 +304,8 @@ The same install, on a VM that you create:
    (more for several agents), with an admin account that has passwordless
    sudo and that your key can log in to (`ubuntu` on most cloud images). Let
    SSH (port 22) through the provider's firewall.
-2. **The install**, from a checkout, with the VM's address:
+2. **The install**, from a checkout: `./cli/forge init`, then "another
+   machine" and its address; or, directly, with the VM's address:
 
    ```bash
    ./cli/forge install --remote 203.0.113.10

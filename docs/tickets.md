@@ -104,11 +104,36 @@ the answer it proposes, and writes three files in the ticket's folder:
 `spec.md` (the spec), `answers.md` (your answers) and `split.md` (the split it
 proposes). Once you agree with the spec and the split, it creates the
 sub-tasks, in order, and sets the ticket `dev`: the orchestrator takes it from
-there. Nothing goes to development before you agree. Each mission gets a
-read-only copy of these files (`/etc/forge/mission/` in the executor), and the
-developer reads them before the code.
+there. Nothing goes to development before you agree, except what you left to
+the Pilot (below). Each mission gets a read-only copy of these files
+(`/etc/forge/mission/` in the executor), and the developer reads them before
+the code.
 
-Only you write into the Pilot's session (`forge pilot`, and what you type):
+**The first meeting.** The first time you meet the Pilot (its notes say
+nothing of you and the base holds no ticket), it says hello, explains the flow
+in a few lines (a brief says what you want; it makes tickets from it with you;
+for each ticket a spec and a split, written together; the executors develop;
+a QA tests; you review, then ship from your machine), says what can be
+skipped, and asks what you want to do. `forge init` starts it on no ticket
+(`forge pilot` without a ticket does the same when its session is not running);
+when you typed what you want to build, the Pilot reads that first brief and
+starts from it.
+
+**Leave it to the Pilot.** When a ticket opens, the Pilot asks one question:
+what do you leave it to decide? Its own questions (it takes the answer it
+would recommend), the spec's approval, the split's approval, everything, or
+nothing; once for a ticket, or for a group ("all the tickets of this brief").
+What you give, it does not ask: it writes the spec, the split and creates the
+stack as far as you let it. Each decision it took in your place is in the
+ticket's `answers.md`, under **Decided by the Pilot**, with its reason: the
+executors read it as they read your answers, and you find it at the review. A
+doubt neither the brief nor the code settles is still asked. "Just do it" on
+one small request is read as everything, for that ticket; a request with no
+brief gets one, a few lines the Pilot writes from your words. You can take a
+part back at any time. Your review and the shipping stay yours.
+
+Only you write into the Pilot's session (`forge pilot`, `forge init`'s line
+naming your first brief, and what you type):
 no developer and no orchestrator message reaches it. It reaches the tickets
 only through a few verbs of the orchestrator (read a ticket, write its mission
 files, create its stack, answer a request), never the files themselves.

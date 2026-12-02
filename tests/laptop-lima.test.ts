@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
 import { ForgeError } from "../cli/lib/context.ts";
-import { ensureLimaVm, freePort, limaInstance, LIMA_DEFAULT_PORT, LIMA_NAME } from "../cli/lib/laptop/lima.ts";
+import { ensureLimaVm, freePort, limaInstance, resizeLimaVm, LIMA_DEFAULT_PORT, LIMA_NAME } from "../cli/lib/laptop/lima.ts";
 
 const TEMPLATE = "/repo/ansible/lima/forge.yaml";
 
@@ -68,7 +68,7 @@ test("limaInstance is null for an absent instance", async () => {
 
 test("limaInstance reads status, port and user from the first JSON line", async () => {
   const ctx = fakeContext({ rules: [{ match: "limactl list --json forge-local", stdout: inst("Stopped", 60022) + inst("Running", 1) }] });
-  assert.deepEqual(await limaInstance(ctx, LIMA_NAME), { status: "Stopped", port: 60022, user: "alice" });
+  assert.deepEqual(await limaInstance(ctx, LIMA_NAME), { status: "Stopped", port: 60022, user: "alice", memoryBytes: 0, cpus: 0 });
 });
 
 test("limaInstance falls back to limactl shell for the user", async () => {
@@ -230,4 +230,30 @@ test("ensureLimaVm accepts cloud-init exit 2 and rejects other failures", () => 
 test("the defaults are forge-local on port 60022", () => {
   assert.equal(LIMA_NAME, "forge-local");
   assert.equal(LIMA_DEFAULT_PORT, 60022);
+});
+
+// The size chosen by forge init (first-install spec, §6.3, step 3).
+test("limaInstance reads the VM's memory and CPUs", async () => {
+  const line = JSON.stringify({ name: LIMA_NAME, status: "Running", sshLocalPort: 60022, cpus: 6, memory: 12 * 2 ** 30, config: { user: { name: "alice" } } });
+  const ctx = fakeContext({ rules: [{ match: "limactl list --json", stdout: line + "\n" }] });
+  const vm = await limaInstance(ctx, LIMA_NAME);
+  assert.equal(vm?.memoryBytes, 12 * 2 ** 30);
+  assert.equal(vm?.cpus, 6);
+});
+
+test("a new Lima VM is created with the memory and CPUs asked", () => withTmpEnv(async () => {
+  const ctx = statefulCtx({ status: "Stopped", port: 61234 });
+  await ensureLimaVm(ctx, TEMPLATE, { sleep: noSleep, freePort: fixedPort(61234), size: { memoryGiB: 12, cpus: 6 } });
+  const create = ctx.attachCalls.map((a) => a.argv).find((a) => a[1] === "create")!;
+  assert.deepEqual(create.slice(-5), ["--memory", "12", "--cpus", "6", TEMPLATE]);
+}));
+
+test("resizeLimaVm stops, edits and starts the VM", async () => {
+  const ctx = fakeContext({});
+  await resizeLimaVm(ctx, LIMA_NAME, { memoryGiB: 16, cpus: 8 });
+  assert.deepEqual(ctx.attachCalls.map((a) => a.argv), [
+    ["limactl", "stop", LIMA_NAME],
+    ["limactl", "edit", "--tty=false", "--memory", "16", "--cpus", "8", LIMA_NAME],
+    ["limactl", "start", "--tty=false", LIMA_NAME],
+  ]);
 });

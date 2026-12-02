@@ -44,6 +44,7 @@ const project = (base: string | null): ProjectConfig => ({
   executors: { count: 1, memory: null, cpu: null, strict: false, plugins: [], env: null },
   tickets: { base: "/t", prefix: "T", adapter: null },
   briefs: { dir: "~/b" },
+  control: { memory: null },
   gitIdentity: null,
 });
 

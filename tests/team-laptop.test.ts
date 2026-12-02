@@ -170,3 +170,23 @@ test("the Inbox's commands are gone", async () => {
     await assert.rejects(() => cmdTeamLaptop(fakeContext(), [sub]), /Usage: forge team up/);
   }
 });
+
+// forge init's team step (relecture finale) : prête quand chaque container est
+// là, l'orchestrateur actif, et chaque machine dans Herdr App.
+import { teamReady } from "../cli/lib/commands/team-laptop.ts";
+import { forgeCommand } from "../cli/lib/paths.ts";
+import { shellQuote } from "../cli/lib/shell.ts";
+
+test("teamReady needs every container present, the orchestrator active and each Herdr App machine", async () => {
+  const host = { name: "forge-local", kind: "remote" as const, address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public" as const, done: [] };
+  const status = (orchestrator: string) => JSON.stringify({ members: [
+    { name: "agent-control", kind: "control", present: true, orchestrator },
+    { name: "agent-executor-1", kind: "executor", present: true },
+  ] });
+  const machine = (c: string) => ({ name: `forge-local-${c.replace(/^agent-/, "")}`, target: `${shellQuote(forgeCommand())} hc-via forge-local ${c}`, state: "ok" });
+  const ls = (names: string[]) => ({ match: "hc machine ls --json", stdout: JSON.stringify({ machines: names.map(machine) }) });
+  const ready = (o: string, names: string[]) => teamReady(fakeContext({ rules: [{ match: "'status'", stdout: status(o) }, ls(names)] }), host);
+  assert.equal(await ready("active", ["agent-control", "agent-executor-1"]), true);
+  assert.equal(await ready("active", ["agent-control"]), false);
+  assert.equal(await ready("inactive", ["agent-control", "agent-executor-1"]), false);
+});
