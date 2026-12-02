@@ -152,3 +152,11 @@ test("push without a folder uses the configured one and its set, and says so; wi
   saveHost(host);
   await assert.rejects(cmdBriefs(hybridContext({ rules: [] }), ["pull"], { host: "forge-local" }), /or set the folder with forge project/);
 });
+
+// Recette #236, constat 10.
+test("a push of one file says 1 file", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: `${RECEIVED}\n` }] });
+  assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
+  assert.ok(ctx.out_lines.some((l) => l.startsWith("Sending 1 file to forge-local")), ctx.out_lines.join("\n"));
+});

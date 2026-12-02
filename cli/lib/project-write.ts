@@ -223,7 +223,8 @@ async function checkRepository(ctx: Context, p: ProjectConfig, name: string): Pr
   const mirror = repoOriginMirror(name);
   try {
     if (deployKey !== null) checkKeyOf(name, deployKey);
-    if ((await ensureMirror(ctx, mirror, repo, undefined, key)) === "kept") {
+    // Sans l'indice de forge team up : forge project dit lui-même quoi vérifier.
+    if ((await ensureMirror(ctx, mirror, repo, undefined, key, false)) === "kept") {
       const r = await refreshMirror(ctx, mirror, repo, undefined, key);
       if (r.code !== 0) throw new ForgeError(r.stderr.trim() || `git fetch exited with ${r.code}`);
     }
