@@ -17,6 +17,7 @@ import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, s
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
+import { reportText } from "./comment-subtasks.ts";
 import { addFix } from "./fixes.ts";
 
 // Le curseur : `after`, le dernier évènement traité sans trou avant lui ; `seen`,
@@ -509,8 +510,9 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   }
   // Le lien d'abord : une sous-tâche `done` n'est jamais sans sa branche.
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
-  // Le compte rendu final de l'agent, gardé dans le ticket (#191).
-  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", text: ev.report });
+  // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
+  // sous-tâche en première ligne (#240, lot 2).
+  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", text: reportText(s.id, ev.report) });
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
   report.completed.push(s.id);

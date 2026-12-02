@@ -701,6 +701,22 @@ test("team ticket-read says whether the ticket's stack is on its base's tip, beh
   assert.deepEqual(await read({ ...TICKET_REPLY, subtasks: [] }), [null, null, null]);
 });
 
+// #240, lot 2 : chaque commentaire dit sa sous-tâche, ou null.
+test("team ticket-read gives each comment its sub-task, or null", async () => {
+  const comments = [
+    { id: "000001", ticket: "T-1", author: "agent-executor-1", kind: "note", at: "2026-12-02T10:00:00Z", text: "[forge report] T-1.2\n\nDone." },
+    { id: "000002", ticket: "T-1", author: "pilot", kind: "note", at: "2026-12-02T10:01:00Z", text: "A word." },
+  ];
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify({ ...TICKET_REPLY, comments }) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual(out.comments.map((c: { id: string; subtask: string | null }) => [c.id, c.subtask]), [["000001", "T-1.2"], ["000002", null]]);
+  assert.deepEqual(Object.keys(out.comments[0]), ["id", "author", "kind", "subtask", "at", "text"]);
+});
+
 test("team repositories lists the project's repositories and which ones have a deploy key, never the key's path", async () => {
   const { ctx } = project();
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: {

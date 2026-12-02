@@ -113,13 +113,14 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
             "repositories": [{"name": "web", "base": "main"}]},
  "held": false, "heldReason": null, "lastQa": null,
+ "base": "current", "baseBranch": "main", "repository": "o/web",
  "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
  "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
                "kind": "implementation", "fixes": null, "reason": null,
                "branch": "agent/T-3.1", "pr": null, "text": "…"}],
  "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
- "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note",
-               "at": "2026-11-29T10:00:00Z", "text": "…"}],
+ "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note", "subtask": "T-3.1",
+               "at": "2026-11-29T10:00:00Z", "text": "[forge report] T-3.1\n\n…"}],
  "mission": {"spec": "…", "answers": null, "split": "…"},
  "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
          "subtask": "T-3.2", "ran": ["npm test"],
@@ -129,16 +130,37 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
+  bottom of its stack against its base, read the same way; absent from an
+  older host's answer.
 - `briefs`: the brief files the ticket comes from; `hash` is `null` and
   `present` is `false` for a file gone from the store.
 - `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
   `implementation` or `fix` (then `fixes` names the sub-task it fixes);
   `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
 - `requests`: `answer` is `null` while the human has not answered.
-- `comments`, oldest first: `kind` is `note`, `answer` or `qa-report`; the
-  orchestrator's QA verdicts are notes whose first line starts with
-  `[forge qa]`, followed by the sub-task tested, the fixes created, what the
-  QA ran and the defects; `qa` gives the same, already read.
+- `comments`, oldest first: `kind` is `note`, `qa-report`, `link` or
+  `answer`; the orchestrator's QA verdicts are notes whose first line starts
+  with `[forge qa]`, followed by the sub-task tested, the fixes created, what
+  the QA ran and the defects; `qa` gives the same, already read.
+- A comment's `subtask`: the sub-task it is about, or `null` for one about
+  the whole ticket. The host reads it from what forge wrote in the comment,
+  since a ticket manager keeps none: a developer's report (a note whose first
+  line is `[forge report] <sub-task>`), a QA verdict (the sub-task tested)
+  and the QA's `qa-report` (the sub-task its verdict tested), a rebase note
+  (`[forge rebase] agent/<sub-task> …`), a merge note on one sub-task
+  (`[forge pr] merged: <sub-task>`; one on several has `null`), a member's
+  comment on a sub-task's pull request. Everything else is `null`: the
+  Pilot's notes, a brief change, a report written before the `[forge report]`
+  line, and a sub-task the ticket does not have. Absent from an older host's
+  answer.
+- `link` and `answer` comments: forge writes neither. The human's answers
+  are in `requests` (`answer`), never in comments. A ticket manager behind an
+  adapter ([docs/connector.md](connector.md)) may return either: a `link` is
+  a link its manager keeps on the ticket (to another item, a document, a
+  page), whose target is in `text`, in the manager's own form, and whose
+  `subtask` is `null`. forge passes `text` as it is: show it as text, and
+  never follow it without the human.
 - `mission`: the ticket's three mission files, `null` when not written.
 - `qa`, oldest first: one element per QA pass, read by the host from the
   orchestrator's verdicts. `verdict` is `ok` or `ko`; `event` the QA's event

@@ -38,7 +38,8 @@ export type TicketWhole = {
     reason: string | null; branch: string | null; pr: string | null; text: string;
   }[];
   requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
-  comments: { id: string; author: string; kind: string; at: string; text: string }[];
+  // `subtask`: the sub-task a comment is about, or null (#240, lot 2); absent from an older host.
+  comments: { id: string; author: string; kind: string; subtask?: string | null; at: string; text: string }[];
   mission: { spec: string | null; answers: string | null; split: string | null };
   problems?: Stuck[];
   // Each QA pass, oldest first (#240); absent from an older host.
@@ -135,7 +136,8 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text))) throw bad();
   if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
     strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
-  if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text))) throw bad();
+  if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&
+    (c.subtask === undefined || c.subtask === null || isSubtaskId(c.subtask)))) throw bad();
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();

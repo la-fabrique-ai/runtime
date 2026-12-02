@@ -164,6 +164,17 @@ test("forge ticket --json checks base, baseBranch and repository: valid ones pas
   }
 });
 
+// #240, lot 2 : la sous-tâche d'un commentaire, un id de sous-tâche ou null.
+test("forge ticket --json checks each comment's sub-task: an id or null passes, anything else is refused", async () => {
+  const withSub = (subtask: unknown) => { const w = JSON.parse(WHOLE); w.comments[0].subtask = subtask; return line(w); };
+  for (const ok of ["T-3.1", null]) {
+    assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(ok))] }), "T-3", { host: "forge-local", json: true }), 0, String(ok));
+  }
+  for (const bad of ["T-3.1; rm", 3]) {
+    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(bad))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/, String(bad));
+  }
+});
+
 // Relecture de la #241 : le préfixe des tickets se règle (project.tickets.prefix).
 test("working and qa accept the sub-tasks of a project with another prefix", async () => {
   const ok = { id: "WEB-2", title: "Asks", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,

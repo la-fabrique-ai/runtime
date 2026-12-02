@@ -159,7 +159,8 @@ Nothing a developer writes reaches the control container.
 
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as
-a comment: its terminal does not.
+a comment whose first line, `[forge report] <sub-task>`, names its sub-task:
+its terminal does not.
 
 ## QA
 
