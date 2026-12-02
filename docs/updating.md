@@ -13,7 +13,9 @@ forge update
 the checkout's `forge` on the host and nothing else of the playbook, runs
 `forge setup`, then does what `forge team up` does: the project's containers
 and their Herdr App machines. It ends on one summary, `<host>: forge <old> →
-<new>`, after the team's own lines. When the checkout is older than what the
+<new>` (`<host>: forge <commit>, already up to date` when nothing moved),
+after the team's own lines. The deployment restarts the host's API service
+and writes the new bash completion itself, converge or not. When the checkout is older than what the
 host runs, it says both versions and asks before going back. A host whose
 install did not finish is refused, with the command that resumes it.
 
@@ -23,11 +25,20 @@ When it says that the Pilot's instructions changed, `forge pilot <ticket>
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge setup`, and the
 `agent-base` image when its inputs changed (it asks when it cannot tell).
-`forge update` builds no image. Run `forge install --host <name>`:
+`forge update` builds no image. It says when to run `forge install --host
+<name>` (`forge cloud create --host <name>` for a cloud host), on the last
+lines of its summary:
 
-- when `forge update` says the whole playbook last ran more than 30 days ago;
-- after a change to the host's inventory;
-- when a release changes what builds the image.
+- when the release changes a part of the playbook it does not deploy (a role
+  such as the firewall, the hardening or Incus; for a cloud host, its
+  `infra/aws` or the relay), compared with the commit the whole playbook last
+  deployed; or when it cannot tell;
+- when `agent-base` is older than what builds it in this release, or was
+  built from a commit this checkout does not know;
+- when the whole playbook last ran more than 30 days ago (once only when that
+  run is not recorded, a host installed by an older forge).
+
+Run it too after a change to the host's inventory.
 
 ## Release notes: the ticket-driven model
 

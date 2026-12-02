@@ -52,8 +52,9 @@ function line(m: Machine, reserveBytes: number, executors: number, executorBytes
   return { executors, executorBytes, controlBytes: CONTROL, vmBytes, vmCpus };
 }
 
-// Trois lignes au plus, à la taille offerte : un exécuteur d'abord (décision
-// 72), puis le plus grand nombre que la machine tient, puis un entre les deux.
+// Trois lignes au plus, à la taille offerte, en ordre croissant (#235) : un
+// exécuteur d'abord (décision 72), un entre les deux, puis le plus grand
+// nombre que la machine tient.
 // Une machine qui ne tient un exécuteur qu'en dessous de la taille offerte a
 // une ligne, à ce qui tient ; aucune quand même le minimum ne tient pas.
 export function sizeLines(m: Machine, reserveBytes: number): SizeLine[] {
@@ -65,7 +66,7 @@ export function sizeLines(m: Machine, reserveBytes: number): SizeLine[] {
   if (most > 1) counts.push(most);
   const between = Math.round((1 + most) / 2);
   if (most > 2 && !counts.includes(between)) counts.push(between);
-  return counts.map((n) => line(m, reserveBytes, n, EXECUTOR_OFFERED));
+  return counts.sort((a, b) => a - b).map((n) => line(m, reserveBytes, n, EXECUTOR_OFFERED));
 }
 
 // Un nombre d'exécuteurs qui ne tient pas à la taille offerte : la plus grande

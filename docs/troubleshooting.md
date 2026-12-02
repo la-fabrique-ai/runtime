@@ -60,6 +60,10 @@ of `forge tickets`.
 - **`forge update` refuses a host whose install is not finished:** run the
   command it names (`forge install`, or `forge install --host <name>`), which
   resumes the install where it stopped; `forge update` works once it is done.
+- **`<host> runs an older forge, which does not know forge team <verb>`:**
+  this checkout is newer than the forge the host runs, and a command asked it
+  for something it does not know yet. `forge update --host <host>` deploys
+  this checkout's forge there.
 - **`forge remove` says it cannot tell whether work was left on a host:** the
   host, or its control container, did not answer (exit code 2). Start it (a
   local VM after a reboot: `limactl start forge-local`), check with

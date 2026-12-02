@@ -12,6 +12,7 @@ import { isSetName } from "../briefs.ts";
 import { SIZE } from "../config-fields.ts";
 import { printable, printableText } from "../printable.ts";
 import { REPO_NAME } from "../project-config.ts";
+import { cloneDir } from "../project-provision.ts";
 import { EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../sizing.ts";
 import { isGitRef } from "../tickets/model.ts";
 import { validateRepo } from "../validate.ts";
@@ -90,16 +91,27 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
   };
 }
 
-// La lecture de forge team repo-check.
-async function repoCheck(ctx: Context, host: LaptopHost, name: string, deployKey: boolean): Promise<{ readable: boolean; base: string | null; error: string | null }> {
-  // Sans clé de déploiement, l'hôte lit le dépôt avec l'agent transmis.
-  const { value: v } = await hostLine(ctx, host, ["repo-check", name], undefined, !deployKey && host.kind !== "cloud");
-  if (typeof v.readable !== "boolean" || !(v.base === null || (typeof v.base === "string" && isGitRef(v.base))) ||
-    !(v.error === null || typeof v.error === "string")) {
-    throw new ForgeError(`${host.name} answered something that is not forge team repo-check's line`);
+type Check = { readable: boolean; base: string | null; error: string | null };
+
+// La lecture de forge team repo-check, pour plusieurs dépôts en un appel : une
+// seule connexion à l'hôte, transmise quand l'hôte les lit avec l'agent (aucune
+// clé de déploiement). Seuls les noms demandés sont lus de la réponse.
+async function repoChecks(ctx: Context, host: LaptopHost, names: string[], deployKey: boolean): Promise<Record<string, Check>> {
+  if (names.length === 0) return {};
+  const { value: v } = await hostLine(ctx, host, ["repo-check", ...names], undefined, !deployKey && host.kind !== "cloud");
+  const bad = () => new ForgeError(`${host.name} answered something that is not forge team repo-check's line`);
+  if (!isObj(v.repositories)) throw bad();
+  const out: Record<string, Check> = {};
+  for (const name of names) {
+    const c = v.repositories[name];
+    if (!isObj(c) || typeof c.readable !== "boolean" || !(c.base === null || (typeof c.base === "string" && isGitRef(c.base))) ||
+      !(c.error === null || typeof c.error === "string")) throw bad();
+    out[name] = { readable: c.readable, base: c.base as string | null, error: c.error === null ? null : printableText(c.error as string) };
   }
-  return { readable: v.readable, base: v.base as string | null, error: v.error === null ? null : printableText(v.error as string) };
+  return out;
 }
+const repoCheck = async (ctx: Context, host: LaptopHost, name: string, deployKey: boolean): Promise<Check> =>
+  (await repoChecks(ctx, host, [name], deployKey))[name];
 
 // ---------------------------------------------------------------- les questions
 
@@ -316,7 +328,11 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   ctx.out(`  ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""} of ${p.executors.memory ?? "the profile's limit"}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
   ctx.out(`  briefs: ${briefs ? `${briefs.folder}, as ${briefs.set}` : "no folder yet"}`);
-  for (const k of read.kept) ctx.out(`  ${k}: kept as it is`);
+  // Les clés gardées d'un dépôt retiré sont parties avec lui (#235).
+  for (const k of read.kept) {
+    const repo = /^repositories\.([^.]+)\./.exec(k)?.[1];
+    if (repo === undefined || Object.hasOwn(p.repositories, repo)) ctx.out(`  ${k}: kept as it is`);
+  }
 }
 
 // L'écriture, puis chaque clé de déploiement créée ajoutée par l'humain.
@@ -353,12 +369,19 @@ async function write(ctx: Context, host: LaptopHost, p: Project, written: () => 
 
 // Après l'écriture : l'hôte lit-il chaque dépôt ? Un dépôt qu'il ne lit pas
 // arrête le guide avant l'équipe, avec ce qu'il faut vérifier.
-async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<boolean> {
-  let ok = true;
-  for (const [name, r] of Object.entries(p.repositories)) {
-    const c = await repoCheck(ctx, host, name, r.deployKey !== false);
+// Un appel pour les dépôts lus avec l'agent, un pour ceux qui ont une clé.
+// Rend les dépôts que l'hôte ne lit pas.
+async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<Set<string>> {
+  const unread = new Set<string>();
+  const entries = Object.entries(p.repositories);
+  const checks = {
+    ...(await repoChecks(ctx, host, entries.filter(([, r]) => r.deployKey === false).map(([n]) => n), false)),
+    ...(await repoChecks(ctx, host, entries.filter(([, r]) => r.deployKey !== false).map(([n]) => n), true)),
+  };
+  for (const [name, r] of entries) {
+    const c = checks[name];
     if (!c.readable) {
-      ok = false;
+      unread.add(name);
       ctx.err(`${host.name} cannot read ${r.repo}: ${c.error ?? "no reason given"}`);
       if (r.deployKey !== false && publicKeys[name] !== undefined) showKey(ctx, host, name, r.repo, publicKeys[name]);
       ctx.err(r.deployKey === false
@@ -370,7 +393,7 @@ async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: 
       ctx.out(`${name}: ${host.name} reads ${r.repo}, base ${c.base}.`);
     }
   }
-  return ok;
+  return unread;
 }
 
 // Un dépôt retiré refuse ensuite les missions de ses tickets : ceux qui ne sont
@@ -424,7 +447,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   const clones = Object.fromEntries(declared.map((d) => [d.name, d.clone]));
   summary(ctx, host, p, clones, briefs ?? undefined, read);
   if (!(await write(ctx, host, p, () => record(host, clones, briefs ?? undefined)))) return 1;
-  if (!(await checkAll(ctx, host, p))) return 1;
+  if ((await checkAll(ctx, host, p)).size > 0) return 1;
   ctx.out(`Next: forge team up --host ${host.name}`);
   return 0;
 }
@@ -436,10 +459,9 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
   // se lisent pas (forge init ne passe pas à l'équipe).
   const unread = new Set(Object.keys(p.repositories).filter((n) => read.read[n] !== true));
   const recheck = async (names: string[]) => {
-    for (const name of names) {
-      const one = { ...p, repositories: { [name]: p.repositories[name] } };
-      if (await checkAll(ctx, host, one, read.publicKeys)) unread.delete(name); else unread.add(name);
-    }
+    const some = { ...p, repositories: Object.fromEntries(names.map((n) => [n, p.repositories[n]])) };
+    const still = await checkAll(ctx, host, some, read.publicKeys);
+    for (const name of names) if (still.has(name)) unread.add(name); else unread.delete(name);
   };
   await recheck([...unread]);
   // Ce que l'hôte retient après une écriture : une clé créée devient une clé gardée.
@@ -511,7 +533,14 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (!(await mayRemove(ctx, host, name))) continue;
       const rest = Object.fromEntries(Object.entries(p.repositories).filter(([n]) => n !== name));
       const next = { ...p, repositories: rest };
-      if (await write(ctx, host, next)) { p = next; unread.delete(name); }
+      if (await write(ctx, host, next)) {
+        p = next;
+        unread.delete(name);
+        // Ce qui reste sur l'hôte (#235) : le converge ne s'en sert plus et ne le retire pas.
+        ctx.out(`${name} leaves the project only: on ${host.name}, its two mirrors (the origin's and the agents') stay, and each container ` +
+          `keeps its clone ${cloneDir(name)} and both mounts. The next converge neither uses nor removes them; ` +
+          `a repository of that name added again finds them there.`);
+      }
     }
   }
   if (unread.size > 0) {

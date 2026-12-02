@@ -14,13 +14,13 @@ test("the constants hold the spec's starting values", () => {
   assert.equal(LAPTOP_KEEPS, 6 * GIB);
 });
 
-test("a local machine of 32 GiB: one executor first, then the largest, then one between, all fitting", () => {
+test("a local machine of 32 GiB: one executor first, then one between, then the largest, all fitting", () => {
   const lines = sizeLines(local(32), VM_SYSTEM);
   assert.equal(lines[0].executors, 1);
   assert.equal(lines[0].executorBytes, 4 * GIB);
   assert.equal(lines[0].controlBytes, CONTROL);
   assert.ok(lines.length >= 2 && lines.length <= 3);
-  const largest = lines[1].executors;
+  const largest = lines.at(-1)!.executors;
   assert.ok(largest > 1);
   for (const l of lines) {
     assert.ok(l.vmBytes! <= 32 * GIB - LAPTOP_KEEPS, JSON.stringify(l));
@@ -29,7 +29,7 @@ test("a local machine of 32 GiB: one executor first, then the largest, then one 
   }
   // One more executor would not fit in what the machine gives.
   assert.ok(VM_SYSTEM + CONTROL + (largest + 1) * EXECUTOR_OFFERED > 32 * GIB - LAPTOP_KEEPS);
-  if (lines.length === 3) assert.ok(lines[2].executors > 1 && lines[2].executors < largest);
+  if (lines.length === 3) assert.ok(lines[1].executors > 1 && lines[1].executors < largest);
 });
 
 test("a remote host of 8 GiB gives one executor at the offered size, no VM", () => {
@@ -65,4 +65,11 @@ test("lineFor refuses what the machine cannot hold, with the figures", () => {
 
 test("lineFor refuses a size that is not a number", () => {
   assert.throws(() => lineFor(remote(16), RESERVE, Number("lots") * GIB, 1), /an executor needs at least 2 GiB/);
+});
+
+// #235 : le menu des tailles en ordre croissant.
+test("the size lines go up: one executor, the one between, the largest", () => {
+  const lines = sizeLines(remote(64), RESERVE);
+  assert.equal(lines.length, 3);
+  assert.deepEqual(lines.map((l) => l.executors), [...lines.map((l) => l.executors)].sort((a, b) => a - b));
 });

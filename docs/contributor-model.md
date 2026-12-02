@@ -358,6 +358,17 @@ two new ones the relay's setup prints. Use it only for a relay you suspect is
 compromised, or one that is broken: to replace a revoked token,
 `forge cloud create --host <name>` is enough (see "The relay").
 
+```bash
+forge cloud destroy [--host <name>]
+```
+
+It destroys every AWS resource of the host: both VMs and their disks, the
+Elastic IPs, the network and the budget. It lists them and asks, then OpenTofu
+shows its plan and asks once more. The bot's token and keys, and the Claude
+token the dev VM held, still work until you revoke them: the command prints
+what to revoke. `forge remove --host <name>` then forgets the host on your
+machine; it refuses a cloud host whose OpenTofu state still holds resources.
+
 ## If you suspect the dev VM is compromised
 
 1. Stop it: `forge cloud stop`.

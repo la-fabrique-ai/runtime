@@ -52,6 +52,7 @@ function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmB
       return 0;
     },
     hasProject: async () => state.project,
+    projectSize: async () => null,
     project: async (_c, opts) => { ran.push(`project ${opts.size ? opts.size.executors : "-"}`); state.project = true; return 0; },
     teamReady: async () => state.team,
     teamUp: async () => { ran.push("team"); state.team = true; return 0; },
@@ -247,4 +248,18 @@ test("a VM under the smallest forge, its resize refused, is told that only a res
   const said = ctx.err_lines.at(-1)!;
   assert.match(said, /forge-local keeps 4 GiB, less than the smallest forge VM \(6 GiB\)/);
   assert.doesNotMatch(said, /another size/);
+});
+
+// #235 : sur un hôte distant qui a un projet, la taille est « already done »,
+// avec celle du projet.
+test("on a remote host with a project, the size step is already done, with the project's size", async () => {
+  const { deps, state } = world();
+  const REMOTE: LaptopHost = { ...LOCAL, name: "forge-acme", kind: "remote", address: "203.0.113.10", port: 22, done: ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"] };
+  saveHost(REMOTE);
+  state.project = true;
+  state.team = true;
+  deps.projectSize = async () => "2 executors of 4GiB, the control container 2GiB";
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { host: "forge-acme", tty: true, deps, platform: "linux" }), 0);
+  assert.ok(ctx.out_lines.includes("Size: already done (2 executors of 4GiB, the control container 2GiB)"), ctx.out_lines.join("\n"));
 });

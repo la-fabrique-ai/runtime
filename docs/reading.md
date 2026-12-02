@@ -173,8 +173,9 @@ The project as the host has it, from `forge team project-read`:
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it
 on the host); its line adds `"publicKeys"`, the public half of each key
-created. `forge team repo-check <repository>` prints
-`{"version": 1, "readable": true, "base": "main", "error": null}`.
+created. `forge team repo-check <repository>…` checks each repository named,
+in one call, and prints
+`{"version": 1, "repositories": {"web": {"readable": true, "base": "main", "error": null}}}`.
 
 ### `forge init --json`
 
