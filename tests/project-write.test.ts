@@ -172,14 +172,14 @@ test("repo-check says a readable repository and its base", async () => {
     { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" },
   ] });
   assert.equal(await cmdTeam(ctx, ["repo-check", "web"]), 0);
-  assert.deepEqual(lastJson(ctx), { version: 1, readable: true, base: "main", error: null });
+  assert.deepEqual(lastJson(ctx), { version: 1, repositories: { web: { readable: true, base: "main", error: null } } });
 });
 
 test("repo-check of a repository the host cannot read says so, with the error", async () => {
   writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } } }));
   const ctx = fakeContext({ rules: [{ match: "clone --bare", code: 128, stderr: "ERROR: Repository not found." }] });
   assert.equal(await cmdTeam(ctx, ["repo-check", "web"]), 0);
-  const r = lastJson(ctx);
+  const r = lastJson(ctx).repositories.web;
   assert.equal(r.readable, false);
   assert.equal(r.base, null);
   assert.match(r.error, /Repository not found/);
@@ -206,9 +206,28 @@ test("a deploy key file gone is refused naming its repository, never its path", 
   await assert.rejects(cmdTeam(w.ctx, ["project-write"], w.opts), (e: Error) => /the deploy key of web/.test(e.message) && !e.message.includes("secret-place"));
   const c = fakeContext({ rules: [] });
   assert.equal(await cmdTeam(c, ["repo-check", "web"]), 0);
-  const r = lastJson(c);
+  const r = lastJson(c).repositories.web;
   assert.equal(r.readable, false);
   assert.match(r.error, /the deploy key of web/);
   assert.ok(!c.out_lines.join("\n").includes("secret-place"));
   assert.ok(!c.calls.some((x) => x[0] === "git"), "no fetch with a missing key");
+});
+
+// La relecture de la #234, point 3 : plusieurs dépôts en un appel, donc une
+// seule connexion transmise à l'hôte ; un nom hors du projet est refusé avant
+// tout fetch.
+test("repo-check takes several repositories and answers each in one line", async () => {
+  writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/api" } }, executors: { count: 1 } } }));
+  const ctx = fakeContext({ rules: [
+    { match: "o/api", code: 128, stderr: "ERROR: Repository not found." },
+    { match: "for-each-ref --count=1", stdout: "refs/heads/main\n" },
+    { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" },
+  ] });
+  assert.equal(await cmdTeam(ctx, ["repo-check", "web", "api"]), 0);
+  const r = lastJson(ctx).repositories;
+  assert.deepEqual(r.web, { readable: true, base: "main", error: null });
+  assert.equal(r.api.readable, false);
+  const bad = fakeContext({ rules: [] });
+  await assert.rejects(cmdTeam(bad, ["repo-check", "web", "nope"]), /nope is not a repository of the project/);
+  assert.ok(!bad.calls.some((x) => x[0] === "git"));
 });

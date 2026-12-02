@@ -10,6 +10,7 @@ import { cpus, totalmem } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ForgeError, type Context } from "../context.ts";
+import { SIZE } from "../config-fields.ts";
 import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../sizing.ts";
 import { limaInstance, LIMA_NAME, resizeLimaVm, type LimaSize } from "../laptop/lima.ts";
 import { machineName } from "../laptop/machines.ts";
@@ -32,6 +33,8 @@ export type InitDeps = {
   resizeVm(ctx: Context, size: LimaSize): Promise<void>;
   install(ctx: Context, opts: InstallOptions): Promise<number>;
   hasProject(ctx: Context, host: LaptopHost): Promise<boolean>;
+  // La taille du projet de l'hôte, en une ligne ; null sans projet.
+  projectSize(ctx: Context, host: LaptopHost): Promise<string | null>;
   project(ctx: Context, opts: ProjectOptions): Promise<number>;
   teamReady(ctx: Context, host: LaptopHost): Promise<boolean>;
   teamUp(ctx: Context, host: LaptopHost): Promise<number>;
@@ -54,6 +57,7 @@ const realDeps: InitDeps = {
   resizeVm: (ctx, size) => resizeLimaVm(ctx, LIMA_NAME, size),
   install: (ctx, opts) => cmdInstall(ctx, opts),
   hasProject: (ctx, host) => projectReady(ctx, host),
+  projectSize: (ctx, host) => projectSize(ctx, host),
   project: (ctx, opts) => cmdProject(ctx, opts),
   teamReady: (ctx, host) => teamReady(ctx, host),
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
@@ -101,6 +105,22 @@ export async function projectReady(ctx: Context, host: LaptopHost): Promise<bool
   }
 }
 
+// La taille du projet de l'hôte, lue par project-read, chaque valeur vérifiée
+// avant d'être montrée.
+export async function projectSize(ctx: Context, host: LaptopHost): Promise<string | null> {
+  const r = answered(host, await remoteExec(ctx, host, ["forge", "team", "project-read"]));
+  if (r.code !== 0) return null;
+  try {
+    const p = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { project?: { executors?: { count?: unknown; memory?: unknown }; control?: { memory?: unknown } } | null }).project;
+    const count = p?.executors?.count;
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 1) return null;
+    const size = (x: unknown) => (typeof x === "string" && SIZE.test(x) ? x : "the profile's limit");
+    return `${count} executor${count > 1 ? "s" : ""} of ${size(p!.executors!.memory)}, the control container ${size(p!.control?.memory)}`;
+  } catch {
+    return null;
+  }
+}
+
 type Step = { id: string; label: string; done: boolean; detail: string };
 const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9.:-]*$/;
 const lacking = (list: Prerequisite[]) => list.filter((p) => p.required && p.state !== "present");
@@ -142,7 +162,7 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   const vm = host?.kind === "lima" ? await deps.limaVm(ctx) : null;
   const project = installed ? await deps.hasProject(ctx, host!) : false;
   steps.push(host?.kind === "remote"
-    ? { id: "size", label: "Size", done: project, detail: "chosen with the project, from the host's memory" }
+    ? { id: "size", label: "Size", done: project, detail: (project ? await deps.projectSize(ctx, host!) : null) ?? "chosen with the project, from the host's memory" }
     : { id: "size", label: "Size", done: sizeDone(vm, project), detail: vm ? `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs` : "no VM yet" });
   steps.push({ id: "install", label: "Install", done: installed, detail: installed ? `${host!.name} installed` : host ? `resumes ${host.name}'s install` : "not started" });
   steps.push({ id: "project", label: "Project", done: project, detail: project ? `a project on ${host!.name}, every repository read` : "none yet, or a repository not read" });
@@ -235,7 +255,11 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
       }
     }
   } else {
-    ctx.out("Size: chosen with the project, from the host's memory");
+    // Un hôte distant qui a déjà un projet : sa taille est faite (#235).
+    const installed = host !== null && stepsFor(host.kind).every((s) => host!.done.includes(s));
+    const size = installed ? await deps.projectSize(ctx, host!) : null;
+    if (size !== null) already("Size", size);
+    else ctx.out("Size: chosen with the project, from the host's memory");
   }
 
   // 4. L'installation, comme forge install la fait.

@@ -43,7 +43,10 @@ whole configuration before it replaces the old one, which it keeps as
 `config.json.before`; a refusal writes nothing and shows the host's sentence.
 Once written, the host reads each repository (with your forwarded agent, or its
 deploy key) and its default branch; a repository it cannot read stops the
-guide before the team, with what to check. It ends on
+guide before the team, with what to check. The repositories read with your
+agent go through one forwarded connection, whatever their number: one touch
+of a hardware key for that connection, then one for each fetch from GitHub.
+It ends on
 `Next: forge team up --host <host>`.
 
 Run again on a host that has a project, `forge project` first checks the
@@ -62,7 +65,10 @@ fit is refused with the `limactl` commands that make the VM bigger. A
 repository with tickets under way (neither `done` nor `cancelled`) is not
 removed: the guide names them, since their missions would be refused without
 it; when the tickets cannot be read (the control container stopped), it asks
-first. `forge project --json` prints the project as the host has it,
+first. A repository removed leaves the project only: its two mirrors stay on
+the host, and each container keeps its clone under `/workspace` and the
+mounts of both mirrors; the next converge neither uses nor removes them.
+`forge project --json` prints the project as the host has it,
 without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
 
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the

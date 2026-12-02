@@ -45,7 +45,7 @@ import { validateGitRef } from "../validate.ts";
 import { handedOutSecrets } from "./api.ts";
 import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
-import { checkRepository, readProject, writeProject } from "../project-write.ts";
+import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -59,7 +59,7 @@ const USAGE = `Usage: forge team converge
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
        forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
        forge team retry <ticket>   (forget the orchestrator's waits for a ticket: forge retry)
-       forge team project-read | project-write | repo-check <repository>   (called by forge project; project-write reads the project on stdin)
+       forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
@@ -110,9 +110,10 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     ctx.out(JSON.stringify({ version: 1, written: true, publicKeys }));
     return 0;
   }
+  // Plusieurs dépôts en un appel : une seule connexion transmise (relecture de la #234).
   if (sub === "repo-check") {
     if (a === undefined) throw new ForgeError(`a repository name is required.\n${USAGE}`);
-    ctx.out(JSON.stringify({ version: 1, ...(await checkRepository(ctx, configPath(), a)) }));
+    ctx.out(JSON.stringify({ version: 1, repositories: await checkRepositories(ctx, configPath(), args.slice(1)) }));
     return 0;
   }
   const cfg = loadConfig(configPath());
