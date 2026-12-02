@@ -171,7 +171,7 @@ test("a first local install runs every step in order", async () => {
   delete h.playbookAt;
   assert.deepEqual(h, {
     name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge", admin: "alice",
-    adminKey: join(home, ".lima/_config/user"), exposure: "local", done: ALL, deployed: HEAD,
+    adminKey: join(home, ".lima/_config/user"), exposure: "local", done: ALL, deployed: HEAD, playbookDeployed: HEAD,
     deployedInventory: createHash("sha256").update(readFileSync(inventoryPath("forge-local"))).update("\0").digest("hex"),
   });
   assert.equal(readFileSync(forgeKeyPath("forge-local"), "utf8"), `${KEY}\n`);
