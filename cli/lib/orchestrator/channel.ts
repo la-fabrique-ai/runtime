@@ -25,7 +25,7 @@ import { HostError, type HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
-import { heldForHuman, lastVerdict } from "./verdicts.ts";
+import { heldForHuman, heldReason, lastVerdict } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
@@ -336,6 +336,17 @@ function parse(line: string, verbs: VerbSet): { op: string; req: Obj } {
   return { op, req: json };
 }
 
+// Ce que le ticket attend de l'humain (#240), la règle de docs/reading.md
+// (« What "waits for the human" means ») : retenu après deux QA, une revue ;
+// une demande sans réponse ; la revue ; la fusion de ses PR.
+function awaitsOf(status: string, waiting: number, held: boolean): "answer" | "review" | "merge" | null {
+  if (held) return "review";
+  if (waiting > 0) return "answer";
+  if (status === "human-review") return "review";
+  if (status === "pr-review") return "merge";
+  return null;
+}
+
 async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   switch (op) {
@@ -362,14 +373,17 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // `held` : en human-review après deux QA en échec (la borne de la boucle) ;
       // `lastQa` : le dernier verdict ; `prs` et les comptes de sous-tâches, pour
       // qu'une lecture depuis la machine de l'humain se fasse en un appel (plan d).
+      // Les sous-tâches de chaque ticket, lues une fois : `more`, puis `working`.
+      const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
-          held: false, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
           const comments = (await tickets.listComments({ ticket: t.id })).comments;
           const subs = await tickets.listSubtasks({ ticket: t.id });
+          subsOf.set(t.id, subs);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
           // du dépôt, que l'hôte compare à son miroir d'origine ; `rebasing` : une
@@ -377,7 +391,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const repo = t.repositories[0];
           const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
           return {
-            held: heldForHuman(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -388,6 +402,22 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           return none;
         }
       }));
+      // `working` (#240) : chaque mission tenue sur le ticket, avec son
+      // exécuteur, puis chaque sous-tâche in-dev qu'aucun ne tient (executor
+      // null). Un hôte qui ne répond pas : les sous-tâches in-dev seules.
+      let held: { executor: string; ticket: string; subtask: string; kind: string }[] = [];
+      try {
+        held = d.host ? (await d.host.status()).flatMap((e) => e.mission ? [{ executor: e.name, ...e.mission }] : []) : [];
+      } catch {
+        held = [];
+      }
+      const working = r.tickets.map((t) => {
+        const mine = held.filter((h) => h.ticket === t.id).map((h) => ({ subtask: h.subtask, executor: h.executor as string | null, kind: h.kind }));
+        for (const s of subsOf.get(t.id) ?? []) {
+          if (s.status === "in-dev" && !mine.some((w) => w.subtask === s.id)) mine.push({ subtask: s.id, executor: null, kind: s.reason === "rebase" ? "rebase" : "dev" });
+        }
+        return mine;
+      });
       // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
       // nomment aucun restent dans la liste de la réponse seulement.
       const now = d.problems();
@@ -398,6 +428,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         tickets: r.tickets.map((t, i) => ({
           id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
           repositories: t.repositories.map((x) => x.name), problems: own(t.id),
+          awaits: awaitsOf(t.status, waiting[i], more[i].held), working: working[i],
         })),
         problems: [...now.map(problemText), ...problems],
       };

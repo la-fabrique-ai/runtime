@@ -538,9 +538,11 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // Rejouée, l'étape ne regarde que le dernier compte rendu : c'est le sien.
   const { comments } = await tickets.listComments({ ticket: ev.ticket });
   const last = comments.filter((c) => c.kind === "qa-report").at(-1);
-  if (!last || last.author !== ev.executor || last.text !== text) {
-    await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", text });
-  }
+  // Son id, que le verdict nomme (« Report: », #240) : celui du compte rendu
+  // ajouté, ou du même déjà là.
+  const reportId = !last || last.author !== ev.executor || last.text !== text
+    ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", text })).id
+    : last.id;
   // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) ne compte
   // pas deux fois. Relu pendant le même passage en qa (le statut ou la
   // libération a échoué), le nombre de sous-tâches finies n'a pas bougé :
@@ -555,12 +557,13 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     outcome = marked.outcome;
   } else {
     outcome = decide(qa, known);
+    const fixes: string[] = [];
     if (outcome === "fixes") {
-      for (const d of qa.defects) await addFix(tickets, ticket, { fixes: d.subtask, text: d.text });
+      for (const d of qa.defects) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, text: d.text })).id);
     }
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.
-    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done) });
+    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });

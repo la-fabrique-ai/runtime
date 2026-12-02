@@ -45,11 +45,13 @@ raw to a terminal.
 ```json
 {"version": 1,
  "tickets": [{"id": "T-3", "title": "Cart", "status": "dev", "priority": 2,
-              "waiting": 1, "held": false, "lastQa": null,
+              "waiting": 1, "held": false, "heldReason": null, "lastQa": null,
               "prs": ["https://github.com/o/web/pull/12"],
               "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0},
               "base": "behind", "baseBranch": "main", "repository": "o/web",
               "repositories": ["web"],
+              "awaits": "answer",
+              "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
               "problems": [{"text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
                             "retryAt": "2026-11-30T10:05:00.000Z"}]}],
  "problems": ["T-9: header line 1 is not \"key: value\""]}
@@ -60,7 +62,8 @@ raw to a terminal.
 | `id`, `title`, `status` | string | the ticket |
 | `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
 | `waiting` | integer | its requests (questions) without an answer |
-| `held` | boolean | in `human-review` after two failed QAs: its defects wait for the human |
+| `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
+| `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
 | `lastQa` | `"ok"`, `"ko"` or `null` | the last QA verdict, `null` before any |
 | `prs` | strings | the pull requests of its sub-tasks |
 | `subtasks` | object of integers | its sub-tasks by status |
@@ -68,12 +71,14 @@ raw to a terminal.
 | `baseBranch` | string or `null` | the base branch of its repository |
 | `repository` | string or `null` | its repository, `owner/repo` |
 | `repositories` | strings | its repositories, by their name in the project |
+| `awaits` | `"answer"`, `"review"`, `"merge"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, `answer` for a request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human |
+| `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{text, retryAt}` | what keeps it from moving at the orchestrator's last turn: the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
-`base`, `baseBranch`, `repository`, `repositories` and `problems` are absent
-from an older host's answer. The reply's own `problems` holds every line of the
+`base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working` and
+`problems` are absent from an older host's answer. The reply's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
 
@@ -104,7 +109,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 {"version": 1,
  "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
             "repositories": [{"name": "web", "base": "main"}]},
- "held": false, "lastQa": null,
+ "held": false, "heldReason": null, "lastQa": null,
  "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
  "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
                "kind": "implementation", "fixes": null, "reason": null,
@@ -112,9 +117,15 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
  "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note",
                "at": "2026-11-29T10:00:00Z", "text": "…"}],
- "mission": {"spec": "…", "answers": null, "split": "…"}}
+ "mission": {"spec": "…", "answers": null, "split": "…"},
+ "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
+         "subtask": "T-3.2", "ran": ["npm test"],
+         "defects": [{"subtask": "T-3.1", "text": "…"}, {"subtask": null, "text": "…"}],
+         "fixes": ["T-3.4", "T-3.5"], "reportId": "000006"}]}
 ```
 
+- `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
+  absent from an older host's answer.
 - `briefs`: the brief files the ticket comes from; `hash` is `null` and
   `present` is `false` for a file gone from the store.
 - `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
@@ -123,8 +134,21 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - `requests`: `answer` is `null` while the human has not answered.
 - `comments`, oldest first: `kind` is `note`, `answer` or `qa-report`; the
   orchestrator's QA verdicts are notes whose first line starts with
-  `[forge qa]`, followed by what the QA ran.
+  `[forge qa]`, followed by the sub-task tested, the fixes created, what the
+  QA ran and the defects; `qa` gives the same, already read.
 - `mission`: the ticket's three mission files, `null` when not written.
+- `qa`, oldest first: one element per QA pass, read by the host from the
+  orchestrator's verdicts. `verdict` is `ok` or `ko`; `event` the QA's event
+  number; `outcome` what it decided (`fixes`, `held for the human` after a
+  second ko in a row, `to human review`); `at` when (ISO 8601); `subtask` the
+  sub-task it tested (the top of the stack); `ran` what the QA ran; `defects`
+  each defect with its sub-task (`null` for a defect of the whole ticket);
+  `fixes` the sub-tasks created from them; `reportId` the id of the
+  `qa-report` comment of the same pass (the QA's own report, in `comments`),
+  `null` when there is none. A verdict written before these
+  fields has `subtask` `null` and empty `fixes`, its `defects` only when it
+  was held, and as `reportId` the last `qa-report` written since the verdict
+  before it. Absent from an older host's answer, as is `reportId` alone.
 
 ### `forge briefs show <set> --json` and `<set>/<path> --json`
 
@@ -190,14 +214,17 @@ line.
 
 ## What "waits for the human" means
 
-In this order of precedence, the first that holds:
+`awaits`, in `forge tickets --json`, gives it per ticket. In this order of
+precedence, the first that holds:
 
-1. `held` is true: a ticket in `human-review` after two failed QAs, its
-   defects in the ticket.
+1. `held` is true: a ticket in `human-review` after two failed QAs, or a
+   failed QA that named no defect (`heldReason` says which), its defects in the ticket (`awaits`: `review`).
 2. `waiting` is more than 0: a question waits for an answer (`forge answer`,
-   or the Pilot).
-3. `status` is `human-review`: the ticket waits for the human's review.
-4. `status` is `pr-review`: its pull requests wait to be merged.
+   or the Pilot; `awaits`: `answer`).
+3. `status` is `human-review`: the ticket waits for the human's review
+   (`awaits`: `review`).
+4. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
+   `merge`).
 
 ## Freshness and cost
 

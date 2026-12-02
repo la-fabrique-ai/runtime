@@ -407,8 +407,11 @@ test("peer-comments: a comment of the human (author null) is stored From the hum
 test("tickets says when a ticket in human-review is held for the human after two failed QAs", async () => {
   const { d, tickets } = await reviewed();
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge qa] ko event 4: held for the human\n\n- T-1.1: x\n" });
-  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; held: boolean }[] };
-  assert.equal(r.tickets.find((t) => t.id === "T-1")?.held, true);
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; held: boolean; heldReason: unknown }[] };
+  const t1 = r.tickets.find((t) => t.id === "T-1");
+  // #240 : pourquoi, une deuxième QA de suite avec des défauts.
+  assert.deepEqual([t1?.held, t1?.heldReason], [true, "two-kos"]);
+  assert.ok(r.tickets.filter((t) => t.id !== "T-1").every((t) => t.heldReason === null));
 });
 
 // ------------------------------------------------------------ les briefs (plan b des briefs, tâche 2)
@@ -790,4 +793,51 @@ test("tickets: each ticket names its repositories", async () => {
   const { d } = await setup();
   const r = await ask(d, { op: "tickets" }) as unknown as { tickets: Record<string, unknown>[] };
   assert.deepEqual(r.tickets.find((t) => t.id === "T-1")!.repositories, ["web", "api"]);
+});
+
+// #240, lot 1 : ce que le ticket attend de l'humain, qui travaille dessus, et
+// les passages de QA, sans que le client recode la règle ni découpe un texte.
+test("tickets: awaits says answer, review, merge or null, in the documented order", async () => {
+  const { d, tickets } = await setup();
+  const b = await tickets.createTicket({ title: "B", description: "d", repositories: [{ name: "web", base: "main" }] });
+  const c = await tickets.createTicket({ title: "C", description: "d", repositories: [{ name: "web", base: "main" }] });
+  const e = await tickets.createTicket({ title: "E", description: "d", repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: b.id, status: "human-review" });
+  await tickets.setTicketStatus({ id: c.id, status: "pr-review" });
+  await tickets.setTicketStatus({ id: e.id, status: "dev" });
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; awaits: unknown }[] };
+  const awaits = Object.fromEntries(r.tickets.map((t) => [t.id, t.awaits]));
+  assert.deepEqual(awaits, { "T-1": "answer", [b.id]: "review", [c.id]: "merge", [e.id]: null });
+});
+
+test("tickets: working names each mission on the ticket with its executor, and an in-dev sub-task no executor holds", async () => {
+  const { d, tickets } = await setup();
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", text: "s2" });
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev" });
+  await tickets.setSubtaskStatus({ id: s2.id, status: "in-dev" });
+  const status = async () => [
+    { name: "agent-executor-1", mission: { kind: "dev", ticket: "T-1", subtask: "T-1.1", repository: "web", branch: "agent/T-1.1", base: "main" }, session: "working" },
+    { name: "agent-executor-2", mission: null, session: "idle" },
+  ];
+  d.host = basesHost({}, [], { status });
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; working: unknown }[] };
+  assert.deepEqual(r.tickets.find((t) => t.id === "T-1")!.working, [
+    { subtask: "T-1.1", executor: "agent-executor-1", kind: "dev" },
+    { subtask: s2.id, executor: null, kind: "dev" },
+  ]);
+  // A host that cannot say: the in-dev sub-tasks, no executor.
+  d.host = basesHost({});
+  const r2 = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; working: { executor: unknown }[] }[] };
+  assert.deepEqual(r2.tickets.find((t) => t.id === "T-1")!.working.map((w) => w.executor), [null, null]);
+});
+
+
+// Relecture de la #241 : les sous-tâches d'un ticket ne sont lues qu'une fois par lecture de la liste.
+test("tickets: each ticket's sub-tasks are read once", async () => {
+  const { d, tickets } = await setup();
+  let reads = 0;
+  const counted = new Proxy(tickets, { get: (t, k) => (k === "listSubtasks" ? (a: unknown) => { reads++; return (t.listSubtasks as (x: unknown) => unknown)(a); } : Reflect.get(t, k)) });
+  d.tickets = counted as typeof tickets;
+  await ask(d, { op: "tickets" });
+  assert.equal(reads, (await tickets.listTickets({})).tickets.length);
 });

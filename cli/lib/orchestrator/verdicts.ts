@@ -12,7 +12,7 @@
 // le même passage en qa (un statut qui a échoué), l'évènement reprend l'issue
 // déjà décidée ; relu après un autre tour (le nombre a grandi : des correctifs
 // faits, une revue), il ne s'applique plus.
-import type { Comment, Ticket } from "../tickets/model.ts";
+import { isCommentId, isSubtaskId, type Comment, type Ticket } from "../tickets/model.ts";
 import type { QaReport } from "./host.ts";
 
 export const VERDICT_AUTHOR = "orchestrator";
@@ -59,15 +59,81 @@ export function decide(qa: QaReport, verdicts: Verdict[]): Outcome {
 // un correctif.
 // Après les deux premières lignes, ce que la QA a lancé (« Ran: »), que
 // l'humain lit dans le ticket sans chercher le compte rendu.
-export function verdictText(ev: number, qa: QaReport, outcome: Outcome, done: number): string {
-  const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.`;
-  const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${r}`).join("\n")}\n`;
-  if (outcome !== "held for the human") return `${head}\n${ran}`;
+// Puis la sous-tâche testée (« Tested: ») et les correctifs créés (« Fixes: »),
+// et chaque défaut, une ligne `- <sous-tâche>: <texte>` dont les lignes
+// suivantes sont indentées : forge ticket --json les relit (#240). « Report: »
+// nomme le commentaire qa-report du même passage.
+export function verdictText(
+  ev: number, qa: QaReport, outcome: Outcome, done: number, tested: string | null = null, fixes: string[] = [], report: string | null = null,
+): string {
+  const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.` +
+    (tested === null ? "" : `\nTested: ${tested}.`) + (fixes.length === 0 ? "" : `\nFixes: ${fixes.join(", ")}.`) +
+    (report === null ? "" : `\nReport: ${report}.`);
+  // Une entrée ou un défaut de plusieurs lignes : ses lignes suivantes indentées.
+  const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
+  const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${indent(r)}`).join("\n")}\n`;
+  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${indent(d.text)}`).join("\n");
+  if (outcome !== "held for the human") return qa.defects.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
   if (qa.defects.length === 0) {
-    return `${head}\n${ran}\nThe QA said ko without naming a defect: no fix was created, the human decides with the Pilot.\n`;
+    return `${head}\n${ran}\n${NO_DEFECT}\n`;
   }
-  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.text}`).join("\n");
   return `${head}\n${ran}\nA second QA in a row found defects: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;
+}
+
+// La phrase d'un ko retenu sans défaut nommé, que heldReason relit.
+const NO_DEFECT = "The QA said ko without naming a defect: no fix was created, the human decides with the Pilot.";
+
+// Un passage de QA, tel que forge ticket --json le rend (#240). Un verdict
+// d'avant ces lignes n'a ni sous-tâche testée, ni correctifs, ni (sauf retenu)
+// défauts : null et des listes vides.
+export type QaPass = {
+  verdict: "ok" | "ko"; event: number; outcome: Outcome; at: string; subtask: string | null;
+  ran: string[]; defects: { subtask: string | null; text: string }[]; fixes: string[]; reportId: string | null;
+};
+
+// Le préfixe des tickets se règle (project.tickets.prefix) : isSubtaskId.
+const DEFECT = /^- (\S+): (.*)$/;
+
+export function qaPasses(comments: Comment[]): QaPass[] {
+  const out: QaPass[] = [];
+  // Le dernier qa-report depuis le verdict précédent : celui d'un verdict
+  // d'avant la ligne « Report: », que l'orchestrateur écrit juste avant lui.
+  let lastReport: string | null = null;
+  for (const c of comments) {
+    if (c.kind === "qa-report") lastReport = c.id;
+    if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    const m = LINE.exec(lines[0] ?? "");
+    if (!m) continue;
+    // L'en-tête seul, jusqu'à la première ligne vide : une entrée de « Ran: »
+    // ou un défaut ne s'y lit jamais.
+    const end = lines.indexOf("");
+    const header = lines.slice(1, end < 0 ? lines.length : end);
+    const tested = header.map((l) => /^Tested: (.+)\.$/.exec(l)?.[1]).find((x) => isSubtaskId(x)) ?? null;
+    const fixesLine = header.map((l) => /^Fixes: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined);
+    const fixes = fixesLine === undefined ? [] : fixesLine.split(", ").filter((x) => isSubtaskId(x));
+    const named = header.map((l) => /^Report: (.+)\.$/.exec(l)?.[1]).find((x) => isCommentId(x));
+    const reportId = named ?? lastReport;
+    lastReport = null;
+    const ran: string[] = [];
+    const defects: { subtask: string | null; text: string }[] = [];
+    let section: "head" | "ran" | "rest" = "head";
+    for (const l of lines.slice(1)) {
+      if (l === "Ran:") { section = "ran"; continue; }
+      if (section === "ran") {
+        if (l.startsWith("- ")) { ran.push(l.slice(2)); continue; }
+        if (l.startsWith("  ") && ran.length > 0) { ran[ran.length - 1] += `\n${l.slice(2)}`; continue; }
+        section = "rest";
+      }
+      if (section === "head" && l === "") { section = "rest"; continue; }
+      if (section !== "rest") continue;
+      const d = DEFECT.exec(l);
+      if (d && (d[1] === "(transverse)" || isSubtaskId(d[1]))) defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: d[2] });
+      else if (l.startsWith("  ") && defects.length > 0) defects[defects.length - 1].text += `\n${l.slice(2)}`;
+    }
+    out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, at: c.at, subtask: tested, ran, defects, fixes, reportId });
+  }
+  return out;
 }
 
 // Le dernier verdict du ticket, pour forge ship et forge team status : null
@@ -78,3 +144,13 @@ export function lastVerdict(comments: Comment[]): Verdict | null {
 
 export const heldForHuman = (t: Ticket, comments: Comment[]): boolean =>
   t.status === "human-review" && lastVerdict(comments)?.outcome === "held for the human";
+
+// Pourquoi un ticket est retenu (#240, lot 1) : « two-kos », une deuxième QA de
+// suite a trouvé des défauts ; « no-defect », la QA a dit ko sans en nommer.
+// null pour un ticket qui n'est pas retenu.
+export type HeldReason = "two-kos" | "no-defect";
+export function heldReason(t: Ticket, comments: Comment[]): HeldReason | null {
+  if (!heldForHuman(t, comments)) return null;
+  const last = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && LINE.test(c.text.split("\n", 1)[0] ?? "")).at(-1);
+  return last !== undefined && last.text.split("\n").includes(NO_DEFECT) ? "no-defect" : "two-kos";
+}
