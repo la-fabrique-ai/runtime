@@ -25,20 +25,28 @@ export const remoteCommand = (argv: string[]): string => argv.map(shellQuote).jo
 // install's steps on the host needs it, so they turn it off.
 const NO_AGENT = ["-o", "ForwardAgent=no"];
 
+// A host older than this checkout answers a `forge team` verb it does not know
+// with its whole usage (#233): one line instead, naming forge update. A
+// current host prints its bare usage only for an unknown verb.
+function olderHost(host: { name: string }, argv: string[], r: ExecResult): ExecResult {
+  if (r.code === 0 || argv[0] !== "forge" || argv[1] !== "team" || !/^(Error: )?Usage: forge team /.test(r.stderr.trimStart())) return r;
+  return { ...r, stderr: `${host.name} runs an older forge, which does not know forge team ${argv[2] ?? ""}: forge update --host ${host.name}\n` };
+}
+
 // Never prompts (BatchMode): a missing key fails instead of hanging.
 // `timeoutMs`: a display that polls the host never waits for it longer than that
 // (the result then has code 124 and `timedOut`).
 export function remoteExec(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
   const cmd = ["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)];
   // Stdin, never argv: a secret must not show in a process list.
-  if (input === undefined && timeoutMs === undefined) return ctx.exec(cmd);
-  return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+  if (input === undefined && timeoutMs === undefined) return ctx.exec(cmd).then((r) => olderHost(host, argv, r));
+  return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).then((r) => olderHost(host, argv, r));
 }
 
 // Bytes rather than text: the archive of a brief set read from `inputFile` as
 // the command's stdin, or its stdout written to `stdoutFile`.
 export function remoteExecFiles(ctx: Context, host: LaptopHost, argv: string[], files: { inputFile?: string; stdoutFile?: string }): Promise<ExecResult> {
-  return ctx.exec(["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)], files);
+  return ctx.exec(["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)], files).then((r) => olderHost(host, argv, r));
 }
 
 // Inherits the terminal; `tty` for a command that asks the user something.
@@ -62,7 +70,7 @@ export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: str
 // lines). BatchMode: nothing to type; an agent key that wants a touch still asks for it.
 export function remoteExecForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<ExecResult> {
   if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
-  return ctx.exec(["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)]);
+  return ctx.exec(["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)]).then((r) => olderHost(host, argv, r));
 }
 
 // The admin's `ssh … <command>` to `address` (the host's, or its relay's),
