@@ -25,7 +25,7 @@ import { HostError, type HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
-import { heldForHuman, lastVerdict } from "./verdicts.ts";
+import { heldForHuman, heldReason, lastVerdict } from "./verdicts.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
@@ -377,7 +377,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
-          held: false, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -391,7 +391,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const repo = t.repositories[0];
           const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
           return {
-            held: heldForHuman(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },

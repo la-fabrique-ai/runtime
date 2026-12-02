@@ -129,7 +129,8 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
   const good = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [ok], problems: [] }))] });
   assert.equal(await cmdTickets(good, [], { host: "forge-local", json: true }), 0);
   for (const bad of [{ awaits: "later" }, { working: [{ subtask: "T-2.1; rm", executor: null, kind: "dev" }] },
-    { working: [{ subtask: "T-2.1", executor: "../x", kind: "dev" }] }, { working: [{ subtask: "T-2.1", executor: null, kind: "nap" }] }]) {
+    { working: [{ subtask: "T-2.1", executor: "../x", kind: "dev" }] }, { working: [{ subtask: "T-2.1", executor: null, kind: "nap" }] },
+    { heldReason: "tired" }]) {
     const ctx = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [{ ...ok, ...bad }], problems: [] }))] });
     await assert.rejects(cmdTickets(ctx, [], { host: "forge-local", json: true }), /not a list of tickets/, JSON.stringify(bad));
   }
@@ -138,10 +139,18 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
   const whole = (qa: unknown) => line({ ...JSON.parse(WHOLE), qa });
   const g = fakeContext({ rules: [hostSays("ticket-read", whole([pass]))] });
   assert.equal(await cmdTicket(g, "T-3", { host: "forge-local", json: true }), 0);
-  for (const bad of [{ verdict: "maybe" }, { fixes: ["T-3.2 x"] }, { defects: [{ subtask: 3, text: "x" }] }, { at: 5 }]) {
+  for (const bad of [{ verdict: "maybe" }, { fixes: ["T-3.2 x"] }, { defects: [{ subtask: 3, text: "x" }] }, { at: 5 }, { reportId: "12; rm" }]) {
     const ctx = fakeContext({ rules: [hostSays("ticket-read", whole([{ ...pass, ...bad }]))] });
     await assert.rejects(cmdTicket(ctx, "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify(bad));
   }
+  // Le complément de la relecture : reportId et heldReason, valides puis faux.
+  const held = (reason: unknown) => line({ ...JSON.parse(WHOLE), held: true, heldReason: reason, qa: [{ ...pass, reportId: "000004" }] });
+  for (const r of ["two-kos", "no-defect", null]) {
+    assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", held(r))] }), "T-3", { host: "forge-local", json: true }), 0, String(r));
+  }
+  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", held("bored"))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+  const okLine = { ...ok, held: true, heldReason: "two-kos" };
+  assert.equal(await cmdTickets(fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [okLine], problems: [] }))] }), [], { host: "forge-local", json: true }), 0);
 });
 
 // Relecture de la #241 : le préfixe des tickets se règle (project.tickets.prefix).

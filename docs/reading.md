@@ -45,7 +45,7 @@ raw to a terminal.
 ```json
 {"version": 1,
  "tickets": [{"id": "T-3", "title": "Cart", "status": "dev", "priority": 2,
-              "waiting": 1, "held": false, "lastQa": null,
+              "waiting": 1, "held": false, "heldReason": null, "lastQa": null,
               "prs": ["https://github.com/o/web/pull/12"],
               "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0},
               "base": "behind", "baseBranch": "main", "repository": "o/web",
@@ -62,7 +62,8 @@ raw to a terminal.
 | `id`, `title`, `status` | string | the ticket |
 | `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
 | `waiting` | integer | its requests (questions) without an answer |
-| `held` | boolean | in `human-review` after two failed QAs: its defects wait for the human |
+| `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
+| `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
 | `lastQa` | `"ok"`, `"ko"` or `null` | the last QA verdict, `null` before any |
 | `prs` | strings | the pull requests of its sub-tasks |
 | `subtasks` | object of integers | its sub-tasks by status |
@@ -76,7 +77,7 @@ raw to a terminal.
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
-`base`, `baseBranch`, `repository`, `repositories`, `awaits`, `working` and
+`base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working` and
 `problems` are absent from an older host's answer. The reply's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -108,7 +109,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 {"version": 1,
  "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
             "repositories": [{"name": "web", "base": "main"}]},
- "held": false, "lastQa": null,
+ "held": false, "heldReason": null, "lastQa": null,
  "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
  "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
                "kind": "implementation", "fixes": null, "reason": null,
@@ -120,9 +121,11 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
          "subtask": "T-3.2", "ran": ["npm test"],
          "defects": [{"subtask": "T-3.1", "text": "…"}, {"subtask": null, "text": "…"}],
-         "fixes": ["T-3.4", "T-3.5"]}]}
+         "fixes": ["T-3.4", "T-3.5"], "reportId": "000006"}]}
 ```
 
+- `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
+  absent from an older host's answer.
 - `briefs`: the brief files the ticket comes from; `hash` is `null` and
   `present` is `false` for a file gone from the store.
 - `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
@@ -140,9 +143,12 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   second ko in a row, `to human review`); `at` when (ISO 8601); `subtask` the
   sub-task it tested (the top of the stack); `ran` what the QA ran; `defects`
   each defect with its sub-task (`null` for a defect of the whole ticket);
-  `fixes` the sub-tasks created from them. A verdict written before these
-  fields has `subtask` `null` and empty `fixes`, and its `defects` only when it
-  was held. Absent from an older host's answer.
+  `fixes` the sub-tasks created from them; `reportId` the id of the
+  `qa-report` comment of the same pass (the QA's own report, in `comments`),
+  `null` when there is none. A verdict written before these
+  fields has `subtask` `null` and empty `fixes`, its `defects` only when it
+  was held, and as `reportId` the last `qa-report` written since the verdict
+  before it. Absent from an older host's answer, as is `reportId` alone.
 
 ### `forge briefs show <set> --json` and `<set>/<path> --json`
 
@@ -210,8 +216,8 @@ line.
 `awaits`, in `forge tickets --json`, gives it per ticket. In this order of
 precedence, the first that holds:
 
-1. `held` is true: a ticket in `human-review` after two failed QAs, its
-   defects in the ticket (`awaits`: `review`).
+1. `held` is true: a ticket in `human-review` after two failed QAs, or a
+   failed QA that named no defect (`heldReason` says which), its defects in the ticket (`awaits`: `review`).
 2. `waiting` is more than 0: a question waits for an answer (`forge answer`,
    or the Pilot; `awaits`: `answer`).
 3. `status` is `human-review`: the ticket waits for the human's review

@@ -407,8 +407,11 @@ test("peer-comments: a comment of the human (author null) is stored From the hum
 test("tickets says when a ticket in human-review is held for the human after two failed QAs", async () => {
   const { d, tickets } = await reviewed();
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge qa] ko event 4: held for the human\n\n- T-1.1: x\n" });
-  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; held: boolean }[] };
-  assert.equal(r.tickets.find((t) => t.id === "T-1")?.held, true);
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; held: boolean; heldReason: unknown }[] };
+  const t1 = r.tickets.find((t) => t.id === "T-1");
+  // #240 : pourquoi, une deuxième QA de suite avec des défauts.
+  assert.deepEqual([t1?.held, t1?.heldReason], [true, "two-kos"]);
+  assert.ok(r.tickets.filter((t) => t.id !== "T-1").every((t) => t.heldReason === null));
 });
 
 // ------------------------------------------------------------ les briefs (plan b des briefs, tâche 2)

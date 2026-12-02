@@ -594,7 +594,7 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
@@ -812,8 +812,23 @@ test("team ticket-read lists each QA pass, from the new verdict lines and from a
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual(out.qa, [
-    { verdict: "ko", event: 3, outcome: "fixes", at: "2026-12-02T10:01:00Z", subtask: null, ran: [], defects: [], fixes: [] },
+    { verdict: "ko", event: 3, outcome: "fixes", at: "2026-12-02T10:01:00Z", subtask: null, ran: [], defects: [], fixes: [], reportId: null },
     { verdict: "ko", event: 7, outcome: "fixes", at: "2026-12-02T10:02:00Z", subtask: "T-1.2", ran: ["npm test", "the page"],
-      defects: [{ subtask: "T-1.1", text: "empty\non two lines" }, { subtask: null, text: "slow" }], fixes: ["T-1.3"] },
+      defects: [{ subtask: "T-1.1", text: "empty\non two lines" }, { subtask: null, text: "slow" }], fixes: ["T-1.3"], reportId: null },
   ]);
+  // Le dernier verdict n'a pas retenu le ticket.
+  assert.equal(out.heldReason, null);
+});
+
+// Complément de la relecture de la #241 : pourquoi un ticket est retenu.
+test("team ticket-read says why a ticket is held: a ko without a named defect", async () => {
+  const reply = { ...TICKET_REPLY, comments: [{ id: "000002", ticket: "T-1", author: "orchestrator", kind: "note", at: "2026-12-02T10:00:00Z",
+    text: "[forge qa] ko event 3: held for the human\nSub-tasks done when decided: 2.\n\nThe QA said ko without naming a defect: no fix was created, the human decides with the Pilot.\n" }] };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.held, out.heldReason], [true, "no-defect"]);
 });
