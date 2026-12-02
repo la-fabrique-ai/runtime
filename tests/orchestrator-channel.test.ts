@@ -828,3 +828,13 @@ test("tickets: working names each mission on the ticket with its executor, and a
   assert.deepEqual(r2.tickets.find((t) => t.id === "T-1")!.working.map((w) => w.executor), [null, null]);
 });
 
+
+// Relecture de la #241 : les sous-tâches d'un ticket ne sont lues qu'une fois par lecture de la liste.
+test("tickets: each ticket's sub-tasks are read once", async () => {
+  const { d, tickets } = await setup();
+  let reads = 0;
+  const counted = new Proxy(tickets, { get: (t, k) => (k === "listSubtasks" ? (a: unknown) => { reads++; return (t.listSubtasks as (x: unknown) => unknown)(a); } : Reflect.get(t, k)) });
+  d.tickets = counted as typeof tickets;
+  await ask(d, { op: "tickets" });
+  assert.equal(reads, (await tickets.listTickets({})).tickets.length);
+});

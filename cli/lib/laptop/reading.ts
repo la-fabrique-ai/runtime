@@ -2,6 +2,7 @@
 // docs/reading.md): one JSON line, version 1, read by `forge tickets`,
 // `forge ticket` and `forge briefs show`, and by the screens of Herdr App. Each
 // reply is checked field by field before anything is shown.
+import { isSubtaskId } from "../tickets/model.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
 import { remoteExec } from "./remote.ts";
@@ -79,9 +80,9 @@ async function ask(ctx: Context, host: LaptopHost, argv: string[], what: string)
   return { raw, value };
 }
 
-const SUBTASK = /^T-[1-9][0-9]*\.[1-9][0-9]*$/;
+// Le préfixe des tickets se règle (project.tickets.prefix) : isSubtaskId.
 const EXECUTOR = /^agent-executor-[1-9][0-9]*$/;
-const subtaskId = (v: unknown): v is string => typeof v === "string" && SUBTASK.test(v);
+const subtaskId = isSubtaskId;
 const working = (w: unknown) => isObj(w) && subtaskId(w.subtask) && (w.executor === null || (str(w.executor) && EXECUTOR.test(w.executor))) &&
   (w.kind === "dev" || w.kind === "rebase" || w.kind === "qa");
 const qaPass = (p: unknown): p is QaPass => isObj(p) && (p.verdict === "ok" || p.verdict === "ko") && int(p.event) &&

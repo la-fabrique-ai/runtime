@@ -373,6 +373,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // `held` : en human-review après deux QA en échec (la borne de la boucle) ;
       // `lastQa` : le dernier verdict ; `prs` et les comptes de sous-tâches, pour
       // qu'une lecture depuis la machine de l'humain se fasse en un appel (plan d).
+      // Les sous-tâches de chaque ticket, lues une fois : `more`, puis `working`.
+      const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
           held: false, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
@@ -381,6 +383,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         try {
           const comments = (await tickets.listComments({ ticket: t.id })).comments;
           const subs = await tickets.listSubtasks({ ticket: t.id });
+          subsOf.set(t.id, subs);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
           // du dépôt, que l'hôte compare à son miroir d'origine ; `rebasing` : une
@@ -408,17 +411,13 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       } catch {
         held = [];
       }
-      const working = await Promise.all(r.tickets.map(async (t) => {
+      const working = r.tickets.map((t) => {
         const mine = held.filter((h) => h.ticket === t.id).map((h) => ({ subtask: h.subtask, executor: h.executor as string | null, kind: h.kind }));
-        try {
-          for (const s of await tickets.listSubtasks({ ticket: t.id })) {
-            if (s.status === "in-dev" && !mine.some((w) => w.subtask === s.id)) mine.push({ subtask: s.id, executor: null, kind: s.reason === "rebase" ? "rebase" : "dev" });
-          }
-        } catch (e) {
-          if (!(e instanceof ConnectorError)) throw e;
+        for (const s of subsOf.get(t.id) ?? []) {
+          if (s.status === "in-dev" && !mine.some((w) => w.subtask === s.id)) mine.push({ subtask: s.id, executor: null, kind: s.reason === "rebase" ? "rebase" : "dev" });
         }
         return mine;
-      }));
+      });
       // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
       // nomment aucun restent dans la liste de la réponse seulement.
       const now = d.problems();

@@ -143,3 +143,15 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
     await assert.rejects(cmdTicket(ctx, "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify(bad));
   }
 });
+
+// Relecture de la #241 : le préfixe des tickets se règle (project.tickets.prefix).
+test("working and qa accept the sub-tasks of a project with another prefix", async () => {
+  const ok = { id: "WEB-2", title: "Asks", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+    awaits: null, working: [{ subtask: "WEB-2.1", executor: "agent-executor-1", kind: "dev" }] };
+  const good = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [ok], problems: [] }))] });
+  assert.equal(await cmdTickets(good, [], { host: "forge-local", json: true }), 0);
+  const pass = { verdict: "ko", event: 7, outcome: "fixes", at: "2026-12-02T10:00:00Z", subtask: "WEB-3.1", ran: [],
+    defects: [{ subtask: "WEB-3.1", text: "slow" }], fixes: ["WEB-3.2"] };
+  const g = fakeContext({ rules: [hostSays("ticket-read", line({ ...JSON.parse(WHOLE), qa: [pass] }))] });
+  assert.equal(await cmdTicket(g, "T-3", { host: "forge-local", json: true }), 0);
+});

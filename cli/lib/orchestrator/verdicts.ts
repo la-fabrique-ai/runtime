@@ -12,7 +12,7 @@
 // le même passage en qa (un statut qui a échoué), l'évènement reprend l'issue
 // déjà décidée ; relu après un autre tour (le nombre a grandi : des correctifs
 // faits, une revue), il ne s'applique plus.
-import type { Comment, Ticket } from "../tickets/model.ts";
+import { isSubtaskId, type Comment, type Ticket } from "../tickets/model.ts";
 import type { QaReport } from "./host.ts";
 
 export const VERDICT_AUTHOR = "orchestrator";
@@ -65,8 +65,10 @@ export function decide(qa: QaReport, verdicts: Verdict[]): Outcome {
 export function verdictText(ev: number, qa: QaReport, outcome: Outcome, done: number, tested: string | null = null, fixes: string[] = []): string {
   const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.` +
     (tested === null ? "" : `\nTested: ${tested}.`) + (fixes.length === 0 ? "" : `\nFixes: ${fixes.join(", ")}.`);
-  const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${r}`).join("\n")}\n`;
-  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.text.replace(/\n+$/, "").replace(/\n/g, "\n  ")}`).join("\n");
+  // Une entrée ou un défaut de plusieurs lignes : ses lignes suivantes indentées.
+  const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
+  const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${indent(r)}`).join("\n")}\n`;
+  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${indent(d.text)}`).join("\n");
   if (outcome !== "held for the human") return qa.defects.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
   if (qa.defects.length === 0) {
     return `${head}\n${ran}\nThe QA said ko without naming a defect: no fix was created, the human decides with the Pilot.\n`;
@@ -82,8 +84,8 @@ export type QaPass = {
   ran: string[]; defects: { subtask: string | null; text: string }[]; fixes: string[];
 };
 
-const SUBTASK = /^T-[1-9][0-9]*\.[1-9][0-9]*$/;
-const DEFECT = /^- (T-[1-9][0-9]*\.[1-9][0-9]*|\(transverse\)): (.*)$/;
+// Le préfixe des tickets se règle (project.tickets.prefix) : isSubtaskId.
+const DEFECT = /^- (\S+): (.*)$/;
 
 export function qaPasses(comments: Comment[]): QaPass[] {
   const out: QaPass[] = [];
@@ -92,9 +94,13 @@ export function qaPasses(comments: Comment[]): QaPass[] {
     const lines = c.text.split("\n");
     const m = LINE.exec(lines[0] ?? "");
     if (!m) continue;
-    const tested = lines.map((l) => /^Tested: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined && SUBTASK.test(x)) ?? null;
-    const fixesLine = lines.map((l) => /^Fixes: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined);
-    const fixes = fixesLine === undefined ? [] : fixesLine.split(", ").filter((x) => SUBTASK.test(x));
+    // L'en-tête seul, jusqu'à la première ligne vide : une entrée de « Ran: »
+    // ou un défaut ne s'y lit jamais.
+    const end = lines.indexOf("");
+    const header = lines.slice(1, end < 0 ? lines.length : end);
+    const tested = header.map((l) => /^Tested: (.+)\.$/.exec(l)?.[1]).find((x) => isSubtaskId(x)) ?? null;
+    const fixesLine = header.map((l) => /^Fixes: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined);
+    const fixes = fixesLine === undefined ? [] : fixesLine.split(", ").filter((x) => isSubtaskId(x));
     const ran: string[] = [];
     const defects: { subtask: string | null; text: string }[] = [];
     let section: "head" | "ran" | "rest" = "head";
@@ -102,12 +108,13 @@ export function qaPasses(comments: Comment[]): QaPass[] {
       if (l === "Ran:") { section = "ran"; continue; }
       if (section === "ran") {
         if (l.startsWith("- ")) { ran.push(l.slice(2)); continue; }
+        if (l.startsWith("  ") && ran.length > 0) { ran[ran.length - 1] += `\n${l.slice(2)}`; continue; }
         section = "rest";
       }
       if (section === "head" && l === "") { section = "rest"; continue; }
       if (section !== "rest") continue;
       const d = DEFECT.exec(l);
-      if (d) defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: d[2] });
+      if (d && (d[1] === "(transverse)" || isSubtaskId(d[1]))) defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: d[2] });
       else if (l.startsWith("  ") && defects.length > 0) defects[defects.length - 1].text += `\n${l.slice(2)}`;
     }
     out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, at: c.at, subtask: tested, ran, defects, fixes });
