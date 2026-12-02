@@ -14,7 +14,8 @@ import { checkDeployKey } from "./deploy-key.ts";
 import { hostPath } from "./host-paths.ts";
 import { ensureMirror, refreshMirror } from "./mirror.ts";
 import { repoOriginMirror } from "./project.ts";
-import { REPO_NAME } from "./project-config.ts";
+import { REPO_NAME, type ProjectConfig } from "./project-config.ts";
+import { printableText } from "./printable.ts";
 import { learnBase, repoBase } from "./repo-base.ts";
 import { hostReserveBytes } from "./team-memory.ts";
 
@@ -201,11 +202,22 @@ function checkKeyOf(name: string, path: string): void {
 
 // L'hôte lit-il le dépôt, avec ce que dit la config (sa clé de déploiement, ou
 // l'agent transmis) ? Le miroir d'origine est créé ou rafraîchi, la base lue.
-export async function checkRepository(ctx: Context, path: string, name: string): Promise<{ readable: boolean; base: string | null; error: string | null }> {
+type Check = { readable: boolean; base: string | null; error: string | null };
+
+// Chaque nom est vérifié avant tout fetch ; puis chaque dépôt, dans l'ordre.
+export async function checkRepositories(ctx: Context, path: string, names: string[]): Promise<Record<string, Check>> {
   const p = parseConfig(path, readRaw(path).raw).project;
-  if (p === null || !Object.hasOwn(p.repositories, name)) {
-    throw new ForgeError(`${name} is not a repository of the project: write it first (forge team project-write)`);
+  for (const name of names) {
+    if (p === null || !Object.hasOwn(p.repositories, name)) {
+      throw new ForgeError(`${printableText(name)} is not a repository of the project: write it first (forge team project-write)`);
+    }
   }
+  const out: Record<string, Check> = {};
+  for (const name of names) out[name] = await checkRepository(ctx, p!, name);
+  return out;
+}
+
+async function checkRepository(ctx: Context, p: ProjectConfig, name: string): Promise<Check> {
   const { repo, deployKey } = p.repositories[name];
   const key = deployKey === null ? undefined : hostPath(deployKey);
   const mirror = repoOriginMirror(name);

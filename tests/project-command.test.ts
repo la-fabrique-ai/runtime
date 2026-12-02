@@ -57,7 +57,8 @@ function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record
       stdout: `${JSON.stringify({ version: 1, written: true, publicKeys: opts.publicKeys ?? {} })}\n`,
       respond: (o) => { host.written.push(JSON.parse(o?.input ?? "null")); },
     },
-    { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null })}\n` },
+    { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, repositories: Object.fromEntries(["web", "app", "api"].map((n) => [n,
+      { readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null }])) })}\n` },
 
     { match: "'tickets-read'", stdout: `${JSON.stringify({ version: 1, tickets: [], problems: [] })}\n` },
   ];
@@ -306,4 +307,28 @@ test("change the size warns about a lower limit, and on a local VM a refusal say
   assert.match(text(ctx), /can kill a mission under way/);
   assert.match(text(ctx), /limactl edit[^\n]*forge-local/);
   assert.equal(h.host.written.length, 0);
+});
+
+// La relecture de la #234, point 3 : une seule connexion transmise pour tous
+// les dépôts rafraîchis depuis la machine.
+test("two repositories refreshed from this machine are checked by one forwarded connection", async () => {
+  const two = { ...EXISTING, repositories: { web: { repo: "o/web", deployKey: false, base: null }, app: { repo: "o/app", deployKey: false, base: null } } };
+  const h = fakeHost(two, { read: { web: false, app: false } });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [7] });
+  assert.equal(await run(ctx), 0);
+  const checks = ctx.calls.filter((c) => c.join(" ").includes("'repo-check'"));
+  assert.equal(checks.length, 1, checks.map((c) => c.join(" ")).join("\n"));
+  assert.ok(checks[0].includes("-A") && checks[0].join(" ").includes("'repo-check' 'web' 'app'"), checks[0].join(" "));
+});
+
+// #235.
+test("after a repository is removed, the summary no longer lists its kept keys, and says what stays on the host", async () => {
+  const two = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
+  const h = fakeHost(two, { kept: ["repositories.app.specDir", "tickets.adapter"] });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [6, 2, 1, 7] });
+  assert.equal(await run(ctx), 0);
+  const last = ctx.out_lines.join("\n").split("Project on forge-test:").at(-1)!;
+  assert.doesNotMatch(last, /repositories\.app\.specDir/);
+  assert.match(last, /tickets\.adapter/);
+  assert.match(text(ctx), /app leaves the project only[^]*mirrors[^]*\/workspace\/app[^]*converge/);
 });
