@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { ForgeError, type Context } from "../context.ts";
 import { repoRoot } from "../paths.ts";
 import {
-  applyInteractive, applyQuiet, currentPublicIp, DEV_INSTANCE, infraFor, loadCloudSettings, RELAY_INSTANCE,
+  applyInteractive, applyQuiet, currentPublicIp, destroyInteractive, DEV_INSTANCE, infraFor, loadCloudSettings, RELAY_INSTANCE,
   saveCloudSettings, tofuStatePath,
 } from "../laptop/cloud.ts";
 import { forgetHostKeys } from "../laptop/lima.ts";
@@ -16,7 +16,7 @@ import { CLOUD_STEPS, cmdInstall, relayReached } from "./install.ts";
 
 export type CloudOptions = { host?: string; checkout?: string; sleep?: (ms: number) => Promise<void> };
 
-const USAGE = "forge cloud create|start|stop|rebuild|rebuild-relay [--host <name>]";
+const USAGE = "forge cloud create|start|stop|rebuild|rebuild-relay|destroy [--host <name>]";
 // A stopped instance's sshd answers after a minute or two: probed every 5 s, 3 minutes at most.
 const SSH_WAIT_MS = 5000;
 const SSH_TRIES = 36;
@@ -77,6 +77,7 @@ export async function cmdCloud(ctx: Context, sub: string | undefined, opts: Clou
     case "stop": return stop(ctx, stoppable(await selectCloudHost(ctx, opts.host)), checkout);
     case "rebuild": return rebuild(ctx, await selectCloudHost(ctx, opts.host), checkout, sleep);
     case "rebuild-relay": return rebuildRelay(ctx, await selectCloudHost(ctx, opts.host), checkout, sleep);
+    case "destroy": return destroy(ctx, await selectCloudHost(ctx, opts.host), checkout);
     default: throw new ForgeError(`usage: ${USAGE}`);
   }
 }
@@ -152,4 +153,26 @@ async function rebuildRelay(ctx: Context, host: LaptopHost, checkout: string, sl
     ctx.out("  3. register the two new keys the relay's setup prints: the push key as an Authentication Key, the other as a Signing Key.");
     ctx.out(`If the relay step did not finish, run forge cloud create --host ${host.name} again.`);
   }
+}
+
+// Every AWS resource of the host (#232), after a question that lists them;
+// OpenTofu then shows its plan and asks for `yes` itself. The host stays known
+// to this machine: forge remove forgets it once its state holds nothing.
+async function destroy(ctx: Context, host: LaptopHost, checkout: string): Promise<number> {
+  if (!existsSync(tofuStatePath(host.name))) {
+    throw new ForgeError(`${host.name} has no OpenTofu state, so no AWS resource to destroy: forge remove --host ${host.name} forgets it on this machine`);
+  }
+  ctx.err(`forge cloud destroy deletes ${host.name}'s AWS resources, as OpenTofu's state lists them:`);
+  ctx.err("  the dev VM and its disk: the clone and every branch not published through the relay");
+  ctx.err("  the relay and its disk: the bot's token and its push and signing keys");
+  ctx.err("  both Elastic IPs, the security groups, the VPC with its subnet, route table and internet gateway");
+  ctx.err("  the budget and the idle alarm");
+  const i = await ctx.prompt.pick(`Destroy ${host.name}'s AWS resources? OpenTofu shows its plan and asks once more.`, ["destroy them", "stop"]);
+  if (i !== 1) throw new ForgeError(`${host.name} is left as it is`);
+  await destroyInteractive(ctx, infraFor(host.name, checkout));
+  ctx.out(`${host.name}'s AWS resources are destroyed. Their credentials still work until you revoke them:`);
+  ctx.out("  1. on the bot's account, revoke the bot's token and remove its two keys, the authentication key and the signing key;");
+  ctx.out("  2. revoke the Claude token the dev VM held (see the contributor model, \"The Claude credential\").");
+  ctx.out(`Then forge remove --host ${host.name} forgets it on this machine.`);
+  return 0;
 }
