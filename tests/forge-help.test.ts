@@ -50,3 +50,14 @@ test("a host command typed on the human's machine says where it runs and what do
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^Error: forge setup runs on the host \(.*forge install.*\)$/m);
 });
+
+// #240, lot 2 : forge hosts, --yes de forge cancel, --json de forge fetch.
+test("forge hosts is a laptop command; --yes goes with cancel only; fetch --json needs a ticket", () => {
+  assert.ok(lists(forge([], "laptop").stdout, "hosts"));
+  const yes = forge(["tickets", "--yes"], "laptop");
+  assert.equal(yes.status, 1);
+  assert.match(yes.stderr, /^Error: --yes only goes with cancel: forge cancel <ticket> --yes$/m);
+  const fetch = forge(["fetch", "--json"], "laptop");
+  assert.equal(fetch.status, 1);
+  assert.match(fetch.stderr, /^Error: forge fetch --json needs a ticket: forge fetch <ticket> --json$/m);
+});

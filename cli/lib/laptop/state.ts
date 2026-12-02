@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
 import { laptopStateDir } from "../paths.ts";
 import { isSetName } from "../briefs.ts";
+import { REPO_NAME } from "../project-config.ts";
 
 export type InstallStep = "vm" | "inventory" | "playbook" | "ssh" | "identity" | "claude" | "setup" | "image" | "relay";
 
@@ -54,6 +55,9 @@ export type LaptopHost = {
   // Where the project's briefs live on this machine, and the set they are
   // deposited as (forge project): forge briefs push and pull need no argument.
   briefs?: { folder: string; set: string };
+  // The repositories of the host's project, by their name, as forge project
+  // last read or wrote them: forge hosts says them without connecting (#240).
+  project?: { repositories: string[] };
   done: InstallStep[];
 };
 
@@ -116,6 +120,9 @@ function isHost(h: unknown): h is LaptopHost {
     (o.briefs === undefined || (typeof o.briefs === "object" && o.briefs !== null &&
       typeof (o.briefs as Record<string, unknown>).folder === "string" && ((o.briefs as Record<string, unknown>).folder as string).startsWith("/") &&
       typeof (o.briefs as Record<string, unknown>).set === "string" && isSetName((o.briefs as Record<string, unknown>).set as string))) &&
+    (o.project === undefined || (typeof o.project === "object" && o.project !== null &&
+      Array.isArray((o.project as Record<string, unknown>).repositories) &&
+      ((o.project as Record<string, unknown>).repositories as unknown[]).every((r) => typeof r === "string" && REPO_NAME.test(r)))) &&
     Array.isArray(o.done) && o.done.every((s) => typeof s === "string" && STEPS.includes(s));
 }
 

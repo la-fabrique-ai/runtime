@@ -23,6 +23,7 @@ import { cmdBriefs } from "./lib/commands/briefs.ts";
 import { cmdProject } from "./lib/commands/project.ts";
 import { cmdInit } from "./lib/commands/init.ts";
 import { cmdCancel } from "./lib/commands/cancel.ts";
+import { cmdHosts } from "./lib/commands/hosts.ts";
 import { cmdTicket, cmdTickets } from "./lib/commands/tickets.ts";
 import { cmdSync } from "./lib/commands/sync.ts";
 import { cmdRetry } from "./lib/commands/retry.ts";
@@ -44,7 +45,7 @@ import { HostUnreachable } from "./lib/laptop/remote.ts";
 const usage = (): string => helpFor(currentSide());
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string };
 type NoticeArgs = { pid?: string; rssKib?: string };
@@ -81,7 +82,8 @@ function dispatch(
     case "fetch": {
       // Without an argument, every branch; with one, a ticket's stack.
       if (a !== undefined && !isTicketId(a)) throw new ForgeError(`forge fetch takes a ticket id, such as T-3: forge fetch [<ticket>]\n${usage()}`);
-      return cmdFetch(ctx, { host: laptop.host, ...(a === undefined ? {} : { ticket: a }) });
+      if (relay.json && a === undefined) throw new ForgeError("forge fetch --json needs a ticket: forge fetch <ticket> --json");
+      return cmdFetch(ctx, { host: laptop.host, json: relay.json, ...(a === undefined ? {} : { ticket: a }) });
     }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
@@ -93,7 +95,8 @@ function dispatch(
     case "answer": return cmdAnswer(ctx, a, b, { host: laptop.host });
     case "retry": return cmdRetry(ctx, a, { host: laptop.host });
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
-    case "cancel": return cmdCancel(ctx, a, { host: laptop.host });
+    case "cancel": return cmdCancel(ctx, a, { host: laptop.host, yes: laptop.yes });
+    case "hosts": return cmdHosts(ctx, { json: relay.json });
     case "help": {
       // forge help [laptop|host|internal] : la liste de la machine, ou une autre.
       if (a !== undefined && a !== "laptop" && a !== "host" && a !== "internal") {
@@ -118,7 +121,7 @@ async function main(): Promise<number> {
         json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
         pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
         spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
-        "ask-again": { type: "boolean" },
+        "ask-again": { type: "boolean" }, yes: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
       allowPositionals: true,
@@ -148,9 +151,10 @@ async function main(): Promise<number> {
     if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
       throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
     }
-    if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init"].includes(cmd)) {
-      throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project and init: forge team status --json, forge tickets --json");
+    if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
+      throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
     }
+    if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
     if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
     const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
     if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
@@ -164,7 +168,7 @@ async function main(): Promise<number> {
     }
     const laptop = {
       remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, name: values.name, file: picked[0],
-      watch: values.watch === true, askAgain: values["ask-again"] === true,
+      watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
     };
     return await dispatch(ctx, positionals, values.force === true, laptop,
       { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base },

@@ -148,7 +148,17 @@ export async function agentTasks(
 
 // `ticket`: fetch as always, then show that ticket's stack instead of every
 // branch, with the one command that reads the whole ticket.
-export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string; ticket?: string } = {}): Promise<number> {
+export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string; ticket?: string; json?: boolean } = {}): Promise<number> {
+  // --json (#240) : what the fetch says goes to stderr, stdout gets one line.
+  if (opts.json === true) {
+    if (opts.ticket === undefined) throw new ForgeError("forge fetch --json needs a ticket: forge fetch <ticket> --json");
+    const quiet: Context = { ...ctx, exec: (a, o) => ctx.exec(a, o), attach: (a, o) => ctx.attach(a, o), out: (l) => ctx.err(l), err: (l) => ctx.err(l) };
+    const at = await ticketClone(quiet, opts.ticket, opts);
+    const fetched = await fetchAgents(quiet, { ...opts, host: at.host.name, cwd: at.root });
+    const git = async (...args: string[]) =>
+      (await mustSucceed(`git ${args[0]}`, ctx.exec(["git", ...args], { cwd: fetched.root }))).stdout;
+    return showTicket(quiet, fetched.root, fetched.remote, fetched.host, fetched.team, opts.ticket, git, (line) => ctx.out(line));
+  }
   // With a ticket, in its repository's working clone (decision 62); without one, here, as before.
   if (opts.ticket !== undefined) {
     const at = await ticketClone(ctx, opts.ticket, opts);
@@ -211,6 +221,7 @@ export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string
 async function showTicket(
   ctx: Context, root: string, remote: string, host: LaptopHost, repository: string, id: string,
   git: (...args: string[]) => Promise<string>,
+  json?: (line: string) => void,
 ): Promise<number> {
   const t = await readTicket(ctx, host, id, repository);
   ctx.out(`${t.id}  ${printable(t.status)}  ${printable(t.title)}`);
@@ -238,6 +249,13 @@ async function showTicket(
   }
   if (t.unfinished.length > 0) ctx.out(`${t.id} is still moving: ${t.unfinished.join(", ")} not done`);
   const top = t.subtasks.at(-1);
-  if (top) ctx.out(`Review it: git log -p ${base}..${agentRef(remote, top.branch.slice("agent/".length))}`);
+  const topRef = top === undefined ? null : agentRef(remote, top.branch.slice("agent/".length));
+  if (topRef !== null) ctx.out(`Review it: git log -p ${base}..${topRef}`);
+  if (json !== undefined) {
+    // The two commits the review reads: the base's, and the top of the stack's;
+    // null when the ref is not in this clone.
+    const sha = async (ref: string | null) => ref !== null && (await refExists(ctx, root, ref)) ? (await git("rev-parse", "--verify", `${ref}^{commit}`)).trim() : null;
+    json(JSON.stringify({ version: 1, ticket: t.id, clonePath: root, baseSha: await sha(base), headSha: await sha(topRef), unfinished: t.unfinished }));
+  }
   return 0;
 }

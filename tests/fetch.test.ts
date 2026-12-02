@@ -341,3 +341,30 @@ test("forge fetch T-3 in a clone of another repository refuses, naming the ticke
   const ctx = teamContext({ rules: [taskBase(""), other] });
   await assert.rejects(cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), /T-3 has no sub-task in web: its stack is in api/);
 });
+
+// #240, lot 2 : --json, une ligne après un succès : le clone et les deux commits
+// de la pile, pour ne livrer qu'une révision relue ; le reste sur stderr.
+test("forge fetch T-3 --json: one line with the clone, the base's commit and the top's; progress on stderr", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.2", "agent/T-3.1");
+  writeFileSync(join(layout.container, "c.txt"), "c\n");
+  git(layout.container, "add", "c.txt");
+  git(layout.container, "commit", "-q", "-m", "c");
+  git(layout.container, "checkout", "-q", "main");
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
+  assert.equal(ctx.out_lines.length, 1, ctx.out_lines.join("\n"));
+  const sha = (ref: string) => git(layout.clone, "rev-parse", ref).trim();
+  assert.deepEqual(JSON.parse(ctx.out_lines[0]!), {
+    version: 1, ticket: "T-3", clonePath: git(layout.clone, "rev-parse", "--show-toplevel").trim(),
+    baseSha: sha("refs/remotes/origin/main"), headSha: sha(`refs/remotes/${C}/agent/T-3.2`), unfinished: [],
+  });
+  // The top of the stack missing from the team mirror: no head to offer.
+  const gone = teamContext({ rules: [taskBase(""), ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null, subtasks: [
+    { id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }, { id: "T-3.9", branch: "agent/T-3.9", text: "x", pr: null }] }],
+    unfinished: ["T-3.9"] })] });
+  assert.equal(await cmdFetch(gone, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
+  assert.deepEqual(JSON.parse(gone.out_lines.at(-1)!).headSha, null);
+  assert.deepEqual(JSON.parse(gone.out_lines.at(-1)!).unfinished, ["T-3.9"]);
+});
