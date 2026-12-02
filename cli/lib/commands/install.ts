@@ -616,8 +616,10 @@ async function firstConnection(ctx: Context, host: LaptopHost, address: string):
 
 // Un hôte qui ne tient pas le contrôle et un exécuteur au minimum est dit dès
 // sa première connexion, avant le playbook (spec first-install, §6.3, étape 3).
-// Une mémoire illisible ne bloque rien : le projet la relira.
+// Une mémoire illisible ne bloque rien : le projet la relira. Un hôte distant
+// seulement : un hôte cloud a la taille qu'OpenTofu lui donne.
 async function requireRoom(ctx: Context, host: LaptopHost, address: string): Promise<void> {
+  if (host.kind !== "remote") return;
   const mem = await adminExec(ctx, host, address, ["cat", "/proc/meminfo"]);
   const kb = /^MemTotal:\s+(\d+) kB/m.exec(mem.stdout)?.[1];
   if (mem.code !== 0 || kb === undefined) return;

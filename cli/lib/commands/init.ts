@@ -10,12 +10,12 @@ import { cpus, totalmem } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ForgeError, type Context } from "../context.ts";
-import { gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../sizing.ts";
+import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../sizing.ts";
 import { limaInstance, LIMA_NAME, resizeLimaVm, type LimaSize } from "../laptop/lima.ts";
 import { machineName } from "../laptop/machines.ts";
 import { installMissing as realInstallMissing, printPrerequisites } from "../laptop/prereqs-install.ts";
 import { allPrerequisites, type HostKind, type Prerequisite } from "../laptop/prereqs.ts";
-import { answered, HostUnreachable, remoteAttach, remoteExec } from "../laptop/remote.ts";
+import { answered, HostUnreachable, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { cmdBriefs } from "./briefs.ts";
 import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
@@ -58,11 +58,7 @@ const realDeps: InitDeps = {
   teamReady: (ctx, host) => teamReady(ctx, host),
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
   briefsPush: (ctx, host) => cmdBriefs(ctx, ["push"], { host: host.name }),
-  pilot: async (ctx, host, brief) => {
-    // Sans l'agent : démarrer le Pilote ne touche pas GitHub.
-    const code = answered(host, { code: await remoteAttach(ctx, host, ["forge", "pilot", ...(brief ? ["--brief", brief] : [])]) }).code;
-    return code === PILOT_RUNNING ? 0 : code;
-  },
+  pilot: (ctx, host, brief) => startPilot(ctx, host, brief),
   typeText: async () => {
     const rl = createInterface({ input: process.stdin, terminal: false });
     const typed: string[] = [];
@@ -78,6 +74,17 @@ const realDeps: InitDeps = {
     return text === "" ? "" : `${text}\n`;
   },
 };
+
+// Le Pilote, sans l'agent : le démarrer ne touche pas GitHub. Une session qui
+// tourne déjà (code 3) n'est pas une erreur ici : le message de l'hôte, qui
+// demande un ticket, n'est pas montré.
+export async function startPilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number> {
+  const r = answered(host, await remoteExec(ctx, host, ["forge", "pilot", ...(brief ? ["--brief", brief] : [])]));
+  if (r.code === PILOT_RUNNING) { ctx.out("The Pilot's session is already running."); return 0; }
+  for (const line of r.stdout.trimEnd().split("\n")) if (line !== "") ctx.out(line);
+  for (const line of r.stderr.trimEnd().split("\n")) if (line !== "") ctx.err(line);
+  return r.code;
+}
 
 // Le projet est fait quand l'hôte en a un et a lu chacun de ses dépôts : un
 // dépôt qu'il ne lit pas encore ramène forge init à forge project, jamais à
@@ -110,8 +117,11 @@ function freeName(folder: string): string {
   for (let n = 2; ; n++) if (!existsSync(join(folder, `first-brief-${n}.md`))) return `first-brief-${n}.md`;
 }
 
-// La plus petite VM d'une ligne de taille : celle qu'une VM existante doit tenir.
-const smallestVm = (lines: SizeLine[]) => lines.length ? lines[0].vmBytes ?? 0 : 0;
+// La taille d'une VM locale est faite quand elle tient le minimum (son système,
+// le contrôle, un exécuteur au plus petit), ou que l'hôte a déjà un projet : le
+// projet a choisi sa taille dans la VM qu'il a trouvée.
+const MIN_VM = VM_SYSTEM + CONTROL_BYTES + EXECUTOR_MIN;
+const sizeDone = (vm: { memoryBytes: number } | null, project: boolean) => vm !== null && (vm.memoryBytes >= MIN_VM || project);
 
 async function knownHost(ctx: Context, wanted: string | undefined): Promise<LaptopHost | null> {
   if (wanted !== undefined) return selectHost(ctx, wanted);
@@ -133,7 +143,7 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   const project = installed ? await deps.hasProject(ctx, host!) : false;
   steps.push(host?.kind === "remote"
     ? { id: "size", label: "Size", done: project, detail: "chosen with the project, from the host's memory" }
-    : { id: "size", label: "Size", done: vm !== null, detail: vm ? `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs` : "no VM yet" });
+    : { id: "size", label: "Size", done: sizeDone(vm, project), detail: vm ? `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs` : "no VM yet" });
   steps.push({ id: "install", label: "Install", done: installed, detail: installed ? `${host!.name} installed` : host ? `resumes ${host.name}'s install` : "not started" });
   steps.push({ id: "project", label: "Project", done: project, detail: project ? `a project on ${host!.name}, every repository read` : "none yet, or a repository not read" });
   const team = project ? await deps.teamReady(ctx, host!) : false;
@@ -203,7 +213,8 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     const machine = { ...m, local: true };
     const vm = await deps.limaVm(ctx);
     const lines = sizeLines(machine, VM_SYSTEM);
-    if (vm !== null && vm.memoryBytes >= smallestVm(lines)) already("Size", `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs`);
+    const installed = host !== null && stepsFor(host.kind).every((s) => host!.done.includes(s));
+    if (vm !== null && sizeDone(vm, installed && await deps.hasProject(ctx, host!))) already("Size", `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs`);
     else {
       if (lines.length === 0) {
         ctx.err(`This machine cannot hold a forge VM: it has ${gib(m.memoryBytes)}, keeps ${gib(LAPTOP_KEEPS)} for itself, ` +

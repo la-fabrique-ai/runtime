@@ -184,3 +184,55 @@ test("an empty address says how to go on, and the refused resize names another s
   assert.equal(await cmdInit(c2, { tty: true, deps: small.deps, platform: "darwin" }), 1);
   assert.match(c2.err_lines.join("\n"), /another size/);
 });
+
+// Relecture du mainteneur (#234, point 1) : la taille est faite quand la VM
+// tient le minimum (son système, le contrôle, un exécuteur de 2 GiB), ou que
+// l'hôte a déjà un projet ; les deux lectures disent la même chose.
+test("a VM that holds the minimum is a size already done, at a terminal as in --json", async () => {
+  const { ran, deps, state } = world({ vmBytes: 6 * GIB });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.match(ctx.out_lines.join("\n"), /Size: already done/);
+  assert.deepEqual(ran, ["pilot -"]);
+  const json = fakeContext({ answers: [] });
+  await cmdInit(json, { json: true, deps, platform: "darwin" });
+  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[2].done, true);
+});
+
+test("a VM under the minimum is a size to do, unless the host already has a project", async () => {
+  const small = world({ vmBytes: 4 * GIB });
+  saveHost({ ...LOCAL, done: ["vm"] });
+  const json = fakeContext({ answers: [] });
+  await cmdInit(json, { json: true, deps: small.deps, platform: "darwin" });
+  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[2].done, false);
+  const withProject = world({ vmBytes: 4 * GIB });
+  saveHost(LOCAL);
+  withProject.state.project = true;
+  withProject.state.team = true;
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps: withProject.deps, platform: "darwin" }), 0);
+  assert.match(ctx.out_lines.join("\n"), /Size: already done/);
+  const j2 = fakeContext({ answers: [] });
+  await cmdInit(j2, { json: true, deps: withProject.deps, platform: "darwin" });
+  assert.equal(JSON.parse(j2.out_lines.at(-1)!).steps[2].done, true);
+});
+
+// Point 6 : un Pilote qui tourne déjà (code 3) n'est pas une erreur pour forge
+// init : le message de l'hôte n'est pas montré.
+import { startPilot } from "../cli/lib/commands/init.ts";
+
+test("forge init's Pilot step hides the host's running-session message, and shows the rest", async () => {
+  const running = fakeContext({ rules: [{ match: "'forge' 'pilot'", code: 3, stderr: "The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.\n" }] });
+  assert.equal(await startPilot(running, LOCAL, undefined), 0);
+  assert.doesNotMatch([...running.out_lines, ...running.err_lines].join("\n"), /name a ticket/);
+  const started = fakeContext({ rules: [{ match: "'forge' 'pilot'", stdout: "Started the Pilot's session: talk to it.\n" }] });
+  assert.equal(await startPilot(started, LOCAL, "product/a.md"), 0);
+  assert.match(started.out_lines.join("\n"), /Started the Pilot's session/);
+  assert.ok(started.calls.some((c) => c.join(" ").includes("'--brief' 'product/a.md'")));
+  const failed = fakeContext({ rules: [{ match: "'forge' 'pilot'", code: 1, stderr: "no project\n" }] });
+  assert.equal(await startPilot(failed, LOCAL, undefined), 1);
+  assert.match(failed.err_lines.join("\n"), /no project/);
+});

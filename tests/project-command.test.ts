@@ -58,6 +58,8 @@ function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record
       respond: (o) => { host.written.push(JSON.parse(o?.input ?? "null")); },
     },
     { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null })}\n` },
+
+    { match: "'tickets-read'", stdout: `${JSON.stringify({ version: 1, tickets: [], problems: [] })}\n` },
   ];
   return { rules, host };
 }
@@ -240,4 +242,68 @@ test("switching a repository that has a deploy key to a deploy key keeps it", as
   const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [3, 2, 1, 7] });
   assert.equal(await run(ctx), 0);
   assert.equal((h.host.written[0] as typeof withKey).repositories.web.deployKey, true);
+});
+
+// Relecture du mainteneur (#234).
+import { askSize } from "../cli/lib/commands/project.ts";
+
+const TWO = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
+const ticketsReply = (tickets: unknown[]) => JSON.stringify({ version: 1, tickets, problems: [] });
+const ticket = (id: string, repositories: string[]) => ({
+  id, title: "t", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [],
+  subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 }, repositories,
+});
+
+// Point 2 : retirer un dépôt qui a des tickets en cours est refusé, en les nommant.
+test("removing a repository with unfinished tickets names them and writes nothing", async () => {
+  const h = fakeHost(TWO);
+  const ctx = fakeContext({
+    rules: [{ match: "'tickets-read'", stdout: `${ticketsReply([ticket("T-3", ["app"]), ticket("T-4", ["web"])])}\n` }, ...h.rules, ...IN_CLONE()],
+    answers: [6, 2, 7],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.equal(h.host.written.length, 0);
+  assert.match(text(ctx), /app has tickets under way: T-3/);
+  assert.doesNotMatch(text(ctx), /T-4/);
+});
+
+test("removing a repository whose tickets cannot be read asks first; a no writes nothing", async () => {
+  const h = fakeHost(TWO);
+  const ctx = fakeContext({
+    rules: [{ match: "'tickets-read'", code: 1, stderr: "agent-control is not running\n" }, ...h.rules, ...IN_CLONE()],
+    answers: [6, 2, 2, 7],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.equal(h.host.written.length, 0);
+  assert.match(text(ctx), /could not read the tickets/);
+  // A yes removes it.
+  const y = fakeHost(TWO);
+  const c2 = fakeContext({
+    rules: [{ match: "'tickets-read'", code: 1, stderr: "agent-control is not running\n" }, ...y.rules, ...IN_CLONE()],
+    answers: [6, 2, 1, 1, 7],
+  });
+  assert.equal(await run(c2), 0);
+  assert.deepEqual(Object.keys((y.host.written[0] as typeof TWO).repositories), ["web"]);
+});
+
+// Point 4 : une taille déjà choisie (par forge init) n'est pas reconfirmée.
+test("a size already chosen is taken as it is, nothing asked", async () => {
+  const line = { executors: 1, executorBytes: 4 * GIB, controlBytes: 2 * GIB, vmBytes: 8 * GIB, vmCpus: 4 };
+  const ctx = fakeContext({ answers: [] });
+  assert.deepEqual(await askSize(ctx, { memoryBytes: 8 * GIB, cpus: 4, local: false }, 640 * 2 ** 20, line), line);
+  assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0, ctx.err_lines.join("\n"));
+});
+
+// Point 7 et décision 4 : « change the size » dit qu'une limite plus basse peut
+// tuer une mission, et, sur une VM de cette machine, qu'elle peut grandir.
+test("change the size warns about a lower limit, and on a local VM a refusal says the VM can grow", async () => {
+  const lima: LaptopHost = { ...HOST, name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022 };
+  saveHost(lima);
+  const h = fakeHost(EXISTING);
+  h.rules[0] = { match: "'project-read'", stdout: `${read(EXISTING, [], {}, { read: { web: true }, host: { memoryBytes: 3 * GIB, cpus: 2, reserveBytes: 2 * GIB } })}\n` };
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [2, 7] });
+  assert.equal(await cmdProject(ctx, { host: "forge-local", cwd: clone, tty: true }), 0);
+  assert.match(text(ctx), /can kill a mission under way/);
+  assert.match(text(ctx), /limactl edit[^\n]*forge-local/);
+  assert.equal(h.host.written.length, 0);
 });

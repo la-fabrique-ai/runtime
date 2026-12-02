@@ -17,7 +17,8 @@ import { isGitRef } from "../tickets/model.ts";
 import { validateRepo } from "../validate.ts";
 import { openClone } from "../laptop/clone.ts";
 import { setClone } from "../laptop/clones.ts";
-import { answered, remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
+import { readTickets } from "../laptop/reading.ts";
+import { answered, HostUnreachable, remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../laptop/state.ts";
 
 export type ProjectOptions = {
@@ -219,12 +220,16 @@ const sizeLabel = (l: SizeLine) =>
   (l.vmBytes === null ? "" : `: a VM of ${gib(l.vmBytes)}, ${l.vmCpus} CPUs`);
 
 // La taille : une ligne du menu, puis la taille de chaque exécuteur confirmée.
-export async function askSize(ctx: Context, machine: Machine, reserve: number, chosen?: SizeLine): Promise<SizeLine | null> {
-  let line = chosen;
-  if (line === undefined) {
+// Une taille déjà choisie (par forge init) est prise telle quelle. `grow` :
+// ajouté à un refus, quand la machine peut grandir (une VM de cette machine).
+export async function askSize(ctx: Context, machine: Machine, reserve: number, chosen?: SizeLine, grow?: string): Promise<SizeLine | null> {
+  if (chosen !== undefined) return chosen;
+  const refuse = (text: string) => ctx.err(grow === undefined ? text : `${text}\n${grow}`);
+  let line: SizeLine;
+  {
     const lines = sizeLines(machine, reserve);
     if (lines.length === 0) {
-      ctx.err(`This machine cannot hold one executor at ${gib(EXECUTOR_MIN)}: it has ${gib(machine.memoryBytes)}, ` +
+      refuse(`This machine cannot hold one executor at ${gib(EXECUTOR_MIN)}: it has ${gib(machine.memoryBytes)}, ` +
         `${gib(reserve)} of it for the system.`);
       return null;
     }
@@ -237,7 +242,7 @@ export async function askSize(ctx: Context, machine: Machine, reserve: number, c
         if (n === null) return null;
         try { line = lineFor(machine, reserve, lines[0].executorBytes, Number(n)); break; } catch (e) {
           if (!(e instanceof ForgeError)) throw e;
-          ctx.err(e.message);
+          refuse(e.message);
         }
       }
     }
@@ -253,7 +258,7 @@ export async function askSize(ctx: Context, machine: Machine, reserve: number, c
       // Une taille tapée et acceptée est la réponse : rien à confirmer de plus.
       try { return lineFor(machine, reserve, Number(g) * GIB, line.executors); } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
-        ctx.err(e.message);
+        refuse(e.message);
       }
     }
   }
@@ -358,6 +363,24 @@ async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: 
   return ok;
 }
 
+// Un dépôt retiré refuse ensuite les missions de ses tickets : ceux qui ne sont
+// ni finis ni annulés retiennent le retrait. Des tickets illisibles (le
+// contrôle arrêté) : l'humain décide.
+async function mayRemove(ctx: Context, host: LaptopHost, name: string): Promise<boolean> {
+  let under: string[];
+  try {
+    under = (await readTickets(ctx, host, [])).reply.tickets.filter((t) => t.repositories?.includes(name)).map((t) => printableText(t.id));
+  } catch (e) {
+    if (!(e instanceof ForgeError) || e instanceof HostUnreachable) throw e;
+    ctx.err(`forge could not read the tickets of ${host.name} (${e.message}): a ticket of ${name} under way would have its missions refused.`);
+    return yes(ctx, `Remove ${name} anyway?`);
+  }
+  if (under.length === 0) return true;
+  ctx.err(`${name} has tickets under way: ${under.join(", ")}. Their missions would be refused without it: ` +
+    "let them finish, or cancel them (forge cancel <ticket>), then remove it.");
+  return false;
+}
+
 function record(host: LaptopHost, clones: Record<string, string>, briefs: LaptopHost["briefs"] | undefined): void {
   for (const [name, path] of Object.entries(clones)) setClone(host.name, name, path);
   if (briefs !== undefined) {
@@ -437,7 +460,12 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         await recheck([d.name]);
       }
     } else if (i === 2) {
-      const line = await askSize(ctx, { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false }, read.host.reserveBytes);
+      ctx.err("A limit lowered under what a container uses now can kill a mission under way (the kernel's OOM killer), at the next converge.");
+      const grow = host.kind === "lima"
+        ? `${host.name} is a VM on this machine: it can grow. limactl stop ${host.name}, limactl edit --memory <GiB> --cpus <n> ${host.name}, ` +
+          `limactl start ${host.name}, then change the size again.`
+        : undefined;
+      const line = await askSize(ctx, { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false }, read.host.reserveBytes, undefined, grow);
       if (line === null) continue;
       const next = { ...p, executors: { count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
       if (await write(ctx, host, next)) p = next;
@@ -470,6 +498,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (names.length === 1) { ctx.err("A project keeps at least one repository."); continue; }
       const name = await pickRepo();
       if (name === null) continue;
+      if (!(await mayRemove(ctx, host, name))) continue;
       const rest = Object.fromEntries(Object.entries(p.repositories).filter(([n]) => n !== name));
       const next = { ...p, repositories: rest };
       if (await write(ctx, host, next)) { p = next; unread.delete(name); }

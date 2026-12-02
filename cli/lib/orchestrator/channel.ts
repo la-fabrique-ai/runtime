@@ -394,7 +394,11 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
-        tickets: r.tickets.map((t, i) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i], problems: own(t.id) })),
+        // `repositories` : ses dépôts, que forge project lit avant d'en retirer un.
+        tickets: r.tickets.map((t, i) => ({
+          id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
+          repositories: t.repositories.map((x) => x.name), problems: own(t.id),
+        })),
         problems: [...now.map(problemText), ...problems],
       };
     }

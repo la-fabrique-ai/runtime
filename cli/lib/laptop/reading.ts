@@ -14,6 +14,8 @@ export type TicketLine = {
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   // What keeps the ticket from moving at the orchestrator's last turn (first install, §6.1).
   problems?: Stuck[];
+  // Its repositories, by their name in the project (first install, the maintainer's review of #234).
+  repositories?: string[];
 };
 export type Stuck = { text: string; retryAt: string | null };
 export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string[] };
@@ -76,6 +78,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
   (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
   (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository)) &&
+  (t.repositories === undefined || list(t.repositories, str)) &&
   (t.problems === undefined || list(t.problems, stuck));
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {

@@ -1398,3 +1398,11 @@ test("a remote host too small for one executor of 2 GiB is told so after its fir
   assert.ok(!called(ctx).some((c) => c.startsWith("ansible-galaxy collection") || (c.startsWith("ansible-playbook") && !c.endsWith("--version"))), called(ctx).join("\n"));
   assert.deepEqual(loadHosts()[0].done, []);
 });
+
+// Relecture du mainteneur (#234, point 8) : le refus d'un hôte trop petit vaut
+// pour un hôte distant seulement ; un hôte cloud a sa taille par OpenTofu.
+test("a cloud host is never refused for its memory at its first connection", async () => {
+  const small: ExecRule[] = [{ match: "'/proc/meminfo'", stdout: "MemTotal:        3900000 kB\n" }, { match: "'nproc'", stdout: "2\n" }];
+  const ctx = cloudLaptop({ rules: small, answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, TOKEN, BOT_TOKEN, 2, 2] });
+  assert.equal(await cmdInstall(ctx, { checkout: CHECKOUT, cloud: true, sleep: noWait }), 0);
+});

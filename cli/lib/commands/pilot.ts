@@ -121,7 +121,7 @@ async function pilotOnNone(ctx: Context, opts: { fresh?: boolean; brief?: string
     await typeNotice(ctx, CONTROL, `[forge] brief ${brief}: the human wrote what they want to build; read it and start with them`);
   }
   ctx.out(started === "started"
-    ? "Started the Pilot's session: talk to it in its terminal (its Herdr App machine)."
+    ? "Started the Pilot's session: talk to it in its terminal (its Herdr App machine). To open a ticket with it: forge pilot <ticket>."
     : "The Pilot was told: talk to it in its terminal (its Herdr App machine).");
   return 0;
 }

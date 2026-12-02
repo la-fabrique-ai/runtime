@@ -183,3 +183,11 @@ test("from the laptop, forge pilot without a ticket goes without the agent; a ru
   const busy = fakeContext({ attachRules: [{ match: "'forge' 'pilot'", code: 3 }], rules: [{ match: "'tickets-read'", code: 1, stderr: "no ticket" }] });
   await assert.rejects(cmdPilotLaptop(busy, [], {}), /no ticket/);
 }));
+
+// Relecture du mainteneur (#234, point 5) : une session démarrée sans ticket
+// dit comment en ouvrir un.
+test("forge pilot without a ticket, the session started: it says how to open a ticket", withProject(async () => {
+  const ctx = setup([state("none"), SENT]);
+  assert.equal(await cmdPilot(ctx, [], {}), 0);
+  assert.match(ctx.out_lines.join("\n"), /Started the Pilot's session[^]*forge pilot <ticket>/);
+}));

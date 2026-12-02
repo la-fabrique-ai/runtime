@@ -783,3 +783,11 @@ test("a refusal of the host reaches the Pilot as it is said, not as an internal 
     { ok: false, error: "repository web is not declared in the project" });
 });
 
+
+// Relecture du mainteneur (#234, point 2) : chaque ticket dit ses dépôts, que
+// forge project lit avant d'en retirer un.
+test("tickets: each ticket names its repositories", async () => {
+  const { d } = await setup();
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: Record<string, unknown>[] };
+  assert.deepEqual(r.tickets.find((t) => t.id === "T-1")!.repositories, ["web", "api"]);
+});

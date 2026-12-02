@@ -56,7 +56,13 @@ refreshed, change a clone's path, change the briefs folder or remove a
 repository. While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. A size changed
 there reaches the running containers at the next `forge team up`, without
-recreating them. `forge project --json` prints the project as the host has it,
+recreating them; a limit lowered under what a container uses at that moment
+can kill a mission under way. On a VM of this machine, a size that does not
+fit is refused with the `limactl` commands that make the VM bigger. A
+repository with tickets under way (neither `done` nor `cancelled`) is not
+removed: the guide names them, since their missions would be refused without
+it; when the tickets cannot be read (the control container stopped), it asks
+first. `forge project --json` prints the project as the host has it,
 without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
 
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the
