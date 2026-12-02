@@ -307,3 +307,24 @@ test("change the size warns about a lower limit, and on a local VM a refusal say
   assert.match(text(ctx), /limactl edit[^\n]*forge-local/);
   assert.equal(h.host.written.length, 0);
 });
+
+// Recette #236.
+
+test("another number of executors that does not fit at the offered size is offered at the size that fits, 2 GiB at least", async () => {
+  // 7 GiB, 640 MiB for the system, 2 for the control: one executor of 4 GiB, or two of 2.
+  const ctx = fakeContext({ answers: [2, "2", 1] });
+  const line = await askSize(ctx, { memoryBytes: 7 * GIB, cpus: 4, local: false }, 640 * 2 ** 20);
+  assert.deepEqual([line?.executors, line?.executorBytes], [2, 2 * GIB]);
+  assert.match(text(ctx), /Each executor gets 2 GiB/);
+  // Three would need less than 2 GiB each: refused.
+  const three = fakeContext({ answers: [2, "3", null] });
+  assert.equal(await askSize(three, { memoryBytes: 7 * GIB, cpus: 4, local: false }, 640 * 2 ** 20), null);
+  assert.match(text(three), /3 executors of 4 GiB do not fit/);
+});
+
+test("clone it into a folder offers a folder next to the current clone, never inside it", async () => {
+  const { rules } = fakeHost(null);
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_READY], answers: ["o/api", null, 2, null] });
+  await run(ctx);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith(`Clone o/api into [${join(dir, "api")}]`)), ctx.err_lines.join("\n"));
+});

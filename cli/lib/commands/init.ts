@@ -227,8 +227,11 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
       const size = { memoryGiB: line.vmBytes! / 2 ** 30, cpus: line.vmCpus! };
       if (vm !== null && vm.memoryBytes < line.vmBytes!) {
         if ((await ctx.prompt.pick(`Resize ${LIMA_NAME} to ${size.memoryGiB} GiB? It is stopped and started.`, ["yes", "no"])) !== 1) {
-          ctx.err(`${LIMA_NAME} keeps ${gib(vm.memoryBytes)}: forge init stops at the size. Run it again and say yes, or choose another size ` +
-            "(\"another size\", down to 2 GiB per executor) that fits the VM.");
+          // Sous le plus petit forge, aucune autre taille ne tient (recette #236).
+          ctx.err(vm.memoryBytes < MIN_VM
+            ? `${LIMA_NAME} keeps ${gib(vm.memoryBytes)}, less than the smallest forge VM (${gib(MIN_VM)}): forge init stops at the size. Run it again and say yes.`
+            : `${LIMA_NAME} keeps ${gib(vm.memoryBytes)}: forge init stops at the size. Run it again and say yes, or choose another size ` +
+              "(\"another size\", down to 2 GiB per executor) that fits the VM.");
           return 1;
         }
         await deps.resizeVm(ctx, size).catch(stop);

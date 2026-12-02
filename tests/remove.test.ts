@@ -140,3 +140,13 @@ test("without a terminal nothing is removed", async () => {
   assert.ok(!called(ctx).some((c) => c.startsWith("limactl delete") || c.startsWith("hc machine rm") || c.startsWith("ssh-keygen -R")));
   assert.ok(existsSync(hostDir("forge-local")));
 });
+
+// Recette #236 : un hôte dont le playbook n'a jamais tourné n'a rien de forge.
+test("a host whose playbook never ran is not said to hold what forge installs", async () => {
+  installed({ ...ACME, done: [] });
+  const ctx = fakeContext({ rules: [MACHINES("forge-acme")], answers: [1] });
+  assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /forge-acme itself was not changed: forge's playbook never ran there\./);
+  assert.doesNotMatch(out, /Incus/);
+});

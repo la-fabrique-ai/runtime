@@ -236,3 +236,15 @@ test("forge init's Pilot step hides the host's running-session message, and show
   assert.equal(await startPilot(failed, LOCAL, undefined), 1);
   assert.match(failed.err_lines.join("\n"), /no project/);
 });
+
+// Recette #236 : une VM sous le plus petit forge ne tient aucune autre taille ;
+// le refus d'agrandir ne conseille que l'agrandissement.
+test("a VM under the smallest forge, its resize refused, is told that only a resize fits", async () => {
+  const { deps } = world({ vmBytes: 4 * GIB });
+  saveHost({ ...LOCAL, done: ["vm"] });
+  const ctx = fakeContext({ answers: [1, 1, 2] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 1);
+  const said = ctx.err_lines.at(-1)!;
+  assert.match(said, /forge-local keeps 4 GiB, less than the smallest forge VM \(6 GiB\)/);
+  assert.doesNotMatch(said, /another size/);
+});

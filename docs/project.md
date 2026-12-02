@@ -19,7 +19,8 @@ forge project
   commands that push a first commit, and the guide waits for you to do it and
   checks again. It never creates a repository or pushes anything;
 - **its working clone** on your machine: the current clone, the path of
-  another one, or a `git clone` into a folder you name, after a yes (see
+  another one, or a `git clone` into a folder you name (next to the current
+  clone by default, never inside it), after a yes (see
   [The working clone](#the-working-clone));
 - **how the host refreshes it**: from your machine (`forge sync`, through your
   SSH agent), or with a deploy key the host uses by itself. A deploy key is
@@ -28,7 +29,9 @@ forge project
   it **read-only** (leave write access off), then answer `check`, and the host
   fetches with it;
 - **the size**: from the host's memory and CPUs, up to three lines such as
-  `1 executor of 4 GiB, the control container 2 GiB`, one executor first. Then
+  `1 executor of 4 GiB, the control container 2 GiB`, one executor first, or
+  another number of executors: a number that does not fit at 4 GiB each is
+  offered at the largest size that fits, 2 GiB at least. Then
   you confirm each executor's size, or type another, down to 2 GiB: a small
   project runs in less, and an executor too small for its project has its work
   killed mid-mission. A host that cannot hold one executor of 2 GiB is told so
