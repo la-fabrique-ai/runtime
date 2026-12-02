@@ -182,7 +182,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   await step("playbook", async () => {
     await playbook(ctx, host, checkout);
     host.playbookAt = (opts.now ?? (() => new Date()))().toISOString();
-    if (head) host.deployed = head; else delete host.deployed;
+    if (head) host.deployed = host.playbookDeployed = head; else { delete host.deployed; delete host.playbookDeployed; }
     if (inventories) host.deployedInventory = inventories; else delete host.deployedInventory;
     return "done";
   });

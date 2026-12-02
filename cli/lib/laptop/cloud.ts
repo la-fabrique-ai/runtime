@@ -229,6 +229,23 @@ function tofuEnv(infra: Infra): Record<string, string> {
 // has run.
 export const tofuStatePath = (name: string): string => join(hostDir(name), "terraform.tfstate");
 
+// Whether OpenTofu's state still holds resources: an unreadable state is taken
+// to hold some (forgetting it would orphan them). No file: none.
+export function stateHasResources(name: string): boolean {
+  let text: string;
+  try {
+    text = readFileSync(tofuStatePath(name), "utf8");
+  } catch {
+    return false;
+  }
+  try {
+    const resources = (JSON.parse(text) as { resources?: unknown }).resources;
+    return resources === undefined ? false : !Array.isArray(resources) || resources.length > 0;
+  } catch {
+    return true;
+  }
+}
+
 // Writes the variables and initializes the backend; returns the tfvars path.
 async function prepare(ctx: Context, infra: Infra, running: boolean, metadata: Metadata): Promise<string> {
   const dir = hostDir(infra.name);
@@ -246,6 +263,14 @@ export async function applyInteractive(ctx: Context, infra: Infra, metadata: Met
   const tfvars = await prepare(ctx, infra, true, metadata);
   const code = await ctx.attach(tofuArgs(infra, "apply", `-var-file=${tfvars}`, ...extra), { env: tofuEnv(infra) });
   if (code !== 0) throw new ForgeError(`tofu apply failed (exit code ${code})`);
+}
+
+// Destroys every resource of the host's state. OpenTofu shows its plan and asks
+// for `yes` itself; the metadata services stay off.
+export async function destroyInteractive(ctx: Context, infra: Infra): Promise<void> {
+  const tfvars = await prepare(ctx, infra, false, { dev: false, relay: false });
+  const code = await ctx.attach(tofuArgs(infra, "destroy", `-var-file=${tfvars}`), { env: tofuEnv(infra) });
+  if (code !== 0) throw new ForgeError(`tofu destroy failed (exit code ${code})`);
 }
 
 type PlanChange = { address: string; change: { actions: string[]; before?: unknown; after?: unknown } };

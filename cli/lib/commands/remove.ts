@@ -7,7 +7,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
-import { tofuStatePath } from "../laptop/cloud.ts";
+import { stateHasResources, tofuStatePath } from "../laptop/cloud.ts";
 import { forgetHostKeys, HOST_KEY_ALIAS, limaInstance } from "../laptop/lima.ts";
 import { forgeMachines, removeMachine } from "../laptop/machines.ts";
 import { readTickets, Unreachable } from "../laptop/reading.ts";
@@ -58,10 +58,10 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
   const noTerminal = (): ForgeError =>
     new ForgeError(`nothing was removed: forge asks before deleting, at a terminal.\n${opts.usage ?? REMOVE_USAGE}`);
   // Le dossier d'un hôte cloud porte l'état OpenTofu de ses ressources AWS :
-  // sans lui, forge cloud ne pourrait plus les arrêter.
-  if (host.kind === "cloud" && existsSync(tofuStatePath(host.name))) {
+  // sans lui, elles resteraient orphelines. forge cloud destroy les détruit.
+  if (host.kind === "cloud" && stateHasResources(host.name)) {
     ctx.err(`${host.name} is a cloud host: its folder holds the OpenTofu state of its AWS resources (${tofuStatePath(host.name)}), ` +
-      "which forge cloud needs to stop them. forge remove leaves cloud hosts to forge cloud.");
+      `which would be left without it. forge cloud destroy --host ${host.name} destroys them; then run forge remove --host ${host.name} again.`);
     return "refused";
   }
 
@@ -80,8 +80,9 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
     const names = risk.tickets.map((t) => `${t.id} (${t.title})`).join(", ");
     if (!opts.force) {
       throw new ForgeError(
-        `${host.name} holds work not fetched: ${names}. forge fetch ${risk.tickets[0].id} brings a ticket's work to your clone; ` +
-        `forge remove --host ${host.name} --force removes the host anyway.`,
+        `${host.name} holds work not fetched: ${names}. forge remove reads the tickets on ${host.name}, not what your clone has: ` +
+        `the refusal stays after a fetch. forge fetch ${risk.tickets[0].id} brings a ticket's work to your clone (one fetch per ticket); ` +
+        `then forge remove --host ${host.name} --force removes the host.`,
       );
     }
     const go = await ctx.prompt.pick(`${host.name} holds work not fetched: ${names}. Remove it anyway, and lose that work?`, ["yes", "no"]);
@@ -122,13 +123,21 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
     if (r.code !== 0) throw new ForgeError(`limactl delete ${host.name} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
   }
   for (const m of machines) await removeMachine(ctx, m);
+  // La connexion partagée (ControlMaster) vivrait jusqu'à son ControlPersist :
+  // fermée tant que l'alias la nomme. Aucune ouverte n'est pas une erreur.
+  if (existsSync(forgeSshConfigPath())) await ctx.exec(["ssh", "-F", forgeSshConfigPath(), "-O", "exit", host.name]);
   await forgetHostKeys(ctx, keys);
   rmSync(hostDir(host.name), { recursive: true, force: true });
   forgetHost(host.name);
   if (existsSync(forgeSshConfigPath())) rewriteForgeSshConfig();
   ctx.out(`${host.name} is removed from this machine.`);
   // 4. Une machine distante reste telle quelle.
-  if (host.kind !== "lima") ctx.out(`${host.name} itself was not changed. forge installed there: ${installedThere(host)}.`);
+  // Un playbook qui n'a jamais tourné n'a rien installé (recette #236).
+  if (host.kind !== "lima") {
+    ctx.out(host.done.includes("playbook")
+      ? `${host.name} itself was not changed. forge installed there: ${installedThere(host)}.`
+      : `${host.name} itself was not changed: forge's playbook never ran there.`);
+  }
   return "removed";
 }
 

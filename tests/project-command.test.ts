@@ -57,7 +57,8 @@ function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record
       stdout: `${JSON.stringify({ version: 1, written: true, publicKeys: opts.publicKeys ?? {} })}\n`,
       respond: (o) => { host.written.push(JSON.parse(o?.input ?? "null")); },
     },
-    { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null })}\n` },
+    { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, repositories: Object.fromEntries(["web", "app", "api"].map((n) => [n,
+      { readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null }])) })}\n` },
 
     { match: "'tickets-read'", stdout: `${JSON.stringify({ version: 1, tickets: [], problems: [] })}\n` },
   ];
@@ -306,4 +307,49 @@ test("change the size warns about a lower limit, and on a local VM a refusal say
   assert.match(text(ctx), /can kill a mission under way/);
   assert.match(text(ctx), /limactl edit[^\n]*forge-local/);
   assert.equal(h.host.written.length, 0);
+});
+
+// Recette #236.
+
+test("another number of executors that does not fit at the offered size is offered at the size that fits, 2 GiB at least", async () => {
+  // 7 GiB, 640 MiB for the system, 2 for the control: one executor of 4 GiB, or two of 2.
+  const ctx = fakeContext({ answers: [2, "2", 1] });
+  const line = await askSize(ctx, { memoryBytes: 7 * GIB, cpus: 4, local: false }, 640 * 2 ** 20);
+  assert.deepEqual([line?.executors, line?.executorBytes], [2, 2 * GIB]);
+  assert.match(text(ctx), /Each executor gets 2 GiB/);
+  // Three would need less than 2 GiB each: refused.
+  const three = fakeContext({ answers: [2, "3", null] });
+  assert.equal(await askSize(three, { memoryBytes: 7 * GIB, cpus: 4, local: false }, 640 * 2 ** 20), null);
+  assert.match(text(three), /3 executors of 4 GiB do not fit/);
+});
+
+test("clone it into a folder offers a folder next to the current clone, never inside it", async () => {
+  const { rules } = fakeHost(null);
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_READY], answers: ["o/api", null, 2, null] });
+  await run(ctx);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith(`Clone o/api into [${join(dir, "api")}]`)), ctx.err_lines.join("\n"));
+});
+
+// La relecture de la #234, point 3 : une seule connexion transmise pour tous
+// les dépôts rafraîchis depuis la machine.
+test("two repositories refreshed from this machine are checked by one forwarded connection", async () => {
+  const two = { ...EXISTING, repositories: { web: { repo: "o/web", deployKey: false, base: null }, app: { repo: "o/app", deployKey: false, base: null } } };
+  const h = fakeHost(two, { read: { web: false, app: false } });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [7] });
+  assert.equal(await run(ctx), 0);
+  const checks = ctx.calls.filter((c) => c.join(" ").includes("'repo-check'"));
+  assert.equal(checks.length, 1, checks.map((c) => c.join(" ")).join("\n"));
+  assert.ok(checks[0].includes("-A") && checks[0].join(" ").includes("'repo-check' 'web' 'app'"), checks[0].join(" "));
+});
+
+// #235.
+test("after a repository is removed, the summary no longer lists its kept keys, and says what stays on the host", async () => {
+  const two = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
+  const h = fakeHost(two, { kept: ["repositories.app.specDir", "tickets.adapter"] });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [6, 2, 1, 7] });
+  assert.equal(await run(ctx), 0);
+  const last = ctx.out_lines.join("\n").split("Project on forge-test:").at(-1)!;
+  assert.doesNotMatch(last, /repositories\.app\.specDir/);
+  assert.match(last, /tickets\.adapter/);
+  assert.match(text(ctx), /app leaves the project only[^]*mirrors[^]*\/workspace\/app[^]*converge/);
 });

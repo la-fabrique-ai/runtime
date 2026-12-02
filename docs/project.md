@@ -19,7 +19,8 @@ forge project
   commands that push a first commit, and the guide waits for you to do it and
   checks again. It never creates a repository or pushes anything;
 - **its working clone** on your machine: the current clone, the path of
-  another one, or a `git clone` into a folder you name, after a yes (see
+  another one, or a `git clone` into a folder you name (next to the current
+  clone by default, never inside it), after a yes (see
   [The working clone](#the-working-clone));
 - **how the host refreshes it**: from your machine (`forge sync`, through your
   SSH agent), or with a deploy key the host uses by itself. A deploy key is
@@ -28,7 +29,9 @@ forge project
   it **read-only** (leave write access off), then answer `check`, and the host
   fetches with it;
 - **the size**: from the host's memory and CPUs, up to three lines such as
-  `1 executor of 4 GiB, the control container 2 GiB`, one executor first. Then
+  `1 executor of 4 GiB, the control container 2 GiB`, one executor first, or
+  another number of executors: a number that does not fit at 4 GiB each is
+  offered at the largest size that fits, 2 GiB at least. Then
   you confirm each executor's size, or type another, down to 2 GiB: a small
   project runs in less, and an executor too small for its project has its work
   killed mid-mission. A host that cannot hold one executor of 2 GiB is told so
@@ -43,7 +46,10 @@ whole configuration before it replaces the old one, which it keeps as
 `config.json.before`; a refusal writes nothing and shows the host's sentence.
 Once written, the host reads each repository (with your forwarded agent, or its
 deploy key) and its default branch; a repository it cannot read stops the
-guide before the team, with what to check. It ends on
+guide before the team, with what to check. The repositories read with your
+agent go through one forwarded connection, whatever their number: one touch
+of a hardware key for that connection, then one for each fetch from GitHub.
+It ends on
 `Next: forge team up --host <host>`.
 
 Run again on a host that has a project, `forge project` first checks the
@@ -62,7 +68,10 @@ fit is refused with the `limactl` commands that make the VM bigger. A
 repository with tickets under way (neither `done` nor `cancelled`) is not
 removed: the guide names them, since their missions would be refused without
 it; when the tickets cannot be read (the control container stopped), it asks
-first. `forge project --json` prints the project as the host has it,
+first. A repository removed leaves the project only: its two mirrors stay on
+the host, and each container keeps its clone under `/workspace` and the
+mounts of both mirrors; the next converge neither uses nor removes them.
+`forge project --json` prints the project as the host has it,
 without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
 
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the

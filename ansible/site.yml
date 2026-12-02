@@ -61,3 +61,11 @@
     - name: Memory watchdog
       ansible.builtin.import_role:
         name: forge_memory_watchdog
+    # The play's own flush, at its end, is tagged `always`, which forge update
+    # skips (--skip-tags always): without this one, a new release would keep
+    # its old bash completion, and forge-api its old code until a converge
+    # restarts it (#229). Last, so that a whole run flushes exactly where it
+    # did: sshd moves port only once every role has run over the old one.
+    - name: Run the handlers of the deployment
+      ansible.builtin.meta: flush_handlers
+      tags: [forge-deploy]

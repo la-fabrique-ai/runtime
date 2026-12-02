@@ -135,7 +135,7 @@ async function push(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     const archive = join(work, "set.tar");
     writeArchive(archive, dir, paths);
     const hashes = Object.fromEntries(paths.map((p) => [p, hashFile(join(dir, p))]));
-    ctx.out(`Sending ${paths.length} files to ${host.name} as ${set}…`);
+    ctx.out(`Sending ${paths.length} file${paths.length === 1 ? "" : "s"} to ${host.name} as ${set}…`);
     const r = await remoteExecFiles(ctx, host, ["forge", "team", "briefs-receive", set], { inputFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name} refused the set: ${r.stderr.trim() || `exit code ${r.code}`}`);
     const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {

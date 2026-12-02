@@ -75,11 +75,14 @@
       ansible.builtin.assert:
         that:
           - unit_provisioned | length > 0
-          - "unit_provisioned | reject('match', 'forge_users : ') | list == []"
+          - "unit_provisioned | reject('match', 'forge_users : ') | reject('equalto', 'Run the handlers of the deployment') | list == []"
           - "'forge_users : Switch current to this release' in unit_provisioned"
           - "'forge_users : Make a scratch directory on the controller' in unit_provisioned"
           - "'forge_users : Enable and start forge-api' in unit_provisioned"
           - "'forge_users : Create the forge user' in unit_provisioned"
+          # #229 : le flush implicite de fin de play est tagué always, que
+          # --skip-tags always saute ; le déploiement fait tourner ses handlers.
+          - "unit_provisioned[-1] == 'Run the handlers of the deployment'"
           - '"forge_users : Install the forge user''s SSH keys (the inventory is authoritative)" not in unit_provisioned'
           - "'forge_users : Install Node 24, Claude Code and Ansible' not in unit_provisioned"
           - "'Connect on forge_ssh_port, or on 22 while sshd has not moved yet' in unit_tasks"

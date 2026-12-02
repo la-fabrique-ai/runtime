@@ -43,6 +43,11 @@ export type LaptopHost = {
   // When forge install last ran the whole playbook (an ISO date): forge update
   // deploys forge alone, and says when the system's own updates are older than 30 days.
   playbookAt?: string;
+  // The checkout commit the whole playbook last deployed (forge install):
+  // forge update compares it with its own, to say what it does not deploy.
+  playbookDeployed?: string;
+  // forge update said once that the whole playbook's last run is not recorded.
+  playbookUnrecordedSaid?: boolean;
   // The working clone of each repository of the host's project, by its name:
   // an absolute path on this machine (first install, decision 62).
   clones?: Record<string, string>;
