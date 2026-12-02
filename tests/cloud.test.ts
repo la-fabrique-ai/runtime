@@ -305,3 +305,30 @@ test("an unknown subcommand lists the five", async () => {
   await assert.rejects(cmdCloud(ctx, "nope"), /create\|start\|stop\|rebuild\|rebuild-relay/);
   await assert.rejects(cmdCloud(ctx, undefined), /create\|start\|stop\|rebuild\|rebuild-relay/);
 });
+
+// #232 : forge cloud destroy détruit les ressources AWS d'un hôte cloud, après
+// une question qui les montre ; forge remove l'oublie ensuite.
+test("destroy: the resources are shown and asked about; no destroys nothing, yes runs tofu destroy and says what follows", async () => {
+  install();
+  const no = fakeContext({ rules: RULES, answers: [2] });
+  await assert.rejects(cmdCloud(no, "destroy", { host: "forge-dev", checkout: CHECKOUT }), /left as it is/);
+  assert.ok(!attached(no).some((a) => a.includes(" destroy")), attached(no).join("\n"));
+  const shown = no.err_lines.join("\n");
+  assert.match(shown, /dev VM[^]*relay[^]*Elastic IP/);
+
+  const yes = fakeContext({ rules: RULES, answers: [1] });
+  assert.equal(await cmdCloud(yes, "destroy", { host: "forge-dev", checkout: CHECKOUT }), 0);
+  const tofu = attached(yes).find((a) => a.startsWith("tofu ") && a.includes(" destroy "));
+  assert.ok(tofu && tofu.includes("-var-file="), attached(yes).join("\n"));
+  const out = yes.out_lines.join("\n");
+  assert.match(out, /revoke the bot's token/);
+  assert.match(out, /forge remove --host forge-dev/);
+});
+
+test("destroy: a host with no OpenTofu state has nothing to destroy", async () => {
+  install();
+  rmSync(join(hostDir("forge-dev"), "terraform.tfstate"));
+  const ctx = fakeContext({ rules: RULES, answers: [1] });
+  await assert.rejects(cmdCloud(ctx, "destroy", { host: "forge-dev", checkout: CHECKOUT }), /no OpenTofu state[^]*forge remove --host forge-dev/);
+  assert.ok(!attached(ctx).some((a) => a.startsWith("tofu ")));
+});

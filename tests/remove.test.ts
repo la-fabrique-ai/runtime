@@ -140,3 +140,44 @@ test("without a terminal nothing is removed", async () => {
   assert.ok(!called(ctx).some((c) => c.startsWith("limactl delete") || c.startsWith("hc machine rm") || c.startsWith("ssh-keygen -R")));
   assert.ok(existsSync(hostDir("forge-local")));
 });
+
+// #232 : un hôte cloud dont l'état OpenTofu garde des ressources est refusé,
+// avec la commande qui les détruit ; détruites, forge remove l'oublie.
+const CLOUD: LaptopHost = {
+  name: "forge-dev", kind: "cloud", address: "203.0.113.20", relayAddress: "203.0.113.21", port: 22, user: "alice", admin: "ubuntu",
+  adminKey: "/keys/dev", exposure: "public", done: ["vm", "inventory", "playbook", "ssh", "claude", "relay"],
+};
+test("a cloud host with AWS resources is refused with forge cloud destroy; once they are destroyed it is removed", async () => {
+  installed(CLOUD);
+  const state = join(hostDir("forge-dev"), "terraform.tfstate");
+  writeFileSync(state, JSON.stringify({ version: 4, resources: [{ type: "aws_instance", name: "dev" }] }));
+  const refused = fakeContext({ rules: [MACHINES("forge-dev")], answers: [1] });
+  assert.equal(await cmdRemove(refused, { host: "forge-dev" }), 1);
+  assert.match(refused.err_lines.join("\n"), /forge cloud destroy --host forge-dev/);
+  assert.ok(loadHosts().some((h) => h.name === "forge-dev"));
+
+  writeFileSync(state, JSON.stringify({ version: 4, resources: [] }));
+  const ctx = fakeContext({ rules: [MACHINES("forge-dev")], answers: [1] });
+  assert.equal(await cmdRemove(ctx, { host: "forge-dev" }), 0);
+  assert.deepEqual(loadHosts(), []);
+});
+
+// #231 : le conseil dit la vraie suite (récupérer, puis --force), et la
+// connexion partagée est fermée avant que l'alias soit oublié.
+test("the refusal says fetch, then --force, since fetching does not lift it", async () => {
+  installed(ACME);
+  const work = tickets([ticket("T-7", "human-review", { done: 1 })]);
+  const ctx = fakeContext({ rules: [work, MACHINES("forge-acme")], answers: [] });
+  await assert.rejects(cmdRemove(ctx, { host: "forge-acme" }), (e: Error) =>
+    /forge fetch T-7/.test(e.message) && /then forge remove --host forge-acme --force/.test(e.message));
+});
+
+test("the shared SSH connection is closed before the alias is forgotten", async () => {
+  installed(ACME);
+  const ctx = fakeContext({ rules: [NOTHING, MACHINES("forge-acme")], answers: [1] });
+  assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
+  const c = called(ctx);
+  const exit = c.findIndex((x) => x.startsWith("ssh -F ") && x.endsWith(" -O exit forge-acme"));
+  assert.ok(exit >= 0, c.join("\n"));
+  assert.ok(exit < c.findIndex((x) => x.startsWith("ssh-keygen -R")), c.join("\n"));
+});

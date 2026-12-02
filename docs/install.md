@@ -346,13 +346,16 @@ From your machine, in the agent-forge checkout:
 - `forge remove [--host <name>]` uninstalls one machine from this computer.
   It first reads the host's tickets: while one that is neither `done` nor
   `cancelled` holds a sub-task `done` or `in-dev`, it refuses and names the
-  tickets (`forge fetch <ticket>` brings their work to your clone;
-  `--force` removes the host anyway, after a question that names them). A
+  tickets. It reads the tickets on the host, not what your clone has, so the
+  refusal stays after a fetch: `forge fetch <ticket>` brings each ticket's
+  work to your clone, then `--force` removes the host, after a question that
+  names them. A
   host that does not answer is refused the same way, as forge cannot tell.
   Then it shows what it will delete and asks: for the local host, the Lima VM
   and everything in it; for every host, its folder under
   `~/.config/agent-forge/hosts/`, its SSH alias, its keys in forge's
-  `known_hosts` and its Herdr App machines.
+  `known_hosts` and its Herdr App machines. Its shared SSH connection is
+  closed first (`ssh -O exit`).
 - `forge destroy` uninstalls forge from this computer: it offers to remove
   each machine as `forge remove` does (a machine you keep stops it there),
   then shows what forge put on this computer and asks once more: its
@@ -368,6 +371,8 @@ Neither runs anything without a terminal to ask at. Neither undoes:
   with its containers, the firewall table `inet forge_host`, fail2ban, the SSH
   hardening;
 - a cloud host's AWS resources: `forge remove` refuses a cloud host while its
-  OpenTofu state is there;
+  OpenTofu state holds any. `forge cloud destroy --host <name>` destroys them
+  (see the [contributor model](contributor-model.md)), then `forge remove`
+  forgets the host;
 - the tools (Lima, Ansible, `gh`, Herdr App), your clones, and this checkout;
 - Herdr App's telemetry setting, and a layout copied for the forge bar.

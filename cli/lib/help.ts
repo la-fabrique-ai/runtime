@@ -71,6 +71,8 @@ Machines
   cloud rebuild-relay [--host <name>]
                                     Replace the relay with a new one: a new bot token, push key and
                                     signing key
+  cloud destroy [--host <name>]     Destroy the dev VM, its relay and every AWS resource they use (asks
+                                    first); then forge remove forgets the host
 
 A bracketed argument is asked for when you leave it out, as a numbered menu.
 With no terminal on stdin (scripts, CI) nothing is asked and the command
