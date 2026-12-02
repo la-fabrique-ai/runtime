@@ -59,15 +59,60 @@ export function decide(qa: QaReport, verdicts: Verdict[]): Outcome {
 // un correctif.
 // Après les deux premières lignes, ce que la QA a lancé (« Ran: »), que
 // l'humain lit dans le ticket sans chercher le compte rendu.
-export function verdictText(ev: number, qa: QaReport, outcome: Outcome, done: number): string {
-  const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.`;
+// Puis la sous-tâche testée (« Tested: ») et les correctifs créés (« Fixes: »),
+// et chaque défaut, une ligne `- <sous-tâche>: <texte>` dont les lignes
+// suivantes sont indentées : forge ticket --json les relit (#240).
+export function verdictText(ev: number, qa: QaReport, outcome: Outcome, done: number, tested: string | null = null, fixes: string[] = []): string {
+  const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.` +
+    (tested === null ? "" : `\nTested: ${tested}.`) + (fixes.length === 0 ? "" : `\nFixes: ${fixes.join(", ")}.`);
   const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${r}`).join("\n")}\n`;
-  if (outcome !== "held for the human") return `${head}\n${ran}`;
+  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.text.replace(/\n+$/, "").replace(/\n/g, "\n  ")}`).join("\n");
+  if (outcome !== "held for the human") return qa.defects.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
   if (qa.defects.length === 0) {
     return `${head}\n${ran}\nThe QA said ko without naming a defect: no fix was created, the human decides with the Pilot.\n`;
   }
-  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.text}`).join("\n");
   return `${head}\n${ran}\nA second QA in a row found defects: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;
+}
+
+// Un passage de QA, tel que forge ticket --json le rend (#240). Un verdict
+// d'avant ces lignes n'a ni sous-tâche testée, ni correctifs, ni (sauf retenu)
+// défauts : null et des listes vides.
+export type QaPass = {
+  verdict: "ok" | "ko"; event: number; outcome: Outcome; at: string; subtask: string | null;
+  ran: string[]; defects: { subtask: string | null; text: string }[]; fixes: string[];
+};
+
+const SUBTASK = /^T-[1-9][0-9]*\.[1-9][0-9]*$/;
+const DEFECT = /^- (T-[1-9][0-9]*\.[1-9][0-9]*|\(transverse\)): (.*)$/;
+
+export function qaPasses(comments: Comment[]): QaPass[] {
+  const out: QaPass[] = [];
+  for (const c of comments) {
+    if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    const m = LINE.exec(lines[0] ?? "");
+    if (!m) continue;
+    const tested = lines.map((l) => /^Tested: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined && SUBTASK.test(x)) ?? null;
+    const fixesLine = lines.map((l) => /^Fixes: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined);
+    const fixes = fixesLine === undefined ? [] : fixesLine.split(", ").filter((x) => SUBTASK.test(x));
+    const ran: string[] = [];
+    const defects: { subtask: string | null; text: string }[] = [];
+    let section: "head" | "ran" | "rest" = "head";
+    for (const l of lines.slice(1)) {
+      if (l === "Ran:") { section = "ran"; continue; }
+      if (section === "ran") {
+        if (l.startsWith("- ")) { ran.push(l.slice(2)); continue; }
+        section = "rest";
+      }
+      if (section === "head" && l === "") { section = "rest"; continue; }
+      if (section !== "rest") continue;
+      const d = DEFECT.exec(l);
+      if (d) defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: d[2] });
+      else if (l.startsWith("  ") && defects.length > 0) defects[defects.length - 1].text += `\n${l.slice(2)}`;
+    }
+    out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, at: c.at, subtask: tested, ran, defects, fixes });
+  }
+  return out;
 }
 
 // Le dernier verdict du ticket, pour forge ship et forge team status : null

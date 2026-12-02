@@ -121,3 +121,25 @@ test("forge ticket without an id, the host down: exit 2", async () => {
   assert.equal(await cmdTicket(down, undefined, { host: "forge-local" }), 2);
   assert.deepEqual(down.out_lines, []);
 });
+
+// #240, lot 1 : awaits, working et qa, chacun vérifié avant d'être montré ou rendu.
+test("awaits, working and qa are checked: valid ones pass, a wrong value is refused", async () => {
+  const ok = { id: "T-2", title: "Asks", status: "dev", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts,
+    awaits: "answer", working: [{ subtask: "T-2.1", executor: "agent-executor-1", kind: "dev" }, { subtask: "T-2.2", executor: null, kind: "dev" }] };
+  const good = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [ok], problems: [] }))] });
+  assert.equal(await cmdTickets(good, [], { host: "forge-local", json: true }), 0);
+  for (const bad of [{ awaits: "later" }, { working: [{ subtask: "T-2.1; rm", executor: null, kind: "dev" }] },
+    { working: [{ subtask: "T-2.1", executor: "../x", kind: "dev" }] }, { working: [{ subtask: "T-2.1", executor: null, kind: "nap" }] }]) {
+    const ctx = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [{ ...ok, ...bad }], problems: [] }))] });
+    await assert.rejects(cmdTickets(ctx, [], { host: "forge-local", json: true }), /not a list of tickets/, JSON.stringify(bad));
+  }
+  const pass = { verdict: "ko", event: 7, outcome: "fixes", at: "2026-12-02T10:00:00Z", subtask: "T-3.1", ran: ["npm test"],
+    defects: [{ subtask: null, text: "slow" }], fixes: ["T-3.2"] };
+  const whole = (qa: unknown) => line({ ...JSON.parse(WHOLE), qa });
+  const g = fakeContext({ rules: [hostSays("ticket-read", whole([pass]))] });
+  assert.equal(await cmdTicket(g, "T-3", { host: "forge-local", json: true }), 0);
+  for (const bad of [{ verdict: "maybe" }, { fixes: ["T-3.2 x"] }, { defects: [{ subtask: 3, text: "x" }] }, { at: 5 }]) {
+    const ctx = fakeContext({ rules: [hostSays("ticket-read", whole([{ ...pass, ...bad }]))] });
+    await assert.rejects(cmdTicket(ctx, "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify(bad));
+  }
+});

@@ -594,12 +594,12 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "lastQa", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
   assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "text"]);
-  assert.deepEqual([out.held, out.lastQa, out.requests, out.comments], [false, null, [], []]);
+  assert.deepEqual([out.held, out.lastQa, out.requests, out.comments, out.qa], [false, null, [], [], []]);
 });
 
 test("team brief-read gives a set's files, or one file whose text is null when it is not text; ../x is refused", async () => {
@@ -793,4 +793,27 @@ test("converge with a recorded base still in the mirror does not read the remote
   const { ctx } = project(undefined, NO_CLONE);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
   assert.deepEqual(ctx.calls.filter((c) => c.includes("ls-remote")).map((c) => c.join(" ")), []);
+});
+
+// #240, lot 1 : chaque passage de QA, lu par l'hôte dans les commentaires du
+// ticket ; un verdict d'avant ces lignes donne ce qu'il porte.
+test("team ticket-read lists each QA pass, from the new verdict lines and from an older one", async () => {
+  const verdict = (id: string, text: string, author = "orchestrator") => ({ id, ticket: "T-1", author, kind: "note", at: `2026-12-02T10:0${id}:00Z`, text });
+  const reply = { ...TICKET_REPLY, comments: [
+    verdict("1", "[forge qa] ko event 3: fixes\nSub-tasks done when decided: 1.\n"),
+    verdict("2", "[forge qa] ko event 7: fixes\nSub-tasks done when decided: 2.\nTested: T-1.2.\nFixes: T-1.3.\nRan:\n- npm test\n- the page\n\n" +
+      "Defects:\n- T-1.1: empty\n  on two lines\n- (transverse): slow\n"),
+    verdict("3", "[forge qa] ok event 9: to human review\n", "someone"),
+  ] };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual(out.qa, [
+    { verdict: "ko", event: 3, outcome: "fixes", at: "2026-12-02T10:01:00Z", subtask: null, ran: [], defects: [], fixes: [] },
+    { verdict: "ko", event: 7, outcome: "fixes", at: "2026-12-02T10:02:00Z", subtask: "T-1.2", ran: ["npm test", "the page"],
+      defects: [{ subtask: "T-1.1", text: "empty\non two lines" }, { subtask: null, text: "slow" }], fixes: ["T-1.3"] },
+  ]);
 });

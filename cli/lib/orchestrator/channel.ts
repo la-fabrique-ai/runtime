@@ -336,6 +336,17 @@ function parse(line: string, verbs: VerbSet): { op: string; req: Obj } {
   return { op, req: json };
 }
 
+// Ce que le ticket attend de l'humain (#240), la règle de docs/reading.md
+// (« What "waits for the human" means ») : retenu après deux QA, une revue ;
+// une demande sans réponse ; la revue ; la fusion de ses PR.
+function awaitsOf(status: string, waiting: number, held: boolean): "answer" | "review" | "merge" | null {
+  if (held) return "review";
+  if (waiting > 0) return "answer";
+  if (status === "human-review") return "review";
+  if (status === "pr-review") return "merge";
+  return null;
+}
+
 async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   switch (op) {
@@ -388,6 +399,26 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           return none;
         }
       }));
+      // `working` (#240) : chaque mission tenue sur le ticket, avec son
+      // exécuteur, puis chaque sous-tâche in-dev qu'aucun ne tient (executor
+      // null). Un hôte qui ne répond pas : les sous-tâches in-dev seules.
+      let held: { executor: string; ticket: string; subtask: string; kind: string }[] = [];
+      try {
+        held = d.host ? (await d.host.status()).flatMap((e) => e.mission ? [{ executor: e.name, ...e.mission }] : []) : [];
+      } catch {
+        held = [];
+      }
+      const working = await Promise.all(r.tickets.map(async (t) => {
+        const mine = held.filter((h) => h.ticket === t.id).map((h) => ({ subtask: h.subtask, executor: h.executor as string | null, kind: h.kind }));
+        try {
+          for (const s of await tickets.listSubtasks({ ticket: t.id })) {
+            if (s.status === "in-dev" && !mine.some((w) => w.subtask === s.id)) mine.push({ subtask: s.id, executor: null, kind: s.reason === "rebase" ? "rebase" : "dev" });
+          }
+        } catch (e) {
+          if (!(e instanceof ConnectorError)) throw e;
+        }
+        return mine;
+      }));
       // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
       // nomment aucun restent dans la liste de la réponse seulement.
       const now = d.problems();
@@ -398,6 +429,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         tickets: r.tickets.map((t, i) => ({
           id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
           repositories: t.repositories.map((x) => x.name), problems: own(t.id),
+          awaits: awaitsOf(t.status, waiting[i], more[i].held), working: working[i],
         })),
         problems: [...now.map(problemText), ...problems],
       };

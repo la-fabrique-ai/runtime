@@ -31,7 +31,7 @@ import {
   type OrchestratorState,
 } from "../project-provision.ts";
 import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Subtask, type Ticket } from "../tickets/model.ts";
-import { heldForHuman, lastVerdict } from "../orchestrator/verdicts.ts";
+import { heldForHuman, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -808,6 +808,8 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],
+    // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
+    qa: qaPasses(comments),
   }));
   return 0;
 }

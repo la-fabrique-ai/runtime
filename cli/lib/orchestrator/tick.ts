@@ -555,12 +555,13 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     outcome = marked.outcome;
   } else {
     outcome = decide(qa, known);
+    const fixes: string[] = [];
     if (outcome === "fixes") {
-      for (const d of qa.defects) await addFix(tickets, ticket, { fixes: d.subtask, text: d.text });
+      for (const d of qa.defects) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, text: d.text })).id);
     }
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.
-    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done) });
+    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes) });
   }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
