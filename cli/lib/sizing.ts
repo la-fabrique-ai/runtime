@@ -69,6 +69,14 @@ export function sizeLines(m: Machine, reserveBytes: number): SizeLine[] {
   return counts.sort((a, b) => a - b).map((n) => line(m, reserveBytes, n, EXECUTOR_OFFERED));
 }
 
+// Un nombre d'exécuteurs qui ne tient pas à la taille offerte : la plus grande
+// taille en GiB entiers qui le tient, 2 GiB au moins ; null sinon (recette #236).
+export function fitFor(m: Machine, reserveBytes: number, executors: number): SizeLine | null {
+  if (!Number.isInteger(executors) || executors < 1 || executors > MAX_EXECUTORS) return null;
+  const each = Math.floor(room(m, reserveBytes) / executors / GIB) * GIB;
+  return each >= EXECUTOR_MIN ? line(m, reserveBytes, executors, Math.min(each, EXECUTOR_OFFERED)) : null;
+}
+
 // La même arithmétique pour une taille que l'humain a tapée.
 export function lineFor(m: Machine, reserveBytes: number, executorBytes: number, executors: number): SizeLine {
   if (!(executorBytes >= EXECUTOR_MIN)) throw new ForgeError(`an executor needs at least ${gib(EXECUTOR_MIN)}`);

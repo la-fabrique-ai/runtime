@@ -65,8 +65,10 @@ export function requireMirrorOf(mirror: string, ownerRepo: string, found: string
     "two repos share the container name. Move it aside and run the command again.");
 }
 
+// `agentHint` : l'indice qui renvoie à forge team up, juste quand l'hôte lit
+// avec l'agent transmis ; jamais avec une clé de déploiement (recette #236).
 export async function ensureMirror(
-  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string,
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB, key?: string, agentHint = key === undefined,
 ): Promise<"created" | "kept"> {
   validateRepo(ownerRepo);
   if (existsSync(mirror)) {
@@ -78,8 +80,8 @@ export async function ensureMirror(
     ["git", ...remote.protocol, "clone", "--bare", remote.url(ownerRepo), mirror], gitOpts(key));
   if (r.code !== 0) {
     throw new ForgeError(
-      `create mirror failed: ${r.stderr.trim() || `exit code ${r.code}`}\n` +
-      "Did your SSH agent reach the host? Run forge team up from your machine: it forwards the agent.");
+      `create mirror failed: ${r.stderr.trim() || `exit code ${r.code}`}` +
+      (agentHint ? "\nDid your SSH agent reach the host? Run forge team up from your machine: it forwards the agent." : ""));
   }
   return "created";
 }

@@ -6,14 +6,14 @@
 // aucun dépôt et ne pousse rien (décision 63) : il dit ce qui manque, montre les
 // commandes, attend, regarde de nouveau.
 import { existsSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
 import { isSetName } from "../briefs.ts";
 import { SIZE } from "../config-fields.ts";
 import { printable, printableText } from "../printable.ts";
 import { REPO_NAME } from "../project-config.ts";
 import { cloneDir } from "../project-provision.ts";
-import { EXECUTOR_MIN, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../sizing.ts";
+import { EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../sizing.ts";
 import { isGitRef } from "../tickets/model.ts";
 import { validateRepo } from "../validate.ts";
 import { openClone } from "../laptop/clone.ts";
@@ -177,7 +177,10 @@ async function askClone(ctx: Context, name: string, ownerRepo: string, cwd: stri
       if (root === null) { ctx.err(`${printable(path)} is not a clone of ${ownerRepo}.`); continue; }
       return root;
     }
-    const into = await askOr(ctx, `Clone ${ownerRepo} into`, join(cwd, name));
+    // À côté du clone où l'on est, jamais dedans (recette #236).
+    const top = await ctx.exec(["git", "rev-parse", "--show-toplevel"], { cwd });
+    const parent = top.code === 0 && top.stdout.trim() !== "" ? dirname(top.stdout.trim()) : cwd;
+    const into = await askOr(ctx, `Clone ${ownerRepo} into`, join(parent, name));
     if (into === null) continue;
     const target = resolve(cwd, into);
     if (existsSync(target)) { ctx.err(`${target} already exists.`); continue; }
@@ -254,6 +257,13 @@ export async function askSize(ctx: Context, machine: Machine, reserve: number, c
         if (n === null) return null;
         try { line = lineFor(machine, reserve, lines[0].executorBytes, Number(n)); break; } catch (e) {
           if (!(e instanceof ForgeError)) throw e;
+          // Plus petits, ils tiennent peut-être : la taille qui les tient est proposée (recette #236).
+          const fit = fitFor(machine, reserve, Number(n));
+          if (fit !== null) {
+            ctx.err(`${e.message} At ${gib(fit.executorBytes)} each, they fit.`);
+            line = fit;
+            break;
+          }
           refuse(e.message);
         }
       }

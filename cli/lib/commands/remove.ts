@@ -132,7 +132,12 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
   if (existsSync(forgeSshConfigPath())) rewriteForgeSshConfig();
   ctx.out(`${host.name} is removed from this machine.`);
   // 4. Une machine distante reste telle quelle.
-  if (host.kind !== "lima") ctx.out(`${host.name} itself was not changed. forge installed there: ${installedThere(host)}.`);
+  // Un playbook qui n'a jamais tourné n'a rien installé (recette #236).
+  if (host.kind !== "lima") {
+    ctx.out(host.done.includes("playbook")
+      ? `${host.name} itself was not changed. forge installed there: ${installedThere(host)}.`
+      : `${host.name} itself was not changed: forge's playbook never ran there.`);
+  }
   return "removed";
 }
 
