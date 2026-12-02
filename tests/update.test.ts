@@ -44,6 +44,9 @@ const rules = (head = NEW, ancestor = 1): ExecRule[] => [
   { match: "hc --version", stdout: `hc ${HC_MIN_VERSION}\n` },
   { match: "'forge' 'team' 'status' '--json'", stdout: ROWS },
   { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
+  // agent-base built from OLD, after the last change to what builds it.
+  { match: "'forge' 'image' 'commit'", stdout: `${OLD}\n` },
+  { match: "log -1 --format=%H -- ansible/image.yml", stdout: `${OLD}\n` },
 ];
 const run = (ctx: FakeContext, o: { host?: string } = {}) => cmdUpdate(ctx, { checkout: CHECKOUT, now: () => NOW, ...o });
 const attached = (ctx: FakeContext) => ctx.attachCalls.map((a) => a.argv.join(" "));
@@ -136,4 +139,56 @@ test("a host that stops answering after the converge exits 2", async () => {
     return exec(argv, o);
   };
   assert.equal(await run(ctx), 2);
+});
+
+// #230 : ce que la release change hors du tag forge-deploy, et l'image.
+const diff = (files: string[]): ExecRule => ({ match: "diff --name-only", stdout: files.map((f) => `${f}\n`).join("") });
+
+test("a release that changes a role outside forge-deploy ends on forge install; one that changes forge alone does not", async () => {
+  host();
+  const outside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/firewall/tasks/main.yml"]), ...rules()] });
+  assert.equal(await run(outside), 0);
+  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-only ${OLD} ${NEW} -- ansible infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
+  assert.match(outside.out_lines.at(-1)!, /ansible\/roles\/firewall[^]*forge install --host forge-local/);
+
+  host();
+  const inside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/forge_users/tasks/forge.yml", "ansible/tests/unit.yml"]), ...rules()] });
+  assert.equal(await run(inside), 0);
+  assert.ok(!inside.out_lines.some((l) => l.includes("forge install")), inside.out_lines.join("\n"));
+});
+
+test("the comparison starts at the whole playbook's last commit, not at the last update", async () => {
+  const MID = "3333333333333333333333333333333333333333";
+  host({ deployed: MID, playbookDeployed: OLD });
+  const ctx = fakeContext({ rules: [{ match: `merge-base --is-ancestor ${MID} ${NEW}`, code: 0 }, ...rules()] });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.calls.some((c) => c.join(" ").includes(`diff --name-only ${OLD} ${NEW}`)), ctx.calls.map((c) => c.join(" ")).join("\n"));
+});
+
+test("an image older than what builds it ends on forge install, which rebuilds it", async () => {
+  host();
+  const ctx = fakeContext({ rules: [
+    { match: "log -1 --format=%H -- ansible/image.yml", stdout: `${NEW}\n` },
+    { match: `merge-base --is-ancestor ${NEW} ${OLD}`, code: 1 },
+    ...rules(),
+  ] });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.out_lines.some((l) => /agent-base[^]*forge install --host forge-local/.test(l)), ctx.out_lines.join("\n"));
+});
+
+test("a host already at the checkout's commit is said up to date", async () => {
+  host({ deployed: NEW });
+  const ctx = fakeContext({ rules: rules() });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.out_lines.includes("forge-local: forge 2222222, already up to date"), ctx.out_lines.join("\n"));
+});
+
+test("a whole playbook whose last run is not recorded is said once, not at every update", async () => {
+  host({ playbookAt: undefined });
+  const first = fakeContext({ rules: rules() });
+  assert.equal(await run(first), 0);
+  assert.ok(first.out_lines.some((l) => l.includes("is not recorded")), first.out_lines.join("\n"));
+  const again = fakeContext({ rules: rules() });
+  assert.equal(await run(again), 0);
+  assert.ok(!again.out_lines.some((l) => l.includes("is not recorded")), again.out_lines.join("\n"));
 });
