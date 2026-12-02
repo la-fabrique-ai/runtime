@@ -74,12 +74,13 @@ link):
 | `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge setup`, then what `forge team up` does (see [Updating](updating.md)) |
+| `forge hosts [--json]` | The forge hosts of this computer and their project, read on this machine without connecting (see [Reading from your machine](reading.md#forge-hosts---json)) |
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
 | `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
 | `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
 | `forge team summary --json` | Every installed host's executors, one line of JSON (what the Herdr App bar reads) |
-| `forge fetch [<ticket>] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`) |
+| `forge fetch [<ticket>] [--json] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`); with a ticket, `--json` prints one line after a fetch that succeeded: the clone and the two commits of the stack (see [Reading from your machine](reading.md#forge-fetch-ticket---json)) |
 | `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; needs `gh auth login` (`gh-stack` optional) |
 | `forge comments <ticket> [--host <name>]` | In your clone: hand the members' new comments on the ticket's pull requests to the Pilot; every pull request merged, the ticket is `done`; needs `gh auth login` |
 | `forge briefs push [<folder>] [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched; without a folder, the one `forge project` set |
@@ -90,7 +91,7 @@ link):
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
 | `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
 | `forge sync [--watch [<minutes>]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60); needs `gh auth login` for the pull requests |
-| `forge cancel <ticket> [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay |
+| `forge cancel <ticket> [--yes] [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay; `--yes` cancels without the question, for a confirmation given elsewhere (a console), even without a terminal |
 | `forge retry <ticket> [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status |
 
 `forge ship`, `forge comments`, `forge pilot`, `forge ticket`, `forge cancel`

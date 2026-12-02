@@ -14,6 +14,9 @@ on it over the SSH connection `forge install` set up.
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file |
 | `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) |
+| `forge hosts [--json]` | the hosts of this machine and their project, without connecting |
+| `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed |
+| `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself |
 
 `<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`. Without one, `forge tickets` lists every
@@ -188,6 +191,38 @@ The seven steps in order, `tools`, `machine`, `size`, `install`, `project`,
 asked and nothing is run; without a terminal, `forge init` prints the same
 line.
 
+### `forge hosts --json`
+
+```json
+{"version": 1, "hosts": [{"host": "forge-local", "projectName": "web", "repositories": ["web", "api"]}]}
+```
+
+Read on this machine alone, in the record `forge install` keeps: it never
+connects, and answers even when no host does. `hosts` is in the order the
+hosts were installed. `repositories` is the project's repositories, by their
+name in the project, as `forge project` last read or wrote them on this
+machine; a project has no name of its own, so `projectName` is the first of
+them. Before `forge project` ran here, `repositories` is empty and
+`projectName` `null`. `host` is what `--host` takes.
+
+### `forge fetch <ticket> --json`
+
+```json
+{"version": 1, "ticket": "T-3", "clonePath": "/home/me/src/web",
+ "baseSha": "6f1c…", "headSha": "a93e…", "unfinished": ["T-3.4"]}
+```
+
+Printed once the fetch succeeded, as the last and only line on standard
+output; what the fetch says goes to standard error. `clonePath` is the
+ticket's repository's working clone, where the stack was fetched; `baseSha`
+the commit of the ticket's base in that clone (`origin/<base>`), `headSha`
+the commit at the top of its stack, `null` when that branch is not in the
+clone (not in the team mirror yet). `unfinished` lists the sub-tasks not done:
+while it is not empty, the stack is still moving. A screen that offers
+`forge ship` after a review compares these two commits with the ones the
+review read. A failed fetch prints nothing on standard output and exits with an error.
+`--json` needs a ticket.
+
 ## What "waits for the human" means
 
 In this order of precedence, the first that holds:
@@ -209,7 +244,8 @@ should not ask more often than every few seconds.
 ## The only writes
 
 `forge answer` (a request's answer, through the orchestrator's reserved
-channel), `forge cancel` (a whole ticket) and `forge sync` (the merged pull
+channel), `forge cancel` (a whole ticket; `--yes` skips its question, for a
+screen that asked the human itself) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
 that change a ticket. No status is set from the machine, and nothing
 here writes to a session: talking with the Pilot stays in its terminal.
