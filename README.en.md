@@ -30,8 +30,13 @@ The agents write the specs, the code and the QA.
 
 ## Quick start
 
-On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
-machine):
+**Prerequisites**
+
+- 💻 **A Mac** (Apple Silicon), or **Ubuntu 24.04** (not yet validated)
+- 🧰 **Node.js 24+** and **git**
+- 🔑 **An SSH key** that GitHub accepts, loaded in your SSH agent
+- 🪟 **[Herdr App](https://herdr.dev)** and its `hc`
+- 🤖 **A Claude account**
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
@@ -39,14 +44,8 @@ cd runtime
 ./cli/forge init
 ```
 
-`forge init` takes you from nothing to a Pilot that knows what to build: the
-tools, the machine, its size, the install (about an hour), the project, then
-the team. It runs nothing without your yes, and resumes where it stopped.
-Every step is in [Installing Runtime](docs/install.md).
-
-**You need** Node.js 24+, git, an SSH key that GitHub accepts in your SSH
-agent, [Herdr App](https://herdr.dev) with its `hc`, and a Claude account.
-`forge init` installs or points to everything else.
+`forge init` installs the rest and guides you to your first brief. Allow
+about an hour. [Every step](docs/install.md).
 
 ## How it fits together
 

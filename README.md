@@ -33,8 +33,13 @@ le résultat. Les agents écrivent les specs, le code et la QA.
 
 ## Démarrage rapide
 
-Sur un Mac (Apple Silicon), ou sur Ubuntu 24.04 (pas encore validé sur une
-vraie machine) :
+**Prérequis**
+
+- 💻 **Un Mac** (Apple Silicon), ou **Ubuntu 24.04** (pas encore validé)
+- 🧰 **Node.js 24+** et **git**
+- 🔑 **Une clé SSH** acceptée par GitHub, chargée dans votre agent SSH
+- 🪟 **[Herdr App](https://herdr.dev)** et son `hc`
+- 🤖 **Un compte Claude**
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
@@ -42,14 +47,8 @@ cd runtime
 ./cli/forge init
 ```
 
-`forge init` vous mène de rien à un Pilote qui sait quoi construire : les
-outils, la machine, sa taille, l'installation (environ une heure), le projet,
-puis l'équipe. Il ne lance rien sans votre oui, et reprend où il s'est arrêté.
-Le détail est dans [Installing Runtime](docs/install.md) (en anglais).
-
-**Il vous faut** Node.js 24+, git, une clé SSH acceptée par GitHub dans votre
-agent SSH, [Herdr App](https://herdr.dev) avec son `hc`, et un compte Claude.
-`forge init` installe le reste, ou vous dit comment.
+`forge init` installe le reste et vous guide jusqu'à votre premier brief.
+Comptez environ une heure. [Le détail](docs/install.md) (en anglais).
 
 ## Comment tout s'articule
 
