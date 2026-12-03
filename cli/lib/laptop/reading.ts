@@ -2,7 +2,7 @@
 // docs/reading.md): one JSON line, version 1, read by `forge tickets`,
 // `forge ticket` and `forge briefs show`, and by the screens of Herdr App. Each
 // reply is checked field by field before anything is shown.
-import { isCommentId, isSubtaskId } from "../tickets/model.ts";
+import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../tickets/model.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { VersionMismatch } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
@@ -22,14 +22,19 @@ export type TicketLine = {
   working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
   // Its repositories, by their name in the project (first install, the maintainer's review of #234).
   repositories?: string[];
+  // Its last change, and since when it waits for the human (#240, lot 3): absent from an older host.
+  updatedAt?: string | null; waitingSince?: string | null;
 };
 // `code`: what the human must do (#240, lot 3), from an open list (docs/reading.md); absent from an older host.
 export type Stuck = { code?: string; text: string; retryAt: string | null };
 export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string[] };
 export type TicketWhole = {
   version: 1;
-  ticket: { id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[] };
+  // `updatedAt`: absent from an older host.
+  ticket: { id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[]; updatedAt?: string | null };
   held: boolean; lastQa: "ok" | "ko" | null;
+  // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
+  awaits?: "answer" | "review" | "merge" | null; waitingSince?: string | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
@@ -38,6 +43,8 @@ export type TicketWhole = {
   subtasks: {
     id: string; repository: string; position: number; rank: number; status: string; kind: string; fixes: string | null;
     reason: string | null; branch: string | null; pr: string | null; text: string;
+    // Its title and its runs, oldest first (#240, lot 3); absent from an older host.
+    title?: string | null; runs?: RunLine[];
   }[];
   requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
   // `subtask`: the sub-task a comment is about, or null (#240, lot 2); absent from an older host.
@@ -46,6 +53,9 @@ export type TicketWhole = {
   problems?: Stuck[];
   // Each QA pass, oldest first (#240); absent from an older host.
   qa?: QaPass[];
+};
+export type RunLine = {
+  id: string; executor: string; kind: "dev" | "rebase" | "qa"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
 };
 export type QaPass = {
   verdict: "ok" | "ko"; event: number; outcome: "fixes" | "held for the human" | "to human review"; at: string;
@@ -108,6 +118,14 @@ const qaPass = (p: unknown): p is QaPass => isObj(p) && (p.verdict === "ok" || p
 const baseOk = (t: Obj) => (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
   (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository));
 
+// A date, null, or absent (an older host).
+const dateOk = (v: unknown) => v === undefined || v === null || isIsoDate(v);
+const awaitsOk = (v: unknown) => v === undefined || v === null || v === "answer" || v === "review" || v === "merge";
+// A run is open (no end, no outcome) or closed (both).
+const runLine = (r: unknown): r is RunLine => isObj(r) && isSeq(r.id) && isExecutorName(r.executor) &&
+  (RUN_KINDS as readonly unknown[]).includes(r.kind) && isIsoDate(r.startedAt) &&
+  ((r.endedAt === null && r.outcome === null) || (isIsoDate(r.endedAt) && (RUN_OUTCOMES as readonly unknown[]).includes(r.outcome)));
+
 const PROBLEM_CODE = /^[a-z][a-z0-9-]{0,39}$/;
 const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p.retryAt) &&
   (p.code === undefined || (str(p.code) && PROBLEM_CODE.test(p.code)));
@@ -118,7 +136,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
   baseOk(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
-  (t.awaits === undefined || t.awaits === null || t.awaits === "answer" || t.awaits === "review" || t.awaits === "merge") &&
+  awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason);
 
@@ -133,11 +151,12 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   const bad = () => new ForgeError(`${host.name} answered something that is not a ticket`);
   const t = v.ticket;
   if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
-    !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base))) throw bad();
-  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v)) throw bad();
+    !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base)) || !dateOk(t.updatedAt)) throw bad();
+  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
-    str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text))) throw bad();
+    str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text) &&
+    (s.title === undefined || s.title === null || isTitle(s.title)) && (s.runs === undefined || list(s.runs, runLine)))) throw bad();
   if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
     strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
   if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&

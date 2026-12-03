@@ -72,8 +72,10 @@ hold a mission back: a run is a record, the mission is the work.
 What the orchestrator does not do itself it finds afterwards. A release by the
 human (`forge team release`) leaves a sub-task `in-dev` that nobody holds: the
 orchestrator sets it back to `ready`, as before, and closes its open run
-`released`. An executor holds one mission at a time: before a new run of an
-executor, its run left open on the ticket closes `released`. An assign the host
+`released`. An executor holds one mission at a time, and a sub-task has one
+mission at a time: before a new run, the run its executor left open on the
+ticket and any run left open on its sub-task (a QA released by the human and
+taken again by another executor) close `released`. An assign the host
 accepted but whose answer was lost opens its run at the next turn, when the
 orchestrator finds the sub-task held (a crash between the assign and the
 run's opening leaves the mission without a run).
@@ -82,8 +84,7 @@ run's opening leaves the mission without a run).
 defect gets a title forge writes, never the defect's text: the QA is a
 developer, and nothing a developer writes becomes a value the console reads as
 a fact. `Fix of T-3.2: <its title>` (or `Fix of T-3.2` when that sub-task has
-no title); a defect of the whole ticket, `Fix of T-3`. The same when the Pilot
-gives no title to a fix.
+no title); a defect of the whole ticket, `Fix of T-3`.
 
 **Decision 79: the comment's sub-task comes from the orchestrator.** A
 developer's report: the sub-task it hands in. The QA's report and the verdict:
@@ -116,6 +117,31 @@ neither does.
 
 The JSON readings (`updatedAt`, `waitingSince`, a sub-task's `title` and runs,
 a comment's `subtask` read from the connector) and the removal of
-`comment-subtasks.ts` come in the next pull request. The codes of the
+`comment-subtasks.ts` come in the next pull request (section 6). The codes of the
 orchestrator's problems and the diagnostic on standard error are in their own
 pull request.
+
+## 6. The readings (the second pull request)
+
+**Decision 81: `waitingSince` from times forge wrote.** By `awaits`: the
+`at` of the oldest open request; the `at` of the last QA verdict that sent
+the ticket to `human-review` (`to human review` or `held for the human`);
+for `merge`, the `at` of a note the orchestrator now writes when `shipped`
+moves the ticket to `pr-review` (`[forge ship] <n> pull requests`, author
+`orchestrator`, sub-task `null`), since nothing kept the time of the
+shipping. Either counts only when it is forge's last step on the ticket (a
+verdict or a shipping): a ticket set to `human-review` or `pr-review` by hand
+after a later step, or shipped before the note, has `null`, never a time
+guessed from another one (`updatedAt` included). The note is written once: a
+`shipped` sent again finds it as the last step. Dates compare by their value,
+and one that is not a date gives `null`.
+
+**Decision 82: the detail gains `awaits` too.** `waitingSince` reads through
+`awaits`; the detail had `held` but not `awaits`, which it now gives by the
+same rule as the list.
+
+**Decision 83: a sub-task's runs in the detail** are `{id, executor, kind,
+startedAt, endedAt, outcome}`, oldest first: the ticket and the sub-task are
+those of the element holding them. A control older than the host (between
+`forge update` and `forge team up`) gives no runs, no titles and no
+`updatedAt`: `[]`, `null` and `null`.

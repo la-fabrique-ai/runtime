@@ -12,6 +12,7 @@ import { setLinksOnHost, writeBriefOnHost } from "../cli/lib/briefs-host.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../cli/lib/orchestrator/links.ts";
+import { verdictText } from "../cli/lib/orchestrator/verdicts.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "forge-channel-"));
@@ -862,4 +863,56 @@ test("tickets: each ticket's sub-tasks are read once", async () => {
   d.tickets = counted as typeof tickets;
   await ask(d, { op: "tickets" });
   assert.equal(reads, (await tickets.listTickets({})).tickets.length);
+});
+
+// #240, lot 3, PR B : depuis quand le ticket a changé, et depuis quand il attend l'humain.
+test("tickets: updatedAt from the connector, and waitingSince by what the ticket awaits", async () => {
+  const { d, tickets } = await setup();
+  await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "And the order?" });
+  const oldest = (await tickets.listRequests({ ticket: "T-1", open: true })).map((r) => r.at).sort()[0];
+  const review = await tickets.createTicket({ title: "R", description: "d", repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: review.id, status: "human-review" });
+  const verdict = await tickets.addComment({ ticket: review.id, author: "orchestrator", kind: "note", subtask: null,
+    text: verdictText(4, { verdict: "ok", defects: [], ran: [] }, "to human review", 1) });
+  // Sent to human-review without a verdict (a ticket from before, or by hand): nobody knows since when.
+  const bare = await tickets.createTicket({ title: "B", description: "d", repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: bare.id, status: "human-review" });
+  const idle = await tickets.createTicket({ title: "I", description: "d", repositories: [{ name: "web", base: "main" }] });
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; updatedAt: string; waitingSince: string | null }[] };
+  const since = Object.fromEntries(r.tickets.map((t) => [t.id, t.waitingSince]));
+  assert.deepEqual(since, { "T-1": oldest, [review.id]: verdict.at, [bare.id]: null, [idle.id]: null });
+  for (const t of r.tickets) assert.equal(t.updatedAt, (await tickets.getTicket({ id: t.id })).updatedAt);
+});
+
+test("shipped writes one [forge ship] note when the ticket goes to pr-review, and waitingSince is its time", async () => {
+  const { d, tickets } = await reviewed();
+  for (const q of await tickets.listRequests({ ticket: "T-1", open: true })) await tickets.answerRequest({ ticket: "T-1", id: q.id, text: "50" });
+  await human(d, { op: "shipped", id: "T-1", prs: PRS });
+  await human(d, { op: "shipped", id: "T-1", prs: PRS });
+  const notes = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge ship] "));
+  assert.deepEqual(notes.map((c) => [c.author, c.kind, c.subtask, c.text]), [["orchestrator", "note", null, "[forge ship] 2 pull requests\n"]]);
+  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; awaits: string; waitingSince: string | null }[] };
+  const t1 = r.tickets.find((t) => t.id === "T-1")!;
+  assert.deepEqual([t1.awaits, t1.waitingSince], ["merge", notes[0]!.at]);
+});
+
+test("ticket: the reply holds the ticket's runs", async () => {
+  const { d, tickets } = await setup();
+  const run = await tickets.openRun({ ticket: "T-1", subtask: "T-1.1", executor: "agent-executor-1", kind: "dev" });
+  const r = await ask(d, { op: "ticket", id: "T-1" }) as unknown as { runs: unknown[] };
+  assert.deepEqual(r.runs, [run]);
+});
+
+// Relecture de la PR B : un shipped retenté après un statut qui n'a pas pu s'écrire n'écrit pas une seconde note.
+test("shipped sent again after its status write failed: still one [forge ship] note", async () => {
+  const { d, tickets } = await reviewed();
+  let fail = true;
+  d.tickets = { ...tickets, setTicketStatus: async (a) => {
+    if (fail) { fail = false; throw new ConnectorError("disk full"); }
+    return tickets.setTicketStatus(a);
+  } };
+  await human(d, { op: "shipped", id: "T-1", prs: PRS });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge ship] ")).length, 1);
 });

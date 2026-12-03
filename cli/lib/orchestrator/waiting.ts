@@ -1,0 +1,55 @@
+// Ce que le ticket attend de l'humain, et depuis quand (#240) : la règle de
+// docs/reading.md (« What "waits for the human" means »), lue par la liste du
+// canal et par le ticket entier de l'hôte.
+import { isIsoDate, type Comment, type Request } from "../tickets/model.ts";
+import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
+
+export type Awaits = "answer" | "review" | "merge" | null;
+
+// Retenu après deux QA, une revue ; une demande sans réponse ; la revue ; la
+// fusion de ses PR.
+export function awaitsOf(status: string, waiting: number, held: boolean): Awaits {
+  if (held) return "review";
+  if (waiting > 0) return "answer";
+  if (status === "human-review") return "review";
+  if (status === "pr-review") return "merge";
+  return null;
+}
+
+// La note que l'orchestrateur écrit quand un ticket livré passe `pr-review`
+// (lot 3, PR B) : le moment de la livraison, que rien d'autre ne garde.
+const SHIP_LINE = /^\[forge ship\] /;
+export const shipText = (prs: number): string => `[forge ship] ${prs} pull request${prs === 1 ? "" : "s"}\n`;
+
+const byOrchestrator = (c: Comment, line: RegExp): boolean =>
+  c.author === VERDICT_AUTHOR && c.kind === "note" && line.test(c.text.split("\n", 1)[0] ?? "");
+
+// La dernière étape de forge qui change le statut d'un ticket : un verdict de
+// QA ou une livraison. Une étape plus ancienne n'est pas celle qui l'a mis où
+// il est (un statut changé à la main depuis).
+export function lastStep(comments: Comment[]): { kind: "verdict" | "ship"; fixes: boolean; at: string } | null {
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const c = comments[i]!;
+    if (byOrchestrator(c, VERDICT_LINE)) return { kind: "verdict", fixes: /: fixes$/.test(c.text.split("\n", 1)[0]!), at: c.at };
+    if (byOrchestrator(c, SHIP_LINE)) return { kind: "ship", fixes: false, at: c.at };
+  }
+  return null;
+}
+
+const date = (v: string | null | undefined): string | null => (isIsoDate(v) ? v : null);
+
+// Depuis quand il attend : la plus ancienne demande ouverte, le verdict qui l'a
+// envoyé en human-review, ou la livraison. Écrit par forge, jamais par un
+// développeur ; null quand rien ne le dit (un ticket d'avant ce lot, un statut
+// changé à la main) ou que la date n'en est pas une.
+export function waitingSince(awaits: Awaits, open: Request[], comments: Comment[]): string | null {
+  if (awaits === "answer") {
+    const times = open.map((r) => r.at);
+    if (times.length === 0 || !times.every((t) => isIsoDate(t))) return null;
+    return times.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a));
+  }
+  const step = lastStep(comments);
+  if (awaits === "review") return step?.kind === "verdict" && !step.fixes ? date(step.at) : null;
+  if (awaits === "merge") return step?.kind === "ship" ? date(step.at) : null;
+  return null;
+}
