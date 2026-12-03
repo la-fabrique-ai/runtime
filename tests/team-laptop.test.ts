@@ -190,3 +190,15 @@ test("teamReady needs every container present, the orchestrator active and each 
   assert.equal(await ready("active", ["agent-control"]), false);
   assert.equal(await ready("inactive", ["agent-control", "agent-executor-1"]), false);
 });
+
+test("status --json relays the host's diagnostic as the one diagnostic line at the end of stderr", async () => {
+  const { runWithDiagnostic } = await import("../cli/lib/diagnostic.ts");
+  const said = "agent-control is not running: forge team up";
+  const diagnostic = JSON.stringify({ version: 1, error: { code: "unreachable", message: said } });
+  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'status' '--json'", code: 2, stderr: `${said}\n${diagnostic}\n` }] });
+  assert.equal(await runWithDiagnostic(ctx, true, (c) => cmdTeamLaptop(c, ["status"], { json: true })), 2);
+  const lines = ctx.err_lines.join("\n").split("\n");
+  const diagnostics = lines.filter((l) => l.startsWith("{"));
+  assert.deepEqual(diagnostics, [diagnostic], lines.join("\n"));
+  assert.equal(lines.at(-1), diagnostic);
+});

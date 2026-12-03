@@ -37,13 +37,25 @@ function failureOf(e: unknown): { code: FailureCode; message: string; expected?:
 
 const line = (error: object): string => JSON.stringify({ version: 1, error });
 
+// A line that is already a diagnostic: a host's, relayed by the dev machine
+// (forge team status --json), which ends its stderr with its own.
+function isDiagnostic(l: string): boolean {
+  try {
+    const v = JSON.parse(l) as { version?: unknown; error?: { code?: unknown; message?: unknown } };
+    return v.version === 1 && typeof v.error?.code === "string" && typeof v.error.message === "string";
+  } catch {
+    return false;
+  }
+}
+
 export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: Context) => Promise<number>): Promise<number> {
   let lastErr: string | null = null;
-  const tracked: Context = { ...ctx, err: (l: string) => { lastErr = l; ctx.err(l); } };
+  // The last line, not the last block: a relayed stderr comes as one block.
+  const tracked: Context = { ...ctx, err: (l: string) => { lastErr = l.replace(/\n+$/, "").split("\n").at(-1) ?? l; ctx.err(l); } };
   try {
     const code = await run(json ? tracked : ctx);
     // A command that said why on stderr and returned its code: that last line.
-    if (json && code !== 0) {
+    if (json && code !== 0 && !(lastErr !== null && isDiagnostic(lastErr))) {
       ctx.err(line({ code: code === 2 ? "unreachable" : "failed", message: lastErr ?? `exit code ${code}` }));
     }
     return code;

@@ -82,8 +82,7 @@ run's opening leaves the mission without a run).
 defect gets a title forge writes, never the defect's text: the QA is a
 developer, and nothing a developer writes becomes a value the console reads as
 a fact. `Fix of T-3.2: <its title>` (or `Fix of T-3.2` when that sub-task has
-no title); a defect of the whole ticket, `Fix of T-3`. The same when the Pilot
-gives no title to a fix.
+no title); a defect of the whole ticket, `Fix of T-3`.
 
 **Decision 79: the comment's sub-task comes from the orchestrator.** A
 developer's report: the sub-task it hands in. The QA's report and the verdict:
