@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError } from "../tickets/model.ts";
-import type { Request, Subtask, Ticket } from "../tickets/model.ts";
+import type { Request, RunKind, RunOutcome, Subtask, Ticket } from "../tickets/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "./base-messages.ts";
 import { HostError } from "./host.ts";
@@ -107,6 +107,45 @@ const codeOf = (e: unknown): ProblemCode =>
 // ou un autre refus, retenté après RETRY_AFTER_REFUSAL_MS.
 const refusalCode = (e: unknown): ProblemCode =>
   e instanceof HostError ? (isBaseMissing(e.message) ? "branch-missing" : "mission-refused") : codeOf(e);
+
+// Les passages (#240, lot 3, décision 77) : ouvert quand l'hôte accepte une
+// mission, fermé par ce qui l'a finie. Un échec est un problème, jamais une
+// mission retenue : un passage est un enregistrement, la mission est le travail.
+// Un exécuteur ne tient qu'une mission : un passage qu'il a laissé ouvert sur
+// ce ticket (une libération que l'orchestrateur n'a pas faite) finit `released`.
+async function openRunOf(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, kind: RunKind): Promise<void> {
+  await closeRuns(tickets, report, ticket, { executor }, "released");
+  try {
+    await tickets.openRun({ ticket, subtask, executor, kind });
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    say(report, "base-error", `${ticket}: ${subtask}: run not recorded: ${e.message}`);
+  }
+}
+
+// Ferme les passages ouverts du ticket qui vont avec `match` (cet exécuteur,
+// cette sous-tâche) : un évènement relu n'en trouve aucun.
+async function closeRuns(
+  tickets: Connector, report: TickReport, ticket: string, match: { executor?: string; subtask?: string }, outcome: RunOutcome,
+): Promise<void> {
+  try {
+    for (const r of await tickets.listRuns({ ticket })) {
+      if (r.endedAt !== null || (match.executor !== undefined && r.executor !== match.executor)) continue;
+      if (match.subtask !== undefined && r.subtask !== match.subtask) continue;
+      await tickets.closeRun({ ticket, id: r.id, outcome });
+    }
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    say(report, "base-error", `${ticket}: a run not closed: ${e.message}`);
+  }
+}
+
+// Une libération par l'orchestrateur, hors d'un done ou d'un ask : le passage
+// ouvert finit `released`.
+async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string): Promise<void> {
+  await host.release(executor);
+  await closeRuns(tickets, report, ticket, { executor }, "released");
+}
 
 // `forge retry <ticket>` : oublie les attentes du ticket (ses sous-tâches et sa
 // QA) ; le tour suivant les retente. Rend le nombre d'attentes oubliées.
@@ -283,7 +322,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (waiting.has(ex.mission.ticket)) {
       // Libérée seulement : la branche « in-dev tenue par personne » plus bas
       // remet sa sous-tâche `ready`, pour quand l'humain aura répondu.
-      await host.release(ex.name);
+      await releaseRun(tickets, host, report, ex.name, ex.mission.ticket);
       say(report, "notice", `${ex.mission.ticket}: ${ex.mission.subtask} on ${ex.name}: session ${ex.session} while a question waits for the human; released`);
       ex.mission = null;
       continue;
@@ -303,7 +342,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       if (!local(e)) throw e;
       continue;
     }
-    await host.release(ex.name);
+    await releaseRun(tickets, host, report, ex.name, m.ticket);
     say(report, "notice", `${m.ticket}: cancelled, ${ex.name} released`);
     ex.mission = null;
   }
@@ -315,7 +354,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // quand son ticket n'est plus en `qa`.
       if (unreadable.has(m.ticket)) continue;
       if (picture.find((p) => p.ticket.id === m.ticket)?.ticket.status !== "qa") {
-        await host.release(ex.name);
+        await releaseRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
       }
       continue;
@@ -324,7 +363,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (!s) continue;
     if (s.status === "done") {
       // Sous-tâche finie, exécuteur jamais libéré (release perdu) : on le libère.
-      await host.release(ex.name);
+      await releaseRun(tickets, host, report, ex.name, m.ticket);
       ex.mission = null;
     } else if (s.status === "ready") {
       // Tenue mais `ready` : l'hôte a accepté un assign dont la réponse s'est perdue.
@@ -334,7 +373,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       } catch (e) {
         if (!local(e)) throw e;
         say(report, codeOf(e), `${m.ticket}: ${s.id} to in-dev: ${message(e)}`);
+        continue;
       }
+      // Son passage, que l'assign sans réponse n'a pas ouvert.
+      await openRunOf(tickets, report, m.ticket, s.id, ex.name, m.kind === "rebase" ? "rebase" : "dev");
     }
   }
   // Un ticket dont toutes les sous-tâches (au moins une) sont `done` passe `qa`.
@@ -359,7 +401,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       } catch (e) {
         if (!local(e)) throw e;
         say(report, codeOf(e), `${ticket.id}: ${s.id} back to ready: ${message(e)}`);
+        continue;
       }
+      // Libérée sans l'orchestrateur (forge team release) : son passage finit `released`.
+      await closeRuns(tickets, report, ticket.id, { subtask: s.id }, "released");
     }
   }
 
@@ -521,7 +566,8 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
   // sous-tâche en première ligne (#240, lot 2).
-  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", text: reportText(s.id, ev.report) });
+  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
   report.completed.push(s.id);
@@ -552,7 +598,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // Son id, que le verdict nomme (« Report: », #240) : celui du compte rendu
   // ajouté, ou du même déjà là.
   const reportId = !last || last.author !== ev.executor || last.text !== text
-    ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", text })).id
+    ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", subtask: ev.subtask, text })).id
     : last.id;
   // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) ne compte
   // pas deux fois. Relu pendant le même passage en qa (le statut ou la
@@ -570,12 +616,13 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     outcome = decide(qa, known);
     const fixes: string[] = [];
     if (outcome === "fixes") {
-      for (const d of qa.defects) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, text: d.text })).id);
+      for (const d of qa.defects) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, title: null, text: d.text })).id);
     }
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.
-    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
+    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
@@ -590,7 +637,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
 // exécuteur tient.
 async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: TickReport): Promise<void> {
   if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
-  if (ev.mission === "qa") return onQaAsk(tickets, host, ev);
+  if (ev.mission === "qa") return onQaAsk(tickets, host, ev, report);
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
   if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
@@ -603,6 +650,7 @@ async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: Ti
   // de la demande ; plus longue, elle va dans son texte. Un retour chariot
   // (un fichier en CRLF) compte comme un saut de ligne : l'en-tête refuse les deux.
   await openOnce(tickets, ev, s.id);
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
   if (holds) await host.release(ev.executor);
   if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
 }
@@ -626,10 +674,11 @@ async function openOnce(tickets: Connector, ev: AskEvent, subtask: string): Prom
 // sous-tâche ne change : le ticket reste en `qa` et attend la réponse ; l'étape
 // de la QA la relance ensuite, la réponse dans « Questions already answered ».
 // Un ticket qui n'est plus en `qa` : rien.
-async function onQaAsk(tickets: Connector, host: HostApi, ev: AskEvent): Promise<void> {
+async function onQaAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: TickReport): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   if (ticket.status !== "qa") return;
   await openOnce(tickets, ev, ev.subtask);
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "asked");
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
 }
@@ -654,14 +703,14 @@ async function recover(
     // Une QA perdue est libérée ; tant que son ticket est en `qa`, l'étape de
     // la QA, plus bas dans le tour, la relance en QA, après le contrôle de la
     // pile (jamais une QA sur une pile périmée).
-    await host.release(ex.name);
+    await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
     if (entry?.ticket.status !== "qa") say(report, "notice", `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
     return;
   }
   const s = entry?.subtasks.find((x) => x.id === held.subtask);
   if (!entry || !s || s.status === "done") {
-    await host.release(ex.name);
+    await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
     say(report, "notice", `${held.ticket}: ${held.subtask} is no longer to do, ${ex.name} released`);
     return;
@@ -676,7 +725,7 @@ async function recover(
     say(report, "ticket-invalid", `${held.ticket}: ${e.message}`);
     return;
   }
-  await host.release(ex.name);
+  await releaseRun(tickets, host, report, ex.name, held.ticket);
   ex.mission = null;
   if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind: held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev", branch }, true, failed, report, store)) {
     ex.mission = held;
@@ -753,7 +802,6 @@ async function launch(
   }
   try {
     await host.assign(to, mission);
-    return true;
   } catch (e) {
     failed.add(s.id);
     say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
@@ -766,6 +814,8 @@ async function launch(
     }
     return false;
   }
+  await openRunOf(tickets, report, c.ticket.id, s.id, to, c.kind);
+  return true;
 }
 
 // Renvoie un ticket au rebase : la plus basse branche à rebaser `ready` avec la
@@ -778,7 +828,7 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
     if (note !== null) {
       const { comments } = await tickets.listComments({ ticket: q.ticket.id });
       if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
-        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", text: `${note}\n` });
+        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: `${note}\n` });
       }
     }
     await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
@@ -873,9 +923,10 @@ async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCand
   }
   try {
     await host.assign(to, mission);
-    return true;
   } catch (e) {
     say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }
+  await openRunOf(tickets, report, q.ticket.id, mission.subtask, to, "qa");
+  return true;
 }

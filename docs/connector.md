@@ -1,7 +1,7 @@
 # Writing a ticket connector for forge
 
 forge runs teams of Claude Code agents that work from tickets. It reads and
-writes those tickets through a **connector**: one interface, fifteen
+writes those tickets through a **connector**: one interface, eighteen
 operations. The connector that ships with forge is a folder of Markdown files
 (the *Markdown base*). This page tells you how to write a connector for
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
@@ -67,7 +67,7 @@ user on the host: converge refuses otherwise, before touching the container.
 {"op": "getTicket", "args": {"id": "T-12"}}
 ```
 
-`op` is one of the fifteen operations below; `args` is always an object, with
+`op` is one of the eighteen operations below; `args` is always an object, with
 the fields of that operation.
 
 ### The two responses
@@ -106,7 +106,7 @@ request. The file belongs to the orchestrator's user, mode `0600`.
 mkdir -p /tmp/tickets
 echo '{"op":"createTicket","args":{"title":"Try it","description":"","repositories":[{"name":"api","base":"main"}]}}' \
   | node cli/markdown-adapter.ts /tmp/tickets
-# {"ok":true,"result":{"id":"T-1","title":"Try it","description":"","status":"todo","priority":0,"repositories":[{"name":"api","base":"main"}]}}
+# {"ok":true,"result":{"id":"T-1","title":"Try it","description":"","status":"todo","priority":0,"repositories":[{"name":"api","base":"main"}],"updatedAt":"2026-12-03T08:43:15.425Z"}}
 ```
 
 It reads one line, calls `serveLine` (`cli/lib/tickets/protocol.ts`) on the
@@ -115,6 +115,10 @@ base, prints the one line `serveLine` returns, and exits 0.
 ## The records
 
 Every field is required in a result; a value that may be absent is `null`.
+forge refuses a result that lacks one: an adapter written for an older forge
+(before `updatedAt`, a request's `at`, a comment's `subtask`, a sub-task's
+`title` and the runs) must be updated before forge is, or the orchestrator
+can read no ticket.
 
 **Ticket**
 
@@ -126,6 +130,7 @@ Every field is required in a result; a value that may be absent is `null`.
 | `status` | a ticket status (below) |
 | `priority` | integer 0 to 4: 1 the most urgent, 4 the least, 0 none |
 | `repositories` | list of `{name, base}`: `name` matches `^[A-Za-z0-9._-]+$` (not starting with `-`); `base` is a branch name (`main`), or `stack:<ticket id>` (the top of another ticket's stack) |
+| `updatedAt` | string, an ISO 8601 date: the time of the ticket's last change, as your manager keeps it (a change of the ticket itself, or of what it holds: a sub-task, a request, a comment, a mission file, a run) |
 
 **Sub-task**
 
@@ -142,6 +147,7 @@ Every field is required in a result; a value that may be absent is `null`.
 | `reason` | `rebase` or `null` |
 | `branch` | a git branch name or `null` |
 | `pr` | string (a pull request URL) or `null` |
+| `title` | one line, not empty: the name of the sub-task in lists; `null` only for a sub-task your manager kept before titles existed |
 | `text` | string: what the developer does |
 
 **Request** (a question for the human)
@@ -154,6 +160,7 @@ Every field is required in a result; a value that may be absent is `null`.
 | `text` | string: the question |
 | `recommended` | string or `null`: the answer the developer recommends |
 | `answer` | string or `null`: the human's answer, `null` while it waits |
+| `at` | string, an ISO 8601 date: when the request was opened |
 
 **Comment**
 
@@ -163,8 +170,22 @@ Every field is required in a result; a value that may be absent is `null`.
 | `ticket` | the ticket id |
 | `author` | string |
 | `kind` | `answer`, `qa-report`, `link` or `note` |
+| `subtask` | the id of the sub-task it is about (one of the ticket's), or `null` for a comment about the whole ticket |
 | `at` | string, an ISO 8601 date |
 | `text` | string |
+
+**Run** (one executor's work on one sub-task, from the assign to its end)
+
+| Field | Type |
+|---|---|
+| `id` | `^[1-9][0-9]{0,8}$`, unique in the ticket |
+| `ticket` | the ticket id |
+| `subtask` | the sub-task id it works on (for a QA, the top of the stack it tests) |
+| `executor` | the executor's name, `^[A-Za-z0-9._-]{1,64}$` (`agent-executor-2`) |
+| `kind` | `dev`, `rebase` or `qa` |
+| `startedAt` | string, an ISO 8601 date: when the run was opened |
+| `endedAt` | string, an ISO 8601 date, or `null` while the run is open |
+| `outcome` | `done` (handed in), `released` (the orchestrator took the mission back), `asked` (handed back with a question for the human), or `null` while the run is open |
 
 **Mission** (the ticket's mission files): `{spec, answers, split}`, each a
 string or `null` (not written yet).
@@ -172,7 +193,7 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
-## The fifteen operations, and one optional
+## The eighteen operations, and one optional
 
 ### Read
 
@@ -184,6 +205,7 @@ and why.
 | `listRequests` | `{ticket, open?: true}` | `[Request…]` by id; with `open: true`, only those without an answer |
 | `listComments` | `{ticket, after?: <comment id>}` | `{comments: [Comment…], cursor}`: the comments of id greater than `after`, oldest first. `cursor` is the id of the last comment returned; when none is returned, it is `after` (or `null` without `after`) |
 | `readMission` | `{ticket}` | Mission |
+| `listRuns` | `{ticket}` | `[Run…]` by id |
 
 ### Write
 
@@ -191,12 +213,14 @@ and why.
 |---|---|---|
 | `createTicket` | `{title, description, priority?: 0-4, repositories: [{name, base}…]}` | the new Ticket, status `todo`, priority 0 when none is given |
 | `setTicketStatus` | `{id, status}` | the Ticket |
-| `createSubtask` | `{ticket, repository, position, rank, kind, fixes?, text}` | the new Subtask: status `ready`, `reason`, `branch` and `pr` null. `fixes` is given for a `fix`, and only for a `fix`; it names a sub-task of the same ticket |
+| `createSubtask` | `{ticket, repository, position, rank, kind, fixes?, title, text}` | the new Subtask: status `ready`, `reason`, `branch` and `pr` null. `fixes` is given for a `fix`, and only for a `fix`; it names a sub-task of the same ticket. `title` is one line, not empty |
 | `setSubtaskStatus` | `{id, status, reason?: "rebase"}` | the Subtask; `reason` is set when given, cleared (`null`) when not |
 | `setSubtaskLinks` | `{id, branch?, pr?}` | the Subtask; only the fields given change |
 | `openRequest` | `{ticket, subtask, text, recommended?}` | the new Request, `answer` null |
 | `answerRequest` | `{ticket, id, text}` | the Request with its answer. A request already answered is refused, and keeps its first answer |
-| `addComment` | `{ticket, author, kind, text}` | the new Comment |
+| `addComment` | `{ticket, author, kind, subtask?, text}` | the new Comment, dated now; `subtask` (a sub-task of the ticket) when the comment is about one, `null` when it is not given |
+| `openRun` | `{ticket, subtask, executor, kind}` | the new Run, `startedAt` now, `endedAt` and `outcome` null |
+| `closeRun` | `{ticket, id, outcome}` | the Run, `endedAt` now. A run already closed is refused, and keeps its first outcome |
 | `writeMission` | `{ticket, file: "spec" \| "answers" \| "split", text}` | the Mission, all three files, after the write |
 
 There is no deletion. A ticket leaves the work by its status (`done`,
@@ -262,14 +286,21 @@ The conformance suite checks each of them:
   `[forge qa] …`) bound the QA/fix loop (spec decision 36). A comment written
   by someone in your ticket manager must never come back under an author forge
   writes as (`orchestrator`, `pilot`, `peer`, an executor's name).
+- A sub-task's `title`, a comment's `subtask` and a request's `at` come back
+  as they were given or set; a ticket's `updatedAt` never goes back after a
+  write of the ticket.
+- `closeRun` closes a run once: a second close is refused. `listRuns` gives the
+  runs by id, open ones included.
 - `setSubtaskStatus` without `reason` clears the reason; `setSubtaskLinks`
   touches only the fields it is given (not the status, not the text).
-- **An unknown ticket, sub-task or request is a refusal** (`ok: false`), for
-  every operation, a read included: never an empty list, never a crash.
-- A status, kind, reason, mission file or priority outside the vocabulary is
-  refused, and so is a `fixes` on an `implementation`, a `fix` without
-  `fixes`, or a sub-task in a repository its ticket does not list. Nothing is
-  written by a refused request.
+- **An unknown ticket, sub-task, request or run is a refusal** (`ok: false`),
+  for every operation, a read included: never an empty list, never a crash. A
+  comment or a run on a sub-task of another ticket is refused too.
+- A status, kind, reason, mission file, priority, run kind or run outcome
+  outside the vocabulary is refused, and so are a title that is empty or more
+  than one line, a `fixes` on an `implementation`, a `fix` without `fixes`, and
+  a sub-task in a repository its ticket does not list. Nothing is written by a
+  refused request.
 
 ## Who writes what, and whom to trust
 
@@ -277,7 +308,7 @@ The conformance suite checks each of them:
 manager. The Pilot (forge's session with the human) writes the mission files
 and, after the human's approval, the sub-tasks; it creates a ticket only for a
 non-blocking point of a review. The orchestrator writes statuses, requests and
-comments. forge never deletes anything.
+comments, and opens and closes runs. forge never deletes anything.
 
 **The source is trusted** (decision 24). What comes from the ticket manager (a
 sub-task, an answer) is treated as coming from the team. Making sure of who may

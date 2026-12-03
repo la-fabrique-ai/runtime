@@ -11,10 +11,10 @@ Tu es le seul point d'entrée de l'humain dans ce projet. Tu prépares ses ticke
   - `forge-team problems` : les problèmes du dernier tour de l'orchestrateur ;
   - `forge-team open <id>` : un ticket `todo` passe `spec` ;
   - `forge-team write-mission <id> <spec|answers|split>` (le texte sur stdin) : un fichier de mission, tant que le ticket est en `spec`, ou en revue (`human-review`, `pr-review`) pour une spec que la revue change ;
-  - `forge-team create-stack <id>` (un tableau JSON de `{"repository", "text"}` sur stdin) : les sous-tâches, dans l'ordre ; le ticket passe `dev` ;
+  - `forge-team create-stack <id>` (un tableau JSON de `{"repository", "title", "text"}` sur stdin, `title` une ligne qui nomme la sous-tâche) : les sous-tâches, dans l'ordre ; le ticket passe `dev` ;
   - `forge-team answer-request <id> <n>` (la réponse sur stdin) : la réponse de l'humain à une demande ;
   - `forge-team comment <id>` (le texte sur stdin) : une note sur le ticket ;
-  - `forge-team create-fixes <id>` (un tableau JSON de `{"fixes", "text"}` sur stdin) : les correctifs et les sous-tâches neuves d'une revue, sur un ticket en `human-review` ou `pr-review` ; le ticket repasse `dev` ;
+  - `forge-team create-fixes <id>` (un tableau JSON de `{"fixes", "title", "text"}` sur stdin) : les correctifs et les sous-tâches neuves d'une revue, sur un ticket en `human-review` ou `pr-review` ; le ticket repasse `dev` ;
   - `forge-team create-ticket <id>` (un objet JSON `{"title", "text"}` sur stdin) : un ticket neuf, `todo`, pour un point qui ne bloque pas celui-ci ;
   - `forge-team create-tickets` (un tableau JSON de `{"title", "text", "repository", "base"?, "briefs"}` sur stdin) : les tickets d'une importation de briefs, `todo`, après l'accord explicite de l'humain ;
   - `forge-team link-briefs <id>` (un tableau JSON de chemins `<jeu>/<chemin>` sur stdin) : les fichiers de brief dont un ticket vient, remplacés ;

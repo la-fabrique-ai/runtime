@@ -131,17 +131,29 @@ export async function stoppedByBrief(tickets: Connector, t: Ticket): Promise<boo
   return (await tickets.listRequests({ ticket: t.id, open: true })).some(isBriefChange);
 }
 
-type StackItem = { repository: string; text: string };
+type StackItem = { repository: string; title: string; text: string };
+
+// Le titre d'une sous-tâche, que le Pilote écrit (#240, lot 3) : une ligne non
+// vide, sans caractère de contrôle, TITLE_MAX octets au plus.
+function title(v: unknown, what: string): string {
+  if (typeof v !== "string" || v.trim() === "" || CONTROL.test(v) || Buffer.byteLength(v, "utf8") > TITLE_MAX) {
+    throw new ChannelError(`${what} must be one line of 1 to ${TITLE_MAX} bytes`);
+  }
+  return v;
+}
 
 function stackItems(v: unknown): StackItem[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > STACK_MAX) {
     throw new ChannelError(`create-stack: subtasks must be a list of 1 to ${STACK_MAX} sub-tasks`);
   }
   return v.map((x, i) => {
-    if (!isObj(x) || Object.keys(x).length !== 2 || !isRepoName(x.repository)) {
-      throw new ChannelError(`create-stack: sub-task ${i + 1} must be {"repository", "text"}`);
+    if (!isObj(x) || Object.keys(x).length !== 3 || !isRepoName(x.repository) || !("title" in x)) {
+      throw new ChannelError(`create-stack: sub-task ${i + 1} must be {"repository", "title", "text"}`);
     }
-    return { repository: x.repository, text: text(x.text, `create-stack: the text of sub-task ${i + 1}`) };
+    return {
+      repository: x.repository, title: title(x.title, `create-stack: the title of sub-task ${i + 1}`),
+      text: text(x.text, `create-stack: the text of sub-task ${i + 1}`),
+    };
   });
 }
 
@@ -653,7 +665,8 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<Chann
   const { comments } = await tickets.listComments({ ticket: id });
   const known = mergedOf(comments);
   const fresh = [...new Set(raw as string[])].filter((x) => !known.has(x));
-  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text: mergedText(fresh) });
+  // Sur une seule sous-tâche, il en parle ; sur plusieurs, il parle du ticket (#240, lot 3).
+  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
   for (const x of fresh) known.add(x);
   d.log(`pr-states ${id}: ${fresh.length} merged`);
   const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
@@ -731,14 +744,14 @@ async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<C
     }
     const marker = `[github ${key}]`;
     const from = `From ${author === null ? "the human" : author}${subtask === null ? "" : `, on sub-task ${subtask}`}${where === null ? "" : ` (${where})`}:`;
-    return { marker, text: `${marker}\n${from}\n\n${text}` };
+    return { marker, subtask: subtask as string | null, text: `${marker}\n${from}\n\n${text}` };
   });
   // Une fois chacun : la première ligne d'un commentaire déjà gardé.
   const stored = new Set((await tickets.listComments({ ticket: id })).comments.map((c) => c.text.split("\n", 1)[0]));
   let added = 0;
   for (const item of items) {
     if (stored.has(item.marker)) continue;
-    await tickets.addComment({ ticket: id, author: "peer", kind: "note", text: item.text });
+    await tickets.addComment({ ticket: id, author: "peer", kind: "note", subtask: item.subtask, text: item.text });
     stored.add(item.marker);
     added++;
   }
@@ -809,9 +822,9 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
   if (!prefix) throw new ChannelError(`create-stack: ${id} already has sub-tasks that are not the start of this list`);
   const ids = existing.map((s) => s.id);
   for (let i = existing.length; i < items.length; i++) {
-    const { repository, text: body } = items[i]!;
+    const { repository, title: name, text: body } = items[i]!;
     const position = items.slice(0, i + 1).filter((x) => x.repository === repository).length;
-    const s = await tickets.createSubtask({ ticket: id, repository, position, rank: i + 1, kind: "implementation", text: body });
+    const s = await tickets.createSubtask({ ticket: id, repository, position, rank: i + 1, kind: "implementation", title: name, text: body });
     ids.push(s.id);
   }
   await tickets.setTicketStatus({ id, status: "dev" });
@@ -836,15 +849,18 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   }
   const subtasks = await tickets.listSubtasks({ ticket: id });
   const items = raw.map((x, i) => {
-    if (!isObj(x) || Object.keys(x).length !== 2 || !("fixes" in x) || !("text" in x)) {
-      throw new ChannelError(`create-fixes: fix ${i + 1} must be {"fixes", "text"}`);
+    if (!isObj(x) || Object.keys(x).length !== 3 || !("fixes" in x) || !("title" in x) || !("text" in x)) {
+      throw new ChannelError(`create-fixes: fix ${i + 1} must be {"fixes", "title", "text"}`);
     }
     const fixes = x.fixes;
     if (fixes !== null && (typeof fixes !== "string" || resolveFixed(subtasks, fixes) === null)) {
       const named = typeof fixes === "string" && /^[A-Za-z0-9.-]{1,40}$/.test(fixes) ? fixes : "something";
       throw new ChannelError(`create-fixes: fix ${i + 1} names ${named}, which is not a sub-task of ${id}`);
     }
-    return { fixes: fixes as string | null, text: text(x.text, `create-fixes: the text of fix ${i + 1}`) };
+    return {
+      fixes: fixes as string | null, title: title(x.title, `create-fixes: the title of fix ${i + 1}`),
+      text: text(x.text, `create-fixes: the text of fix ${i + 1}`),
+    };
   });
   const ids: string[] = [];
   for (const item of items) ids.push((await addFix(tickets, ticket, item)).id);

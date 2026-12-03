@@ -33,6 +33,7 @@ fixes:
 reason:
 branch:
 pr:
+title: Refuse an empty password
 
 Refuse an empty password in the form's validation, with a test.
 ```
@@ -41,7 +42,12 @@ A ticket's `status` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`; `priority` goes from 1 (most urgent) to 4,
 0 for none; `repositories` lists `<repository>:<base branch>`. A sub-task's
 `status` is `ready`, `in-dev` or `done`; `position` is its place in its
-repository's stack, `rank` its place in the ticket.
+repository's stack, `rank` its place in the ticket; `title` is the one line
+that names it in lists, written by the Pilot (empty for a sub-task written
+before titles). The orchestrator also keeps, in the ticket's folder, its
+requests (`requests/`), its comments (`comments/`, each with the sub-task it
+is about) and the **runs** of its sub-tasks (`runs/`): which executor worked
+on which sub-task, when, and how it ended (`done`, `released`, `asked`).
 
 The orchestrator looks at the tickets in `dev`, most urgent first. For each, it
 takes the sub-task of lowest `rank` that is not `done`; when that one is

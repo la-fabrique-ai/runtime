@@ -20,6 +20,8 @@ const isConnectorError = (e: unknown): boolean => e instanceof ConnectorError;
 const idNumber = (id: string): number => Number(id.slice(id.lastIndexOf("-") + 1));
 // Priority 1 to 4 first, then 0 (none).
 const priorityKey = (p: number): number => (p === 0 ? 5 : p);
+// An ISO 8601 date and time, as the records carry them.
+const isIsoDate = (v: unknown): boolean => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v));
 
 // `opts.skip`: a reason to skip every case (an adapter that is not configured).
 export function conformance(
@@ -31,7 +33,7 @@ export function conformance(
   const newTicket = (c: Connector, over: Partial<Parameters<Connector["createTicket"]>[0]> = {}): Promise<Ticket> =>
     c.createTicket({ title: "Conformance ticket", description: "Created by the conformance suite.", repositories, ...over });
   const newSubtask = (c: Connector, ticket: string, rank: number, text = `sub-task ${rank}`) =>
-    c.createSubtask({ ticket, repository: "api", position: rank, rank, kind: "implementation", text });
+    c.createSubtask({ ticket, repository: "api", position: rank, rank, kind: "implementation", title: `Sub-task ${rank}`, text });
 
   it("createTicket gives a todo ticket, read back the same by getTicket", async (c) => {
     const below = await newTicket(c);
@@ -67,7 +69,7 @@ export function conformance(
     assert.deepEqual((await c.listSubtasks({ ticket: t.id })).map((s) => s.id), [first.id, second.id, third.id]);
     assert.deepEqual([first.ticket, first.status, first.kind, first.fixes, first.reason, first.branch, first.pr],
       [t.id, "ready", "implementation", null, null, null, null]);
-    const fix = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 40, kind: "fix", fixes: first.id, text: "fix it" });
+    const fix = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 40, kind: "fix", fixes: first.id, title: "Fix it", text: "fix it" });
     assert.deepEqual([fix.kind, fix.fixes, fix.position], ["fix", first.id, 1]);
   });
 
@@ -185,6 +187,72 @@ export function conformance(
     assert.deepEqual((await c.listSubtasks({ ticket: t.id }))[0], withPr);
   });
 
+  // #240, lot 3: what the manager keeps.
+  it("a ticket carries updatedAt, an ISO date that a write of the ticket never moves back", async (c) => {
+    const t = await newTicket(c);
+    assert.ok(isIsoDate(t.updatedAt), String(t.updatedAt));
+    assert.equal((await c.getTicket({ id: t.id })).updatedAt, t.updatedAt);
+    await c.addComment({ ticket: t.id, author: "pilot", kind: "note", text: "later" });
+    const after = await c.getTicket({ id: t.id });
+    assert.ok(Date.parse(after.updatedAt) >= Date.parse(t.updatedAt), `${after.updatedAt} < ${t.updatedAt}`);
+    assert.ok((await c.listTickets({})).tickets.find((x) => x.id === t.id)!.updatedAt === after.updatedAt);
+  });
+
+  it("createSubtask keeps its one-line title; an empty title or one of several lines is refused", async (c) => {
+    const t = await newTicket(c);
+    const s = await c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 1, kind: "implementation", title: "The list API", text: "x" });
+    assert.equal(s.title, "The list API");
+    assert.equal((await c.listSubtasks({ ticket: t.id }))[0].title, "The list API");
+    for (const title of ["", "two\nlines"]) {
+      await assert.rejects(c.createSubtask({ ticket: t.id, repository: "api", position: 2, rank: 2, kind: "implementation", title, text: "x" }),
+        isConnectorError, JSON.stringify(title));
+    }
+    assert.equal((await c.listSubtasks({ ticket: t.id })).length, 1);
+  });
+
+  it("openRequest dates the request; listRequests gives the same date", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    const r = await c.openRequest({ ticket: t.id, subtask: s.id, text: "Which?" });
+    assert.ok(isIsoDate(r.at), String(r.at));
+    await c.answerRequest({ ticket: t.id, id: r.id, text: "This." });
+    assert.equal((await c.listRequests({ ticket: t.id }))[0].at, r.at);
+  });
+
+  it("addComment keeps the sub-task it is about, or null; a sub-task of another ticket is refused", async (c) => {
+    const t = await newTicket(c);
+    const other = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    const elsewhere = await newSubtask(c, other.id, 1);
+    const on = await c.addComment({ ticket: t.id, author: "orchestrator", kind: "note", subtask: s.id, text: "on it" });
+    const whole = await c.addComment({ ticket: t.id, author: "pilot", kind: "note", text: "on the ticket" });
+    assert.deepEqual([on.subtask, whole.subtask], [s.id, null]);
+    assert.deepEqual((await c.listComments({ ticket: t.id })).comments.map((x) => x.subtask), [s.id, null]);
+    await assert.rejects(c.addComment({ ticket: t.id, author: "pilot", kind: "note", subtask: elsewhere.id, text: "x" }), isConnectorError);
+    assert.equal((await c.listComments({ ticket: t.id })).comments.length, 2);
+  });
+
+  it("a run opens with its start, closes once with its end and outcome; listRuns gives them by id", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    assert.deepEqual(await c.listRuns({ ticket: t.id }), []);
+    const run = await c.openRun({ ticket: t.id, subtask: s.id, executor: "agent-executor-1", kind: "dev" });
+    assert.deepEqual([run.ticket, run.subtask, run.executor, run.kind, run.endedAt, run.outcome], [t.id, s.id, "agent-executor-1", "dev", null, null]);
+    assert.ok(isIsoDate(run.startedAt), String(run.startedAt));
+    const qa = await c.openRun({ ticket: t.id, subtask: s.id, executor: "agent-executor-2", kind: "qa" });
+    const closed = await c.closeRun({ ticket: t.id, id: run.id, outcome: "asked" });
+    assert.deepEqual([closed.id, closed.outcome, closed.startedAt], [run.id, "asked", run.startedAt]);
+    assert.ok(isIsoDate(closed.endedAt) && Date.parse(closed.endedAt!) >= Date.parse(run.startedAt), String(closed.endedAt));
+    assert.deepEqual((await c.listRuns({ ticket: t.id })).map((x) => [x.id, x.outcome]), [[run.id, "asked"], [qa.id, null]]);
+    // Closed once: a second close is refused, and the first outcome stays.
+    await assert.rejects(c.closeRun({ ticket: t.id, id: run.id, outcome: "done" }), isConnectorError);
+    assert.equal((await c.listRuns({ ticket: t.id }))[0].outcome, "asked");
+    for (const outcome of ["done", "released"] as const) {
+      const r = await c.openRun({ ticket: t.id, subtask: s.id, executor: "agent-executor-1", kind: "rebase" });
+      assert.equal((await c.closeRun({ ticket: t.id, id: r.id, outcome })).outcome, outcome);
+    }
+  });
+
   it("an unknown ticket, sub-task or request is a ConnectorError, never another error", async (c) => {
     const t = await newTicket(c);
     const s = await newSubtask(c, t.id, 1);
@@ -197,9 +265,9 @@ export function conformance(
       ["listComments", () => c.listComments({ ticket })],
       ["readMission", () => c.readMission({ ticket })],
       ["setTicketStatus", () => c.setTicketStatus({ id: ticket, status: "dev" })],
-      ["createSubtask", () => c.createSubtask({ ticket, repository: "api", position: 1, rank: 1, kind: "implementation", text: "x" })],
+      ["createSubtask", () => c.createSubtask({ ticket, repository: "api", position: 1, rank: 1, kind: "implementation", title: "x", text: "x" })],
       ["createSubtask, unknown fixes", () =>
-        c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "fix", fixes: subtask, text: "x" })],
+        c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "fix", fixes: subtask, title: "x", text: "x" })],
       ["setSubtaskStatus", () => c.setSubtaskStatus({ id: subtask, status: "done" })],
       ["setSubtaskLinks", () => c.setSubtaskLinks({ id: subtask, branch: "agent/x" })],
       ["openRequest, unknown ticket", () => c.openRequest({ ticket, subtask: `${ticket}.1`, text: "?" })],
@@ -207,6 +275,11 @@ export function conformance(
       ["answerRequest", () => c.answerRequest({ ticket: t.id, id: "999999999", text: "x" })],
       ["addComment", () => c.addComment({ ticket, author: "pilot", kind: "note", text: "x" })],
       ["writeMission", () => c.writeMission({ ticket, file: "spec", text: "x" })],
+      ["addComment, unknown sub-task", () => c.addComment({ ticket: t.id, author: "pilot", kind: "note", subtask, text: "x" })],
+      ["listRuns", () => c.listRuns({ ticket })],
+      ["openRun, unknown ticket", () => c.openRun({ ticket, subtask: `${ticket}.1`, executor: "agent-executor-1", kind: "dev" })],
+      ["openRun, unknown sub-task", () => c.openRun({ ticket: t.id, subtask, executor: "agent-executor-1", kind: "dev" })],
+      ["closeRun, unknown run", () => c.closeRun({ ticket: t.id, id: "999999999", outcome: "done" })],
       ["getTicket, malformed id", () => c.getTicket({ id: "../x" })],
     ];
     for (const [what, call] of calls) await assert.rejects(call(), isConnectorError, what);
@@ -222,13 +295,18 @@ export function conformance(
       ["setTicketStatus", () => c.setTicketStatus({ id: t.id, status: "bogus" as "dev" })],
       ["setSubtaskStatus", () => c.setSubtaskStatus({ id: s.id, status: "bogus" as "done" })],
       ["setSubtaskStatus reason", () => c.setSubtaskStatus({ id: s.id, status: "ready", reason: "bogus" as "rebase" })],
-      ["createSubtask kind", () => c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "bogus" as "fix", text: "x" })],
-      ["createSubtask fix without fixes", () => c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "fix", text: "x" })],
+      ["createSubtask kind", () => c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "bogus" as "fix", title: "x", text: "x" })],
+      ["createSubtask fix without fixes", () => c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "fix", title: "x", text: "x" })],
       ["createSubtask fixes on an implementation", () =>
-        c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "implementation", fixes: s.id, text: "x" })],
+        c.createSubtask({ ticket: t.id, repository: "api", position: 1, rank: 2, kind: "implementation", fixes: s.id, title: "x", text: "x" })],
       ["createSubtask in a repository the ticket does not list", () =>
-        c.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 2, kind: "implementation", text: "x" })],
+        c.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 2, kind: "implementation", title: "x", text: "x" })],
       ["addComment kind", () => c.addComment({ ticket: t.id, author: "pilot", kind: "bogus" as "note", text: "x" })],
+      ["openRun kind", () => c.openRun({ ticket: t.id, subtask: s.id, executor: "agent-executor-1", kind: "bogus" as "dev" })],
+      ["closeRun outcome", async () => {
+        const r = await c.openRun({ ticket: t.id, subtask: s.id, executor: "agent-executor-1", kind: "dev" });
+        return c.closeRun({ ticket: t.id, id: r.id, outcome: "bogus" as "done" });
+      }],
       ["writeMission file", () => c.writeMission({ ticket: t.id, file: "bogus" as "spec", text: "x" })],
       ["createTicket priority", () => newTicket(c, { priority: 9 as 1 })],
     ];

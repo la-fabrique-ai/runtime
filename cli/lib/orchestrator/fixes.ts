@@ -24,7 +24,9 @@ export function resolveFixed(subtasks: Subtask[], id: string | null): Subtask | 
 // compte rendu relu ou une liste reprise ne crée rien deux fois.
 // Le fichier finit par un saut de ligne ; deux textes qui ne diffèrent que par
 // leurs sauts de ligne finaux sont le même (un correctif écrit avant compris).
-export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: string | null; text: string }): Promise<Subtask> {
+// `title` : celui du Pilote ; null (un défaut d'une QA, écrit par un développeur),
+// un titre que forge écrit, jamais tiré du texte du défaut (#240, lot 3).
+export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: string | null; title: string | null; text: string }): Promise<Subtask> {
   const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
   const fixed = resolveFixed(subtasks, a.fixes);
   const kind = fixed ? "fix" : "implementation";
@@ -34,9 +36,10 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
   const same = subtasks.find((s) => s.status !== "done" && s.status !== "cancelled" && s.kind === kind && s.fixes === fixes && bare(s.text) === bare(text));
   if (same) return same;
   const rank = subtasks.reduce((max, s) => Math.max(max, s.rank), 0) + 1;
+  const title = a.title ?? fixTitle(ticket, fixed);
   if (fixed) {
     return tickets.createSubtask({
-      ticket: ticket.id, repository: fixed.repository, position: fixed.position, rank, kind: "fix", fixes: fixed.id, text,
+      ticket: ticket.id, repository: fixed.repository, position: fixed.position, rank, kind: "fix", fixes: fixed.id, title, text,
     });
   }
   const repository = ticket.repositories[0]?.name;
@@ -44,5 +47,12 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
   // En haut de la pile, au-dessus des annulées aussi : jamais deux à une position.
   const position = subtasks.filter((s) => s.kind === "implementation" && s.repository === repository)
     .reduce((max, s) => Math.max(max, s.position), 0) + 1;
-  return tickets.createSubtask({ ticket: ticket.id, repository, position, rank, kind: "implementation", text });
+  return tickets.createSubtask({ ticket: ticket.id, repository, position, rank, kind: "implementation", title, text });
+}
+
+// Le titre d'un correctif que personne n'a nommé : la sous-tâche qu'il corrige
+// et son titre, ou le ticket pour un défaut du ticket entier.
+export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
+  if (fixed === null) return `Fix of ${ticket.id}`;
+  return fixed.title === null ? `Fix of ${fixed.id}` : `Fix of ${fixed.id}: ${fixed.title}`;
 }

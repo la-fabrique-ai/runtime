@@ -42,7 +42,7 @@ Decide with them. Then, with their explicit agreement, and in this order:
 
 1. Update the mission files: `forge-team write-mission <id> spec` (and `answers`, `split` when they change).
 2. Cancel the sub-tasks that have not started and no longer hold: `forge-team cancel-subtasks <id> <sub-task>…`. A sub-task under way, done, or handed back with a question cannot be cancelled: say so, and fix it instead.
-3. Create fixes for what is built and must change, and new sub-tasks for what is missing: `forge-team create-fixes <id>`. New sub-tasks go on top of the stack, never in the middle.
+3. Create fixes for what is built and must change, and new sub-tasks for what is missing: `forge-team create-fixes <id>`, each with its `fixes`, a `title` (one short line) and its `text`, as in the `review` skill. New sub-tasks go on top of the stack, never in the middle.
 4. Answer the request with the human's decision, in their words: `forge-team answer-request <id> <n>`. The ticket starts again; the developers get the answer with their mission.
 
 For a ticket in review (`human-review`, `pr-review`), do the same without a request: there is nothing to answer. For a ticket already `done`, propose a new ticket instead (`forge-team create-ticket`). If nothing of a ticket holds any more, tell the human they can cancel it from their machine: `forge cancel <id>`.

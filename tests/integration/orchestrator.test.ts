@@ -376,7 +376,7 @@ test("guards: a ticket made without a base starts on the repository's default br
   const id = /T-[0-9]+/.exec(made.stdout)?.[0];
   assert.ok(id, raw("create-tickets", made));
   assert.deepEqual((await base.getTicket({ id })).repositories, [{ name: REPO, base: "develop" }]);
-  await base.createSubtask({ ticket: id, repository: REPO, position: 1, rank: 1, kind: "implementation", text: "On develop." });
+  await base.createSubtask({ ticket: id, repository: REPO, position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "On develop." });
   await base.setTicketStatus({ id, status: "dev" });
   let mission: { base: string; subtask: string } | null = null;
   const deadline = Date.now() + DEADLINE_MS;
@@ -404,7 +404,7 @@ test("guards: a ticket made without a base starts on the repository's default br
   const dir = join(h!.ticketBase, "T-90");
   mkdirSync(join(dir, "subtasks"), { recursive: true });
   writeFileSync(join(dir, "ticket.md"), "id: T-90\ntitle: On docs\nstatus: spec\npriority: 0\nrepositories: docs:main\n\nOn the empty repository.\n");
-  const refused = await h!.asAiuser(CONTROL, ["forge-team", "create-stack", "T-90"], JSON.stringify([{ repository: "docs", text: "x" }]));
+  const refused = await h!.asAiuser(CONTROL, ["forge-team", "create-stack", "T-90"], JSON.stringify([{ repository: "docs", title: "x", text: "x" }]));
   assert.notEqual(refused.status, 0, raw("create-stack on an empty repository", refused));
   assert.match(refused.stderr, /docs has no commit yet: push a first commit to it, then run forge team sync docs/);
   assert.equal((await base.getTicket({ id: "T-90" })).status, "spec");
