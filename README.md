@@ -31,6 +31,28 @@ le résultat. Les agents écrivent les specs, le code et la QA.
 - 💻 **Indépendant de votre portable.** Chaque container est une machine dans
   Herdr App, et son terminal survit à la fermeture de votre portable.
 
+## Démarrage rapide
+
+**Prérequis**
+
+- 🪟 **[Herdr App](https://herdr.dev)** et **Herdr Core** (`hc`)
+- 💻 **macOS** :
+
+```bash
+brew install node git lima ansible gh
+```
+
+**Installation**
+
+```bash
+git clone https://github.com/la-fabrique-ai/runtime.git
+cd runtime
+./cli/forge init
+```
+
+`forge init` installe le reste et vous guide jusqu'à votre premier brief.
+Comptez environ une heure. [Le détail](docs/install.md) (en anglais).
+
 ## Comment tout s'articule
 
 <p align="center">
@@ -51,40 +73,6 @@ le résultat. Les agents écrivent les specs, le code et la QA.
    relire.
 7. **Livrer.** Votre machine signe le travail et ouvre les pull requests. C'est
    le seul chemin vers GitHub.
-
-## Démarrage rapide
-
-Sur un Mac (Apple Silicon), ou sur Ubuntu 24.04 (pas encore validé sur une
-vraie machine) :
-
-```bash
-git clone https://github.com/la-fabrique-ai/runtime.git
-cd runtime
-./cli/forge init
-```
-
-`forge init` vous mène de rien à un Pilote qui sait quoi construire. Il passe
-par ces étapes, dans l'ordre :
-
-1. **Outils.** Il vérifie ce qu'il vous faut et propose d'installer ce qui
-   manque avec Homebrew. Rien ne tourne avant votre oui.
-2. **Machine.** Une VM sur cette machine, ou un hôte distant donné par son
-   adresse.
-3. **Taille.** Les exécuteurs et la VM, calculés depuis la mémoire de votre
-   machine.
-4. **Installation.** Environ une heure, surtout le playbook et la construction
-   de l'image.
-5. **Projet.** Vos dépôts, leurs clones et votre dossier de briefs.
-6. **Équipe.** Les containers démarrent, et vous écrivez ce que vous voulez
-   construire.
-
-S'il s'arrête, relancez-le : il reprend à la première étape qui n'est pas
-faite. Chaque étape est décrite dans [Installing Runtime](docs/install.md)
-(en anglais).
-
-**Il vous faut** Node.js 24+, git, une clé SSH acceptée par GitHub dans votre
-agent SSH, [Herdr App](https://herdr.dev) avec son `hc`, et un compte Claude.
-`forge init` installe le reste, ou vous dit comment.
 
 ## Du brief à la pull request
 
