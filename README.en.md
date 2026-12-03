@@ -15,6 +15,19 @@ container, on a hardened VM that you drive from your own machine with
 [Herdr App](https://herdr.dev). You write the brief and review the result.
 The agents write the specs, the code and the QA.
 
+## Why Runtime
+
+- 🔒 **Sealed by design.** The agents hold no SSH key and no GitHub credential,
+  and they never push. Only one command, on your machine, publishes anything.
+- 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
+  and sub-tasks with you, and an orchestrator hands each one to a free executor.
+- 🧪 **Tested before you look.** Each finished ticket goes through QA on its
+  own. Defects become fixes, and a ticket that keeps failing comes back to you.
+- 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
+  on GitHub, re-signed with your key.
+- 💻 **Independent of your laptop.** Each container is a machine in Herdr App,
+  and its terminal survives your laptop closing.
+
 ## Quick start
 
 On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
@@ -34,19 +47,6 @@ Every step is in [Installing Runtime](docs/install.md).
 **You need** Node.js 24+, git, an SSH key that GitHub accepts in your SSH
 agent, [Herdr App](https://herdr.dev) with its `hc`, and a Claude account.
 `forge init` installs or points to everything else.
-
-## Why Runtime
-
-- 🔒 **Sealed by design.** The agents hold no SSH key and no GitHub credential,
-  and they never push. Only one command, on your machine, publishes anything.
-- 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
-  and sub-tasks with you, and an orchestrator hands each one to a free executor.
-- 🧪 **Tested before you look.** Each finished ticket goes through QA on its
-  own. Defects become fixes, and a ticket that keeps failing comes back to you.
-- 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
-  on GitHub, re-signed with your key.
-- 💻 **Independent of your laptop.** Each container is a machine in Herdr App,
-  and its terminal survives your laptop closing.
 
 ## How it fits together
 

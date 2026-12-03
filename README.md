@@ -15,6 +15,22 @@ propre container Incus isolé, sur une VM durcie que vous pilotez depuis votre
 machine avec [Herdr App](https://herdr.dev). Vous écrivez le brief et relisez
 le résultat. Les agents écrivent les specs, le code et la QA.
 
+## Pourquoi Runtime
+
+- 🔒 **Isolé par construction.** Les agents n'ont ni clé SSH ni accès GitHub,
+  et ne poussent jamais. Une seule commande, sur votre machine, publie quoi que
+  ce soit.
+- 🎫 **Piloté par tickets.** Un agent Pilote transforme votre brief en tickets,
+  specs et sous-tâches avec vous, et un orchestrateur confie chacune à un
+  exécuteur libre.
+- 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe seul en
+  QA. Les défauts deviennent des correctifs, et un ticket qui échoue encore
+  revient vers vous.
+- 📚 **Empilé et relisible.** Une pull request par sous-tâche, empilées sur
+  GitHub, re-signées avec votre clé.
+- 💻 **Indépendant de votre portable.** Chaque container est une machine dans
+  Herdr App, et son terminal survit à la fermeture de votre portable.
+
 ## Démarrage rapide
 
 Sur un Mac (Apple Silicon), ou sur Ubuntu 24.04 (pas encore validé sur une
@@ -34,22 +50,6 @@ Le détail est dans [Installing Runtime](docs/install.md) (en anglais).
 **Il vous faut** Node.js 24+, git, une clé SSH acceptée par GitHub dans votre
 agent SSH, [Herdr App](https://herdr.dev) avec son `hc`, et un compte Claude.
 `forge init` installe le reste, ou vous dit comment.
-
-## Pourquoi Runtime
-
-- 🔒 **Isolé par construction.** Les agents n'ont ni clé SSH ni accès GitHub,
-  et ne poussent jamais. Une seule commande, sur votre machine, publie quoi que
-  ce soit.
-- 🎫 **Piloté par tickets.** Un agent Pilote transforme votre brief en tickets,
-  specs et sous-tâches avec vous, et un orchestrateur confie chacune à un
-  exécuteur libre.
-- 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe seul en
-  QA. Les défauts deviennent des correctifs, et un ticket qui échoue encore
-  revient vers vous.
-- 📚 **Empilé et relisible.** Une pull request par sous-tâche, empilées sur
-  GitHub, re-signées avec votre clé.
-- 💻 **Indépendant de votre portable.** Chaque container est une machine dans
-  Herdr App, et son terminal survit à la fermeture de votre portable.
 
 ## Comment tout s'articule
 
