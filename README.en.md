@@ -15,6 +15,26 @@ container, on a hardened VM that you drive from your own machine with
 [Herdr App](https://herdr.dev). You write the brief and review the result.
 The agents write the specs, the code and the QA.
 
+## Quick start
+
+On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
+machine):
+
+```bash
+git clone https://github.com/la-fabrique-ai/runtime.git
+cd runtime
+./cli/forge init
+```
+
+`forge init` takes you from nothing to a Pilot that knows what to build: the
+tools, the machine, its size, the install (about an hour), the project, then
+the team. It runs nothing without your yes, and resumes where it stopped.
+Every step is in [Installing Runtime](docs/install.md).
+
+**You need** Node.js 24+, git, an SSH key that GitHub accepts in your SSH
+agent, [Herdr App](https://herdr.dev) with its `hc`, and a Claude account.
+`forge init` installs or points to everything else.
+
 ## Why Runtime
 
 - 🔒 **Sealed by design.** The agents hold no SSH key and no GitHub credential,
@@ -45,35 +65,6 @@ The agents write the specs, the code and the QA.
 6. **Fetch.** You bring their branches into your own clone to review them.
 7. **Ship.** Your machine signs the work and opens the pull requests. This is
    the only path to GitHub.
-
-## Quick start
-
-On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
-machine):
-
-```bash
-git clone https://github.com/la-fabrique-ai/runtime.git
-cd runtime
-./cli/forge init
-```
-
-`forge init` takes you from nothing to a Pilot that knows what to build. It
-works through these steps in order:
-
-1. **Tools.** It checks what you need and offers to install what is missing
-   with Homebrew. Nothing runs before you say yes.
-2. **Machine.** A VM on this machine, or a remote host given by its address.
-3. **Size.** The executors and the VM, computed from your machine's memory.
-4. **Install.** About an hour, most of it the playbook and the image build.
-5. **Project.** Your repositories, their clones, and your briefs folder.
-6. **Team.** The containers start, and you write what you want built.
-
-If it stops, run it again: it resumes at the first step that is not done.
-Every step is in [Installing Runtime](docs/install.md).
-
-**You need** Node.js 24+, git, an SSH key that GitHub accepts in your SSH
-agent, [Herdr App](https://herdr.dev) with its `hc`, and a Claude account.
-`forge init` installs or points to everything else.
 
 ## From brief to pull request
 
