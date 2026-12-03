@@ -59,5 +59,7 @@ test("forge hosts is a laptop command; --yes goes with cancel only; fetch --json
   assert.match(yes.stderr, /^Error: --yes only goes with cancel: forge cancel <ticket> --yes$/m);
   const fetch = forge(["fetch", "--json"], "laptop");
   assert.equal(fetch.status, 1);
-  assert.match(fetch.stderr, /^Error: forge fetch --json needs a ticket: forge fetch <ticket> --json$/m);
+  // With --json, the diagnostic line (#240, lot 3).
+  assert.deepEqual(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).error,
+    { code: "usage", message: "forge fetch --json needs a ticket: forge fetch <ticket> --json" });
 });

@@ -4,6 +4,7 @@
 // reply is checked field by field before anything is shown.
 import { isCommentId, isSubtaskId } from "../tickets/model.ts";
 import { ForgeError, type Context } from "../context.ts";
+import { VersionMismatch } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
 import { remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
@@ -86,7 +87,7 @@ async function ask(ctx: Context, host: LaptopHost, argv: string[], what: string)
   }
   if (!isObj(value)) throw new ForgeError(`${host.name} answered something that is not ${what}`);
   if (value.version !== 1) {
-    throw new ForgeError(`${host.name} answers version ${JSON.stringify(value.version)} of ${what}, not 1: update forge on this machine or on ${host.name}`);
+    throw new VersionMismatch(`${host.name} answers version ${JSON.stringify(value.version)} of ${what}, not 1: update forge on this machine or on ${host.name}`, 1, value.version ?? null);
   }
   return { raw, value };
 }

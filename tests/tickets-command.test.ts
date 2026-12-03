@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTicket, cmdTickets } from "../cli/lib/commands/tickets.ts";
 import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
+import { VersionMismatch } from "../cli/lib/diagnostic.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 
@@ -92,7 +93,8 @@ test("forge briefs show: a file that is not text gets its size and a hint, never
 
 test("a reply of another version is refused with the update hint; a host exit 2 gives 2 and nothing on stdout", async () => {
   const v2 = fakeContext({ rules: [hostSays("tickets-read", `${JSON.stringify({ version: 2, tickets: [], problems: [] })}\n`)] });
-  await assert.rejects(cmdTickets(v2, [], { host: "forge-local" }), /update forge on this machine or on forge-local/);
+  await assert.rejects(cmdTickets(v2, [], { host: "forge-local" }), (e: unknown) =>
+    e instanceof VersionMismatch && e.expected === 1 && e.received === 2 && /update forge on this machine or on forge-local/.test(e.message));
   const down = fakeContext({ rules: [hostSays("tickets-read", "", 2, "agent-control is not running: forge team up\n")] });
   assert.equal(await cmdTickets(down, [], { host: "forge-local", json: true }), 2);
   assert.deepEqual(down.out_lines, []);
