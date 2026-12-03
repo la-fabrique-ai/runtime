@@ -1,5 +1,5 @@
 ---
-- name: Check the external interface
+- name: Check the external and SSH interfaces
   ansible.builtin.import_tasks: check_interface.yml
 
 - name: Remove UFW (a single tool writes into netfilter, nftables)

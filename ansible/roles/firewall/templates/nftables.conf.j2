@@ -41,7 +41,8 @@ table inet forge_host {
 	}
 {% endif %}
 
-	# New SSH connections on the external interface land here.
+{% set ssh_interface_label = 'external' if firewall_ssh_interface == firewall_external_interface else 'configured SSH' %}
+	# New SSH connections on the {{ ssh_interface_label }} interface land here.
 	chain ssh {
 {% if firewall_rate_limit | bool %}
 		update @ssh_meter_v4 { ip saddr limit rate over {{ firewall_ssh_rate }} burst {{ firewall_ssh_burst }} packets } drop
@@ -80,8 +81,8 @@ table inet forge_host {
 		iifname "{{ firewall_bridge }}" udp dport 67 accept
 		iifname "{{ firewall_bridge }}" meta l4proto { tcp, udp } th dport 53 accept
 
-		# SSH, on the external interface only.
-		iifname "{{ firewall_external_interface }}" tcp dport {{ forge_ssh_port }} ct state new jump ssh
+		# SSH, on the {{ ssh_interface_label }} interface only.
+		iifname "{{ firewall_ssh_interface }}" tcp dport {{ forge_ssh_port }} ct state new jump ssh
 	}
 
 	chain forward {

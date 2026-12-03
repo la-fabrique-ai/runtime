@@ -14,7 +14,7 @@
 
 # Before anything changes on the host: SSH must arrive on the interface the
 # firewall will open it on.
-- name: Check the firewall's external interface
+- name: Check the firewall's external and SSH interfaces
   ansible.builtin.include_role:
     name: firewall
     tasks_from: check_interface.yml
