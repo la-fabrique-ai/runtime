@@ -1,0 +1,57 @@
+// With --json, a failure ends standard error with one line a console reads
+// (#240, lot 3): {"version": 1, "error": {"code", "message"}}, plus `expected`
+// and `received` for a version mismatch. The exit codes do not change: 2 when
+// a host does not answer, 1 for anything else. Without --json, nothing changes.
+import type { Context } from "./context.ts";
+import { ForgeError } from "./context.ts";
+import { HostUnreachable } from "./laptop/remote.ts";
+
+// A reply of another version than the one this forge reads.
+export class VersionMismatch extends ForgeError {
+  readonly expected: number;
+  readonly received: unknown;
+  constructor(message: string, expected: number, received: unknown) {
+    super(message);
+    this.expected = expected;
+    this.received = received;
+  }
+}
+
+// The command line itself is wrong: an unknown option, an option with the wrong
+// command, a missing argument caught before the command runs.
+export class UsageError extends ForgeError {}
+
+// The codes, a closed list here; docs/reading.md tells a console to read an
+// unknown one as `failed`.
+export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal";
+
+function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown } {
+  const message = e instanceof Error ? e.message : String(e);
+  if (e instanceof VersionMismatch) return { code: "version-mismatch", message, expected: e.expected, received: e.received };
+  if (e instanceof UsageError) return { code: "usage", message };
+  if (e instanceof HostUnreachable) return { code: "unreachable", message };
+  // Not a ForgeError: forge did not expect it, a bug.
+  if (!(e instanceof ForgeError)) return { code: "internal", message };
+  return { code: "failed", message };
+}
+
+const line = (error: object): string => JSON.stringify({ version: 1, error });
+
+export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: Context) => Promise<number>): Promise<number> {
+  let lastErr: string | null = null;
+  const tracked: Context = { ...ctx, err: (l: string) => { lastErr = l; ctx.err(l); } };
+  try {
+    const code = await run(json ? tracked : ctx);
+    // A command that said why on stderr and returned its code: that last line.
+    if (json && code !== 0) {
+      ctx.err(line({ code: code === 2 ? "unreachable" : "failed", message: lastErr ?? `exit code ${code}` }));
+    }
+    return code;
+  } catch (e) {
+    // The "Error: " prefix is added here, once: a ForgeError carries its message alone.
+    if (json) ctx.err(line(failureOf(e)));
+    else ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);
+    // A host that does not answer: 2, as forge tickets.
+    return e instanceof HostUnreachable ? 2 : 1;
+  }
+}

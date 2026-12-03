@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
+import { VersionMismatch } from "../diagnostic.ts";
 import { isSetName } from "../briefs.ts";
 import { SIZE } from "../config-fields.ts";
 import { printable, printableText } from "../printable.ts";
@@ -52,7 +53,8 @@ async function hostLine(ctx: Context, host: LaptopHost, argv: string[], input?: 
   const raw = r.stdout.trim().split("\n").at(-1) ?? "";
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new ForgeError(`${host.name} answered something that is not forge team ${argv[0]}'s line`); }
-  if (!isObj(value) || value.version !== 1) throw new ForgeError(`${host.name} answers another version of forge team ${argv[0]}: update forge on this machine or on ${host.name}`);
+  if (!isObj(value)) throw new ForgeError(`${host.name} answers another version of forge team ${argv[0]}: update forge on this machine or on ${host.name}`);
+  if (value.version !== 1) throw new VersionMismatch(`${host.name} answers another version of forge team ${argv[0]}: update forge on this machine or on ${host.name}`, 1, value.version ?? null);
   return { raw, value };
 }
 

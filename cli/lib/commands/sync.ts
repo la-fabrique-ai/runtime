@@ -9,6 +9,7 @@
 // `--watch [<minutes>]` repeats it; `--json` prints one line per pass.
 import { homedir } from "node:os";
 import { ForgeError, type Context } from "../context.ts";
+import { VersionMismatch } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
 import { prState } from "../laptop/pr.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../laptop/reading.ts";
@@ -124,7 +125,11 @@ async function readRepositories(ctx: Context, host: LaptopHost): Promise<{ name:
     v = null;
   }
   const list = (v as { version?: unknown; repositories?: unknown } | null)?.repositories;
-  if ((v as { version?: unknown } | null)?.version !== 1 || !Array.isArray(list) ||
+  const version = (v as { version?: unknown } | null)?.version;
+  if (typeof version === "number" && version !== 1) {
+    throw new VersionMismatch(`${host.name} answers version ${version} of a list of repositories, not 1: update forge on this machine or on ${host.name}`, 1, version);
+  }
+  if (version !== 1 || !Array.isArray(list) ||
     !list.every((x) => typeof x === "object" && x !== null && typeof x.name === "string" && typeof x.deployKey === "boolean")) {
     throw new ForgeError(`${host.name} answered something that is not a list of repositories: update forge on this machine or on ${host.name}`);
   }

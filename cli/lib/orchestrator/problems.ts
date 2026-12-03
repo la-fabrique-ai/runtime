@@ -5,13 +5,32 @@
 // pas ; `retryAt` : l'instant (ISO) de la prochaine tentative d'une mission refusée.
 import { isTicketId } from "../tickets/model.ts";
 
-export type Problem = { ticket: string | null; subtask: string | null; text: string; retryAt: string | null };
+// Le code de chaque problème (#240, lot 3), rangé par ce que l'humain doit
+// faire ; docs/reading.md les décrit. La liste est ouverte : une console lit
+// un code qu'elle ne connaît pas comme `other`.
+export const PROBLEM_CODES = [
+  "branch-missing", // pousser la branche de base (ou un premier commit), puis forge team sync
+  "repository-refresh", // le miroir d'un dépôt à clé de déploiement ne se rafraîchit pas : la clé
+  "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
+  "session-blocked", // l'agent attend une réponse à son écran : hc read
+  "session-silent", // une session muette depuis des minutes : lire son écran
+  "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
+  "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire
+  "mission-refused", // l'hôte a refusé une mission, retentée à retryAt : forge retry
+  "host-error", // l'API de l'hôte a échoué : forge team status
+  "internal", // un bug de forge : le signaler
+  "notice", // rien à faire : un évènement ignoré, un exécuteur libéré
+  "other",
+] as const;
+export type ProblemCode = (typeof PROBLEM_CODES)[number];
+
+export type Problem = { ticket: string | null; subtask: string | null; code: ProblemCode; text: string; retryAt: string | null };
 
 export const problemText = (p: Problem): string => p.text;
 
 // Une ligne de l'orchestrateur commence par le ticket qu'elle concerne
 // (`T-3: …`) quand elle en concerne un : c'est la convention de toutes ses lignes.
-export function asProblem(text: string): Problem {
+export function asProblem(text: string, code: ProblemCode = "other"): Problem {
   const head = /^([^\s:]+):/.exec(text)?.[1];
-  return { ticket: head !== undefined && isTicketId(head) ? head : null, subtask: null, text, retryAt: null };
+  return { ticket: head !== undefined && isTicketId(head) ? head : null, subtask: null, code, text, retryAt: null };
 }

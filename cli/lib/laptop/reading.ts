@@ -4,6 +4,7 @@
 // reply is checked field by field before anything is shown.
 import { isCommentId, isSubtaskId } from "../tickets/model.ts";
 import { ForgeError, type Context } from "../context.ts";
+import { VersionMismatch } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
 import { remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
@@ -22,7 +23,8 @@ export type TicketLine = {
   // Its repositories, by their name in the project (first install, the maintainer's review of #234).
   repositories?: string[];
 };
-export type Stuck = { text: string; retryAt: string | null };
+// `code`: what the human must do (#240, lot 3), from an open list (docs/reading.md); absent from an older host.
+export type Stuck = { code?: string; text: string; retryAt: string | null };
 export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string[] };
 export type TicketWhole = {
   version: 1;
@@ -86,7 +88,7 @@ async function ask(ctx: Context, host: LaptopHost, argv: string[], what: string)
   }
   if (!isObj(value)) throw new ForgeError(`${host.name} answered something that is not ${what}`);
   if (value.version !== 1) {
-    throw new ForgeError(`${host.name} answers version ${JSON.stringify(value.version)} of ${what}, not 1: update forge on this machine or on ${host.name}`);
+    throw new VersionMismatch(`${host.name} answers version ${JSON.stringify(value.version)} of ${what}, not 1: update forge on this machine or on ${host.name}`, 1, value.version ?? null);
   }
   return { raw, value };
 }
@@ -106,7 +108,9 @@ const qaPass = (p: unknown): p is QaPass => isObj(p) && (p.verdict === "ok" || p
 const baseOk = (t: Obj) => (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
   (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository));
 
-const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p.retryAt);
+const PROBLEM_CODE = /^[a-z][a-z0-9-]{0,39}$/;
+const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p.retryAt) &&
+  (p.code === undefined || (str(p.code) && PROBLEM_CODE.test(p.code)));
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
@@ -139,6 +143,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&
     (c.subtask === undefined || c.subtask === null || isSubtaskId(c.subtask)))) throw bad();
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
+  if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();
   return { raw, reply: v as unknown as TicketWhole };
