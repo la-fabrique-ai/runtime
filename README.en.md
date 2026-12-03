@@ -33,7 +33,7 @@ The agents write the specs, the code and the QA.
 **Prerequisites**
 
 - 🪟 **[Herdr App](https://herdr.dev)** and **Herdr Core** (`hc`)
-- 💻 **macOS** (Apple Silicon), with these tools:
+- 💻 **macOS**:
 
 ```bash
 brew install node git lima ansible gh
