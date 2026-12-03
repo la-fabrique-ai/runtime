@@ -28,32 +28,9 @@ The agents write the specs, the code and the QA.
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-  subgraph laptop["💻 Your machine"]
-    forge["forge CLI<br/>Herdr App · hc<br/>🔑 your SSH key"]
-  end
-
-  subgraph host["🖥️ Host · Ubuntu 26.04 VM"]
-    incus["forge · Incus<br/>Claude token"]
-    mirrors[("read-only<br/>mirrors")]
-  end
-
-  subgraph boxes["📦 Sealed containers"]
-    control["agent-control<br/>Pilot · orchestrator"]
-    executors["agent-executor-1..n<br/>Claude Code"]
-  end
-
-  github(["GitHub"])
-
-  forge -- "1" --> incus
-  github -- "2" --> mirrors
-  incus -- "3" --> control
-  control -- "4" --> executors
-  mirrors -- "5" --> executors
-  executors -- "6" --> forge
-  forge == "7" ==> github
-```
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/9c68a6b2-429d-4072-b138-df98f546ed6b" alt="How Runtime fits together: your machine, the host VM and the sealed containers, with the seven numbered flows below" width="100%">
+</p>
 
 1. **Provision.** Your machine installs and hardens the host over SSH, with
    Ansible. The host is a Lima VM on your machine, or a cloud or LAN machine.
