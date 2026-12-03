@@ -114,7 +114,9 @@ const refusalCode = (e: unknown): ProblemCode =>
 // Un exécuteur ne tient qu'une mission : un passage qu'il a laissé ouvert sur
 // ce ticket (une libération que l'orchestrateur n'a pas faite) finit `released`.
 async function openRunOf(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, kind: RunKind): Promise<void> {
-  await closeRuns(tickets, report, ticket, { executor }, "released");
+  // Un exécuteur tient une mission, une sous-tâche n'en a qu'une : ce qui reste
+  // ouvert de l'un ou de l'autre (une libération par l'humain) finit released.
+  await closeRuns(tickets, report, ticket, { executor, orSubtask: subtask }, "released");
   try {
     await tickets.openRun({ ticket, subtask, executor, kind });
   } catch (e) {
@@ -124,14 +126,17 @@ async function openRunOf(tickets: Connector, report: TickReport, ticket: string,
 }
 
 // Ferme les passages ouverts du ticket qui vont avec `match` (cet exécuteur,
-// cette sous-tâche) : un évènement relu n'en trouve aucun.
+// cette sous-tâche) : un évènement relu n'en trouve aucun. `orSubtask` : ceux de
+// l'exécuteur, et en plus tous ceux de cette sous-tâche.
 async function closeRuns(
-  tickets: Connector, report: TickReport, ticket: string, match: { executor?: string; subtask?: string }, outcome: RunOutcome,
+  tickets: Connector, report: TickReport, ticket: string, match: { executor?: string; subtask?: string; orSubtask?: string }, outcome: RunOutcome,
 ): Promise<void> {
+  const matches = (r: { executor: string; subtask: string }) =>
+    (match.executor === undefined || r.executor === match.executor) && (match.subtask === undefined || r.subtask === match.subtask);
   try {
     for (const r of await tickets.listRuns({ ticket })) {
-      if (r.endedAt !== null || (match.executor !== undefined && r.executor !== match.executor)) continue;
-      if (match.subtask !== undefined && r.subtask !== match.subtask) continue;
+      if (r.endedAt !== null) continue;
+      if (!matches(r) && !(match.orSubtask !== undefined && r.subtask === match.orSubtask)) continue;
       await tickets.closeRun({ ticket, id: r.id, outcome });
     }
   } catch (e) {

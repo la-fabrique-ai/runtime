@@ -72,8 +72,10 @@ hold a mission back: a run is a record, the mission is the work.
 What the orchestrator does not do itself it finds afterwards. A release by the
 human (`forge team release`) leaves a sub-task `in-dev` that nobody holds: the
 orchestrator sets it back to `ready`, as before, and closes its open run
-`released`. An executor holds one mission at a time: before a new run of an
-executor, its run left open on the ticket closes `released`. An assign the host
+`released`. An executor holds one mission at a time, and a sub-task has one
+mission at a time: before a new run, the run its executor left open on the
+ticket and any run left open on its sub-task (a QA released by the human and
+taken again by another executor) close `released`. An assign the host
 accepted but whose answer was lost opens its run at the next turn, when the
 orchestrator finds the sub-task held (a crash between the assign and the
 run's opening leaves the mission without a run).
