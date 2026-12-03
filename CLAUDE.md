@@ -1,9 +1,9 @@
-# agent-forge — Instructions pour Claude
+# Runtime — Instructions pour Claude
 
 ## Contexte
-Tu travailles sur `agent-forge`, un repo d'infrastructure pour faire tourner des agents Claude Code dans des containers Incus isolés, sur un hôte provisionné par Ansible : une VM distante (cloud ou LAN), ou une VM Lima locale sur la machine de dev (mode local, macOS ou Ubuntu).
+Tu travailles sur Runtime (La Fabrique Runtime, dépôt `la-fabrique-ai/runtime`), un repo d'infrastructure pour faire tourner des agents Claude Code dans des containers Incus isolés, sur un hôte provisionné par Ansible : une VM distante (cloud ou LAN), ou une VM Lima locale sur la machine de dev (mode local, macOS ou Ubuntu).
 
-Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). Les cinq sous-projets de la v2 sont livrés : hôte Ansible, runtime Incus, mode strict (liste blanche de sortie), orchestration herdr, mode local et docs ; l'orchestration est ensuite devenue celle des équipes (herdr-core), puis celle d'un projet piloté par des tickets. Le `README.md` présente le forge et renvoie aux pages de `docs/`, une par sujet : `docs/install.md` est le guide d'installation par mode (local Lima, distant), par `forge install` ; les étapes manuelles sont dans `ansible/README.md`.
+Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). Les cinq sous-projets de la v2 sont livrés : hôte Ansible, runtime Incus, mode strict (liste blanche de sortie), orchestration herdr, mode local et docs ; l'orchestration est ensuite devenue celle des équipes (herdr-core), puis celle d'un projet piloté par des tickets. Le `README.md` (en français, la langue par défaut) et `README.en.md` (le même en anglais) présentent le forge et renvoient aux pages de `docs/`, en anglais, une par sujet : `docs/install.md` est le guide d'installation par mode (local Lima, distant), par `forge install` ; les étapes manuelles sont dans `ansible/README.md`.
 
 ## Stack
 - **Hôte** : Ubuntu 26.04 LTS, Incus 7.0 LTS (dépôt Zabbly), nftables (table `inet forge_host`), fail2ban (sauf en `forge_exposure: local`) — provisionné par `ansible/site.yml`. En local, la VM vient du template Lima `ansible/lima/forge.yaml`
@@ -19,7 +19,7 @@ Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). 
 - Fichiers poussés dans les containers dans `container/`
 - Playbooks, rôles et tests Ansible dans `ansible/`, template Lima dans `ansible/lima/`
 - Specs, plans et spikes dans `docs/superpowers/`
-- Documentation utilisateur dans `README.md`, les pages de `docs/` (`install.md`, `project.md`, `briefs.md`, `tickets.md`, `commands.md`, `executors.md`, `updating.md`, `troubleshooting.md`, `reading.md`, `connector.md`) et `ansible/README.md`
+- Documentation utilisateur dans `README.md` et `README.en.md`, les pages de `docs/` (`install.md`, `project.md`, `briefs.md`, `tickets.md`, `commands.md`, `executors.md`, `updating.md`, `troubleshooting.md`, `reading.md`, `connector.md`) et `ansible/README.md`
 
 ## Conventions
 
@@ -105,6 +105,11 @@ strict), `docs/superpowers/specs/2026-10-17-v2-orchestration-herdr-design.md`
 Le mode super (LXD imbriqué, `[u]` au `forge start`, image `agent-base-super`,
 profil `agent-super`) n'existe que dans la v1, sur `main`.
 
+### Documentation
+- Le produit s'appelle Runtime (La Fabrique Runtime) dans tout texte destiné à un lecteur : README, pages de `docs/`, `CONTRIBUTING.md`, `SECURITY.md`. `agent-forge` ne reste que dans les identifiants, qui ne changent pas : le projet et le profil Incus, les chemins (`~/.config/agent-forge`, `~/.local/share/agent-forge`, `/opt/agent-forge`), `config.d/agent-forge.config`, le nom du paquet. La commande reste `forge`.
+- `README.md` est en français, `README.en.md` en est la version anglaise : tout changement de l'un se fait dans l'autre, dans le même commit, avec les mêmes sections dans le même ordre. Les pages de `docs/` et `ansible/README.md` sont en anglais seulement.
+- Les schémas du README sont dans `docs/assets/` : `architecture.svg`, écrit à la main, et l'animation `steps.svg` / `steps.fr.svg`, générée par `node docs/assets/steps.mjs` (on modifie le script, jamais les deux fichiers générés). Une boîte ou un flux qui change se change dans les deux schémas, et dans la liste numérotée des deux README.
+
 ### Scripts
 - Bash strict mode : `set -e` obligatoire
 - Variables entre guillemets : `"$VAR"` pas `$VAR`
@@ -130,7 +135,7 @@ Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone
 - Modifier `cli/forge`, `cli/forge.ts` et `cli/lib/`
 - Mettre à jour le template `container/CLAUDE.md` et les fichiers de `container/`
 - Modifier les playbooks, rôles, tests et le template Lima de `ansible/`
-- Mettre à jour `README.md`, `ansible/README.md` et `docs/`
+- Mettre à jour `README.md`, `README.en.md`, `ansible/README.md` et `docs/`
 
 ## Ce que tu ne dois pas faire
 - Modifier les clés SSH ou credentials

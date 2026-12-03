@@ -15,6 +15,10 @@ container, on a hardened VM that you drive from your own machine with
 [Herdr App](https://herdr.dev). You write the brief and review the result.
 The agents write the specs, the code and the QA.
 
+<p align="center">
+  <img src="docs/assets/steps.svg" alt="Runtime, step by step: the install, then a ticket's life, from the brief to the pull request" width="100%">
+</p>
+
 ## Why Runtime
 
 - 🔒 **Sealed by design.** The agents hold no SSH key and no GitHub credential,
@@ -22,7 +26,8 @@ The agents write the specs, the code and the QA.
 - 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
   and sub-tasks with you, and an orchestrator hands each one to a free executor.
 - 🧪 **Tested before you look.** Each finished ticket goes through QA on its
-  own. Defects become fixes, and a ticket that keeps failing comes back to you.
+  own. Defects become fixes, and after two failed QAs in a row the ticket
+  comes back to you.
 - 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
   on GitHub, re-signed with your key.
 - 💻 **Independent of your laptop.** Each container is a machine in Herdr App,
@@ -32,11 +37,16 @@ The agents write the specs, the code and the QA.
 
 **Prerequisites**
 
-- 🪟 **[Herdr App](https://herdr.dev)** and **Herdr Core** (`hc`)
-- 💻 **macOS**:
+- a Mac (validated on Apple Silicon), with [Homebrew](https://brew.sh);
+- **[Herdr App](https://herdr.dev)** and **Herdr Core** (`hc`);
+- [Claude Code](https://claude.com/claude-code) and a Claude account, for the
+  agents' token;
+- an SSH key that GitHub accepts, loaded in your SSH agent (`ssh-add -L`
+  shows it);
+- Node.js 24 or newer, and git:
 
 ```bash
-brew install node git lima ansible gh
+brew install node git
 ```
 
 **Install**
@@ -47,26 +57,28 @@ cd runtime
 ./cli/forge init
 ```
 
-`forge init` installs the rest and guides you to your first brief. Allow
-about an hour. [Every step](docs/install.md).
+`forge init` checks your tools, offers to install the missing ones with
+Homebrew (Lima, Ansible, the GitHub CLI, to log in with `gh auth login`), then
+guides you to your first brief. Allow about an hour.
+[Every step](docs/install.md).
 
 ## How it fits together
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/9c68a6b2-429d-4072-b138-df98f546ed6b" alt="How Runtime fits together: your machine, the host VM and the sealed containers, with the seven numbered flows below" width="100%">
+  <img src="docs/assets/architecture.svg" alt="How Runtime fits together: your machine, the host VM and the isolated containers, with the seven numbered flows below" width="100%">
 </p>
 
 1. **Provision.** Your machine installs and hardens the host over SSH, with
    Ansible. The host is a Lima VM on your machine, or a cloud or LAN machine.
-2. **Mirror.** The host clones your repositories with your forwarded SSH
+2. **Clone.** The host clones your repositories with your forwarded SSH
    agent. Your key never leaves your machine.
 3. **Start.** The host starts the control container and the executors.
 4. **Dispatch.** The orchestrator hands each ready sub-task to a free executor.
 5. **Work.** Executors read the code from the read-only mirrors and commit
    locally. They cannot push.
 6. **Fetch.** You bring their branches into your own clone to review them.
-7. **Ship.** Your machine signs the work and opens the pull requests. This is
-   the only path to GitHub.
+7. **Ship.** Your machine signs the work and opens the pull requests. Nothing
+   else writes to GitHub.
 
 ## From brief to pull request
 

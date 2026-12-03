@@ -2,7 +2,7 @@
 
 ## Updating
 
-From your machine, in the agent-forge checkout:
+From your machine, in the Runtime checkout:
 
 ```bash
 git pull

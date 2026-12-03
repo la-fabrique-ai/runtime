@@ -1,6 +1,6 @@
-# The contributor model: an agent that develops agent-forge
+# The contributor model: an agent that develops Runtime
 
-An agent can develop agent-forge on its own VM, as a contributor: it works in a
+An agent can develop Runtime on its own VM, as a contributor: it works in a
 clone of the project, runs every test, and proposes its work as pull requests
 from its own GitHub account, through a relay. This guide covers the dev VM and
 the relay. The design is in
@@ -426,7 +426,7 @@ For a cloud host named `<name>`, in `<laptop state>/hosts/<name>/`, where
 
 ## Remove everything
 
-forge has no command that deletes the VM. From the agent-forge checkout:
+forge has no command that deletes the VM. From the Runtime checkout:
 
 ```bash
 D="${XDG_CONFIG_HOME:-$HOME/.config}/agent-forge/hosts/<name>"

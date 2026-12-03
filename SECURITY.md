@@ -10,7 +10,7 @@ Use GitHub's private vulnerability reporting: open the repository's Security
 tab and choose "Report a vulnerability" ([how it works](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)).
 Never report a vulnerability in a public issue or pull request.
 
-agent-forge is maintained by a small team on a best-effort basis. We aim to
+Runtime is maintained by a small team on a best-effort basis. We aim to
 acknowledge a report within 7 days.
 
 ## In scope
