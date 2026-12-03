@@ -45,3 +45,14 @@ test("forge cancel asks first, names the ticket, and calls the host only after a
   assert.equal(await cmdCancel(blind, "T-1", { host: "forge-local" }), 1);
   assert.deepEqual(cancels(blind), []);
 });
+
+// #240, lot 2 : --yes, la confirmation donnée ailleurs (une console) : aucune
+// question, même sans terminal ; jamais sans un ticket nommé.
+test("forge cancel --yes cancels without asking, with or without a terminal; it needs a ticket id", async () => {
+  const blind = fakeContext({ rules: [TICKET], tty: false });
+  assert.equal(await cmdCancel(blind, "T-1", { host: "forge-local", yes: true }), 0);
+  assert.equal(cancels(blind).length, 1);
+  assert.ok(!blind.err_lines.some((l) => l.startsWith("Cancel T-1")), blind.err_lines.join("\n"));
+  assert.ok(blind.out_lines.includes("T-1: cancelled."));
+  await assert.rejects(cmdCancel(fakeContext({ rules: [TICKET] }), undefined, { host: "forge-local", yes: true }), /--yes needs a ticket id/);
+});

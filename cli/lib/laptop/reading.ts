@@ -30,13 +30,16 @@ export type TicketWhole = {
   held: boolean; lastQa: "ok" | "ko" | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
+  // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
+  base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   briefs: { path: string; hash: string | null; present: boolean }[];
   subtasks: {
     id: string; repository: string; position: number; rank: number; status: string; kind: string; fixes: string | null;
     reason: string | null; branch: string | null; pr: string | null; text: string;
   }[];
   requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
-  comments: { id: string; author: string; kind: string; at: string; text: string }[];
+  // `subtask`: the sub-task a comment is about, or null (#240, lot 2); absent from an older host.
+  comments: { id: string; author: string; kind: string; subtask?: string | null; at: string; text: string }[];
   mission: { spec: string | null; answers: string | null; split: string | null };
   problems?: Stuck[];
   // Each QA pass, oldest first (#240); absent from an older host.
@@ -99,14 +102,17 @@ const qaPass = (p: unknown): p is QaPass => isObj(p) && (p.verdict === "ok" || p
   list(p.defects, (d): d is QaPass["defects"][number] => isObj(d) && (d.subtask === null || subtaskId(d.subtask)) && str(d.text)) &&
   (p.reportId === undefined || p.reportId === null || isCommentId(p.reportId));
 
+// Where a stack stands against its base (§5.5): absent from an older host.
+const baseOk = (t: Obj) => (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
+  (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository));
+
 const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p.retryAt);
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
   str(t.id) && str(t.title) && str(t.status) && int(t.priority) && int(t.waiting) && typeof t.held === "boolean" && qa(t.lastQa) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
-  (t.base === undefined || t.base === null || t.base === "current" || t.base === "behind" || t.base === "rebasing") &&
-  (t.baseBranch === undefined || strOrNull(t.baseBranch)) && (t.repository === undefined || strOrNull(t.repository)) &&
+  baseOk(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
   (t.awaits === undefined || t.awaits === null || t.awaits === "answer" || t.awaits === "review" || t.awaits === "merge") &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
@@ -124,13 +130,14 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   const t = v.ticket;
   if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
     !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base))) throw bad();
-  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason)) throw bad();
+  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text))) throw bad();
   if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
     strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
-  if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text))) throw bad();
+  if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&
+    (c.subtask === undefined || c.subtask === null || isSubtaskId(c.subtask)))) throw bad();
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();

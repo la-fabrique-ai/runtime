@@ -32,6 +32,9 @@ import {
 } from "../project-provision.ts";
 import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Subtask, type Ticket } from "../tickets/model.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
+import { mergedOf } from "../orchestrator/merged.ts";
+import { commentSubtasks } from "../orchestrator/comment-subtasks.ts";
+import { stackOf } from "../orchestrator/rule.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -795,6 +798,15 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   const comments = ticketComments(id, t);
   const store = briefsDir(p);
   const tk = reply.ticket;
+  // Où en est sa pile face à sa base (#240, lot 2), comme dans la liste : le bas
+  // de la pile sans les sous-tâches fusionnées, et un rebase pas fini.
+  const repo = tk.repositories[0];
+  const bottom = repo === undefined ? undefined : stackOf(reply.subtasks, repo.name, mergedOf(comments))[0];
+  const stack = repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base };
+  const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
+  const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
+  // La sous-tâche de chaque commentaire, relue de ce que forge y a écrit (#240, lot 2).
+  const on = commentSubtasks(comments, new Set(reply.subtasks.map((x) => x.id)));
   ctx.out(JSON.stringify({
     version: 1,
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
@@ -803,11 +815,12 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
+    base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, text: s.text })),
     requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
-    comments: comments.map((c) => ({ id: c.id, author: c.author, kind: c.kind, at: c.at, text: c.text })),
+    comments: comments.map((c, i) => ({ id: c.id, author: c.author, kind: c.kind, subtask: on[i], at: c.at, text: c.text })),
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],

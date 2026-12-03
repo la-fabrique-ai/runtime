@@ -482,7 +482,7 @@ test("un done avec compte rendu laisse un commentaire note de l'exécuteur sur l
   host.finish("a", { report: "Did x; checked y." });
   await turn({ tickets, host, cursor });
   const { comments } = await tickets.listComments({ ticket: "T-2" });
-  assert.deepEqual(comments.map((c) => [c.author, c.kind, c.text]), [["a", "note", "Did x; checked y."]]);
+  assert.deepEqual(comments.map((c) => [c.author, c.kind, c.text]), [["a", "note", "[forge report] T-2.1\n\nDid x; checked y."]]);
 });
 
 test("une session perdue sur un ticket qui attend l'humain : libérée, pas relancée", async () => {

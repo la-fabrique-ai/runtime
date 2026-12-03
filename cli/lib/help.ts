@@ -43,13 +43,16 @@ Work
                                     Answer a request (the answer on stdin, or typed at the terminal)
   retry <ticket> [--host <name>]    The orchestrator tries a stuck ticket again at its next turn (forge tickets
                                     says why it is stuck)
-  cancel <ticket> [--host <name>]   Cancel a ticket (asks first): its executor is released, its branches stay
+  cancel <ticket> [--yes] [--host <name>]
+                                    Cancel a ticket (asks first; --yes: confirmed elsewhere, no question): its
+                                    executor is released, its branches stay
   team status [--json] [--host <name>]
                                     Each container: its mission, its session, the orchestrator's state
 
 Ship
-  fetch [<ticket>] [--host <name>]  Fetch the agents' branches into this clone and list the sub-tasks (with a
-                                    ticket, its stack)
+  fetch [<ticket>] [--json] [--host <name>]
+                                    Fetch the agents' branches into this clone and list the sub-tasks (with a
+                                    ticket, its stack; --json: its clone and the two commits of its stack)
   ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
                                     sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
   comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
@@ -59,6 +62,7 @@ Ship
                                     repeats it every 5 minutes (or <minutes>, 1 to 60)
 
 Machines
+  hosts [--json]                    The forge hosts of this computer and their project, without connecting
   remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
                                     not fetched): a local VM is deleted, a remote one is left as it is
   destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what

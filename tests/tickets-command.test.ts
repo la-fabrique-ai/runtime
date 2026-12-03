@@ -153,6 +153,28 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
   assert.equal(await cmdTickets(fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [okLine], problems: [] }))] }), [], { host: "forge-local", json: true }), 0);
 });
 
+// #240, lot 2 : base, baseBranch et repository dans le détail, vérifiés comme dans la liste.
+test("forge ticket --json checks base, baseBranch and repository: valid ones pass, a wrong value is refused", async () => {
+  const whole = (o: object) => line({ ...JSON.parse(WHOLE), ...o });
+  for (const ok of [{ base: "behind", baseBranch: "main", repository: "o/web" }, { base: null, baseBranch: null, repository: null }, {}]) {
+    assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(ok))] }), "T-3", { host: "forge-local", json: true }), 0, JSON.stringify(ok));
+  }
+  for (const bad of [{ base: "stale" }, { baseBranch: 3 }, { repository: ["o/web"] }]) {
+    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(bad))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify(bad));
+  }
+});
+
+// #240, lot 2 : la sous-tâche d'un commentaire, un id de sous-tâche ou null.
+test("forge ticket --json checks each comment's sub-task: an id or null passes, anything else is refused", async () => {
+  const withSub = (subtask: unknown) => { const w = JSON.parse(WHOLE); w.comments[0].subtask = subtask; return line(w); };
+  for (const ok of ["T-3.1", null]) {
+    assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(ok))] }), "T-3", { host: "forge-local", json: true }), 0, String(ok));
+  }
+  for (const bad of ["T-3.1; rm", 3]) {
+    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(bad))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/, String(bad));
+  }
+});
+
 // Relecture de la #241 : le préfixe des tickets se règle (project.tickets.prefix).
 test("working and qa accept the sub-tasks of a project with another prefix", async () => {
   const ok = { id: "WEB-2", title: "Asks", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,

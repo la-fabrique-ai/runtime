@@ -1,8 +1,9 @@
 // `forge cancel <ticket>`, on the human's machine (briefs spec, §6.3): the
 // ticket becomes `cancelled`, through the orchestrator's reserved channel on
 // the host (`forge team cancel`). It is the human's gesture, never the
-// Pilot's: it asks first, and does nothing without a terminal to ask. The
-// ticket's branches stay in the team mirror.
+// Pilot's: it asks first, and does nothing without a terminal to ask. With
+// --yes (#240), the confirmation was given elsewhere, in a console: no
+// question, and a ticket id is required. The ticket's branches stay in the team mirror.
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printable } from "../printable.ts";
@@ -10,9 +11,10 @@ import { remoteExec } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
 
-export async function cmdCancel(ctx: Context, id: string | undefined, opts: { host?: string } = {}): Promise<number> {
+export async function cmdCancel(ctx: Context, id: string | undefined, opts: { host?: string; yes?: boolean } = {}): Promise<number> {
   const usage = "forge cancel takes a ticket id, such as T-3: forge cancel <ticket>";
   if (id !== undefined && !isTicketId(id)) throw new ForgeError(usage);
+  if (opts.yes === true && id === undefined) throw new ForgeError("forge cancel --yes needs a ticket id: forge cancel <ticket> --yes");
   const host = await selectHost(ctx, opts.host);
   if (id === undefined) {
     const picked = await pickTicketOr2(ctx, host, { statuses: [], verb: "cancel", usage });
@@ -28,7 +30,7 @@ export async function cmdCancel(ctx: Context, id: string | undefined, opts: { ho
     throw new ForgeError(`${host.name} answered something that is not a ticket`);
   }
   if (typeof t.title !== "string" || typeof t.status !== "string") throw new ForgeError(`${host.name} answered something that is not a ticket`);
-  const answer = await ctx.prompt.pick(`Cancel ${id} (${printable(t.title)}, ${printable(t.status)})? Its branches stay in the team mirror.`, ["yes", "no"]);
+  const answer = opts.yes === true ? 1 : await ctx.prompt.pick(`Cancel ${id} (${printable(t.title)}, ${printable(t.status)})? Its branches stay in the team mirror.`, ["yes", "no"]);
   if (answer !== 1) {
     ctx.err(`${id} is left as it is.`);
     return 1;

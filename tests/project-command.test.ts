@@ -86,6 +86,8 @@ test("a first run with one repository, the default size and a briefs folder in t
   const saved = loadHosts()[0]!;
   assert.equal(saved.clones?.web, clone);
   assert.deepEqual(saved.briefs, { folder: join(clone, "docs", "briefs"), set: "briefs" });
+  // Its repositories, for forge hosts, which never connects (#240, lot 2).
+  assert.deepEqual(saved.project, { repositories: ["web"] });
   // The host reads the repository with the forwarded agent, once the project is written.
   const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
   assert.ok(check.includes("-A"), check.join(" "));
@@ -169,6 +171,8 @@ test("--json prints the host's line and asks nothing", async () => {
   assert.equal(await run(ctx, { json: true }), 0);
   assert.equal(JSON.parse(ctx.out_lines.at(-1)!).version, 1);
   assert.equal(ctx.err_lines.filter((l) => l.endsWith("> ") || l.includes("> [")).length, 0);
+  // The project read is remembered for forge hosts (#240, lot 2).
+  assert.deepEqual(loadHosts()[0]!.project, { repositories: Object.keys(EXISTING.repositories) });
 });
 
 test("without a terminal nothing is asked", async () => {

@@ -14,6 +14,9 @@ on it over the SSH connection `forge install` set up.
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file |
 | `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) |
+| `forge hosts [--json]` | the hosts of this machine and their project, without connecting |
+| `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed |
+| `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself |
 
 `<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`. Without one, `forge tickets` lists every
@@ -110,13 +113,14 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
             "repositories": [{"name": "web", "base": "main"}]},
  "held": false, "heldReason": null, "lastQa": null,
+ "base": "current", "baseBranch": "main", "repository": "o/web",
  "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
  "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
                "kind": "implementation", "fixes": null, "reason": null,
                "branch": "agent/T-3.1", "pr": null, "text": "…"}],
  "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
- "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note",
-               "at": "2026-11-29T10:00:00Z", "text": "…"}],
+ "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note", "subtask": "T-3.1",
+               "at": "2026-11-29T10:00:00Z", "text": "[forge report] T-3.1\n\n…"}],
  "mission": {"spec": "…", "answers": null, "split": "…"},
  "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
          "subtask": "T-3.2", "ran": ["npm test"],
@@ -126,16 +130,37 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
+  bottom of its stack against its base, read the same way; absent from an
+  older host's answer.
 - `briefs`: the brief files the ticket comes from; `hash` is `null` and
   `present` is `false` for a file gone from the store.
 - `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
   `implementation` or `fix` (then `fixes` names the sub-task it fixes);
   `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
 - `requests`: `answer` is `null` while the human has not answered.
-- `comments`, oldest first: `kind` is `note`, `answer` or `qa-report`; the
-  orchestrator's QA verdicts are notes whose first line starts with
-  `[forge qa]`, followed by the sub-task tested, the fixes created, what the
-  QA ran and the defects; `qa` gives the same, already read.
+- `comments`, oldest first: `kind` is `note`, `qa-report`, `link` or
+  `answer`; the orchestrator's QA verdicts are notes whose first line starts
+  with `[forge qa]`, followed by the sub-task tested, the fixes created, what
+  the QA ran and the defects; `qa` gives the same, already read.
+- A comment's `subtask`: the sub-task it is about, or `null` for one about
+  the whole ticket. The host reads it from what forge wrote in the comment,
+  since a ticket manager keeps none: a developer's report (a note whose first
+  line is `[forge report] <sub-task>`), a QA verdict (the sub-task tested)
+  and the QA's `qa-report` (the sub-task its verdict tested), a rebase note
+  (`[forge rebase] agent/<sub-task> …`), a merge note on one sub-task
+  (`[forge pr] merged: <sub-task>`; one on several has `null`), a member's
+  comment on a sub-task's pull request. Everything else is `null`: the
+  Pilot's notes, a brief change, a report written before the `[forge report]`
+  line, and a sub-task the ticket does not have. Absent from an older host's
+  answer.
+- `link` and `answer` comments: forge writes neither. The human's answers
+  are in `requests` (`answer`), never in comments. A ticket manager behind an
+  adapter ([docs/connector.md](connector.md)) may return either: a `link` is
+  a link its manager keeps on the ticket (to another item, a document, a
+  page), whose target is in `text`, in the manager's own form, and whose
+  `subtask` is `null`. forge passes `text` as it is: show it as text, and
+  never follow it without the human.
 - `mission`: the ticket's three mission files, `null` when not written.
 - `qa`, oldest first: one element per QA pass, read by the host from the
   orchestrator's verdicts. `verdict` is `ok` or `ko`; `event` the QA's event
@@ -212,6 +237,38 @@ The seven steps in order, `tools`, `machine`, `size`, `install`, `project`,
 asked and nothing is run; without a terminal, `forge init` prints the same
 line.
 
+### `forge hosts --json`
+
+```json
+{"version": 1, "hosts": [{"host": "forge-local", "projectName": "web", "repositories": ["web", "api"]}]}
+```
+
+Read on this machine alone, in the record `forge install` keeps: it never
+connects, and answers even when no host does. `hosts` is in the order the
+hosts were installed. `repositories` is the project's repositories, by their
+name in the project, as `forge project` last read or wrote them on this
+machine; a project has no name of its own, so `projectName` is the first of
+them. Before `forge project` ran here, `repositories` is empty and
+`projectName` `null`. `host` is what `--host` takes.
+
+### `forge fetch <ticket> --json`
+
+```json
+{"version": 1, "ticket": "T-3", "clonePath": "/home/me/src/web",
+ "baseSha": "6f1c…", "headSha": "a93e…", "unfinished": ["T-3.4"]}
+```
+
+Printed once the fetch succeeded, as the last and only line on standard
+output; what the fetch says goes to standard error. `clonePath` is the
+ticket's repository's working clone, where the stack was fetched; `baseSha`
+the commit of the ticket's base in that clone (`origin/<base>`), `headSha`
+the commit at the top of its stack, `null` when that branch is not in the
+clone (not in the team mirror yet). `unfinished` lists the sub-tasks not done:
+while it is not empty, the stack is still moving. A screen that offers
+`forge ship` after a review compares these two commits with the ones the
+review read. A failed fetch prints nothing on standard output and exits with an error.
+`--json` needs a ticket.
+
 ## What "waits for the human" means
 
 `awaits`, in `forge tickets --json`, gives it per ticket. In this order of
@@ -236,7 +293,8 @@ should not ask more often than every few seconds.
 ## The only writes
 
 `forge answer` (a request's answer, through the orchestrator's reserved
-channel), `forge cancel` (a whole ticket) and `forge sync` (the merged pull
+channel), `forge cancel` (a whole ticket; `--yes` skips its question, for a
+screen that asked the human itself) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
 that change a ticket. No status is set from the machine, and nothing
 here writes to a session: talking with the Pilot stays in its terminal.

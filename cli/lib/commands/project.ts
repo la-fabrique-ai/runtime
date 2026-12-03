@@ -345,9 +345,16 @@ function showKey(ctx: Context, host: LaptopHost, name: string, repo: string, pub
 // `written` : ce qui est de cette machine (les clones, le dossier des briefs),
 // retenu dès que l'hôte a écrit, avant d'attendre une clé : un guide
 // interrompu là ne perd rien.
+// The project's repositories, kept on this machine for forge hosts (#240).
+function remember(host: LaptopHost, p: Project): void {
+  const fresh = loadHosts().find((h) => h.name === host.name);
+  if (fresh !== undefined) saveHost({ ...fresh, project: { repositories: Object.keys(p.repositories) } });
+}
+
 async function write(ctx: Context, host: LaptopHost, p: Project, written: () => void = () => {}): Promise<boolean> {
   if (!(await yes(ctx, `Write this project on ${host.name}?`))) return false;
   const { value } = await hostLine(ctx, host, ["project-write"], JSON.stringify(p));
+  remember(host, p);
   written();
   const keys = isObj(value.publicKeys) ? value.publicKeys : {};
   for (const [name, r] of Object.entries(p.repositories)) {
@@ -555,6 +562,7 @@ export async function cmdProject(ctx: Context, opts: ProjectOptions = {}): Promi
   const host = await selectHost(ctx, opts.host);
   const { raw, value } = await hostLine(ctx, host, ["project-read"]);
   const read = checkRead(host, value);
+  if (read.project !== null) remember(host, read.project);
   if (opts.json) { ctx.out(raw); return 0; }
   const tty = opts.tty ?? process.stdin.isTTY === true;
   if (!tty) {

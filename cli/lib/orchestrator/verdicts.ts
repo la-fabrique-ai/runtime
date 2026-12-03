@@ -20,7 +20,7 @@ export type Outcome = "fixes" | "held for the human" | "to human review";
 // `done` : les sous-tâches finies à la décision, null si la ligne manque.
 export type Verdict = { verdict: "ok" | "ko"; event: number; outcome: Outcome; done: number | null };
 
-const LINE = /^\[forge qa\] (ok|ko) event ([1-9][0-9]{0,15}): (fixes|held for the human|to human review)$/;
+export const VERDICT_LINE = /^\[forge qa\] (ok|ko) event ([1-9][0-9]{0,15}): (fixes|held for the human|to human review)$/;
 const DONE = /^Sub-tasks done when decided: (0|[1-9][0-9]{0,8})\.$/;
 
 // Les verdicts d'un ticket, du plus ancien au plus récent.
@@ -29,7 +29,7 @@ export function verdictsOf(comments: Comment[]): Verdict[] {
   for (const c of comments) {
     if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
     const [first, second] = c.text.split("\n", 2);
-    const m = LINE.exec(first ?? "");
+    const m = VERDICT_LINE.exec(first ?? "");
     if (!m) continue;
     const d = DONE.exec(second ?? "");
     out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, done: d ? Number(d[1]) : null });
@@ -103,7 +103,7 @@ export function qaPasses(comments: Comment[]): QaPass[] {
     if (c.kind === "qa-report") lastReport = c.id;
     if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
     const lines = c.text.split("\n");
-    const m = LINE.exec(lines[0] ?? "");
+    const m = VERDICT_LINE.exec(lines[0] ?? "");
     if (!m) continue;
     // L'en-tête seul, jusqu'à la première ligne vide : une entrée de « Ran: »
     // ou un défaut ne s'y lit jamais.
@@ -151,6 +151,6 @@ export const heldForHuman = (t: Ticket, comments: Comment[]): boolean =>
 export type HeldReason = "two-kos" | "no-defect";
 export function heldReason(t: Ticket, comments: Comment[]): HeldReason | null {
   if (!heldForHuman(t, comments)) return null;
-  const last = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && LINE.test(c.text.split("\n", 1)[0] ?? "")).at(-1);
+  const last = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "")).at(-1);
   return last !== undefined && last.text.split("\n").includes(NO_DEFECT) ? "no-defect" : "two-kos";
 }
