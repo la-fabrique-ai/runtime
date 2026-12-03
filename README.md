@@ -15,17 +15,21 @@ propre container Incus isolé, sur une VM durcie que vous pilotez depuis votre
 machine avec [Herdr App](https://herdr.dev). Vous écrivez le brief et relisez
 le résultat. Les agents écrivent les specs, le code et la QA.
 
+<p align="center">
+  <img src="docs/assets/steps.fr.svg" alt="Runtime, étape par étape : l'installation, puis la vie d'un ticket, du brief à la pull request" width="100%">
+</p>
+
 ## Pourquoi Runtime
 
 - 🔒 **Isolé par construction.** Les agents n'ont ni clé SSH ni accès GitHub,
-  et ne poussent jamais. Une seule commande, sur votre machine, publie quoi que
-  ce soit.
+  et ne poussent jamais. Seule une commande, lancée depuis votre machine,
+  publie.
 - 🎫 **Piloté par tickets.** Un agent Pilote transforme votre brief en tickets,
   specs et sous-tâches avec vous, et un orchestrateur confie chacune à un
   exécuteur libre.
-- 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe seul en
-  QA. Les défauts deviennent des correctifs, et un ticket qui échoue encore
-  revient vers vous.
+- 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe en QA de
+  lui-même. Les défauts deviennent des correctifs, et après deux QA en échec
+  de suite le ticket revient vers vous.
 - 📚 **Empilé et relisible.** Une pull request par sous-tâche, empilées sur
   GitHub, re-signées avec votre clé.
 - 💻 **Indépendant de votre portable.** Chaque container est une machine dans
@@ -35,11 +39,16 @@ le résultat. Les agents écrivent les specs, le code et la QA.
 
 **Prérequis**
 
-- 🪟 **[Herdr App](https://herdr.dev)** et **Herdr Core** (`hc`)
-- 💻 **macOS** :
+- un Mac (validé sur Apple Silicon), avec [Homebrew](https://brew.sh) ;
+- **[Herdr App](https://herdr.dev)** et **Herdr Core** (`hc`) ;
+- [Claude Code](https://claude.com/claude-code) et un compte Claude, pour le
+  token des agents ;
+- une clé SSH que GitHub accepte, chargée dans votre agent SSH (`ssh-add -L`
+  la montre) ;
+- Node.js 24 ou plus récent, et git :
 
 ```bash
-brew install node git lima ansible gh
+brew install node git
 ```
 
 **Installation**
@@ -50,13 +59,15 @@ cd runtime
 ./cli/forge init
 ```
 
-`forge init` installe le reste et vous guide jusqu'à votre premier brief.
-Comptez environ une heure. [Le détail](docs/install.md) (en anglais).
+`forge init` vérifie vos outils, propose d'installer par Homebrew ceux qui
+manquent (Lima, Ansible, la CLI GitHub, à connecter par `gh auth login`), puis
+vous guide jusqu'à votre premier brief. Comptez environ une heure.
+[Le détail](docs/install.md) (en anglais).
 
 ## Comment tout s'articule
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/9c68a6b2-429d-4072-b138-df98f546ed6b" alt="L'architecture de Runtime : votre machine, la VM hôte et les containers isolés, avec les sept flux numérotés ci-dessous" width="100%">
+  <img src="docs/assets/architecture.svg" alt="L'architecture de Runtime : votre machine, la VM hôte et les containers isolés, avec les sept flux numérotés ci-dessous" width="100%">
 </p>
 
 1. **Provisionner.** Votre machine installe et durcit l'hôte par SSH, avec
@@ -71,8 +82,8 @@ Comptez environ une heure. [Le détail](docs/install.md) (en anglais).
    seule et commitent en local. Ils ne peuvent pas pousser.
 6. **Récupérer.** Vous ramenez leurs branches dans votre propre clone pour les
    relire.
-7. **Livrer.** Votre machine signe le travail et ouvre les pull requests. C'est
-   le seul chemin vers GitHub.
+7. **Livrer.** Votre machine signe le travail et ouvre les pull requests. Rien
+   d'autre n'écrit sur GitHub.
 
 ## Du brief à la pull request
 

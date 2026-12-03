@@ -70,7 +70,7 @@ link):
 
 | Command | What it does |
 |---|---|
-| `forge init [--json] [--host <name>]` | From nothing to a Pilot that knows what to build: the tools, the machine, its size, the install, the project, the team, the first brief (see [Installing agent-forge](install.md)); run again, it says what is done and resumes at the first step that is not; `--json` prints each step's state and asks nothing |
+| `forge init [--json] [--host <name>]` | From nothing to a Pilot that knows what to build: the tools, the machine, its size, the install, the project, the team, the first brief (see [Installing Runtime](install.md)); run again, it says what is done and resumes at the first step that is not; `--json` prints each step's state and asks nothing |
 | `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge setup`, then what `forge team up` does (see [Updating](updating.md)) |

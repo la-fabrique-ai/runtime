@@ -1,6 +1,6 @@
 # Host playbook
 
-`site.yml` provisions an agent-forge host: a fresh Ubuntu 26.04 machine, VM or
+`site.yml` provisions a Runtime host: a fresh Ubuntu 26.04 machine, VM or
 bare metal. It hardens the OS (devsec.hardening), installs a native nftables
 firewall, fail2ban, and Incus 7.0 LTS with a btrfs storage pool. It also sets
 up one forge user with Node 24, Claude Code, Ansible and `forge`, and a memory
@@ -76,7 +76,7 @@ Local mode is the same playbook on a Lima VM, on a Mac or a Linux machine:
 
 ## Installing by hand
 
-`forge install` (see [Installing agent-forge](../docs/install.md)) does everything below. Do it by hand to
+`forge install` (see [Installing Runtime](../docs/install.md)) does everything below. Do it by hand to
 run the playbook yourself: other options, a machine forge does not manage, or
 to see what `forge install` runs.
 

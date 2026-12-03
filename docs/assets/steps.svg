@@ -1,0 +1,242 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1090" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Runtime, step by step</title>
+  <desc id="d">1. forge init checks your tools and offers to install what is missing. 2. You choose the host: a VM on your machine, or a remote one. 3. Ansible provisions and hardens the host, over SSH. 4. The host mirrors your repositories; your key stays on your machine. 5. The team starts: a control container and its executors. 6. You deposit a first brief, and the Pilot reads it. 7. With you, the Pilot turns the brief into tickets, specs and sub-tasks. 8. The orchestrator hands each ready sub-task to a free executor. 9. Executors read the mirror and commit on their own branch. 10. QA: an executor tests the stack, and each defect becomes a fix. 11. You fetch the ticket's stack into your clone and review it. 12. You ship: your machine signs the stack and opens the pull requests. 13. You merge on GitHub, and the ticket is done.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#94a3b8"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f97316"/></marker>
+    <style>
+      .box{fill:#1b2336;stroke:#2c3650;stroke-width:1.5}
+      .h{fill:#f8fafc;font-size:27px;font-weight:700;text-anchor:middle}
+      .s{fill:#94a3b8;font-size:18px;text-anchor:middle}
+      .z{font-size:17px;font-weight:700;letter-spacing:3px}
+      .n{fill:#94a3b8;font-size:16px;font-style:italic}
+      .l{stroke:#94a3b8;stroke-width:2;fill:none}
+      .p{fill:#0f172a;stroke:#64748b;stroke-width:1.5}
+      .pt{fill:#f1f5f9;font-size:18px;font-weight:600}
+      .c{fill:#f1f5f9}
+      .ct{fill:#0f172a;font-size:16px;font-weight:700;text-anchor:middle}
+      .cap{fill:#f8fafc;font-size:27px;font-weight:600}
+      .glow{fill:#38bdf8;fill-opacity:.07;stroke:#38bdf8;stroke-width:3;opacity:0}
+      .run{fill:none;stroke:#38bdf8;stroke-width:4;stroke-linecap:round;stroke-dasharray:12 12;opacity:0}
+      .hid,.rest{opacity:0}
+      @keyframes dash{to{stroke-dashoffset:-24}}
+      @keyframes hl-machine{0%{opacity:0}0.80%,7.69%{opacity:1}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:0}}
+      .hl-machine{animation:hl-machine 52s linear infinite}
+      @keyframes hl-hostzone{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:1}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-hostzone{animation:hl-hostzone 52s linear infinite}
+      @keyframes ap2{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:1}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap2{animation:ap2 52s linear infinite}
+      @keyframes hl-incus{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-incus{animation:hl-incus 52s linear infinite}
+      @keyframes hf-f1{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-f1{animation:hf-f1 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap3{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap3{animation:ap3 52s linear infinite}
+      @keyframes hl-github{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .hl-github{animation:hl-github 52s linear infinite}
+      @keyframes hl-mirrors{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-mirrors{animation:hl-mirrors 52s linear infinite}
+      @keyframes hf-f2{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-f2{animation:hf-f2 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap4{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap4{animation:ap4 52s linear infinite}
+      @keyframes hl-executors{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-executors{animation:hl-executors 52s linear infinite}
+      @keyframes hl-control{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-control{animation:hl-control 52s linear infinite}
+      @keyframes hl-pilot{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-pilot{animation:hl-pilot 52s linear infinite}
+      @keyframes hl-orch{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-orch{animation:hl-orch 52s linear infinite}
+      @keyframes hf-f3{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-f3{animation:hf-f3 52s linear infinite,dash .9s linear infinite}
+      @keyframes hf-term{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-term{animation:hf-term 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap5{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap5{animation:ap5 52s linear infinite}
+      @keyframes hl-tickets{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hl-tickets{animation:hl-tickets 52s linear infinite}
+      @keyframes hf-mt{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-mt{animation:hf-mt 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap6{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap6{animation:ap6 52s linear infinite}
+      @keyframes hf-f4{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-f4{animation:hf-f4 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap8{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap8{animation:ap8 52s linear infinite}
+      @keyframes hf-f5{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-f5{animation:hf-f5 52s linear infinite,dash .9s linear infinite}
+      @keyframes hf-br{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-br{animation:hf-br 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap9{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap9{animation:ap9 52s linear infinite}
+      @keyframes hf-f6{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .hf-f6{animation:hf-f6 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap11{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap11{animation:ap11 52s linear infinite}
+      @keyframes hf-f7{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:0}}
+      .hf-f7{animation:hf-f7 52s linear infinite,dash .9s linear infinite}
+      @keyframes ap12{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ap12{animation:ap12 52s linear infinite}
+      @keyframes pg1{0%{opacity:1}0.80%,7.69%{opacity:1}8.49%,15.38%{opacity:1}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg1{animation:pg1 52s linear infinite}
+      @keyframes pg2{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:1}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg2{animation:pg2 52s linear infinite}
+      @keyframes pg3{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg3{animation:pg3 52s linear infinite}
+      @keyframes pg4{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg4{animation:pg4 52s linear infinite}
+      @keyframes pg5{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg5{animation:pg5 52s linear infinite}
+      @keyframes pg6{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg6{animation:pg6 52s linear infinite}
+      @keyframes pg7{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg7{animation:pg7 52s linear infinite}
+      @keyframes pg8{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg8{animation:pg8 52s linear infinite}
+      @keyframes pg9{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg9{animation:pg9 52s linear infinite}
+      @keyframes pg10{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg10{animation:pg10 52s linear infinite}
+      @keyframes pg11{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg11{animation:pg11 52s linear infinite}
+      @keyframes pg12{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .pg12{animation:pg12 52s linear infinite}
+      @keyframes pg13{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:1}}
+      .pg13{animation:pg13 52s linear infinite}
+      @keyframes ph1{0%{opacity:0}0.80%,7.69%{opacity:1}8.49%,15.38%{opacity:1}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .ph1{animation:ph1 52s linear infinite}
+      @keyframes ph2{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:1}}
+      .ph2{animation:ph2 52s linear infinite}
+      @keyframes c1{0%{opacity:0}0.80%,7.69%{opacity:1}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c1{animation:c1 52s linear infinite}
+      @keyframes c2{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:1}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c2{animation:c2 52s linear infinite}
+      @keyframes c3{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:1}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c3{animation:c3 52s linear infinite}
+      @keyframes c4{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:1}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c4{animation:c4 52s linear infinite}
+      @keyframes c5{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:1}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c5{animation:c5 52s linear infinite}
+      @keyframes c6{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:1}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c6{animation:c6 52s linear infinite}
+      @keyframes c7{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:1}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c7{animation:c7 52s linear infinite}
+      @keyframes c8{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:1}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c8{animation:c8 52s linear infinite}
+      @keyframes c9{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:1}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c9{animation:c9 52s linear infinite}
+      @keyframes c10{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:1}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c10{animation:c10 52s linear infinite}
+      @keyframes c11{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:1}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:0}}
+      .c11{animation:c11 52s linear infinite}
+      @keyframes c12{0%{opacity:0}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:1}93.11%,100.00%{opacity:0}}
+      .c12{animation:c12 52s linear infinite}
+      @keyframes c13{0%{opacity:1}0.80%,7.69%{opacity:0}8.49%,15.38%{opacity:0}16.18%,23.08%{opacity:0}23.88%,30.77%{opacity:0}31.57%,38.46%{opacity:0}39.26%,46.15%{opacity:0}46.95%,53.85%{opacity:0}54.65%,61.54%{opacity:0}62.34%,69.23%{opacity:0}70.03%,76.92%{opacity:0}77.72%,84.62%{opacity:0}85.42%,92.31%{opacity:0}93.11%,100.00%{opacity:1}}
+      .c13{animation:c13 52s linear infinite}
+      /* Sans animation : le schéma entier, sans rien d'allumé. */
+      @media (prefers-reduced-motion:reduce){*{animation:none!important}.rest{opacity:1}}
+    </style>
+  </defs>
+
+  <rect width="1760" height="1090" rx="28" fill="#0f172a"/>
+
+  <!-- Votre machine, là dès le début -->
+  <rect x="40" y="200" width="400" height="660" rx="24" fill="#111f3f" stroke="#2f5bb7" stroke-width="2"/>
+  <text x="76" y="244" class="z" fill="#60a5fa">YOUR MACHINE</text>
+  <rect x="80" y="290" width="320" height="530" rx="18" class="box"/>
+  <text x="240" y="372" class="h">Herdr App</text>
+  <text x="240" y="408" class="s">your console: tickets, review</text>
+  <text x="240" y="436" class="s">a terminal in every container</text>
+  <rect x="115" y="480" width="250" height="110" rx="14" fill="#151c2c" stroke="#3a4663" stroke-width="1.5"/>
+  <text x="240" y="528" text-anchor="middle" fill="#e2e8f0" font-size="22" font-weight="700">forge CLI</text>
+  <text x="240" y="560" class="s">works on your clones</text>
+  <rect x="120" y="640" width="240" height="50" rx="25" fill="#1e3a8a" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="240" y="672" text-anchor="middle" fill="#bfdbfe" font-size="19" font-weight="700">SSH agent · your key</text>
+  <text x="240" y="736" class="s">signs your commits</text>
+  <text x="240" y="764" class="s">and never leaves</text>
+  <rect x="80" y="290" width="320" height="530" rx="18" class="glow hl-machine"/>
+
+  <g class="ap2"><rect x="620" y="200" width="480" height="660" rx="24" fill="#161d2e" stroke="#475569" stroke-width="2"/>
+  <text x="656" y="244" class="z" fill="#cbd5e1">HOST · VM</text>
+  <text x="656" y="268" class="n">hardened Ubuntu</text>
+  <rect x="620" y="200" width="480" height="660" rx="24" class="glow hl-hostzone"/></g>
+
+  <g class="ap3"><rect x="660" y="500" width="400" height="120" rx="18" class="box"/>
+  <text x="860" y="552" class="h">forge · Incus</text>
+  <text x="860" y="586" class="s">mission API · Claude token</text>
+  <rect x="660" y="500" width="400" height="120" rx="18" class="glow hl-incus"/>
+  <path d="M400 560H656" class="l" marker-end="url(#a)"/><path d="M400 560H656" class="run hf-f1"/><rect x="456" y="538" width="148" height="44" rx="22" class="p"/><circle cx="482" cy="560" r="14" class="c"/><text x="482" y="566" class="ct">1</text><text x="506" y="566" class="pt">provision</text>
+  <text x="530" y="606" class="n" text-anchor="middle">Ansible, over SSH</text></g>
+
+  <g class="ap4"><rect x="720" y="40" width="280" height="72" rx="36" fill="#f8fafc"/>
+  <text x="860" y="86" text-anchor="middle" fill="#0f172a" font-size="28" font-weight="700">GitHub</text>
+  <rect x="720" y="40" width="280" height="72" rx="36" class="glow hl-github"/>
+  <rect x="660" y="290" width="400" height="130" rx="18" class="box"/>
+  <text x="860" y="338" class="h">Git mirrors</text>
+  <text x="860" y="370" class="s">origin: read-only for the agents</text>
+  <text x="860" y="396" class="s">the agents' branches</text>
+  <rect x="660" y="290" width="400" height="130" rx="18" class="glow hl-mirrors"/>
+  <path d="M860 112V286" class="l" marker-end="url(#a)"/><path d="M860 112V286" class="run hf-f2"/><rect x="768" y="150" width="184" height="44" rx="22" class="p"/><circle cx="794" cy="172" r="14" class="c"/><text x="794" y="178" class="ct">2</text><text x="818" y="178" class="pt">clone · fetch</text>
+  <text x="972" y="166" class="n">with your forwarded SSH agent,</text>
+  <text x="972" y="188" class="n">or a read-only deploy key</text></g>
+
+  <g class="ap5"><rect x="1280" y="200" width="440" height="660" rx="24" fill="#10292b" stroke="#12805c" stroke-width="2"/>
+  <text x="1316" y="244" class="z" fill="#34d399">ISOLATED CONTAINERS</text>
+  <text x="1316" y="268" class="n" fill="#6ee7b7">no SSH key · no GitHub credential</text>
+  <rect x="1320" y="290" width="360" height="110" rx="18" class="box"/>
+  <text x="1500" y="338" class="h">Executors 1…n</text>
+  <text x="1500" y="372" class="s">Claude Code · one branch each</text>
+  <rect x="1320" y="290" width="360" height="110" rx="18" class="glow hl-executors"/>
+  <rect x="1320" y="500" width="360" height="330" rx="18" fill="#152b33" stroke="#2c5a55" stroke-width="1.5"/>
+  <text x="1346" y="534" class="z" fill="#94a3b8" font-size="15">CONTROL</text>
+  <rect x="1320" y="500" width="360" height="330" rx="18" class="glow hl-control"/>
+  <rect x="1350" y="552" width="300" height="100" rx="14" class="box"/>
+  <text x="1500" y="596" class="h">Pilot</text>
+  <text x="1500" y="628" class="s">Claude Code · specs with you</text>
+  <rect x="1350" y="552" width="300" height="100" rx="14" class="glow hl-pilot"/>
+  <rect x="1350" y="690" width="300" height="110" rx="14" class="box"/>
+  <text x="1500" y="738" class="h">Orchestrator</text>
+  <text x="1500" y="770" class="s">code · hands out the missions</text>
+  <rect x="1350" y="690" width="300" height="110" rx="14" class="glow hl-orch"/>
+  <path d="M1060 560H1316" class="l" marker-end="url(#a)"/><path d="M1060 560H1316" class="run hf-f3"/><rect x="1130" y="538" width="116" height="44" rx="22" class="p"/><circle cx="1156" cy="560" r="14" class="c"/><text x="1156" y="566" class="ct">3</text><text x="1180" y="566" class="pt">start</text>
+  <path d="M240 820V890q0 20 20 20H1480q20 0 20-20V834" class="l" stroke-dasharray="8 6" marker-end="url(#a)"/><path d="M240 820V890q0 20 20 20H1480q20 0 20-20V834" class="run hf-term"/><rect x="700" y="888" width="320" height="44" rx="22" class="p"/><text x="860" y="916" class="pt" text-anchor="middle">terminals · through the host</text></g>
+
+  <g class="ap6"><rect x="660" y="710" width="400" height="110" rx="18" class="box"/>
+  <text x="860" y="758" class="h">Tickets · briefs</text>
+  <text x="860" y="792" class="s">files on the host</text>
+  <rect x="660" y="710" width="400" height="110" rx="18" class="glow hl-tickets"/>
+  <path d="M1060 760H1346" class="l" marker-start="url(#a)" marker-end="url(#a)"/><path d="M1060 760H1346" class="run hf-mt"/><rect x="1128" y="738" width="120" height="44" rx="22" class="p"/><text x="1188" y="766" class="pt" text-anchor="middle">mounted</text></g>
+
+  <g class="ap8"><path d="M1500 500V404" class="l" marker-end="url(#a)"/><path d="M1500 500V404" class="run hf-f4"/><rect x="1340" y="428" width="320" height="44" rx="22" class="p"/><circle cx="1366" cy="450" r="14" class="c"/><text x="1366" y="456" class="ct">4</text><text x="1390" y="456" class="pt">missions · via the host API</text></g>
+
+  <g class="ap9"><path d="M1060 325H1316" class="l" marker-end="url(#a)"/><path d="M1060 325H1316" class="run hf-f5"/><rect x="1136" y="303" width="108" height="44" rx="22" class="p"/><circle cx="1162" cy="325" r="14" class="c"/><text x="1162" y="331" class="ct">5</text><text x="1186" y="331" class="pt">read</text><path d="M1320 378H1064" class="l" stroke-dasharray="8 6" marker-end="url(#a)"/><path d="M1320 378H1064" class="run hf-br"/><rect x="1126" y="356" width="128" height="44" rx="22" class="p"/><text x="1190" y="384" class="pt" text-anchor="middle">branches</text></g>
+
+  <g class="ap11"><path d="M660 330H404" class="l" stroke-dasharray="8 6" marker-end="url(#a)"/><path d="M660 330H404" class="run hf-f6"/><rect x="434" y="308" width="192" height="44" rx="22" class="p"/><circle cx="460" cy="330" r="14" class="c"/><text x="460" y="336" class="ct">6</text><text x="484" y="336" class="pt">fetch · review</text></g>
+
+  <g class="ap12"><path d="M340 290V96q0-20 20-20H716" fill="none" stroke="#f97316" stroke-width="3" marker-end="url(#o)"/>
+  <path d="M340 290V96q0-20 20-20H716" class="run hf-f7" stroke="#fed7aa"/>
+  <rect x="400" y="53" width="256" height="46" rx="23" fill="#27170b" stroke="#f97316" stroke-width="2"/>
+  <circle cx="427" cy="76" r="15" fill="#f97316"/><text x="427" y="82" class="ct">7</text>
+  <text x="452" y="82" fill="#fdba74" font-size="18" font-weight="700">ship · signed PRs</text>
+  <text x="528" y="134" text-anchor="middle" fill="#fb923c" font-size="17" font-style="italic">the only write path to GitHub</text></g>
+
+  <!-- La légende : la phase, l'avancement, l'étape -->
+  <rect x="60.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="60.0" y="968" width="118" height="5" rx="2.5" fill="#60a5fa" class="hid pg1"/><rect x="186.5" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="186.5" y="968" width="118" height="5" rx="2.5" fill="#60a5fa" class="hid pg2"/><rect x="313.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="313.0" y="968" width="118" height="5" rx="2.5" fill="#60a5fa" class="hid pg3"/><rect x="439.5" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="439.5" y="968" width="118" height="5" rx="2.5" fill="#60a5fa" class="hid pg4"/><rect x="566.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="566.0" y="968" width="118" height="5" rx="2.5" fill="#60a5fa" class="hid pg5"/><rect x="692.5" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="692.5" y="968" width="118" height="5" rx="2.5" fill="#60a5fa" class="hid pg6"/><rect x="819.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="819.0" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg7"/><rect x="945.5" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="945.5" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg8"/><rect x="1072.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="1072.0" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg9"/><rect x="1198.5" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="1198.5" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg10"/><rect x="1325.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="1325.0" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg11"/><rect x="1451.5" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="1451.5" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg12"/><rect x="1578.0" y="968" width="118" height="5" rx="2.5" fill="#1e293b"/><rect x="1578.0" y="968" width="118" height="5" rx="2.5" fill="#34d399" class="hid pg13"/>
+  <text x="60" y="1036" class="z hid ph1" fill="#60a5fa" font-size="18">INSTALL</text>
+  <text x="60" y="1036" class="z hid ph2" fill="#34d399" font-size="18">DEVELOP</text>
+  <text x="270" y="1038" class="cap hid c1">1. forge init checks your tools and offers to install what is missing</text>
+  <text x="270" y="1038" class="cap hid c2">2. You choose the host: a VM on your machine, or a remote one</text>
+  <text x="270" y="1038" class="cap hid c3">3. Ansible provisions and hardens the host, over SSH</text>
+  <text x="270" y="1038" class="cap hid c4">4. The host mirrors your repositories; your key stays on your machine</text>
+  <text x="270" y="1038" class="cap hid c5">5. The team starts: a control container and its executors</text>
+  <text x="270" y="1038" class="cap hid c6">6. You deposit a first brief, and the Pilot reads it</text>
+  <text x="270" y="1038" class="cap hid c7">7. With you, the Pilot turns the brief into tickets, specs and sub-tasks</text>
+  <text x="270" y="1038" class="cap hid c8">8. The orchestrator hands each ready sub-task to a free executor</text>
+  <text x="270" y="1038" class="cap hid c9">9. Executors read the mirror and commit on their own branch</text>
+  <text x="270" y="1038" class="cap hid c10">10. QA: an executor tests the stack, and each defect becomes a fix</text>
+  <text x="270" y="1038" class="cap hid c11">11. You fetch the ticket's stack into your clone and review it</text>
+  <text x="270" y="1038" class="cap hid c12">12. You ship: your machine signs the stack and opens the pull requests</text>
+  <text x="270" y="1038" class="cap hid c13">13. You merge on GitHub, and the ticket is done</text>
+  <text x="60" y="1038" class="cap rest">Your machine, the host and the isolated containers</text>
+</svg>

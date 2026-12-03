@@ -1,11 +1,11 @@
-# Installing agent-forge
+# Installing Runtime
 
 ## Choose your setup
 
 | | Local | Remote |
 |---|---|---|
 | Where the host runs | A Lima VM on your Mac (Apple Silicon) or Ubuntu machine | A cloud VM or a machine on your LAN |
-| Best for | Trying agent-forge, working on one machine | Agents that keep running while your laptop is off |
+| Best for | Trying Runtime, working on one machine | Agents that keep running while your laptop is off |
 | Guide | [Quick start: local](#quick-start-local) | [Remote host](#remote-host) |
 
 Both start with one command, run from a checkout of this repository on your
@@ -341,7 +341,7 @@ only when just remote hosts are listed.
 
 ## Uninstalling
 
-From your machine, in the agent-forge checkout:
+From your machine, in the Runtime checkout:
 
 - `forge remove [--host <name>]` uninstalls one machine from this computer.
   It first reads the host's tickets: while one that is neither `done` nor

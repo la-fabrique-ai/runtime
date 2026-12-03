@@ -1,4 +1,4 @@
-# Contributing to agent-forge
+# Contributing to Runtime
 
 Thanks for helping. For setup and daily use, see [README.md](README.md); for
 the host playbook, see [ansible/README.md](ansible/README.md). Security
@@ -38,7 +38,7 @@ npm run test:ansible
 `ansible-lint ansible/` is also run in CI. The integration tests
 (`FORGE_INTEGRATION=1 npm run test:integration`) and
 `ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
-see "Developing agent-forge" in [README.md](README.md).
+see "Contributing" in [README.en.md](README.en.md).
 
 ## Secret scanning hook
 
@@ -117,7 +117,7 @@ the full list:
 Claude Code sessions in this repository follow `CLAUDE.md`, and the hook in
 `.claude/settings.json` applies to them.
 
-An agent can also develop agent-forge on its own AWS VM, as a contributor: see
+An agent can also develop Runtime on its own AWS VM, as a contributor: see
 [docs/contributor-model.md](docs/contributor-model.md).
 
 Its pull requests come from a bot's fork, through a relay that holds the bot's
