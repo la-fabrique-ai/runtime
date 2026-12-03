@@ -32,7 +32,7 @@ The agents write the specs, the code and the QA.
 
 **Prerequisites**
 
-- 💻 **A Mac** (Apple Silicon), or **Ubuntu 24.04** (not yet validated)
+- 💻 **A Mac** (Apple Silicon)
 - 🧰 **Node.js 24+** and **git**
 - 🔑 **An SSH key** that GitHub accepts, loaded in your SSH agent
 - 🪟 **[Herdr App](https://herdr.dev)** and its `hc`

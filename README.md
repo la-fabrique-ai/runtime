@@ -35,7 +35,7 @@ le résultat. Les agents écrivent les specs, le code et la QA.
 
 **Prérequis**
 
-- 💻 **Un Mac** (Apple Silicon), ou **Ubuntu 24.04** (pas encore validé)
+- 💻 **Un Mac** (Apple Silicon)
 - 🧰 **Node.js 24+** et **git**
 - 🔑 **Une clé SSH** acceptée par GitHub, chargée dans votre agent SSH
 - 🪟 **[Herdr App](https://herdr.dev)** et son `hc`
