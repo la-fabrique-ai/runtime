@@ -433,7 +433,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
       // nomment aucun restent dans la liste de la réponse seulement.
       const now = d.problems();
-      const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
+      const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
         // `repositories` : ses dépôts, que forge project lit avant d'en retirer un.
@@ -452,7 +452,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }),
       ]);
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
-      const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ text: p.text, retryAt: p.retryAt }));
+      const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs, problems: stuck };
     }
     case "mission":

@@ -94,6 +94,8 @@ link):
 | `forge cancel <ticket> [--yes] [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay; `--yes` cancels without the question, for a confirmation given elsewhere (a console), even without a terminal |
 | `forge retry <ticket> [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status |
 
+With `--json`, a command that fails ends its standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of its `Error:` line; the exit code does not change (see [Reading from your machine](reading.md#the-diagnostic-on-standard-error)).
+
 `forge ship`, `forge comments`, `forge pilot`, `forge ticket`, `forge cancel`
 and `forge retry` take a ticket, which can be left out: at a terminal, the
 command offers the tickets it applies to (for `ship`, those in

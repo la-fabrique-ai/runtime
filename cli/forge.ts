@@ -3,6 +3,7 @@
 import { parseArgs } from "node:util";
 import type { Context } from "./lib/context.ts";
 import { createContext, ForgeError } from "./lib/context.ts";
+import { runWithDiagnostic, UsageError } from "./lib/diagnostic.ts";
 import { cmdSetup } from "./lib/commands/setup.ts";
 import { cmdStop } from "./lib/commands/stop.ts";
 import { cmdDelete } from "./lib/commands/delete.ts";
@@ -39,7 +40,6 @@ import { cmdPilot, cmdPilotLaptop } from "./lib/commands/pilot.ts";
 import { cmdHcExec } from "./lib/commands/hc-exec.ts";
 import { currentSide, requireSide } from "./lib/side.ts";
 import { help, helpFor } from "./lib/help.ts";
-import { HostUnreachable } from "./lib/laptop/remote.ts";
 
 // L'aide de la machine où l'on est (décision 71) : cli/lib/help.ts.
 const usage = (): string => helpFor(currentSide());
@@ -81,8 +81,8 @@ function dispatch(
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
     case "fetch": {
       // Without an argument, every branch; with one, a ticket's stack.
-      if (a !== undefined && !isTicketId(a)) throw new ForgeError(`forge fetch takes a ticket id, such as T-3: forge fetch [<ticket>]\n${usage()}`);
-      if (relay.json && a === undefined) throw new ForgeError("forge fetch --json needs a ticket: forge fetch <ticket> --json");
+      if (a !== undefined && !isTicketId(a)) throw new UsageError(`forge fetch takes a ticket id, such as T-3: forge fetch [<ticket>]\n${usage()}`);
+      if (relay.json && a === undefined) throw new UsageError("forge fetch --json needs a ticket: forge fetch <ticket> --json");
       return cmdFetch(ctx, { host: laptop.host, json: relay.json, ...(a === undefined ? {} : { ticket: a }) });
     }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
@@ -100,86 +100,96 @@ function dispatch(
     case "help": {
       // forge help [laptop|host|internal] : la liste de la machine, ou une autre.
       if (a !== undefined && a !== "laptop" && a !== "host" && a !== "internal") {
-        throw new ForgeError(`forge help takes laptop, host or internal: forge help internal\n${usage()}`);
+        throw new UsageError(`forge help takes laptop, host or internal: forge help internal\n${usage()}`);
       }
       ctx.out(a === undefined ? usage() : help(a));
       return Promise.resolve(0);
     }
-    default: throw new ForgeError(`unknown command '${cmd}'\n${usage()}`);
+    default: throw new UsageError(`unknown command '${cmd}'\n${usage()}`);
   }
 }
 
 async function main(): Promise<number> {
   const ctx = createContext();
+  // With --json, a failure ends stderr with one diagnostic line (diagnostic.ts),
+  // a usage error included: read from the raw arguments, before they parse.
+  return runWithDiagnostic(ctx, process.argv.slice(2).includes("--json"), (c) => command(c));
+}
+
+async function command(ctx: Context): Promise<number> {
+  let parsed;
   try {
-    const { values, positionals } = parseArgs({
-      args: process.argv.slice(2),
-      options: {
-        force: { type: "boolean" },
-        remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
-        title: { type: "string" }, "body-file": { type: "string" },
-        json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
-        pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
-        spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
-        "ask-again": { type: "boolean" }, yes: { type: "boolean" },
-        help: { type: "boolean", short: "h" },
-      },
-      allowPositionals: true,
-    });
-    if (values.help || positionals.length === 0) {
-      ctx.out(usage());
-      return 0;
-    }
-    const cmd = positionals[0];
-    // Chaque commande a son côté : la mauvaise machine reçoit une ligne qui dit où aller.
-    requireSide(cmd, currentSide());
-    // De même pour les options des commandes du laptop.
-    if (values.remote !== undefined && cmd !== "install") {
-      throw new ForgeError("--remote only goes with install: forge install --remote <address>");
-    }
-    if (values.host !== undefined && !["install", "update", "remove", "init", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
-      throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
-        "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
-    }
-    if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
-    if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
-    if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
-    if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
-      throw new ForgeError("--title and --body-file only go with relay: forge relay pr <task> --title <text> --body-file <file>");
-    }
-    if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
-    if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
-      throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
-    }
-    if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
-      throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
-    }
-    if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
-    if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
-    const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
-    if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
-    if (picked.length > 1) throw new ForgeError("forge ticket prints one mission file: --spec, --answers or --split");
-    if ((values.pid !== undefined || values["rss-kib"] !== undefined) && cmd !== "notify") {
-      throw new ForgeError("--pid and --rss-kib only go with notify");
-    }
-    if (values["ask-again"] && cmd !== "install") throw new ForgeError("--ask-again only goes with install: forge install --ask-again");
-    if (values["ssh-persist"] !== undefined && cmd !== "install") {
-      throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
-    }
-    const laptop = {
-      remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, name: values.name, file: picked[0],
-      watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
-    };
-    return await dispatch(ctx, positionals, values.force === true, laptop,
-      { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base },
-      { pid: values.pid, rssKib: values["rss-kib"] });
+    parsed = parseCommandLine(ctx);
   } catch (e) {
-    // Le préfixe "Error: " est ajouté ici, une seule fois : une ForgeError ne
-    // porte que son message.
-    ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);
-    // Un hôte qui ne répond pas : 2, comme forge tickets.
-    return e instanceof HostUnreachable ? 2 : 1;
+    throw e instanceof UsageError || !(e instanceof Error) ? e : new UsageError(e.message);
   }
+  return typeof parsed === "number" ? parsed : parsed();
+}
+
+// The command line, checked; a number when it is all done (the help printed),
+// else the command to run.
+function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
+  const { values, positionals } = parseArgs({
+    args: process.argv.slice(2),
+    options: {
+      force: { type: "boolean" },
+      remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
+      title: { type: "string" }, "body-file": { type: "string" },
+      json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
+      pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
+      spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
+      "ask-again": { type: "boolean" }, yes: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
+    allowPositionals: true,
+  });
+  if (values.help || positionals.length === 0) {
+    ctx.out(usage());
+    return 0;
+  }
+  const cmd = positionals[0];
+  // Chaque commande a son côté : la mauvaise machine reçoit une ligne qui dit où aller.
+  requireSide(cmd, currentSide());
+  // De même pour les options des commandes du laptop.
+  if (values.remote !== undefined && cmd !== "install") {
+    throw new ForgeError("--remote only goes with install: forge install --remote <address>");
+  }
+  if (values.host !== undefined && !["install", "update", "remove", "init", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+    throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
+      "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
+  }
+  if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
+  if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
+  if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
+  if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
+    throw new ForgeError("--title and --body-file only go with relay: forge relay pr <task> --title <text> --body-file <file>");
+  }
+  if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
+  if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
+    throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
+  }
+  if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
+    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
+  }
+  if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
+  if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
+  const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
+  if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
+  if (picked.length > 1) throw new ForgeError("forge ticket prints one mission file: --spec, --answers or --split");
+  if ((values.pid !== undefined || values["rss-kib"] !== undefined) && cmd !== "notify") {
+    throw new ForgeError("--pid and --rss-kib only go with notify");
+  }
+  if (values["ask-again"] && cmd !== "install") throw new ForgeError("--ask-again only goes with install: forge install --ask-again");
+  if (values["ssh-persist"] !== undefined && cmd !== "install") {
+    throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
+  }
+  const laptop = {
+    remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, name: values.name, file: picked[0],
+    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
+  };
+  return () => dispatch(ctx, positionals, values.force === true, laptop,
+    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base },
+    { pid: values.pid, rssKib: values["rss-kib"] });
 }
 
 process.exit(await main());
