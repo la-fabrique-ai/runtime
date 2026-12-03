@@ -139,7 +139,7 @@ async function setup(): Promise<{ dir: string; tickets: Connector }> {
     const t = await tickets.createTicket({ title: `t${priority}`, description: "d", priority, repositories: [{ name: "web", base: "main" }] });
     await tickets.setTicketStatus({ id: t.id, status: "dev" });
     for (let n = 1; n <= count; n++) {
-      await tickets.createSubtask({ ticket: t.id, repository: "web", position: n, rank: n, kind: "implementation", text: `s${n}` });
+      await tickets.createSubtask({ ticket: t.id, repository: "web", position: n, rank: n, kind: "implementation", title: "A sub-task", text: `s${n}` });
     }
   }
   return { dir, tickets };
@@ -292,7 +292,7 @@ test("un exécuteur qui refuse deux sous-tâches dans un tour en sort ; les autr
   const { tickets } = await setup();
   const t3 = await tickets.createTicket({ title: "t3", description: "d", priority: 3, repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: t3.id, status: "dev" });
-  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   const host = new FakeHost(["a"]);
   host.failAssign = (m) => new HostError(`refus ${m.subtask}`);
   const r = await turn({ tickets, host, cursor: memCursor() });
@@ -356,7 +356,7 @@ test("une session none ne déclenche pas de reprise ; un exécuteur unknown n'es
   // T-3.1 est prête : seul c pourrait la prendre.
   const t3 = await tickets.createTicket({ title: "t3", description: "d", priority: 3, repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: t3.id, status: "dev" });
-  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   const r = await turn({ tickets, host, cursor: memCursor() });
   assert.deepEqual(r.recovered, []);
   assert.deepEqual(r.assigned, []);
@@ -885,7 +885,7 @@ test("la mission de QA liste les correctifs du ticket avec leur texte, et dit qu
   await tickets.setTicketStatus({ id: "T-1", status: "todo" });
   const fix = await tickets.createSubtask({
     ticket: "T-2", repository: "web", position: 1, rank: 3, kind: "fix", fixes: "T-2.1",
-    text: "Exit with code 3 on a bad flag, not 1.\nThe human asked for it in the review.",
+    title: "A sub-task", text: "Exit with code 3 on a bad flag, not 1.\nThe human asked for it in the review.",
   });
   await tickets.setSubtaskStatus({ id: fix.id, status: "done" });
   await turn({ tickets, host, cursor });
@@ -972,7 +972,7 @@ test("QA bound: after fixes created in a review, the next ko creates fixes again
   await turn({ tickets, host, cursor });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
   // The human's review creates fixes (the channel's create-fixes): the ticket goes back to dev, then qa.
-  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-2.1", text: "from the review" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-2.1", title: "A sub-task", text: "from the review" });
   await tickets.setTicketStatus({ id: "T-2", status: "dev" });
   await backInQa(tickets, host);
   const before = (await tickets.listSubtasks({ ticket: "T-2" })).length;
@@ -1089,7 +1089,7 @@ test("a dev mission of a ticket with two linked files carries their paths and li
 test("a ticket whose middle sub-task is cancelled and the others done goes to qa", async () => {
   const { tickets } = await setup();
   await tickets.setTicketStatus({ id: "T-1", status: "todo" });
-  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", title: "A sub-task", text: "s3" });
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
   await tickets.setSubtaskStatus({ id: "T-2.2", status: "cancelled" });
   await tickets.setSubtaskStatus({ id: "T-2.3", status: "done" });
@@ -1118,7 +1118,7 @@ test("a ticket with an open brief-change request gets no mission; answered, its 
 test("once the brief-change request is answered, the next live sub-task is handed out on the branch of the last live one below", async () => {
   const { tickets } = await setup();
   await tickets.setTicketStatus({ id: "T-1", status: "todo" });
-  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", text: "s3" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 3, rank: 3, kind: "implementation", title: "A sub-task", text: "s3" });
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
   await tickets.setSubtaskStatus({ id: "T-2.2", status: "cancelled" });
   const r = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.3", text: "[forge brief] change 1\nshop/s.md\n" });

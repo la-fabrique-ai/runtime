@@ -52,11 +52,11 @@ test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
   const tickets = openMarkdownBase(base);
   const t = await tickets.createTicket({ title: "t", description: "d", priority: 1, repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: t.id, status: "dev" });
-  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   // T-2, fini et en qa : sa QA part dans le même tour.
   const q = await tickets.createTicket({ title: "q", description: "d", priority: 2, repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: q.id, status: "dev" });
-  const qs = await tickets.createSubtask({ ticket: q.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  const qs = await tickets.createSubtask({ ticket: q.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   await tickets.setSubtaskStatus({ id: qs.id, status: "done" });
   await tickets.setTicketStatus({ id: q.id, status: "qa" });
 
@@ -130,7 +130,7 @@ test("une ligne de problème identique n'est imprimée qu'une fois d'un tour à 
   const tickets = openMarkdownBase(base);
   const t = await tickets.createTicket({ title: "t", description: "d", priority: 1, repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: t.id, status: "dev" });
-  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
 
   // Un fichier de sous-tâche illisible : le même problème revient à chaque tour
   // (un assign refusé, lui, attend son délai avant d'être retenté).
@@ -209,7 +209,7 @@ test("a full turn through cli/markdown-adapter.ts plugged in as the adapter", as
   const tickets = openMarkdownBase(base);
   const t = await tickets.createTicket({ title: "t", description: "d", priority: 1, repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: t.id, status: "dev" });
-  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", text: "s" });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   const credential = join(dir, "credential");
   writeFileSync(credential, "token\n", { mode: 0o600 });
   // The adapter, as the host would install it: one executable, no argument.

@@ -376,7 +376,7 @@ test("guards: a ticket made without a base starts on the repository's default br
   const id = /T-[0-9]+/.exec(made.stdout)?.[0];
   assert.ok(id, raw("create-tickets", made));
   assert.deepEqual((await base.getTicket({ id })).repositories, [{ name: REPO, base: "develop" }]);
-  await base.createSubtask({ ticket: id, repository: REPO, position: 1, rank: 1, kind: "implementation", text: "On develop." });
+  await base.createSubtask({ ticket: id, repository: REPO, position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "On develop." });
   await base.setTicketStatus({ id, status: "dev" });
   let mission: { base: string; subtask: string } | null = null;
   const deadline = Date.now() + DEADLINE_MS;

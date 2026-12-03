@@ -92,7 +92,7 @@ async function withTicket(): Promise<{ base: string; c: ReturnType<typeof openMa
   await c.createTicket({ title: "t", ...NEW });
   return { base, c };
 }
-const SUB = { ticket: "T-1", repository: "api", position: 1, rank: 1, kind: "implementation" as const, text: "Faire" };
+const SUB = { ticket: "T-1", repository: "api", position: 1, rank: 1, kind: "implementation" as const, title: "Faire", text: "Faire" };
 
 test("dix createSubtask lancés ensemble donnent dix ids distincts", async () => {
   const { c } = await withTicket();

@@ -561,7 +561,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     outcome = decide(qa, known);
     const fixes: string[] = [];
     if (outcome === "fixes") {
-      for (const d of qa.defects) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, text: d.text })).id);
+      for (const d of qa.defects) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, title: null, text: d.text })).id);
     }
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.
