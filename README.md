@@ -1,53 +1,61 @@
 # La Fabrique Runtime
 
-**Hand a brief to a team of Claude Code agents. Get back stacked pull requests,
-signed by you.**
+🇫🇷 **Français** · [🇬🇧 English](README.en.md)
+
+**Confiez un brief à une équipe d'agents Claude Code. Recevez des pull
+requests empilées, signées par vous.**
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
 ![Node.js 24+](https://img.shields.io/badge/node-24%2B-339933)
 ![Incus 7.0 LTS](https://img.shields.io/badge/incus-7.0%20LTS-orange)
 ![Ubuntu 26.04](https://img.shields.io/badge/host-Ubuntu%2026.04-E95420)
 
-Runtime runs Claude Code agents on tickets, each in its own sealed Incus
-container, on a hardened VM that you drive from your own machine with
-[Herdr App](https://herdr.dev). You write the brief and review the result.
-The agents write the specs, the code and the QA.
+Runtime fait travailler des agents Claude Code sur des tickets, chacun dans son
+propre container Incus isolé, sur une VM durcie que vous pilotez depuis votre
+machine avec [Herdr App](https://herdr.dev). Vous écrivez le brief et relisez
+le résultat. Les agents écrivent les specs, le code et la QA.
 
-## Why Runtime
+## Pourquoi Runtime
 
-- 🔒 **Sealed by design.** The agents hold no SSH key and no GitHub credential,
-  and they never push. Only one command, on your machine, publishes anything.
-- 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
-  and sub-tasks with you, and an orchestrator hands each one to a free executor.
-- 🧪 **Tested before you look.** Each finished ticket goes through QA on its
-  own. Defects become fixes, and a ticket that keeps failing comes back to you.
-- 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
-  on GitHub, re-signed with your key.
-- 💻 **Independent of your laptop.** Each container is a machine in Herdr App,
-  and its terminal survives your laptop closing.
+- 🔒 **Isolé par construction.** Les agents n'ont ni clé SSH ni accès GitHub,
+  et ne poussent jamais. Une seule commande, sur votre machine, publie quoi que
+  ce soit.
+- 🎫 **Piloté par tickets.** Un agent Pilote transforme votre brief en tickets,
+  specs et sous-tâches avec vous, et un orchestrateur confie chacune à un
+  exécuteur libre.
+- 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe seul en
+  QA. Les défauts deviennent des correctifs, et un ticket qui échoue encore
+  revient vers vous.
+- 📚 **Empilé et relisible.** Une pull request par sous-tâche, empilées sur
+  GitHub, re-signées avec votre clé.
+- 💻 **Indépendant de votre portable.** Chaque container est une machine dans
+  Herdr App, et son terminal survit à la fermeture de votre portable.
 
-## How it fits together
+## Comment tout s'articule
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/9c68a6b2-429d-4072-b138-df98f546ed6b" alt="How Runtime fits together: your machine, the host VM and the sealed containers, with the seven numbered flows below" width="100%">
+  <img src="https://github.com/user-attachments/assets/9c68a6b2-429d-4072-b138-df98f546ed6b" alt="L'architecture de Runtime : votre machine, la VM hôte et les containers isolés, avec les sept flux numérotés ci-dessous" width="100%">
 </p>
 
-1. **Provision.** Your machine installs and hardens the host over SSH, with
-   Ansible. The host is a Lima VM on your machine, or a cloud or LAN machine.
-2. **Mirror.** The host clones your repositories with your forwarded SSH
-   agent. Your key never leaves your machine.
-3. **Start.** The host starts the control container and the executors.
-4. **Dispatch.** The orchestrator hands each ready sub-task to a free executor.
-5. **Work.** Executors read the code from the read-only mirrors and commit
-   locally. They cannot push.
-6. **Fetch.** You bring their branches into your own clone to review them.
-7. **Ship.** Your machine signs the work and opens the pull requests. This is
-   the only path to GitHub.
+1. **Provisionner.** Votre machine installe et durcit l'hôte par SSH, avec
+   Ansible. L'hôte est une VM Lima sur votre machine, ou une machine cloud ou
+   de votre réseau local.
+2. **Cloner.** L'hôte clone vos dépôts avec votre agent SSH transmis. Votre clé
+   ne quitte jamais votre machine.
+3. **Démarrer.** L'hôte démarre le container de contrôle et les exécuteurs.
+4. **Confier.** L'orchestrateur confie chaque sous-tâche prête à un exécuteur
+   libre.
+5. **Travailler.** Les exécuteurs lisent le code dans des miroirs en lecture
+   seule et commitent en local. Ils ne peuvent pas pousser.
+6. **Récupérer.** Vous ramenez leurs branches dans votre propre clone pour les
+   relire.
+7. **Livrer.** Votre machine signe le travail et ouvre les pull requests. C'est
+   le seul chemin vers GitHub.
 
-## Quick start
+## Démarrage rapide
 
-On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
-machine):
+Sur un Mac (Apple Silicon), ou sur Ubuntu 24.04 (pas encore validé sur une
+vraie machine) :
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
@@ -55,85 +63,92 @@ cd runtime
 ./cli/forge init
 ```
 
-`forge init` takes you from nothing to a Pilot that knows what to build. It
-works through these steps in order:
+`forge init` vous mène de rien à un Pilote qui sait quoi construire. Il passe
+par ces étapes, dans l'ordre :
 
-1. **Tools.** It checks what you need and offers to install what is missing
-   with Homebrew. Nothing runs before you say yes.
-2. **Machine.** A VM on this machine, or a remote host given by its address.
-3. **Size.** The executors and the VM, computed from your machine's memory.
-4. **Install.** About an hour, most of it the playbook and the image build.
-5. **Project.** Your repositories, their clones, and your briefs folder.
-6. **Team.** The containers start, and you write what you want built.
+1. **Outils.** Il vérifie ce qu'il vous faut et propose d'installer ce qui
+   manque avec Homebrew. Rien ne tourne avant votre oui.
+2. **Machine.** Une VM sur cette machine, ou un hôte distant donné par son
+   adresse.
+3. **Taille.** Les exécuteurs et la VM, calculés depuis la mémoire de votre
+   machine.
+4. **Installation.** Environ une heure, surtout le playbook et la construction
+   de l'image.
+5. **Projet.** Vos dépôts, leurs clones et votre dossier de briefs.
+6. **Équipe.** Les containers démarrent, et vous écrivez ce que vous voulez
+   construire.
 
-If it stops, run it again: it resumes at the first step that is not done.
-Every step is in [Installing Runtime](docs/install.md).
+S'il s'arrête, relancez-le : il reprend à la première étape qui n'est pas
+faite. Chaque étape est décrite dans [Installing Runtime](docs/install.md)
+(en anglais).
 
-**You need** Node.js 24+, git, an SSH key that GitHub accepts in your SSH
-agent, [Herdr App](https://herdr.dev) with its `hc`, and a Claude account.
-`forge init` installs or points to everything else.
+**Il vous faut** Node.js 24+, git, une clé SSH acceptée par GitHub dans votre
+agent SSH, [Herdr App](https://herdr.dev) avec son `hc`, et un compte Claude.
+`forge init` installe le reste, ou vous dit comment.
 
-## From brief to pull request
+## Du brief à la pull request
 
 ```
-brief ──▶ tickets ──▶ spec + split ──▶ dev ──▶ QA ──▶ your review ──▶ ship ──▶ merge
+brief ──▶ tickets ──▶ spec + découpage ──▶ dev ──▶ QA ──▶ relecture ──▶ livraison ──▶ merge
 ```
 
-| Step | What happens | Command |
+| Étape | Ce qui se passe | Commande |
 |---|---|---|
-| **Brief** | You deposit documents of any format | `forge briefs push` |
-| **Tickets** | The Pilot makes tickets from the brief, with you | |
-| **Spec and split** | The Pilot writes the spec with you, then stacks the sub-tasks | `forge pilot <ticket>` |
-| **Dev** | Executors take ready sub-tasks, one branch each, and never push | |
-| **QA** | An executor tests the stack, and each defect becomes a fix | |
-| **Review** | You pull the work into your clone and read it with the Pilot | `forge fetch <ticket>` |
-| **Ship** | Your machine signs the stack, pushes it and opens the pull requests | `forge ship <ticket>` |
-| **Merge** | You merge on GitHub, and the ticket is marked done | `forge comments <ticket>` |
+| **Brief** | Vous déposez des documents de tout format | `forge briefs push` |
+| **Tickets** | Le Pilote tire des tickets du brief, avec vous | |
+| **Spec et découpage** | Le Pilote écrit la spec avec vous, puis empile les sous-tâches | `forge pilot <ticket>` |
+| **Dev** | Les exécuteurs prennent les sous-tâches prêtes, une branche chacune, sans jamais pousser | |
+| **QA** | Un exécuteur teste la pile, et chaque défaut devient un correctif | |
+| **Relecture** | Vous ramenez le travail dans votre clone et le relisez avec le Pilote | `forge fetch <ticket>` |
+| **Livraison** | Votre machine signe la pile, la pousse et ouvre les pull requests | `forge ship <ticket>` |
+| **Merge** | Vous mergez sur GitHub, et le ticket passe terminé | `forge comments <ticket>` |
 
-You follow it all from your machine. `forge tickets` shows what is under way
-and what waits for you, `forge answer` replies to an agent's question, and
-`forge retry` sends a stuck ticket around again.
+Vous suivez tout depuis votre machine. `forge tickets` montre ce qui avance et
+ce qui vous attend, `forge answer` répond à la question d'un agent, et
+`forge retry` relance un ticket bloqué.
 
 ## Documentation
 
-| Page | What it covers |
+La documentation détaillée est en anglais.
+
+| Page | Ce qu'elle couvre |
 |---|---|
-| [Installing Runtime](docs/install.md) | `forge init`, local and remote hosts, what changes on your machine |
-| [The project and its configuration](docs/project.md) | `forge project`, another ticket manager, every configuration key |
-| [Working with briefs](docs/briefs.md) | Depositing documents, what the Pilot writes, a brief that changes |
-| [A ticket's life](docs/tickets.md) | The Pilot, questions, QA, review, shipping, several tickets at once |
-| [Commands and daily use](docs/commands.md) | Every command, Herdr App, taking a hand |
-| [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, the security model |
-| [Updating and release notes](docs/updating.md) | `forge update`, what changed |
-| [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
-| [Reading tickets from your machine](docs/reading.md) | The `--json` output of `forge tickets`, `ticket`, `init` and the others |
-| [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
-| [ansible/README.md](ansible/README.md) | Provisioning a host by hand |
+| [Installing Runtime](docs/install.md) | `forge init`, hôte local ou distant, ce qui change sur votre machine |
+| [The project and its configuration](docs/project.md) | `forge project`, un autre gestionnaire de tickets, chaque clé de configuration |
+| [Working with briefs](docs/briefs.md) | Déposer des documents, ce qu'écrit le Pilote, un brief qui change |
+| [A ticket's life](docs/tickets.md) | Le Pilote, les questions, la QA, la relecture, la livraison, plusieurs tickets à la fois |
+| [Commands and daily use](docs/commands.md) | Toutes les commandes, Herdr App, reprendre la main |
+| [Executors, egress and security](docs/executors.md) | Sortie réseau stricte, Docker et le navigateur, l'image, le modèle de sécurité |
+| [Updating and release notes](docs/updating.md) | `forge update`, ce qui a changé |
+| [When something goes wrong](docs/troubleshooting.md) | Dépannage |
+| [Reading tickets from your machine](docs/reading.md) | La sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
+| [Ticket connectors](docs/connector.md) | Brancher un autre gestionnaire de tickets |
+| [ansible/README.md](ansible/README.md) | Provisionner un hôte à la main |
 
-## Security
+## Sécurité
 
-[The security model](docs/executors.md#security-model) says what the design
-protects against and what it does not. To report a vulnerability, see
-[SECURITY.md](SECURITY.md).
+[Le modèle de sécurité](docs/executors.md#security-model) dit contre quoi la
+conception protège, et contre quoi elle ne protège pas. Pour signaler une
+vulnérabilité, voir [SECURITY.md](SECURITY.md).
 
-## Contributing
+## Contribuer
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), then install the secret-scanning hook
-once with `npm run hooks:install`.
+Lisez [CONTRIBUTING.md](CONTRIBUTING.md), puis installez une fois le hook de
+détection de secrets avec `npm run hooks:install`.
 
 ```bash
-npm test && npm run check                       # unit, contract and bash tests, then types
-npm run test:ansible && ansible-lint ansible/   # the playbook
-FORGE_INTEGRATION=1 npm run test:integration    # against a real, throwaway Incus
+npm test && npm run check                       # tests unitaires, de contrat et bash, puis les types
+npm run test:ansible && ansible-lint ansible/   # le playbook
+FORGE_INTEGRATION=1 npm run test:integration    # contre un vrai Incus jetable
 ```
 
-`ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
-[ansible/README.md](ansible/README.md)). An agent can also develop Runtime
-on its own VM, as a [contributor](docs/contributor-model.md). Designs and
-plans live in `docs/superpowers/`.
+`ansible/tests/vm-test.sh` provisionne une machine neuve et la vérifie (voir
+[ansible/README.md](ansible/README.md)). Un agent peut aussi développer Runtime
+sur sa propre VM, comme [contributeur](docs/contributor-model.md). Les
+conceptions et les plans sont dans `docs/superpowers/`.
 
-## License
+## Licence
 
-Copyright (C) 2026 the Runtime contributors. Runtime is free
-software, licensed under the [GNU Affero General Public License, version 3
-only](LICENSE) (`AGPL-3.0-only`).
+Copyright (C) 2026 les contributeurs de Runtime. Runtime est un logiciel
+libre, sous [GNU Affero General Public License, version 3
+uniquement](LICENSE) (`AGPL-3.0-only`).
