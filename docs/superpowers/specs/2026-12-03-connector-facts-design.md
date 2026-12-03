@@ -129,8 +129,12 @@ the ticket to `human-review` (`to human review` or `held for the human`);
 for `merge`, the `at` of a note the orchestrator now writes when `shipped`
 moves the ticket to `pr-review` (`[forge ship] <n> pull requests`, author
 `orchestrator`, sub-task `null`), since nothing kept the time of the
-shipping. A ticket set to `human-review` by hand, or shipped before the note,
-has `null`: never a time guessed from another one (`updatedAt` included).
+shipping. Either counts only when it is forge's last step on the ticket (a
+verdict or a shipping): a ticket set to `human-review` or `pr-review` by hand
+after a later step, or shipped before the note, has `null`, never a time
+guessed from another one (`updatedAt` included). The note is written once: a
+`shipped` sent again finds it as the last step. Dates compare by their value,
+and one that is not a date gives `null`.
 
 **Decision 82: the detail gains `awaits` too.** `waitingSince` reads through
 `awaits`; the detail had `held` but not `awaits`, which it now gives by the

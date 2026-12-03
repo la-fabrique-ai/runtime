@@ -359,8 +359,11 @@ developer wrote:
 - `merge`: the time of its shipping, the orchestrator's `[forge ship]` note
   written when `forge ship` moved it to `pr-review`.
 
-It is `null` when `awaits` is, and when that time was never written: a
-ticket set to `human-review` by hand, or shipped before forge wrote the note.
+The verdict or the note counts only when it is forge's last step on the
+ticket (a verdict or a shipping): one from an earlier cycle is not what put
+the ticket where it is. `waitingSince` is `null` when `awaits` is, and when
+that time was never written: a ticket set to `human-review` or `pr-review`
+by hand, or shipped before forge wrote the note.
 
 ## Freshness and cost
 

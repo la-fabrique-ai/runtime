@@ -26,7 +26,7 @@ import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STA
 import type { Comment, MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "./verdicts.ts";
-import { awaitsOf, shipText, waitingSince } from "./waiting.ts";
+import { awaitsOf, lastStep, shipText, waitingSince } from "./waiting.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
@@ -792,8 +792,11 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<Channe
     if (s.pr !== p.url) await tickets.setSubtaskLinks({ id: p.subtask, pr: p.url });
   }
   if (t.status !== "pr-review") {
-    // Le moment de la livraison, que waitingSince lit (#240, lot 3).
-    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: shipText(prs.length) });
+    // Le moment de la livraison, que waitingSince lit (#240, lot 3) : une fois,
+    // même renvoyé après un statut qui n'a pas pu s'écrire.
+    if (lastStep((await tickets.listComments({ ticket: id })).comments)?.kind !== "ship") {
+      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: shipText(prs.length) });
+    }
     await tickets.setTicketStatus({ id, status: "pr-review" });
     d.log(`shipped ${id}: ${prs.length} pull request${prs.length === 1 ? "" : "s"}`);
   }

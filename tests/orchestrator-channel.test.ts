@@ -902,3 +902,17 @@ test("ticket: the reply holds the ticket's runs", async () => {
   const r = await ask(d, { op: "ticket", id: "T-1" }) as unknown as { runs: unknown[] };
   assert.deepEqual(r.runs, [run]);
 });
+
+// Relecture de la PR B : un shipped retenté après un statut qui n'a pas pu s'écrire n'écrit pas une seconde note.
+test("shipped sent again after its status write failed: still one [forge ship] note", async () => {
+  const { d, tickets } = await reviewed();
+  let fail = true;
+  d.tickets = { ...tickets, setTicketStatus: async (a) => {
+    if (fail) { fail = false; throw new ConnectorError("disk full"); }
+    return tickets.setTicketStatus(a);
+  } };
+  await human(d, { op: "shipped", id: "T-1", prs: PRS });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge ship] ")).length, 1);
+});
