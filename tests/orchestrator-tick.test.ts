@@ -1312,3 +1312,67 @@ test("un refus n'est plus redit une fois son ticket annulé, et son attente est 
   assert.deepEqual(r2.problems.filter((p) => p.ticket === "T-2"), []);
   assert.ok(!refusals.has("T-2.1") && !why.has("T-2.1"));
 });
+
+// #240, lot 3 : un passage par mission confiée, fermé par ce qui l'a finie.
+const runsOf = async (tickets: Connector, ticket: string) =>
+  (await tickets.listRuns({ ticket })).map((r) => [r.subtask, r.executor, r.kind, r.outcome]);
+
+test("a run opens when the host accepts an assign, and closes done with the done event; a refused assign opens none", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.failAssign = (m) => (m.subtask === "T-1.1" ? new HostError("refus") : null);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", null]]);
+  assert.deepEqual(await runsOf(tickets, "T-1"), []);
+  host.finish("a", { report: "Did it." });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual((await runsOf(tickets, "T-2"))[0], ["T-2.1", "a", "dev", "done"]);
+  // The event replayed closes nothing more.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listRuns({ ticket: "T-2" })).filter((r) => r.outcome === "done").length, 1);
+});
+
+test("a run closes asked when the developer hands its work back with a question", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.ask("a", "Which limit?");
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", "asked"]]);
+});
+
+test("a lost session taken back: its run closes released, and the new one opens", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.executors[1].session = "lost"; // b tient T-1.1
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-1"), [["T-1.1", "b", "dev", "released"], ["T-1.1", "b", "dev", null]]);
+});
+
+test("a QA run: opened with the QA on the top of the stack, closed done with its verdict", async () => {
+  const { tickets } = await setup();
+  for (const id of ["T-2.1", "T-2.2"]) await tickets.setSubtaskStatus({ id, status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", null]]);
+  host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "done"]]);
+});
+
+test("a run that cannot be recorded is a problem, never a mission held back", async () => {
+  const { tickets } = await setup();
+  const broken: Connector = { ...tickets, openRun: async () => { throw new ConnectorError("runs are read-only"); } };
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets: broken, host, cursor: memCursor() });
+  assert.deepEqual(r.assigned, [{ subtask: "T-2.1", executor: "a" }]);
+  assert.ok(texts(r).some((t) => t.startsWith("T-2: T-2.1: run not recorded: runs are read-only")), texts(r).join("\n"));
+});

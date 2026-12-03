@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -184,4 +184,23 @@ test("ouvrir une base absente ou qui n'est pas un dossier est refusé", () => {
   assert.throws(() => openMarkdownBase(join(base, "absent")), ConnectorError);
   writeFileSync(join(base, "f"), "x");
   assert.throws(() => openMarkdownBase(join(base, "f")), /not a folder/);
+});
+
+// #240, lot 3 (décision 80) : une base d'avant se lit sans changement à la main.
+test("a base written before lot 3 is read as it is: no title, the request's file time, no comment sub-task, no run", async () => {
+  const base = fixture();
+  put(base, "T-2/subtasks/1.md", "id: T-2.1\nrepository: api\nposition: 1\nrank: 1\nstatus: in-dev\nkind: implementation\nfixes:\nreason:\nbranch:\npr:\n\nThe API\n");
+  put(base, "T-2/requests/1.md", "id: 1\nsubtask: T-2.1\nrecommended:\n\nWhich limit?\n");
+  put(base, "T-2/comments/000001.md", "id: 000001\nauthor: agent-executor-1\nkind: note\nat: 2026-11-29T10:00:00.000Z\n\nDid it.\n");
+  const opened = new Date("2026-11-30T09:00:00.000Z");
+  utimesSync(join(base, "T-2/requests/1.md"), opened, opened);
+  const c = openMarkdownBase(base);
+  assert.equal((await c.listSubtasks({ ticket: "T-2" }))[0].title, null);
+  assert.equal((await c.listRequests({ ticket: "T-2" }))[0].at, opened.toISOString());
+  assert.equal((await c.listComments({ ticket: "T-2" })).comments[0].subtask, null);
+  assert.deepEqual(await c.listRuns({ ticket: "T-2" }), []);
+  // updatedAt: the latest of the ticket's files, those of its folders included.
+  const late = new Date(Math.ceil(Date.now() / 1000) * 1000 + 3_600_000);
+  utimesSync(join(base, "T-2/comments/000001.md"), late, late);
+  assert.equal((await c.getTicket({ id: "T-2" })).updatedAt, late.toISOString());
 });

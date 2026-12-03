@@ -16,6 +16,7 @@ const ticket = {
   status: "dev",
   priority: 2,
   repositories: [{ name: "web", base: "main" }],
+  updatedAt: "2026-12-03T10:00:00.000Z",
 };
 
 test("isTicketId", () => {
@@ -55,7 +56,7 @@ test("parseSubtask rejette un id invalide", () => {
 });
 
 test("parseSubtask relit fixes et branch avec les mêmes règles", () => {
-  const ok = { id: "T-1.1", ticket: "T-1", repository: "api", position: 1, rank: 1, status: "ready", kind: "implementation", fixes: null, reason: null, branch: null, pr: "libre #1", text: "" };
+  const ok = { id: "T-1.1", ticket: "T-1", repository: "api", position: 1, rank: 1, status: "ready", kind: "implementation", fixes: null, reason: null, branch: null, pr: "libre #1", title: null, text: "" };
   assert.doesNotThrow(() => parseSubtask({ ...ok, fixes: "T-1.2", branch: "agent/x" }));
   assert.throws(() => parseSubtask({ ...ok, fixes: "../x" }), ConnectorError);
   assert.throws(() => parseSubtask({ ...ok, branch: "stack:T-2" }), ConnectorError);
