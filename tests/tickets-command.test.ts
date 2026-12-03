@@ -117,6 +117,22 @@ test("forge tickets prints a ticket's problems under it, with the minutes to its
   ]);
 });
 
+// #240, lot 3 : le code d'un problème, d'une liste ouverte : un code inconnu passe, ce qui n'en a pas la forme non.
+test("a problem's code is checked by its form: a known or unknown code passes, anything else is refused", async () => {
+  const at = (code: unknown) => line({ tickets: [{ id: "T-2", title: "Stuck", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [],
+    subtasks: counts, problems: [{ code, text: "T-2: x", retryAt: null }] }], problems: [] });
+  for (const ok of ["branch-missing", "some-future-code"]) {
+    assert.equal(await cmdTickets(fakeContext({ rules: [hostSays("tickets-read", at(ok))] }), [], { host: "forge-local", json: true }), 0, ok);
+  }
+  for (const bad of ["Branch Missing", "x; reboot", 3, null]) {
+    await assert.rejects(cmdTickets(fakeContext({ rules: [hostSays("tickets-read", at(bad))] }), [], { host: "forge-local", json: true }), /not a list of tickets/, String(bad));
+  }
+  // The same in a ticket's detail.
+  const whole = (code: unknown) => line({ ...JSON.parse(WHOLE), problems: [{ code, text: "T-3: x", retryAt: null }] });
+  assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole("base-error"))] }), "T-3", { host: "forge-local", json: true }), 0);
+  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole("x; reboot"))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+});
+
 // Relecture de la PR 226, point 3.
 test("forge ticket without an id, the host down: exit 2", async () => {
   const down = fakeContext({ rules: [hostSays("tickets-read", "", 255, "ssh: connect to host: Connection refused")] });

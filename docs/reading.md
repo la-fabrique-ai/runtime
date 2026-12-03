@@ -32,6 +32,29 @@ hosts; without it, the only one, or a menu.
   which (`agent-control is not running: forge team up`). Nothing is printed on
   standard output, so a screen never mistakes an error for data.
 
+### The diagnostic on standard error
+
+With `--json`, a command that fails ends its standard error with one JSON line,
+in place of its `Error: …` line (what it said before stays above it):
+
+```json
+{"version": 1, "error": {"code": "version-mismatch", "message": "forge-local answers version 2 of a list of tickets, not 1: update forge on this machine or on forge-local", "expected": 1, "received": 2}}
+```
+
+`message` is what forge says without `--json`. `code`, by what to do:
+
+| `code` | Exit code | When |
+|---|---|---|
+| `usage` | 1 | the command line is wrong: an option with the wrong command, a missing or malformed argument |
+| `version-mismatch` | 1 | the host answers another version of the reply; `expected` and `received` give both (`received` is `null` when the reply has none): update forge on this machine or on the host |
+| `unreachable` | 2 | the host, or its control container, does not answer |
+| `failed` | 1 | forge or the host refused or failed: an unknown ticket, a request already answered, a check that did not pass |
+| `internal` | 1 | something forge did not expect: a bug, to report |
+
+The list may grow: a console reads a code it does not know as `failed`, and
+relies on the exit code. Without `--json`, standard error is unchanged. The
+exit codes are the same with or without it.
+
 ## The JSON
 
 With `--json`, a command prints one line: an object whose `version` is `1`.
@@ -55,7 +78,8 @@ raw to a terminal.
               "repositories": ["web"],
               "awaits": "answer",
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
-              "problems": [{"text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
+              "problems": [{"code": "branch-missing",
+                            "text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
                             "retryAt": "2026-11-30T10:05:00.000Z"}]}],
  "problems": ["T-9: header line 1 is not \"key: value\""]}
 ```
@@ -76,7 +100,7 @@ raw to a terminal.
 | `repositories` | strings | its repositories, by their name in the project |
 | `awaits` | `"answer"`, `"review"`, `"merge"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, `answer` for a request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
-| `problems` | list of `{text, retryAt}` | what keeps it from moving at the orchestrator's last turn: the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
+| `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
@@ -84,6 +108,28 @@ The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `problems` are absent from an older host's answer. The reply's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
+
+#### The codes of a problem
+
+Each problem of a ticket has a `code`, by what the human must do; `text` says
+the rest. A problem's `code` is absent from an older host's answer.
+
+| `code` | What to do |
+|---|---|
+| `branch-missing` | the repository has no commit, or not its base branch: push it, then `forge team sync <repository>` |
+| `repository-refresh` | the host could not refresh a repository with its deploy key: check the key (`forge project`) or run `forge sync` |
+| `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
+| `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |
+| `session-silent` | a session announces nothing for minutes: read its screen |
+| `ticket-invalid` | the ticket breaks a rule of its stack (a fix of a merged sub-task, every sub-task cancelled, several repositories): fix it with the Pilot |
+| `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then `forge retry` |
+| `mission-refused` | the host refused a mission; it is tried again at `retryAt`, or at once with `forge retry` |
+| `host-error` | the host's API failed: `forge team status` |
+| `internal` | a bug of forge: report it |
+| `notice` | nothing to do: an event ignored, an executor released |
+| `other` | none of the above |
+
+The list is open: a console reads a code it does not know as `other`.
 
 ### `forge sync --json`
 

@@ -312,6 +312,7 @@ test("une mission dont la session est blocked est signalée à chaque tour, sans
   assert.deepEqual(texts(r), [
     "T-2: T-2.1 on a: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent",
   ]);
+  assert.deepEqual(r.problems.map((p) => p.code), ["session-blocked"]);
   assert.deepEqual(r.recovered, []);
   assert.ok(!host.calls.some((c) => c.startsWith("release") || c.startsWith("assign")), host.calls.join("\n"));
   assert.equal(await status(tickets, "T-2.1"), "in-dev");
@@ -1287,6 +1288,20 @@ test("un assign refusé est un problème du ticket et de la sous-tâche, avec sa
   const r3 = await turn({ tickets, host, cursor, refusals, why, now });
   assert.ok(r3.assigned.some((a) => a.subtask === "T-2.1") || host.calls.includes("assign a T-2.1"), host.calls.join("\n"));
   assert.ok(!r3.problems.some((p) => p.ticket === "T-2" && p.retryAt !== null));
+});
+
+// #240, lot 3 : chaque problème a le code de ce que l'humain doit faire.
+test("each problem gets the code of what the human must do: a base branch missing, another refusal, a refresh", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.failAssign = (m) => (m.ticket === "T-2" ? new HostError("hôte, assign : web has no branch main: push it, then run forge team sync web")
+    : new HostError("hôte, assign : agent-executor-1 is busy"));
+  host.refreshReply = { refreshed: [], failed: [{ repository: "web", error: "Permission denied (publickey)" }] };
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  const code = (start: string) => r.problems.find((p) => p.text.startsWith(start))?.code;
+  assert.equal(code("T-2: assign T-2.1"), "branch-missing");
+  assert.equal(code("T-1: assign T-1.1"), "mission-refused");
+  assert.equal(code("web: refresh"), "repository-refresh");
 });
 
 // Relecture de la PR 226, point 5 : un refus n'est redit que tant que sa mission est encore à faire.
