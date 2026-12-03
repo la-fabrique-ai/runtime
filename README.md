@@ -1,59 +1,76 @@
-# agent-forge
+# La Fabrique Runtime
 
-Run Claude Code agents on tickets, in sealed Incus system containers, one container
-per agent, on a hardened host that you reach from your own machine with
-[Herdr App](https://herdr.dev).
+**Hand a brief to a team of Claude Code agents. Get back stacked pull requests,
+signed by you.**
 
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
+![Node.js 24+](https://img.shields.io/badge/node-24%2B-339933)
+![Incus 7.0 LTS](https://img.shields.io/badge/incus-7.0%20LTS-orange)
+![Ubuntu 26.04](https://img.shields.io/badge/host-Ubuntu%2026.04-E95420)
+
+Runtime runs Claude Code agents on tickets, each in its own sealed Incus
+container, on a hardened VM that you drive from your own machine with
+[Herdr App](https://herdr.dev). You write the brief and review the result.
+The agents write the specs, the code and the QA.
+
+## Why Runtime
+
+- 🔒 **Sealed by design.** The agents hold no SSH key and no GitHub credential,
+  and they never push. Only one command, on your machine, publishes anything.
+- 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
+  and sub-tasks with you, and an orchestrator hands each one to a free executor.
+- 🧪 **Tested before you look.** Each finished ticket goes through QA on its
+  own. Defects become fixes, and a ticket that keeps failing comes back to you.
+- 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
+  on GitHub, re-signed with your key.
+- 💻 **Independent of your laptop.** Each container is a machine in Herdr App,
+  and its terminal survives your laptop closing.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph laptop["💻 Your machine"]
+    forge["forge CLI<br/>Herdr App · hc<br/>🔑 your SSH key"]
+  end
+
+  subgraph host["🖥️ Host · Ubuntu 26.04 VM"]
+    incus["forge · Incus<br/>Claude token"]
+    mirrors[("read-only<br/>mirrors")]
+  end
+
+  subgraph boxes["📦 Sealed containers"]
+    control["agent-control<br/>Pilot · orchestrator"]
+    executors["agent-executor-1..n<br/>Claude Code"]
+  end
+
+  github(["GitHub"])
+
+  forge -- "1" --> incus
+  github -- "2" --> mirrors
+  incus -- "3" --> control
+  control -- "4" --> executors
+  mirrors -- "5" --> executors
+  executors -- "6" --> forge
+  forge == "7" ==> github
 ```
-your machine                     host (a VM)                          containers
-┌──────────────────────┐  ssh    ┌───────────────────────────┐        ┌──────────────────────┐
-│ Herdr App, hc        │───────▶ │ forge, Incus              │ incus  │ agent-control,       │
-│ git, ssh (your key)  │         │ Claude token, mirrors     │──────▶ │ agent-executor-<n>:  │
-│ Ansible (provisions) │◀─────── │ ~/workspaces/<container>  │  exec  │ Claude Code, hc, …   │
-└──────────────────────┘  fetch  └───────────────────────────┘        └──────────────────────┘
-```
 
-- **The host** is an Ubuntu 26.04 VM that `ansible/site.yml` provisions and
-  hardens: a cloud VM or a LAN machine (remote mode), or a Lima VM on your own
-  Mac or Ubuntu machine (local mode).
-- **The containers** hold no SSH key and no GitHub credential. The host clones
-  and fetches with your forwarded SSH agent; agents commit locally and never
-  push. You fetch a ticket's work from your machine (`forge fetch <ticket>`),
-  review it, then `forge ship <ticket>` signs it, pushes it and opens one pull
-  request per sub-task.
-- **A project** is declared in the host's configuration: its repositories, a
-  number of executors and a folder of tickets, written as Markdown files. An
-  orchestrator, in its own control container, hands each ready sub-task of a
-  ticket to a free executor as a mission, on a branch of its own. Every
-  container is a machine in Herdr App, with its own terminal that survives
-  your laptop closing.
-
-The [security model](docs/executors.md#security-model) says what this protects against and
-what it does not.
-
-## A ticket's life
-
-1. **A brief**: you deposit what you want built, documents of any format
-   (`forge briefs push <folder>`).
-2. **Tickets**: the Pilot, an agent in the control container, makes tickets
-   from the brief with you.
-3. **A spec and a split**: for each ticket, the Pilot writes them with you, then
-   creates a stack of sub-tasks (`forge pilot <ticket>`).
-4. **Development**: the orchestrator hands each ready sub-task to a free
-   executor, which commits on a branch of its own and never pushes.
-5. **QA**: a free executor tests the top of the stack; each defect becomes a
-   fix, and after two failed QAs in a row the ticket comes back to you.
-6. **Your review**: you fetch the ticket's work into your clone
-   (`forge fetch <ticket>`) and read it with the Pilot.
-7. **Shipping**: `forge ship <ticket>` signs the stack, pushes it and opens one
-   pull request per sub-task.
-8. **The merge**: you merge on GitHub; `forge comments <ticket>` sees it and
-   sets the ticket `done`.
+1. **Provision.** Your machine installs and hardens the host over SSH, with
+   Ansible. The host is a Lima VM on your machine, or a cloud or LAN machine.
+2. **Mirror.** The host clones your repositories with your forwarded SSH
+   agent. Your key never leaves your machine.
+3. **Start.** The host starts the control container and the executors.
+4. **Dispatch.** The orchestrator hands each ready sub-task to a free executor.
+5. **Work.** Executors read the code from the read-only mirrors and commit
+   locally. They cannot push.
+6. **Fetch.** You bring their branches into your own clone to review them.
+7. **Ship.** Your machine signs the work and opens the pull requests. This is
+   the only path to GitHub.
 
 ## Quick start
 
 On a Mac (Apple Silicon), or on Ubuntu 24.04 (not yet validated on a real
-machine), for a local host in a Lima VM:
+machine):
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
@@ -61,69 +78,85 @@ cd runtime
 ./cli/forge init
 ```
 
-It lists the tools you need and offers to install what is missing, after a
-yes; asks whether the forge runs in a VM on this machine or on another one,
-and how big; installs it (about an hour, most of it the playbook and the image
-build); asks for your repositories, where their clones are and where your
-briefs live; then starts the team and asks what you want to build, which the
-Pilot reads first. Run again, it resumes where it stopped. Every step is in
-[Installing agent-forge](docs/install.md).
+`forge init` takes you from nothing to a Pilot that knows what to build. It
+works through these steps in order:
 
-## What you need
+1. **Tools.** It checks what you need and offers to install what is missing
+   with Homebrew. Nothing runs before you say yes.
+2. **Machine.** A VM on this machine, or a remote host given by its address.
+3. **Size.** The executors and the VM, computed from your machine's memory.
+4. **Install.** About an hour, most of it the playbook and the image build.
+5. **Project.** Your repositories, their clones, and your briefs folder.
+6. **Team.** The containers start, and you write what you want built.
 
-- Node.js 24 or newer, git, and an SSH key that GitHub accepts, loaded in
-  your SSH agent;
-- Lima (local host) or a VM you reach over SSH (remote host), and Ansible;
-- herdr (the terminal interface `forge install` opens), and Herdr App with its
-  `hc` (https://herdr.dev);
-- the GitHub CLI, logged in, to ship (`gh auth login`);
-- a Claude account, for the token the agents use (`claude setup-token`).
+If it stops, run it again: it resumes at the first step that is not done.
+Every step is in [Installing Runtime](docs/install.md).
 
-The exact versions and commands are in [Installing agent-forge](docs/install.md).
+**You need** Node.js 24+, git, an SSH key that GitHub accepts in your SSH
+agent, [Herdr App](https://herdr.dev) with its `hc`, and a Claude account.
+`forge init` installs or points to everything else.
 
-## Read more
+## From brief to pull request
+
+```
+brief ──▶ tickets ──▶ spec + split ──▶ dev ──▶ QA ──▶ your review ──▶ ship ──▶ merge
+```
+
+| Step | What happens | Command |
+|---|---|---|
+| **Brief** | You deposit documents of any format | `forge briefs push` |
+| **Tickets** | The Pilot makes tickets from the brief, with you | |
+| **Spec and split** | The Pilot writes the spec with you, then stacks the sub-tasks | `forge pilot <ticket>` |
+| **Dev** | Executors take ready sub-tasks, one branch each, and never push | |
+| **QA** | An executor tests the stack, and each defect becomes a fix | |
+| **Review** | You pull the work into your clone and read it with the Pilot | `forge fetch <ticket>` |
+| **Ship** | Your machine signs the stack, pushes it and opens the pull requests | `forge ship <ticket>` |
+| **Merge** | You merge on GitHub, and the ticket is marked done | `forge comments <ticket>` |
+
+You follow it all from your machine. `forge tickets` shows what is under way
+and what waits for you, `forge answer` replies to an agent's question, and
+`forge retry` sends a stuck ticket around again.
+
+## Documentation
 
 | Page | What it covers |
 |---|---|
-| [Installing agent-forge](docs/install.md) | Local and remote hosts, what `forge install` changes on your machine, the local VM day to day |
-| [The project and its configuration](docs/project.md) | Declaring a project, another ticket manager, the executors' `.env`, every configuration key |
+| [Installing Runtime](docs/install.md) | `forge init`, local and remote hosts, what changes on your machine |
+| [The project and its configuration](docs/project.md) | `forge project`, another ticket manager, every configuration key |
 | [Working with briefs](docs/briefs.md) | Depositing documents, what the Pilot writes, a brief that changes |
-| [A ticket's life](docs/tickets.md) | Writing tickets, the Pilot, questions, QA, your review, shipping, several tickets at once |
-| [Commands and daily use](docs/commands.md) | Every command, Herdr App, following the project and taking a hand |
-| [Executors, egress and the security model](docs/executors.md) | The channel to the host, strict egress, Docker and the browser, the image, what the design protects against |
-| [Updating and release notes](docs/updating.md) | Updating a host, what changed with the ticket-driven model |
+| [A ticket's life](docs/tickets.md) | The Pilot, questions, QA, review, shipping, several tickets at once |
+| [Commands and daily use](docs/commands.md) | Every command, Herdr App, taking a hand |
+| [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, the security model |
+| [Updating and release notes](docs/updating.md) | `forge update`, what changed |
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
-| [Reading the tickets from your machine](docs/reading.md) | The JSON of `forge tickets`, `forge ticket`, `forge briefs show` and `forge sync` |
+| [Reading tickets from your machine](docs/reading.md) | The `--json` output of `forge tickets`, `ticket`, `init` and the others |
 | [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
 | [ansible/README.md](ansible/README.md) | Provisioning a host by hand |
 
 ## Security
 
-The containers hold no SSH key and no GitHub credential, and only `forge ship`,
-on your machine, pushes. What the design protects against, and what it does
-not, is in [the security model](docs/executors.md#security-model); how to
-report a vulnerability is in [SECURITY.md](SECURITY.md).
+[The security model](docs/executors.md#security-model) says what the design
+protects against and what it does not. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
-## Developing agent-forge
+## Contributing
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and install the
-  secret-scanning pre-commit hook once with `npm run hooks:install`.
-- `npm test` (unit, contract and bash tests), `npm run check` (types),
-  `npm run test:ansible` (the playbook's unit tests) and
-  `ansible-lint ansible/`.
-- `FORGE_INTEGRATION=1 npm run test:integration` runs against a real,
-  throwaway Incus.
-- An agent can develop agent-forge on its own AWS VM, as a contributor: see
-  [docs/contributor-model.md](docs/contributor-model.md).
-- `ansible/tests/vm-test.sh` provisions a fresh machine twice, verifies it,
-  reboots it and verifies again: `--lima` for a throwaway Lima VM, `--host`
-  for a fresh cloud VM, or a VM on an Incus host with KVM. See
-  `ansible/README.md`.
-- Designs and plans live in `docs/superpowers/`.
+Read [CONTRIBUTING.md](CONTRIBUTING.md), then install the secret-scanning hook
+once with `npm run hooks:install`.
+
+```bash
+npm test && npm run check                       # unit, contract and bash tests, then types
+npm run test:ansible && ansible-lint ansible/   # the playbook
+FORGE_INTEGRATION=1 npm run test:integration    # against a real, throwaway Incus
+```
+
+`ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
+[ansible/README.md](ansible/README.md)). An agent can also develop Runtime
+on its own VM, as a [contributor](docs/contributor-model.md). Designs and
+plans live in `docs/superpowers/`.
 
 ## License
 
-Copyright (C) 2026 the agent-forge contributors.
-
-agent-forge is free software, licensed under the GNU Affero General Public
-License, version 3 only (`AGPL-3.0-only`). See [LICENSE](LICENSE).
+Copyright (C) 2026 the Runtime contributors. Runtime is free
+software, licensed under the [GNU Affero General Public License, version 3
+only](LICENSE) (`AGPL-3.0-only`).
