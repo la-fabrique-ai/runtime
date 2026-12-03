@@ -32,11 +32,14 @@ The agents write the specs, the code and the QA.
 
 **Prerequisites**
 
-- 💻 **A Mac** (Apple Silicon)
-- 🧰 **Node.js 24+** and **git**
-- 🔑 **An SSH key** that GitHub accepts, loaded in your SSH agent
-- 🪟 **[Herdr App](https://herdr.dev)** and its `hc`
-- 🤖 **A Claude account**
+- 🪟 **[Herdr App](https://herdr.dev)** and **Herdr Core** (`hc`)
+- 💻 **macOS** (Apple Silicon), with these tools:
+
+```bash
+brew install node git lima ansible gh
+```
+
+**Install**
 
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
