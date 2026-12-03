@@ -9,6 +9,7 @@ import {
   parseMission,
   parseProblem,
   parseRequest,
+  parseRun,
   parseSubtask,
   parseTicket,
 } from "./model.ts";
@@ -50,6 +51,9 @@ const PARSERS: Parsers = {
   addComment: parseComment,
   readMission: parseMission,
   writeMission: parseMission,
+  listRuns: (raw) => list(raw, parseRun),
+  openRun: parseRun,
+  closeRun: parseRun,
   // Rien à rendre : le résultat est ignoré.
   briefWritten: () => undefined,
 };

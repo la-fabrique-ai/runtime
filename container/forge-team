@@ -41,10 +41,10 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team problems [--json]
        forge-team open <id>
        forge-team write-mission <id> <spec|answers|split>   (the text on stdin)
-       forge-team create-stack <id>                         (a JSON array of {repository, text} on stdin)
+       forge-team create-stack <id>                         (a JSON array of {repository, title, text} on stdin)
        forge-team answer-request <id> <n>                   (the answer on stdin)
        forge-team comment <id>                              (the text on stdin)
-       forge-team create-fixes <id>                         (a JSON array of {fixes, text} on stdin)
+       forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
        forge-team create-ticket <from>                      (a JSON object {title, text} on stdin)
        forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs} on stdin)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
@@ -101,9 +101,9 @@ function controlRequest(command, args) {
       try {
         subtasks = JSON.parse(readStdin("list of sub-tasks"));
       } catch {
-        usage("create-stack reads a JSON array of {repository, text} on stdin");
+        usage("create-stack reads a JSON array of {repository, title, text} on stdin");
       }
-      if (!Array.isArray(subtasks)) usage("create-stack reads a JSON array of {repository, text} on stdin");
+      if (!Array.isArray(subtasks)) usage("create-stack reads a JSON array of {repository, title, text} on stdin");
       return { op: "create-stack", id: args[0], subtasks };
     }
     case "answer-request":
@@ -114,7 +114,7 @@ function controlRequest(command, args) {
       return { op: "comment", id: args[0], text: readStdin("text") };
     case "create-fixes": {
       exactly(1, "a ticket id");
-      const shape = "create-fixes reads a JSON array of {fixes, text} on stdin";
+      const shape = "create-fixes reads a JSON array of {fixes, title, text} on stdin";
       let fixes;
       try {
         fixes = JSON.parse(readStdin("list of fixes"));

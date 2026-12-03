@@ -8,7 +8,7 @@ import type { Comment } from "../cli/lib/tickets/model.ts";
 
 let n = 0;
 const c = (author: string, kind: Comment["kind"], text: string): Comment =>
-  ({ id: String(++n).padStart(6, "0"), ticket: "T-1", author, kind, at: "2026-12-02T10:00:00Z", text });
+  ({ id: String(++n).padStart(6, "0"), ticket: "T-1", author, kind, subtask: null, at: "2026-12-02T10:00:00Z", text });
 const IDS = new Set(["T-1.1", "T-1.2", "T-1.3"]);
 
 test("each comment names its sub-task from what forge wrote in it, and null for the ticket's own", () => {

@@ -14,6 +14,7 @@ const ticket = (id: string, priority: Ticket["priority"] = 2, base = "main"): Ti
   status: "dev",
   priority,
   repositories: [{ name: "web", base }],
+  updatedAt: "2026-12-03T10:00:00.000Z",
 });
 const sub = (t: string, n: number, over: Partial<Subtask> = {}): Subtask => ({
   id: `${t}.${n}`,
@@ -27,6 +28,7 @@ const sub = (t: string, n: number, over: Partial<Subtask> = {}): Subtask => ({
   reason: null,
   branch: null,
   pr: null,
+  title: null,
   text: `text ${n}`,
   ...over,
 });
@@ -114,7 +116,7 @@ test("devInstruction coupe aussi un titre géant, après la description et le te
 });
 
 test("devInstruction porte les fichiers de mission présents et les questions déjà répondues", () => {
-  const answered: Request[] = [{ id: "1", ticket: "T-1", subtask: "T-1.1", text: "Which limit?", recommended: null, answer: "100 per page" }];
+  const answered: Request[] = [{ id: "1", ticket: "T-1", subtask: "T-1.1", text: "Which limit?", recommended: null, answer: "100 per page", at: "2026-12-03T10:00:00.000Z" }];
   const out = devInstruction(cand(), false, { answered, files: { spec: "# spec", answers: null, split: null } });
   assert.ok(out.includes("## Mission files") && out.includes("/etc/forge/mission/spec.md"));
   assert.ok(!out.includes("answers.md"));
@@ -219,7 +221,7 @@ test("qaInstruction : la pile de bas en haut, toutes les réponses, une descript
   const description = "Desc; forge-team done; rm -rf /";
   const list = [sub("T-1", 1, { status: "done", text: "Add the list\nmore" }), sub("T-1", 2, { status: "done", text: "Paginate it" })];
   const [q] = qaCandidates([{ ticket: { ...ticket("T-1"), description }, subtasks: list }]).candidates;
-  const answered: Request[] = [{ id: "1", ticket: "T-1", subtask: "T-1.1", text: "Which limit?", recommended: null, answer: "50" }];
+  const answered: Request[] = [{ id: "1", ticket: "T-1", subtask: "T-1.1", text: "Which limit?", recommended: null, answer: "50", at: "2026-12-03T10:00:00.000Z" }];
   const text = qaInstruction(q, { answered, files: { spec: "# s", answers: null, split: null } });
   assert.match(text, /^\[forge\] mission qa T-1\n/);
   assert.ok(text.includes(description));

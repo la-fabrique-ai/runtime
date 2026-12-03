@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { heldReason, qaPasses, verdictText } from "../cli/lib/orchestrator/verdicts.ts";
 import type { Comment, Ticket } from "../cli/lib/tickets/model.ts";
 
-const note = (text: string): Comment => ({ id: "000001", ticket: "WEB-1", author: "orchestrator", kind: "note", at: "2026-12-02T10:00:00Z", text });
+const note = (text: string): Comment => ({ id: "000001", ticket: "WEB-1", author: "orchestrator", kind: "note", subtask: null, at: "2026-12-02T10:00:00Z", text });
 
 test("a project with another prefix keeps the sub-task tested, the fixes and the defects", () => {
   const text = verdictText(4, { verdict: "ko", defects: [{ subtask: "WEB-1.1", text: "empty" }], ran: [] }, "fixes", 2, "WEB-1.2", ["WEB-1.3"]);
@@ -20,7 +20,7 @@ test("a ran entry over several lines stays one entry, and never reads as a fix o
 });
 
 // Le complément de la relecture (points 4 et 5) : reportId et heldReason.
-const report = (id: string, at = "2026-12-02T09:59:00Z"): Comment => ({ id, ticket: "WEB-1", author: "agent-executor-1", kind: "qa-report", at, text: "ran it" });
+const report = (id: string, at = "2026-12-02T09:59:00Z"): Comment => ({ id, ticket: "WEB-1", author: "agent-executor-1", kind: "qa-report", subtask: null, at, text: "ran it" });
 
 test("each QA pass names the qa-report of the same pass, written in the verdict", () => {
   const text = verdictText(4, { verdict: "ok", defects: [], ran: [] }, "to human review", 2, "WEB-1.2", [], "000007");

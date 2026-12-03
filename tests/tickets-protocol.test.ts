@@ -33,7 +33,7 @@ test("serveLine refuse les lignes et les opérations invalides, sans pile", asyn
     assert.equal(r.ok, false);
     assert.doesNotMatch(r.error, /\n\s+at /);
   }
-  assert.ok(OPS.includes("getTicket") && OPS.length === 16);
+  assert.ok(OPS.includes("getTicket") && OPS.length === 19);
 });
 
 test("une erreur inattendue ne donne que internal error", async () => {
