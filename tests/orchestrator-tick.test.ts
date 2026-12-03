@@ -483,6 +483,8 @@ test("un done avec compte rendu laisse un commentaire note de l'exécuteur sur l
   await turn({ tickets, host, cursor });
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.deepEqual(comments.map((c) => [c.author, c.kind, c.text]), [["a", "note", "[forge report] T-2.1\n\nDid x; checked y."]]);
+  // #240, lot 3 : la sous-tâche qu'il rend, donnée par l'orchestrateur.
+  assert.deepEqual(comments.map((c) => c.subtask), ["T-2.1"]);
 });
 
 test("une session perdue sur un ticket qui attend l'humain : libérée, pas relancée", async () => {
@@ -651,6 +653,8 @@ test("QA ko : un correctif à la position de A, une sous-tâche en haut, le tick
     ["qa-report", "a", "ran the checks"], ["note", "orchestrator",
       `[forge qa] ko event 1: fixes\nSub-tasks done when decided: 2.\nTested: T-2.2.\nFixes: T-2.3, T-2.4.\nReport: ${comments[0].id}.\n\nDefects:\n- T-2.1: the list is empty\n- (transverse): slow\n`],
   ]);
+  // #240, lot 3 : le compte rendu et le verdict parlent de la sous-tâche testée.
+  assert.deepEqual(comments.map((c) => c.subtask), ["T-2.2", "T-2.2"]);
   assert.ok(host.calls.includes("release a"));
   cursor.value = 0;
   await turn({ tickets, host, cursor });
@@ -1221,6 +1225,7 @@ for (const status of ["human-review", "pr-review"] as const) {
     assert.equal(s1.reason, "rebase");
     const notes = await rebaseNotes(tickets);
     assert.deepEqual(notes.map((c) => c.text.split("\n")[0]), ["[forge rebase] agent/T-2.1 conflicts with origin/main: rebased, then QA again."]);
+    assert.deepEqual(notes.map((c) => c.subtask), ["T-2.1"]);
     // The turn replayed adds no second comment.
     await tickets.setTicketStatus({ id: "T-2", status });
     await turn({ tickets, host, cursor });

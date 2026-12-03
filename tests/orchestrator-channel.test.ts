@@ -383,6 +383,7 @@ test("peer-comments stores each comment once, with its marker line; the same req
     ["peer", "note", "[github https://github.com/o/web/pull/1#review-1]\nFrom alice, on sub-task T-1.1 (src/list.ts:12):\n\ncomment 1"],
     ["peer", "note", "[github https://github.com/o/web/pull/1#review-2]\nFrom alice:\n\ncomment 2"],
   ]);
+  assert.deepEqual(notes.map((c) => c.subtask), ["T-1.1", null]);
   assert.deepEqual(await human(d, { op: "peer-comments", id: "T-1", comments: [PEER(1), PEER(2)] }), { ok: true, added: 0 });
   assert.deepEqual(await human(d, { op: "peer-comments", id: "T-1", comments: [PEER(2), PEER(3)] }), { ok: true, added: 1 });
   assert.equal((await peerNotes(tickets)).length, 3);
@@ -726,6 +727,7 @@ test("pr-states records a merged sub-task once, refuses an id not of the ticket,
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
   const merged = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge pr] merged:"));
   assert.equal(merged.length, 1);
+  assert.equal(merged[0].subtask, "T-1.1");
   assert.ok(logs.includes("pr-states T-1: 1 merged"), logs.join("\n"));
   const bad = await human(d, { op: "pr-states", id: "T-1", merged: ["T-2.1"] });
   assert.equal(bad.ok, false);

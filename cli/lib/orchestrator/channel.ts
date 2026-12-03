@@ -665,7 +665,8 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<Chann
   const { comments } = await tickets.listComments({ ticket: id });
   const known = mergedOf(comments);
   const fresh = [...new Set(raw as string[])].filter((x) => !known.has(x));
-  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text: mergedText(fresh) });
+  // Sur une seule sous-tâche, il en parle ; sur plusieurs, il parle du ticket (#240, lot 3).
+  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
   for (const x of fresh) known.add(x);
   d.log(`pr-states ${id}: ${fresh.length} merged`);
   const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
@@ -743,14 +744,14 @@ async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<C
     }
     const marker = `[github ${key}]`;
     const from = `From ${author === null ? "the human" : author}${subtask === null ? "" : `, on sub-task ${subtask}`}${where === null ? "" : ` (${where})`}:`;
-    return { marker, text: `${marker}\n${from}\n\n${text}` };
+    return { marker, subtask: subtask as string | null, text: `${marker}\n${from}\n\n${text}` };
   });
   // Une fois chacun : la première ligne d'un commentaire déjà gardé.
   const stored = new Set((await tickets.listComments({ ticket: id })).comments.map((c) => c.text.split("\n", 1)[0]));
   let added = 0;
   for (const item of items) {
     if (stored.has(item.marker)) continue;
-    await tickets.addComment({ ticket: id, author: "peer", kind: "note", text: item.text });
+    await tickets.addComment({ ticket: id, author: "peer", kind: "note", subtask: item.subtask, text: item.text });
     stored.add(item.marker);
     added++;
   }

@@ -512,7 +512,7 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
   // sous-tâche en première ligne (#240, lot 2).
-  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", text: reportText(s.id, ev.report) });
+  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
   report.completed.push(s.id);
@@ -543,7 +543,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // Son id, que le verdict nomme (« Report: », #240) : celui du compte rendu
   // ajouté, ou du même déjà là.
   const reportId = !last || last.author !== ev.executor || last.text !== text
-    ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", text })).id
+    ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", subtask: ev.subtask, text })).id
     : last.id;
   // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) ne compte
   // pas deux fois. Relu pendant le même passage en qa (le statut ou la
@@ -565,7 +565,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     }
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.
-    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
+    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
@@ -769,7 +769,7 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
     if (note !== null) {
       const { comments } = await tickets.listComments({ ticket: q.ticket.id });
       if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
-        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", text: `${note}\n` });
+        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: `${note}\n` });
       }
     }
     await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
