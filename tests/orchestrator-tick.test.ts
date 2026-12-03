@@ -1376,3 +1376,39 @@ test("a run that cannot be recorded is a problem, never a mission held back", as
   assert.deepEqual(r.assigned, [{ subtask: "T-2.1", executor: "a" }]);
   assert.ok(texts(r).some((t) => t.startsWith("T-2: T-2.1: run not recorded: runs are read-only")), texts(r).join("\n"));
 });
+
+// Relecture de la PR A : un passage ne reste pas ouvert après une libération que
+// l'orchestrateur n'a pas faite, et une mission dont la réponse s'est perdue en a un.
+test("a sub-task in-dev that nobody holds any more (released by the human): its open run closes released", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.executors[0].mission = null; // forge team release a, without the orchestrator
+  host.executors[0].session = "idle";
+  const host2 = new FakeHost([]); // nobody to hand it to again
+  host2.executors = [];
+  await turn({ tickets, host: host2, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", "released"]]);
+});
+
+test("a new run for an executor first closes the one it left open on the ticket, released; a done closes only its sub-task's", async () => {
+  const { tickets } = await setup();
+  await tickets.openRun({ ticket: "T-2", subtask: "T-2.1", executor: "a", kind: "dev" }); // left open
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", "released"], ["T-2.1", "a", "dev", null]]);
+});
+
+test("an assign whose reply was lost gets its run when the next turn finds the sub-task held", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.loseReply = (m) => m.subtask === "T-2.1";
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.loseReply = null;
+  assert.deepEqual(await runsOf(tickets, "T-2"), []);
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", null]]);
+});

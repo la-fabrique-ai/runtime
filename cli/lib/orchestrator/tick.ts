@@ -102,7 +102,10 @@ function say(report: TickReport, ...texts: string[]): void {
 // Les passages (#240, lot 3, décision 77) : ouvert quand l'hôte accepte une
 // mission, fermé par ce qui l'a finie. Un échec est un problème, jamais une
 // mission retenue : un passage est un enregistrement, la mission est le travail.
+// Un exécuteur ne tient qu'une mission : un passage qu'il a laissé ouvert sur
+// ce ticket (une libération que l'orchestrateur n'a pas faite) finit `released`.
 async function openRunOf(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, kind: RunKind): Promise<void> {
+  await closeRuns(tickets, report, ticket, { executor }, "released");
   try {
     await tickets.openRun({ ticket, subtask, executor, kind });
   } catch (e) {
@@ -111,16 +114,20 @@ async function openRunOf(tickets: Connector, report: TickReport, ticket: string,
   }
 }
 
-// Ferme les passages ouverts de cet exécuteur sur ce ticket : un évènement
-// relu n'en trouve aucun.
-async function closeRuns(tickets: Connector, report: TickReport, ticket: string, executor: string, outcome: RunOutcome): Promise<void> {
+// Ferme les passages ouverts du ticket qui vont avec `match` (cet exécuteur,
+// cette sous-tâche) : un évènement relu n'en trouve aucun.
+async function closeRuns(
+  tickets: Connector, report: TickReport, ticket: string, match: { executor?: string; subtask?: string }, outcome: RunOutcome,
+): Promise<void> {
   try {
     for (const r of await tickets.listRuns({ ticket })) {
-      if (r.executor === executor && r.endedAt === null) await tickets.closeRun({ ticket, id: r.id, outcome });
+      if (r.endedAt !== null || (match.executor !== undefined && r.executor !== match.executor)) continue;
+      if (match.subtask !== undefined && r.subtask !== match.subtask) continue;
+      await tickets.closeRun({ ticket, id: r.id, outcome });
     }
   } catch (e) {
     if (!(e instanceof ConnectorError)) throw e;
-    say(report, `${ticket}: the run of ${executor} not closed: ${e.message}`);
+    say(report, `${ticket}: a run not closed: ${e.message}`);
   }
 }
 
@@ -128,7 +135,7 @@ async function closeRuns(tickets: Connector, report: TickReport, ticket: string,
 // ouvert finit `released`.
 async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string): Promise<void> {
   await host.release(executor);
-  await closeRuns(tickets, report, ticket, executor, "released");
+  await closeRuns(tickets, report, ticket, { executor }, "released");
 }
 
 // `forge retry <ticket>` : oublie les attentes du ticket (ses sous-tâches et sa
@@ -357,7 +364,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       } catch (e) {
         if (!local(e)) throw e;
         say(report, `${m.ticket}: ${s.id} to in-dev: ${message(e)}`);
+        continue;
       }
+      // Son passage, que l'assign sans réponse n'a pas ouvert.
+      await openRunOf(tickets, report, m.ticket, s.id, ex.name, m.kind === "rebase" ? "rebase" : "dev");
     }
   }
   // Un ticket dont toutes les sous-tâches (au moins une) sont `done` passe `qa`.
@@ -382,7 +392,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       } catch (e) {
         if (!local(e)) throw e;
         say(report, `${ticket.id}: ${s.id} back to ready: ${message(e)}`);
+        continue;
       }
+      // Libérée sans l'orchestrateur (forge team release) : son passage finit `released`.
+      await closeRuns(tickets, report, ticket.id, { subtask: s.id }, "released");
     }
   }
 
@@ -545,7 +558,7 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
   // sous-tâche en première ligne (#240, lot 2).
   if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
-  await closeRuns(tickets, report, ev.ticket, ev.executor, "done");
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
   report.completed.push(s.id);
@@ -600,7 +613,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     // avant reste juste), avant le statut.
     await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
-  await closeRuns(tickets, report, ev.ticket, ev.executor, "done");
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
@@ -628,7 +641,7 @@ async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: Ti
   // de la demande ; plus longue, elle va dans son texte. Un retour chariot
   // (un fichier en CRLF) compte comme un saut de ligne : l'en-tête refuse les deux.
   await openOnce(tickets, ev, s.id);
-  await closeRuns(tickets, report, ev.ticket, ev.executor, "asked");
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
   if (holds) await host.release(ev.executor);
   if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
 }
@@ -656,7 +669,7 @@ async function onQaAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: 
   const ticket = await tickets.getTicket({ id: ev.ticket });
   if (ticket.status !== "qa") return;
   await openOnce(tickets, ev, ev.subtask);
-  await closeRuns(tickets, report, ev.ticket, ev.executor, "asked");
+  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "asked");
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
 }

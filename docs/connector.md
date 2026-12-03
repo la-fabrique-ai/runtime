@@ -115,6 +115,10 @@ base, prints the one line `serveLine` returns, and exits 0.
 ## The records
 
 Every field is required in a result; a value that may be absent is `null`.
+forge refuses a result that lacks one: an adapter written for an older forge
+(before `updatedAt`, a request's `at`, a comment's `subtask`, a sub-task's
+`title` and the runs) must be updated before forge is, or the orchestrator
+can read no ticket.
 
 **Ticket**
 

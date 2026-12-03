@@ -64,11 +64,19 @@ the host accepted the assign (never for a refused one), and closes it:
   reason: a lost session it takes back, a ticket cancelled, a mission no
   longer to do, a session lost while a question waits.
 
-It closes every open run of that executor on that ticket: an event replayed
-finds none and does nothing. A failure to open or close a run is one of the
-orchestrator's problems, never a reason to hold a mission back: a run is a
-record, the mission is the work. A release by the human (`forge team release`,
-`forge team assign` without the orchestrator) is not recorded as a run.
+It closes the open runs of that executor on that ticket (of that sub-task, for
+a done or an ask): an event replayed finds none and does nothing. A failure to
+open or close a run is one of the orchestrator's problems, never a reason to
+hold a mission back: a run is a record, the mission is the work.
+
+What the orchestrator does not do itself it finds afterwards. A release by the
+human (`forge team release`) leaves a sub-task `in-dev` that nobody holds: the
+orchestrator sets it back to `ready`, as before, and closes its open run
+`released`. An executor holds one mission at a time: before a new run of an
+executor, its run left open on the ticket closes `released`. An assign the host
+accepted but whose answer was lost opens its run at the next turn, when the
+orchestrator finds the sub-task held (a crash between the assign and the
+run's opening leaves the mission without a run).
 
 **Decision 78: titles nobody wrote.** A fix the orchestrator creates from a QA
 defect gets a title forge writes, never the defect's text: the QA is a

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -203,4 +203,10 @@ test("a base written before lot 3 is read as it is: no title, the request's file
   const late = new Date(Math.ceil(Date.now() / 1000) * 1000 + 3_600_000);
   utimesSync(join(base, "T-2/comments/000001.md"), late, late);
   assert.equal((await c.getTicket({ id: "T-2" })).updatedAt, late.toISOString());
+});
+
+test("a link to nowhere in a ticket's folder does not break reading it", async () => {
+  const base = fixture();
+  symlinkSync(join(base, "nowhere"), join(base, "T-1", "dangling.md"));
+  assert.equal((await openMarkdownBase(base).getTicket({ id: "T-1" })).id, "T-1");
 });

@@ -177,7 +177,13 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       for (const name of entries(folder)) {
         if (name.startsWith(".tmp-")) continue;
         const path = join(folder, name);
-        const st = statSync(path);
+        // Un lien qui ne mène nulle part ne compte pas : il ne fait pas échouer la lecture.
+        let st;
+        try {
+          st = statSync(path);
+        } catch {
+          continue;
+        }
         if (st.isDirectory()) {
           if (depth === 0) look(path, 1);
         } else if (st.mtimeMs > latest) latest = st.mtimeMs;
