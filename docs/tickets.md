@@ -259,7 +259,9 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   (`gh extension install github/gh-stack`), when it is installed: optional,
   the bases are right without it;
 - marks the ticket shipped: it goes to `pr-review`, with each sub-task's pull
-  request.
+  request, and the orchestrator notes when (`[forge ship] <n> pull requests`),
+  the time `forge tickets --json` gives as `waitingSince` while it waits for
+  the merge.
 
 A second ship after fixes pushes what grew, and **rewrites** a branch the
 cascade rebased: every commit of its own, onto the branch below, pushed with

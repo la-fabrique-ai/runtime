@@ -18,8 +18,11 @@ import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, s
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
-import { reportText } from "./comment-subtasks.ts";
 import { addFix } from "./fixes.ts";
+
+// La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
+// ticket ; rien ne la relit : la sous-tâche du commentaire est dans la base (#240, lot 3).
+const reportText = (subtask: string, report: string): string => `[forge report] ${subtask}\n\n${report}`;
 
 // Le curseur : `after`, le dernier évènement traité sans trou avant lui ; `seen`,
 // les ids traités au-delà d'un évènement en échec. Chaque évènement n'a d'effet

@@ -117,6 +117,27 @@ neither does.
 
 The JSON readings (`updatedAt`, `waitingSince`, a sub-task's `title` and runs,
 a comment's `subtask` read from the connector) and the removal of
-`comment-subtasks.ts` come in the next pull request. The codes of the
+`comment-subtasks.ts` come in the next pull request (section 6). The codes of the
 orchestrator's problems and the diagnostic on standard error are in their own
 pull request.
+
+## 6. The readings (the second pull request)
+
+**Decision 81: `waitingSince` from times forge wrote.** By `awaits`: the
+`at` of the oldest open request; the `at` of the last QA verdict that sent
+the ticket to `human-review` (`to human review` or `held for the human`);
+for `merge`, the `at` of a note the orchestrator now writes when `shipped`
+moves the ticket to `pr-review` (`[forge ship] <n> pull requests`, author
+`orchestrator`, sub-task `null`), since nothing kept the time of the
+shipping. A ticket set to `human-review` by hand, or shipped before the note,
+has `null`: never a time guessed from another one (`updatedAt` included).
+
+**Decision 82: the detail gains `awaits` too.** `waitingSince` reads through
+`awaits`; the detail had `held` but not `awaits`, which it now gives by the
+same rule as the list.
+
+**Decision 83: a sub-task's runs in the detail** are `{id, executor, kind,
+startedAt, endedAt, outcome}`, oldest first: the ticket and the sub-task are
+those of the element holding them. A control older than the host (between
+`forge update` and `forge team up`) gives no runs, no titles and no
+`updatedAt`: `[]`, `null` and `null`.

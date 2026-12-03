@@ -594,11 +594,11 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
-  assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "text"]);
+  assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "title", "text", "runs"]);
   assert.deepEqual([out.held, out.lastQa, out.requests, out.comments, out.qa], [false, null, [], [], []]);
 });
 
@@ -701,11 +701,13 @@ test("team ticket-read says whether the ticket's stack is on its base's tip, beh
   assert.deepEqual(await read({ ...TICKET_REPLY, subtasks: [] }), [null, null, null]);
 });
 
-// #240, lot 2 : chaque commentaire dit sa sous-tâche, ou null.
-test("team ticket-read gives each comment its sub-task, or null", async () => {
+// #240, lot 3 : la sous-tâche d'un commentaire est celle que la base garde, jamais relue de son texte.
+test("team ticket-read gives each comment the sub-task the base keeps, or null", async () => {
   const comments = [
-    { id: "000001", ticket: "T-1", author: "agent-executor-1", kind: "note", at: "2026-12-02T10:00:00Z", text: "[forge report] T-1.2\n\nDone." },
-    { id: "000002", ticket: "T-1", author: "pilot", kind: "note", at: "2026-12-02T10:01:00Z", text: "A word." },
+    { id: "000001", ticket: "T-1", author: "agent-executor-1", kind: "note", subtask: null, at: "2026-12-02T10:00:00Z", text: "[forge report] T-1.2\n\nDone." },
+    { id: "000002", ticket: "T-1", author: "agent-executor-1", kind: "note", subtask: "T-1.3", at: "2026-12-02T10:01:00Z", text: "[forge report] T-1.2\n\nSaid otherwise." },
+    // A control from before lot 3: no sub-task at all.
+    { id: "000003", ticket: "T-1", author: "pilot", kind: "note", at: "2026-12-02T10:02:00Z", text: "A word." },
   ];
   const { ctx } = project(inControl(), [
     { match: "forge-team ticket T-1 --json", stdout: JSON.stringify({ ...TICKET_REPLY, comments }) },
@@ -713,8 +715,49 @@ test("team ticket-read gives each comment its sub-task, or null", async () => {
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(out.comments.map((c: { id: string; subtask: string | null }) => [c.id, c.subtask]), [["000001", "T-1.2"], ["000002", null]]);
+  assert.deepEqual(out.comments.map((c: { id: string; subtask: string | null }) => [c.id, c.subtask]), [["000001", null], ["000002", "T-1.3"], ["000003", null]]);
   assert.deepEqual(Object.keys(out.comments[0]), ["id", "author", "kind", "subtask", "at", "text"]);
+});
+
+// #240, lot 3 : depuis quand le ticket a changé et attend, et chaque sous-tâche avec son titre et ses passages.
+test("team ticket-read gives updatedAt, awaits, waitingSince, and each sub-task's title and runs", async () => {
+  const run = (id: string, subtask: string, executor: string, endedAt: string | null, outcome: string | null) =>
+    ({ id, ticket: "T-1", subtask, executor, kind: "dev", startedAt: "2026-12-02T09:00:00Z", endedAt, outcome });
+  const verdict = { id: "000001", ticket: "T-1", author: "orchestrator", kind: "note", subtask: "T-1.2", at: "2026-12-02T11:00:00Z",
+    text: "[forge qa] ok event 3: to human review\nSub-tasks done when decided: 2.\n" };
+  const reply = {
+    ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, updatedAt: "2026-12-02T12:00:00Z" },
+    subtasks: TICKET_REPLY.subtasks.map((s) => ({ ...s, title: s.id === "T-1.1" ? "The API" : null })),
+    comments: [verdict],
+    runs: [run("1", "T-1.1", "agent-executor-1", "2026-12-02T10:00:00Z", "released"), run("2", "T-1.1", "agent-executor-2", "2026-12-02T10:30:00Z", "done"), run("3", "T-1.2", "agent-executor-1", null, null)],
+  };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.ticket.updatedAt, out.awaits, out.waitingSince], ["2026-12-02T12:00:00Z", "review", "2026-12-02T11:00:00Z"]);
+  const of = (id: string) => out.subtasks.find((s: { id: string }) => s.id === id);
+  assert.equal(of("T-1.1").title, "The API");
+  assert.equal(of("T-1.2").title, null);
+  assert.deepEqual(of("T-1.1").runs, [
+    { id: "1", executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-02T09:00:00Z", endedAt: "2026-12-02T10:00:00Z", outcome: "released" },
+    { id: "2", executor: "agent-executor-2", kind: "dev", startedAt: "2026-12-02T09:00:00Z", endedAt: "2026-12-02T10:30:00Z", outcome: "done" },
+  ]);
+  assert.deepEqual(of("T-1.2").runs.map((r: { id: string }) => r.id), ["3"]);
+  assert.deepEqual(of("T-1.3").runs, []);
+});
+
+test("team ticket-read of a control from before lot 3: updatedAt, titles and waitingSince null, no runs", async () => {
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(TICKET_REPLY) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.ticket.updatedAt, out.awaits, out.waitingSince], [null, "review", null]);
+  assert.ok(out.subtasks.every((s: { title: unknown; runs: unknown[] }) => s.title === null && s.runs.length === 0));
 });
 
 test("team repositories lists the project's repositories and which ones have a deploy key, never the key's path", async () => {

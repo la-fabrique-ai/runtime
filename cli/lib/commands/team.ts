@@ -30,10 +30,10 @@ import {
   convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
-import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Subtask, type Ticket } from "../tickets/model.ts";
+import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Run, type Subtask, type Ticket } from "../tickets/model.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
 import { mergedOf } from "../orchestrator/merged.ts";
-import { commentSubtasks } from "../orchestrator/comment-subtasks.ts";
+import { awaitsOf, waitingSince } from "../orchestrator/waiting.ts";
 import { stackOf } from "../orchestrator/rule.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
@@ -791,7 +791,7 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   const m = await readControl(ctx, ["forge-team", "mission", id, "--json"]);
   if (typeof m === "number") return m;
   const reply = t as {
-    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; briefs?: { path: string; hash: string | null }[];
+    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null }[];
     problems?: { text: string; retryAt: string | null }[];
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
@@ -805,22 +805,30 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   const stack = repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base };
   const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
   const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
-  // La sous-tâche de chaque commentaire, relue de ce que forge y a écrit (#240, lot 2).
-  const on = commentSubtasks(comments, new Set(reply.subtasks.map((x) => x.id)));
+  // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
+  const held = heldForHuman(tk, comments);
+  const open = reply.requests.filter((r) => r.answer === null);
+  const awaits = awaitsOf(tk.status, open.length, held);
+  // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
+  const runs = reply.runs ?? [];
   ctx.out(JSON.stringify({
     version: 1,
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
-      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })) },
-    held: heldForHuman(tk, comments),
+      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null },
+    held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
+    awaits, waitingSince: waitingSince(awaits, open, comments),
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
-      kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, text: s.text })),
+      kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
+      // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
+      runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
     requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
-    comments: comments.map((c, i) => ({ id: c.id, author: c.author, kind: c.kind, subtask: on[i], at: c.at, text: c.text })),
+    // La sous-tâche que la base garde (#240, lot 3) ; null pour un commentaire d'avant.
+    comments: comments.map((c) => ({ id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text })),
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],

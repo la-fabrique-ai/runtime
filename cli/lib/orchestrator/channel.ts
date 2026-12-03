@@ -23,9 +23,10 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host.ts";
 import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
-import type { MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
+import type { Comment, MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
-import { heldForHuman, heldReason, lastVerdict } from "./verdicts.ts";
+import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "./verdicts.ts";
+import { awaitsOf, shipText, waitingSince } from "./waiting.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
@@ -348,17 +349,6 @@ function parse(line: string, verbs: VerbSet): { op: string; req: Obj } {
   return { op, req: json };
 }
 
-// Ce que le ticket attend de l'humain (#240), la règle de docs/reading.md
-// (« What "waits for the human" means ») : retenu après deux QA, une revue ;
-// une demande sans réponse ; la revue ; la fusion de ses PR.
-function awaitsOf(status: string, waiting: number, held: boolean): "answer" | "review" | "merge" | null {
-  if (held) return "review";
-  if (waiting > 0) return "answer";
-  if (status === "human-review") return "review";
-  if (status === "pr-review") return "merge";
-  return null;
-}
-
 async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   switch (op) {
@@ -373,20 +363,23 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const r = await tickets.listTickets(status ? { status } : {});
       // `waiting` : les demandes du ticket sans réponse ; illisibles, un problème.
       const problems = r.problems.map((p) => `${p.id}: ${p.message}`);
-      const waiting = await Promise.all(r.tickets.map(async (t) => {
+      // Les demandes ouvertes elles-mêmes : la plus ancienne dit depuis quand il attend.
+      const open = await Promise.all(r.tickets.map(async (t) => {
         try {
-          return (await tickets.listRequests({ ticket: t.id, open: true })).length;
+          return await tickets.listRequests({ ticket: t.id, open: true });
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
           problems.push(e.message.startsWith(`${t.id}:`) ? e.message : `${t.id}: ${e.message}`);
-          return 0;
+          return [];
         }
       }));
+      const waiting = open.map((x) => x.length);
       // `held` : en human-review après deux QA en échec (la borne de la boucle) ;
       // `lastQa` : le dernier verdict ; `prs` et les comptes de sous-tâches, pour
       // qu'une lecture depuis la machine de l'humain se fasse en un appel (plan d).
       // Les sous-tâches de chaque ticket, lues une fois : `more`, puis `working`.
       const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
+      const commentsOf = new Map<string, Comment[]>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
           held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
@@ -394,6 +387,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         };
         try {
           const comments = (await tickets.listComments({ ticket: t.id })).comments;
+          commentsOf.set(t.id, comments);
           const subs = await tickets.listSubtasks({ ticket: t.id });
           subsOf.set(t.id, subs);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
@@ -437,23 +431,27 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return {
         ok: true,
         // `repositories` : ses dépôts, que forge project lit avant d'en retirer un.
-        tickets: r.tickets.map((t, i) => ({
-          id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
-          repositories: t.repositories.map((x) => x.name), problems: own(t.id),
-          awaits: awaitsOf(t.status, waiting[i], more[i].held), working: working[i],
-        })),
+        // `updatedAt` et `waitingSince` (#240, lot 3) : dits par la base, jamais par un développeur.
+        tickets: r.tickets.map((t, i) => {
+          const awaits = awaitsOf(t.status, waiting[i]!, more[i]!.held);
+          return {
+            id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
+            repositories: t.repositories.map((x) => x.name), problems: own(t.id),
+            awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: waitingSince(awaits, open[i]!, commentsOf.get(t.id) ?? []),
+          };
+        }),
         problems: [...now.map(problemText), ...problems],
       };
     }
     case "ticket": {
       const id = ticketId(req.id);
       const ticket = await tickets.getTicket({ id });
-      const [subtasks, requests, comments] = await Promise.all([
-        tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }),
+      const [subtasks, requests, comments, runs] = await Promise.all([
+        tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }), tickets.listRuns({ ticket: id }),
       ]);
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
       const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
-      return { ok: true, ticket, subtasks, requests, comments: comments.comments, briefs, problems: stuck };
+      return { ok: true, ticket, subtasks, requests, comments: comments.comments, runs, briefs, problems: stuck };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
@@ -794,6 +792,8 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<Channe
     if (s.pr !== p.url) await tickets.setSubtaskLinks({ id: p.subtask, pr: p.url });
   }
   if (t.status !== "pr-review") {
+    // Le moment de la livraison, que waitingSince lit (#240, lot 3).
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: shipText(prs.length) });
     await tickets.setTicketStatus({ id, status: "pr-review" });
     d.log(`shipped ${id}: ${prs.length} pull request${prs.length === 1 ? "" : "s"}`);
   }

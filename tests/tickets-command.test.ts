@@ -204,3 +204,35 @@ test("working and qa accept the sub-tasks of a project with another prefix", asy
   const g = fakeContext({ rules: [hostSays("ticket-read", line({ ...JSON.parse(WHOLE), qa: [pass] }))] });
   assert.equal(await cmdTicket(g, "T-3", { host: "forge-local", json: true }), 0);
 });
+
+// #240, lot 3 : updatedAt, waitingSince, le titre et les passages de chaque sous-tâche, vérifiés avant d'être rendus.
+test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid ones pass, a wrong value is refused", async () => {
+  const ok = { id: "T-2", title: "Asks", status: "dev", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts,
+    awaits: "answer", updatedAt: "2026-12-03T10:00:00.000Z", waitingSince: "2026-12-03T09:00:00Z" };
+  const list = (t: object) => fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [t], problems: [] }))] });
+  for (const good of [ok, { ...ok, waitingSince: null, updatedAt: null }]) {
+    assert.equal(await cmdTickets(list(good), [], { host: "forge-local", json: true }), 0, JSON.stringify(good));
+  }
+  for (const bad of [{ updatedAt: "yesterday" }, { waitingSince: 5 }, { waitingSince: "soon" }]) {
+    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local", json: true }), /not a list of tickets/, JSON.stringify(bad));
+  }
+  const run = { id: "1", executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-03T09:00:00Z", endedAt: "2026-12-03T10:00:00Z", outcome: "done" };
+  const whole = (top: object, sub: object) => {
+    const w = JSON.parse(WHOLE);
+    w.subtasks = w.subtasks.map((s: object) => ({ ...s, title: "The API", runs: [run], ...sub }));
+    return line({ ...w, awaits: "review", waitingSince: "2026-12-03T09:00:00Z", ticket: { ...w.ticket, updatedAt: "2026-12-03T10:00:00Z" }, ...top });
+  };
+  const one = (body: string) => fakeContext({ rules: [hostSays("ticket-read", body)] });
+  for (const [top, sub] of [[{}, {}], [{ waitingSince: null, awaits: null }, { title: null, runs: [{ ...run, endedAt: null, outcome: null }] }]] as const) {
+    assert.equal(await cmdTicket(one(whole(top, sub)), "T-3", { host: "forge-local", json: true }), 0, JSON.stringify([top, sub]));
+  }
+  for (const [top, sub] of [[{ awaits: "lunch" }, {}], [{ waitingSince: "x" }, {}], [{}, { title: 3 }], [{}, { title: "two\nlines" }],
+    [{}, { runs: [{ ...run, kind: "nap" }] }], [{}, { runs: [{ ...run, outcome: "won" }] }], [{}, { runs: [{ ...run, executor: "../x" }] }],
+    [{}, { runs: [{ ...run, startedAt: "now" }] }], [{}, { runs: [{ ...run, endedAt: null }] }]] as const) {
+    await assert.rejects(cmdTicket(one(whole(top, sub)), "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify([top, sub]));
+  }
+  // A ticket's updatedAt that is not a date.
+  const w = JSON.parse(whole({}, {}));
+  w.ticket.updatedAt = "late";
+  await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+});

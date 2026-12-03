@@ -76,7 +76,8 @@ raw to a terminal.
               "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0},
               "base": "behind", "baseBranch": "main", "repository": "o/web",
               "repositories": ["web"],
-              "awaits": "answer",
+              "awaits": "answer", "waitingSince": "2026-11-30T09:12:00.000Z",
+              "updatedAt": "2026-11-30T09:40:00.000Z",
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
               "problems": [{"code": "branch-missing",
                             "text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
@@ -99,13 +100,15 @@ raw to a terminal.
 | `repository` | string or `null` | its repository, `owner/repo` |
 | `repositories` | strings | its repositories, by their name in the project |
 | `awaits` | `"answer"`, `"review"`, `"merge"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, `answer` for a request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human |
+| `waitingSince` | string or `null` | since when it waits for the human (ISO 8601), by `awaits`: the oldest request without an answer, the QA verdict that sent it to `human-review`, or its shipping; `null` when it waits for nothing, or when forge wrote no such time ([since when](#since-when)) |
+| `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
-`base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working` and
-`problems` are absent from an older host's answer. The reply's own `problems` holds every line of the
+`base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
+`waitingSince`, `updatedAt` and `problems` are absent from an older host's answer. The reply's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
 
@@ -157,13 +160,16 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 ```json
 {"version": 1,
  "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
-            "repositories": [{"name": "web", "base": "main"}]},
- "held": false, "heldReason": null, "lastQa": null,
+            "repositories": [{"name": "web", "base": "main"}], "updatedAt": "2026-11-29T11:05:00.000Z"},
+ "held": false, "heldReason": null, "lastQa": null, "awaits": null, "waitingSince": null,
  "base": "current", "baseBranch": "main", "repository": "o/web",
  "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
  "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
                "kind": "implementation", "fixes": null, "reason": null,
-               "branch": "agent/T-3.1", "pr": null, "text": "…"}],
+               "branch": "agent/T-3.1", "pr": null, "title": "The cart's API", "text": "…",
+               "runs": [{"id": "4", "executor": "agent-executor-1", "kind": "dev",
+                         "startedAt": "2026-11-29T09:00:00.000Z", "endedAt": "2026-11-29T10:00:00.000Z",
+                         "outcome": "done"}]}],
  "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
  "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note", "subtask": "T-3.1",
                "at": "2026-11-29T10:00:00Z", "text": "[forge report] T-3.1\n\n…"}],
@@ -176,6 +182,8 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- `ticket.updatedAt`, `awaits` and `waitingSince`: as in `forge tickets
+  --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
   bottom of its stack against its base, read the same way; absent from an
   older host's answer.
@@ -184,22 +192,33 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
   `implementation` or `fix` (then `fixes` names the sub-task it fixes);
   `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
+  `title`: one line, written by the Pilot when it split the ticket or created
+  the fix, or by forge for a fix from a QA defect (`Fix of T-3.2: …`); `null`
+  for a sub-task created before titles existed. `text` is the Pilot's text,
+  never a title.
+- A sub-task's `runs`, oldest first: each mission an executor held on it,
+  from the orchestrator's records. `kind` is `dev`, `rebase` or `qa` (a QA
+  run is on the sub-task at the top of the stack it tested); `startedAt` when
+  the host accepted the mission; `endedAt` and `outcome` `null` while it
+  runs, then `outcome` is `done` (handed in, a QA verdict included), `asked`
+  (handed back with a question for the human) or `released` (taken back:
+  a lost session, a cancelled ticket, `forge team release`). A sub-task worked
+  on before runs existed has none. `title` and `runs` are absent from an
+  older host's answer.
 - `requests`: `answer` is `null` while the human has not answered.
 - `comments`, oldest first: `kind` is `note`, `qa-report`, `link` or
   `answer`; the orchestrator's QA verdicts are notes whose first line starts
   with `[forge qa]`, followed by the sub-task tested, the fixes created, what
   the QA ran and the defects; `qa` gives the same, already read.
 - A comment's `subtask`: the sub-task it is about, or `null` for one about
-  the whole ticket. The host reads it from what forge wrote in the comment,
-  since a ticket manager keeps none: a developer's report (a note whose first
-  line is `[forge report] <sub-task>`), a QA verdict (the sub-task tested)
-  and the QA's `qa-report` (the sub-task its verdict tested), a rebase note
-  (`[forge rebase] agent/<sub-task> …`), a merge note on one sub-task
-  (`[forge pr] merged: <sub-task>`; one on several has `null`), a member's
-  comment on a sub-task's pull request. Everything else is `null`: the
-  Pilot's notes, a brief change, a report written before the `[forge report]`
-  line, and a sub-task the ticket does not have. Absent from an older host's
-  answer.
+  the whole ticket, as its ticket manager keeps it. The orchestrator gives it
+  when it writes the comment, never from the comment's text: a developer's
+  report (the sub-task handed in), the QA's `qa-report` and its verdict (the
+  sub-task tested), a rebase note (the sub-task sent back), a merge note on one
+  sub-task (one on several has `null`), a member's comment on a sub-task's
+  pull request. The Pilot's notes, a brief change and the shipping note have
+  `null`, and so does every comment written before forge kept it. Absent from
+  an older host's answer.
 - `link` and `answer` comments: forge writes neither. The human's answers
   are in `requests` (`answer`), never in comments. A ticket manager behind an
   adapter ([docs/connector.md](connector.md)) may return either: a `link` is
@@ -328,6 +347,20 @@ precedence, the first that holds:
    (`awaits`: `review`).
 4. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
    `merge`).
+
+### Since when
+
+`waitingSince` gives, for the same `awaits`, a time forge wrote, never one a
+developer wrote:
+
+- `answer`: when its oldest request without an answer was opened;
+- `review`: the time of the last QA verdict that sent it to `human-review`
+  (`[forge qa] … to human review`, or `held for the human`);
+- `merge`: the time of its shipping, the orchestrator's `[forge ship]` note
+  written when `forge ship` moved it to `pr-review`.
+
+It is `null` when `awaits` is, and when that time was never written: a
+ticket set to `human-review` by hand, or shipped before forge wrote the note.
 
 ## Freshness and cost
 
