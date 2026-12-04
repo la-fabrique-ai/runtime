@@ -19,6 +19,7 @@ import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
 import { addFix } from "./fixes.ts";
+import { fromDeveloper } from "./waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
 // ticket ; rien ne la relit : la sous-tâche du commentaire est dans la base (#240, lot 3).
@@ -319,7 +320,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // Un ticket dont une demande attend l'humain ne reçoit aucune mission, et sa
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
-  const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null)).map((p) => p.ticket.id));
+  const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
 
   // 3. Reprise. Tout se recalcule depuis la photographie à chaque tour : un
   // évènement traité à moitié (crash, hôte muet) est rattrapé ici.
@@ -583,7 +584,7 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   // Pas de `qa` tant qu'une demande du ticket attend l'humain.
   if (finished(subtasks)) {
     const ticket = await tickets.getTicket({ id: ev.ticket });
-    const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).length > 0;
+    const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
   }
 }
@@ -866,7 +867,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
     let subtasks: Subtask[];
     let merged: Set<string>;
     try {
-      if ((await tickets.listRequests({ ticket: ticket.id, open: true })).length > 0) continue;
+      if ((await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
       subtasks = await tickets.listSubtasks({ ticket: ticket.id });
       merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
     } catch (e) {
@@ -922,7 +923,8 @@ async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCand
   try {
     const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
     const briefs = briefsOf(store, q.ticket.id);
-    const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null);
+    // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
+    const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r));
     mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs }), files, briefs };
   } catch (e) {
     if (!local(e)) throw e;

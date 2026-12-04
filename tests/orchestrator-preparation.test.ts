@@ -1,0 +1,206 @@
+// La préparation d'un ticket depuis un écran (lot 4, PR 2) : les verbes du
+// Pilote sur son canal, les gestes de l'humain sur le canal réservé, les
+// phases, les rejeux et les versions périmées (décision 89).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
+import type { Connector } from "../cli/lib/tickets/connector.ts";
+import type { HostApi } from "../cli/lib/orchestrator/host.ts";
+import { handleChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
+
+type Reply = { ok: boolean; error?: string; code?: string; current?: number; [k: string]: unknown };
+
+// L'hôte qui dit `main` présente pour chaque dépôt.
+const host = { base: async () => ({ base: "main", present: true }) } as unknown as HostApi;
+
+async function setup(): Promise<{ d: ChannelDeps; tickets: Connector }> {
+  const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-prep-")));
+  await tickets.createTicket({ title: "Paginate", description: "Page the list.", repositories: [{ name: "web", base: "main" }] });
+  return { d: { tickets, problems: () => [], log: () => {}, host }, tickets };
+}
+
+const pilot = async (d: ChannelDeps, req: object) => (await handleChannel(d, JSON.stringify(req))) as Reply;
+const human = async (d: ChannelDeps, req: object) => (await handleChannel(d, JSON.stringify(req), "human")) as Reply;
+const phaseOf = async (t: Connector) => (await t.getPreparation({ ticket: "T-1" }))?.phase ?? null;
+
+const QUESTIONS = [
+  { text: "How many rows per page?", context: "The brief names no size.", recommended: "20" },
+  { text: "Keep the page in the URL?", context: "A shared link would keep it.", recommended: "Yes" },
+];
+const ITEMS = [
+  { repository: "web", title: "The pager", text: "Add the pager.", covers: ["20 rows per page"] },
+  { repository: "web", title: "The page in the URL", text: "Keep ?page= in the URL.", covers: ["a shared link keeps its page"] },
+];
+
+// Jusqu'à la revue de la spec : préparé, deux questions répondues, la spec v1 proposée.
+async function toSpecReview(d: ChannelDeps): Promise<void> {
+  assert.equal((await human(d, { op: "prepare", id: "T-1", by: "Ada" })).ok, true);
+  assert.equal((await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS })).ok, true);
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0 })).ok, true);
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "2", text: "No", revision: 0 })).ok, true);
+  assert.equal((await pilot(d, { op: "end-interview", id: "T-1" })).ok, true);
+  assert.equal((await human(d, { op: "spec-request", id: "T-1" })).ok, true);
+  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\n20 rows.\n", note: "From the two answers." })).ok, true);
+}
+
+test("decision 95: a question of the Pilot is not in the ticket's requests, and the list does not count it as waiting", async () => {
+  const { d, tickets } = await setup();
+  await tickets.openRequest({ ticket: "T-1", text: "How many rows?", context: "None in the brief." });
+  const t = await pilot(d, { op: "ticket", id: "T-1" });
+  assert.deepEqual(t.requests, []);
+  const list = await pilot(d, { op: "tickets" }) as unknown as { tickets: { waiting: number; awaits: string | null }[] };
+  assert.deepEqual([list.tickets[0]!.waiting, list.tickets[0]!.awaits], [0, null]);
+});
+
+test("a preparation from prepare to launched: questions, answers, the spec and its change, the split, the stack", async () => {
+  const { d, tickets } = await setup();
+  const prep = await human(d, { op: "prepare", id: "T-1", by: "Ada" });
+  assert.deepEqual([prep.ok, prep.already, prep.phase, prep.wake], [true, false, "interview", true]);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "spec");
+  assert.equal((await tickets.getPreparation({ ticket: "T-1" }))!.openedBy, "Ada");
+
+  const inbox = await pilot(d, { op: "inbox", id: "T-1" });
+  assert.equal(inbox.ok, true);
+  assert.equal((inbox.preparation as { phase: string }).phase, "interview");
+  assert.notEqual((await tickets.getPreparation({ ticket: "T-1" }))!.pilotReadAt, null);
+
+  assert.equal((await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS })).ok, true);
+  const answered = await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0, by: "Ada" });
+  assert.deepEqual([answered.ok, answered.wake, answered.request], [true, true, { id: "1", revision: 1 }]);
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "2", text: "No", revision: 0 })).wake, true);
+  const [q1, q2] = await tickets.listRequests({ ticket: "T-1" });
+  assert.deepEqual([q1!.answer, q1!.answeredBy, q2!.answer], ["20", "Ada", "No"]);
+
+  const early = await human(d, { op: "spec-request", id: "T-1" });
+  assert.deepEqual([early.ok, early.code], [false, undefined], "refused: the interview is not ended");
+  assert.equal((await pilot(d, { op: "end-interview", id: "T-1" })).ok, true);
+  const asked = await human(d, { op: "spec-request", id: "T-1" });
+  assert.deepEqual([asked.ok, asked.phase, asked.wake], [true, "spec-writing", true]);
+  const answers = (await tickets.readMission({ ticket: "T-1" })).answers!;
+  assert.ok(answers.includes("How many rows per page?") && answers.includes("20") && answers.includes("Keep the page in the URL?"), answers);
+
+  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\nv1\n", note: "From the answers." })).ok, true);
+  assert.equal(await phaseOf(tickets), "spec-review");
+  const change = await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "Say 25 rows.", gesture: "g-1", by: "Ada" });
+  assert.deepEqual([change.ok, change.phase, change.wake], [true, "spec-writing", true]);
+  const c = (await tickets.listComments({ ticket: "T-1" })).comments.at(-1)!;
+  assert.deepEqual([c.author, c.kind, c.gesture, c.by, c.text], ["human", "change-request", "g-1", "Ada", "[forge change] spec 1\nSay 25 rows."]);
+  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\nv2\n", note: "25 rows." })).ok, true);
+  const approved = await human(d, { op: "approve", id: "T-1", file: "spec", revision: 2, by: "Ada" });
+  assert.deepEqual([approved.ok, approved.phase, approved.wake], [true, "splitting", true]);
+  assert.equal((await tickets.readMission({ ticket: "T-1" })).spec, "# Spec\n\nv2\n");
+
+  assert.equal((await pilot(d, { op: "propose-split", id: "T-1", subtasks: ITEMS, note: "Two steps." })).ok, true);
+  const launched = await human(d, { op: "approve", id: "T-1", file: "split", revision: 1, by: "Ada" });
+  assert.deepEqual([launched.ok, launched.phase, launched.wake, launched.subtasks], [true, "launched", false, ["T-1.1", "T-1.2"]]);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
+  const subs = await tickets.listSubtasks({ ticket: "T-1" });
+  assert.deepEqual(subs.map((s) => [s.title, s.text, s.rank]), [["The pager", "Add the pager.", 1], ["The page in the URL", "Keep ?page= in the URL.", 2]]);
+  const split = (await tickets.readMission({ ticket: "T-1" })).split!;
+  assert.ok(split.includes("The pager") && split.includes("a shared link keeps its page"), split);
+  const v = (await tickets.listRevisions({ ticket: "T-1" })).find((r) => r.file === "split")!;
+  assert.equal(v.approvedBy, "Ada");
+});
+
+test("phase refusals: a Pilot verb, a gesture, prepare on a ticket opened in the terminal; each says the phase", async () => {
+  const { d, tickets } = await setup();
+  await human(d, { op: "prepare", id: "T-1" });
+  const spec = await pilot(d, { op: "propose-spec", id: "T-1", text: "x", note: "n" });
+  assert.equal(spec.code, "phase");
+  assert.match(spec.error!, /interview/);
+  const approve = await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 });
+  assert.equal(approve.code, "phase");
+  assert.match(approve.error!, /interview/);
+  // Un ticket ouvert dans le terminal : aucun geste, aucun verbe du §5.
+  const other = await tickets.createTicket({ title: "Other", description: "d", repositories: [{ name: "web", base: "main" }] });
+  assert.equal((await pilot(d, { op: "open", id: other.id })).ok, true);
+  assert.equal((await human(d, { op: "prepare", id: other.id })).code, "phase");
+  assert.equal((await human(d, { op: "tell", id: other.id, text: "hi", gesture: "g-9" })).code, "phase");
+  assert.equal((await pilot(d, { op: "inbox", id: other.id })).ok, false);
+  assert.equal(await tickets.getPreparation({ ticket: other.id }), null);
+});
+
+test("one replay of each kind answers already: prepare, answer, spec-request, approve, a gesture id", async () => {
+  const { d, tickets } = await setup();
+  await toSpecReview(d);
+  const again = async (req: object) => {
+    const r = await human(d, req);
+    assert.deepEqual([r.ok, r.already], [true, true], JSON.stringify(r));
+  };
+  await again({ op: "prepare", id: "T-1" });
+  await again({ op: "answer", id: "T-1", request: "2", text: "No", revision: 0 });
+  await again({ op: "spec-request", id: "T-1" });
+  const told = await human(d, { op: "tell", id: "T-1", text: "Nice.", gesture: "g-2" });
+  assert.equal(told.already, false);
+  await again({ op: "tell", id: "T-1", text: "Nice.", gesture: "g-2" });
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.gesture === "g-2").length, 1);
+  assert.equal((await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 })).already, false);
+  await again({ op: "approve", id: "T-1", file: "spec", revision: 1 });
+  assert.equal(await phaseOf(tickets), "splitting");
+});
+
+test("decision 89: a gesture on a version that is not the last is stale, and names the current one", async () => {
+  const { d, tickets } = await setup();
+  await toSpecReview(d);
+  await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "More.", gesture: "g-3" });
+  await pilot(d, { op: "propose-spec", id: "T-1", text: "v2", note: "More." });
+  const r = await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 });
+  assert.deepEqual([r.ok, r.code, r.current], [false, "stale", 2]);
+  assert.equal((await tickets.listRevisions({ ticket: "T-1" }))[0]!.approvedAt, null);
+  const change = await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "Again.", gesture: "g-4" });
+  assert.deepEqual([change.code, change.current], ["stale", 2]);
+});
+
+test("two answers crossed on the same question: one applied, the other stale; the same text twice: applied, then already", async () => {
+  const { d, tickets } = await setup();
+  await human(d, { op: "prepare", id: "T-1" });
+  await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS });
+  const [a, b] = await Promise.all([
+    human(d, { op: "answer", id: "T-1", request: "1", text: "10", revision: 0 }),
+    human(d, { op: "answer", id: "T-1", request: "1", text: "30", revision: 0 }),
+  ]);
+  assert.deepEqual([a.ok, b.ok, b.code, b.current], [true, false, "stale", 1]);
+  const q = (await tickets.listRequests({ ticket: "T-1" }))[0]!;
+  assert.deepEqual([q.answer, q.revision], ["10", 1]);
+  const [c, e] = await Promise.all([
+    human(d, { op: "answer", id: "T-1", request: "2", text: "Yes", revision: 0 }),
+    human(d, { op: "answer", id: "T-1", request: "2", text: "Yes", revision: 0 }),
+  ]);
+  assert.deepEqual([c.already, e.already], [false, true]);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[1]!.revision, 1);
+});
+
+test("a developer's request refuses --revision and --accept; a question of the Pilot needs its revision", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  const s = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
+  await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", text: "10", revision: 0 })).ok, false);
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", accept: true })).ok, false);
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", text: "10" })).ok, true);
+  await tickets.openRequest({ ticket: "T-1", text: "A question of the Pilot?", context: "c" });
+  assert.match((await human(d, { op: "answer", id: "T-1", request: "2", text: "x" })).error!, /revision/);
+});
+
+test("decision 84: open, write-mission, create-stack and answer-request are refused on a ticket in preparation", async () => {
+  const { d, tickets } = await setup();
+  await human(d, { op: "prepare", id: "T-1" });
+  await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS });
+  for (const req of [
+    { op: "open", id: "T-1" },
+    { op: "write-mission", id: "T-1", file: "spec", text: "x" },
+    { op: "create-stack", id: "T-1", subtasks: [{ repository: "web", title: "A", text: "a" }] },
+    { op: "answer-request", id: "T-1", request: "1", text: "x" },
+  ]) {
+    const r = await pilot(d, req);
+    assert.equal(r.ok, false, req.op);
+    assert.match(r.error!, /prepared on a screen/, req.op);
+  }
+  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, null);
+  assert.deepEqual(await tickets.listSubtasks({ ticket: "T-1" }), []);
+  // Le ticket voit sa préparation (forge pilot la lit).
+  assert.equal(((await pilot(d, { op: "ticket", id: "T-1" })).preparation as { phase: string }).phase, "interview");
+});

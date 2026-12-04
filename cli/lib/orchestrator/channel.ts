@@ -13,7 +13,8 @@
 // Le même code sert une seconde socket, le canal réservé (plan 3d) : ses
 // verbes sont les gestes de l'humain qui changent un statut (`shipped`,
 // `merged`), et les commentaires des pairs qu'il importe de GitHub
-// (`peer-comments`, plan 3e), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
+// (`peer-comments`, plan 3e), et les gestes d'un écran sur un ticket qu'il
+// prépare (#240, lot 4), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
 // en 600 à l'utilisateur de l'orchestrateur : seul l'hôte, qui lance le client
 // sous cet utilisateur, l'atteint. Aucun verbe ne pose un statut par son nom.
 import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
@@ -22,11 +23,16 @@ import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host.ts";
-import { ConnectorError, isBranchBase, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
-import type { Comment, MissionFile, Ticket, TicketStatus } from "../tickets/model.ts";
+import { ConnectorError, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
+import type {
+  Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
+} from "../tickets/model.ts";
+import {
+  answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
+} from "./preparation.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "./verdicts.ts";
-import { awaitsOf, lastStep, shipText, waitingSince } from "./waiting.ts";
+import { awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "./waiting.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
@@ -46,7 +52,10 @@ export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number;
 };
-export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
+// Un refus d'un geste dit son code (#240, lot 4) : `phase`, hors de sa phase ;
+// `stale`, sur une version ou une révision qui n'est plus la dernière (`current`).
+export type RefusalCode = "phase" | "stale";
+export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string; code?: RefusalCode; current?: number };
 
 // Des plafonds contre un client emballé : une ligne, un fichier de mission (la
 // limite de la base Markdown), tout autre texte.
@@ -55,7 +64,15 @@ export const CHANNEL_FILE_MAX = 1_048_576;
 export const CHANNEL_TEXT_MAX = 65_536;
 const LINE_TIMEOUT_MS = 10_000;
 
-class ChannelError extends Error {}
+class ChannelError extends Error {
+  readonly code: RefusalCode | undefined;
+  readonly current: number | undefined;
+  constructor(message: string, code?: RefusalCode, current?: number) {
+    super(message);
+    this.code = code;
+    this.current = current;
+  }
+}
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -74,7 +91,18 @@ const HUMAN_VERBS: VerbSet = {
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
   retry: { need: ["id"] },
+  // Les gestes d'un écran sur un ticket qu'il prépare (spec du lot 4, §6). `by` :
+  // le nom que l'écran donne, gardé où l'enregistrement a sa place (décision 91).
+  prepare: { need: ["id"], may: ["by"] },
+  note: { need: ["id", "text", "gesture"], may: ["by"] },
+  tell: { need: ["id", "text", "gesture"], may: ["by"] },
+  "spec-request": { need: ["id"], may: ["by"] },
+  "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
+  approve: { need: ["id", "file", "revision"], may: ["by"] },
 };
+// `answer` répond aussi à une question du Pilote : par un texte ou sa proposition
+// (`accept`), sur la révision que l'écran a vue.
+HUMAN_VERBS.answer = { need: ["id", "request"], may: ["text", "accept", "revision", "by"] };
 
 // Les champs de chaque verbe : obligatoires, puis facultatifs.
 const VERBS: VerbSet = {
@@ -93,6 +121,13 @@ const VERBS: VerbSet = {
   "link-briefs": { need: ["id", "briefs"] },
   "write-brief": { need: ["set", "path", "text"] },
   "cancel-subtasks": { need: ["id", "subtasks"] },
+  // Sur un ticket préparé sur un écran (spec du lot 4, §5).
+  inbox: { need: ["id"] },
+  ask: { need: ["id", "questions"] },
+  "end-interview": { need: ["id"] },
+  "propose-spec": { need: ["id", "text", "note"] },
+  ack: { need: ["id"] },
+  "propose-split": { need: ["id", "subtasks", "note"] },
 };
 // Les bornes d'un jeu (spec des briefs, §6.1), que l'écriture du Pilote respecte aussi.
 const SET_FILES_MAX = 5000;
@@ -366,7 +401,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les demandes ouvertes elles-mêmes : la plus ancienne dit depuis quand il attend.
       const open = await Promise.all(r.tickets.map(async (t) => {
         try {
-          return await tickets.listRequests({ ticket: t.id, open: true });
+          return (await tickets.listRequests({ ticket: t.id, open: true })).filter(fromDeveloper);
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
           problems.push(e.message.startsWith(`${t.id}:`) ? e.message : `${t.id}: ${e.message}`);
@@ -449,14 +484,18 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const [subtasks, requests, comments, runs] = await Promise.all([
         tickets.listSubtasks({ ticket: id }), tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }), tickets.listRuns({ ticket: id }),
       ]);
+      // `requests` : celles des développeurs (décision 95) ; `preparation` : celle d'un
+      // ticket préparé sur un écran, que forge pilot lit (décision 84), ou null.
+      const preparation = await tickets.getPreparation({ ticket: id });
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
       const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
-      return { ok: true, ticket, subtasks, requests, comments: comments.comments, runs, briefs, problems: stuck };
+      return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
     case "open": {
       const id = ticketId(req.id);
+      await notOnScreen(tickets, id, "open");
       const t = await tickets.getTicket({ id });
       if (t.status === "todo") {
         await tickets.setTicketStatus({ id, status: "spec" });
@@ -471,6 +510,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const file = req.file;
       if (file !== "spec" && file !== "answers" && file !== "split") throw new ChannelError("write-mission: file must be spec, answers or split");
       const body = text(req.text, "write-mission: text", CHANNEL_FILE_MAX);
+      await notOnScreen(tickets, id, "write-mission");
       // En revue aussi : un correctif qui change la spec la met d'abord à jour
       // (skill review), pour que la QA d'après teste contre la bonne.
       await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"], true);
@@ -478,11 +518,20 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true };
     }
-    case "create-stack":
-      return createStack(d, ticketId(req.id), stackItems(req.subtasks));
+    case "create-stack": {
+      const id = ticketId(req.id);
+      const items = stackItems(req.subtasks);
+      await notOnScreen(tickets, id, "create-stack");
+      return createStack(d, id, items);
+    }
     case "answer-request": {
       const id = ticketId(req.id);
       if (!isSeq(req.request)) throw new ChannelError("answer-request: request must be a request number");
+      await notOnScreen(tickets, id, "answer-request");
+      // Une question du Pilote se répond sur un écran, jamais par le Pilote.
+      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && r.subtask === null)) {
+        throw new ChannelError(`answer-request: request ${req.request} is a question of the Pilot: the human answers it on a screen`);
+      }
       await tickets.answerRequest({ ticket: id, id: req.request, text: text(req.text, "answer-request: text") });
       d.log(`answer-request ${id}: request ${req.request}`);
       return { ok: true };
@@ -541,10 +590,62 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // connecteur (demande absente, déjà répondue) passent tels quels.
       const id = ticketId(req.id);
       if (!isSeq(req.request)) throw new ChannelError("answer: request must be a request number");
-      await tickets.answerRequest({ ticket: id, id: req.request, text: text(req.text, "answer: text") });
+      const by = label(req.by, "answer");
+      const asked = (await tickets.listRequests({ ticket: id })).find((r) => r.id === req.request);
+      if (asked !== undefined && asked.subtask === null) return answerQuestion(d, id, asked, req, by);
+      if (req.revision !== undefined || req.accept !== undefined) {
+        throw new ChannelError("answer: a revision and accept go with a question of the Pilot only: a developer's request is answered once, by a text");
+      }
+      if (!("text" in req)) throw new ChannelError("answer: text is required");
+      await tickets.answerRequest({ ticket: id, id: req.request, text: text(req.text, "answer: text"), by });
       d.log(`answer ${id}: request ${req.request}`);
       return { ok: true };
     }
+    case "prepare":
+      return prepareGesture(d, ticketId(req.id), label(req.by, "prepare"));
+    case "note":
+    case "tell":
+      return textGesture(d, op, ticketId(req.id), req);
+    case "spec-request":
+      return specRequest(d, ticketId(req.id), label(req.by, "spec-request"));
+    case "request-change":
+      return requestChange(d, ticketId(req.id), req);
+    case "approve":
+      return approve(d, ticketId(req.id), req);
+    case "inbox":
+      return inbox(d, ticketId(req.id));
+    case "ask":
+      return askQuestions(d, ticketId(req.id), req.questions);
+    case "end-interview": {
+      const id = ticketId(req.id);
+      await prepared(tickets, id, "end-interview", ["interview"]);
+      const open = questionsOf(await tickets.listRequests({ ticket: id, open: true }));
+      if (open.length > 0) {
+        throw new ChannelError(`${id}: ${open.length === 1 ? "question" : "questions"} ${open.map((q) => q.id).join(", ")} still ${open.length === 1 ? "waits" : "wait"} for the human's answer: the interview ends once every question is answered`);
+      }
+      await tickets.setPreparation({ ticket: id, interviewEnded: true, pilotWrote: true });
+      d.log(`end-interview ${id}`);
+      return { ok: true };
+    }
+    case "propose-spec": {
+      const id = ticketId(req.id);
+      const body = text(req.text, "propose-spec: text", CHANNEL_FILE_MAX);
+      const note = line(req.note, "propose-spec: note");
+      await prepared(tickets, id, "propose-spec", ["spec-writing"]);
+      const v = await tickets.addRevision({ ticket: id, file: "spec", text: body, note });
+      await tickets.setPreparation({ ticket: id, phase: "spec-review", pilotWrote: true });
+      d.log(`propose-spec ${id}: revision ${v.revision}, ${Buffer.byteLength(body, "utf8")} bytes`);
+      return { ok: true, revision: v.revision };
+    }
+    case "ack": {
+      const id = ticketId(req.id);
+      await prepared(tickets, id, "ack", BEFORE_LAUNCH);
+      await tickets.setPreparation({ ticket: id, pilotWrote: true });
+      d.log(`ack ${id}`);
+      return { ok: true };
+    }
+    case "propose-split":
+      return proposeSplit(d, ticketId(req.id), req.subtasks, req.note);
     case "cancel": {
       // Le geste de l'humain (forge cancel) : de tout statut sauf `done`. Ses
       // branches, ses pull requests et ses liens de brief restent.
@@ -807,9 +908,9 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<Channe
 // position compte les sous-tâches du même dépôt. Une pile interrompue reprend :
 // les sous-tâches déjà là doivent être le début de la liste (même dépôt, même
 // texte, dans l'ordre), les autres sont créées, puis le ticket passe `dev`.
-async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Promise<ChannelReply> {
+async function createStack(d: ChannelDeps, id: string, items: StackItem[], also: TicketStatus[] = []): Promise<ChannelReply> {
   const { tickets } = d;
-  const ticket = await inSpec(tickets, id, "a stack is created");
+  const ticket = await inSpec(tickets, id, "a stack is created", also);
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`create-stack: ${id} does not declare the repository ${unknown.repository}`);
@@ -873,13 +974,368 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   return { ok: true, subtasks: ids };
 }
 
+// ---------------------------------------------------------------- la préparation sur un écran (#240, lot 4)
+
+// Les bornes que la spec ne nomme pas : une ligne (un contexte, une note, un
+// point couvert), les questions d'un `ask`, les points couverts d'une sous-tâche.
+const LINE_MAX = 1000;
+const QUESTIONS_MAX = 20;
+const COVERS_MAX = 50;
+const BEFORE_LAUNCH: PreparationPhase[] = ["interview", "spec-writing", "spec-review", "splitting", "split-review"];
+
+// Une ligne non vide, sans caractère de contrôle, LINE_MAX octets au plus.
+function line(v: unknown, what: string): string {
+  if (typeof v !== "string" || v.trim() === "" || CONTROL.test(v) || Buffer.byteLength(v, "utf8") > LINE_MAX) {
+    throw new ChannelError(`${what} must be one line of 1 to ${LINE_MAX} bytes`);
+  }
+  return v;
+}
+
+// Le nom qu'un écran donne (décision 91) : gardé, jamais vérifié au-delà de sa forme.
+function label(v: unknown, verb: string): string | null {
+  if (v === undefined || v === null) return null;
+  if (!isLabel(v)) throw new ChannelError(`${verb}: by must be one line of at most 64 bytes, without control characters`);
+  return v;
+}
+
+function gestureId(v: unknown, verb: string): string {
+  if (!isGesture(v)) throw new ChannelError(`${verb}: gesture must be 1 to 64 characters of A-Z, a-z, 0-9, ., _ and -`);
+  return v;
+}
+
+function revisionFile(v: unknown, verb: string): RevisionFile {
+  if (v !== "spec" && v !== "split") throw new ChannelError(`${verb}: file must be spec or split`);
+  return v;
+}
+
+function revisionNumber(v: unknown, verb: string, min: number): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min) throw new ChannelError(`${verb}: revision must be an integer from ${min}`);
+  return v;
+}
+
+const phaseList = (phases: PreparationPhase[]): string =>
+  phases.length === BEFORE_LAUNCH.length ? "any phase before launched" : phases.length === 1 ? phases[0]! : `${phases.slice(0, -1).join(", ")} or ${phases.at(-1)}`;
+
+// Un ticket préparé sur un écran, dans une des phases du verbe. Avant son
+// lancement, son statut est `spec` : un ticket annulé entre-temps refuse tout.
+async function prepared(tickets: Connector, id: string, verb: string, phases: PreparationPhase[] | "any"): Promise<{ ticket: Ticket; prep: Preparation }> {
+  const ticket = await tickets.getTicket({ id });
+  const prep = await tickets.getPreparation({ ticket: id });
+  if (prep === null) {
+    throw new ChannelError(`${id} is not prepared on a screen: ${verb} goes only with a ticket opened by forge prepare`, "phase");
+  }
+  if (prep.phase !== "launched" && ticket.status !== "spec") {
+    throw new ChannelError(`${id} is ${ticket.status}, its preparation stopped in ${prep.phase}: ${verb} is refused`, "phase");
+  }
+  if (phases !== "any" && !phases.includes(prep.phase)) {
+    throw new ChannelError(`${id} is in ${prep.phase}: ${verb} goes only in ${phaseList(phases)}`, "phase");
+  }
+  return { ticket, prep };
+}
+
+// Décision 84 : un ticket préparé sur un écran, jusqu'à son lancement, refuse
+// les verbes du Pilote qui le prépareraient dans le terminal.
+async function notOnScreen(tickets: Connector, id: string, verb: string): Promise<void> {
+  const prep = await tickets.getPreparation({ ticket: id });
+  if (prep !== null && prep.phase !== "launched") {
+    throw new ChannelError(`${id} is prepared on a screen (phase ${prep.phase}): ${verb} is refused; ` +
+      "reach it by inbox, ask, end-interview, propose-spec, ack and propose-split");
+  }
+}
+
+// La réponse d'un geste : rejoué ou non, la phase, et si le Pilote doit
+// l'étape suivante (décision 92), ce qui fait écrire la ligne qui le réveille
+// (décision 90, la commande de l'hôte).
+async function gestureReply(tickets: Connector, id: string, extra: Record<string, unknown>): Promise<ChannelReply> {
+  const prep = await tickets.getPreparation({ ticket: id });
+  let wake = false;
+  if (prep !== null) {
+    const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
+    wake = pilotState(prep, questionsOf(requests), comments).state === "working";
+  }
+  return { ok: true, ...extra, phase: prep?.phase ?? null, wake };
+}
+
+// `prepare` : un ticket `todo` passe `spec` avec une préparation en `interview`.
+// Déjà préparé : rejoué (son statut posé s'il ne l'a pas été).
+async function prepareGesture(d: ChannelDeps, id: string, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  const prep = await tickets.getPreparation({ ticket: id });
+  if (prep !== null) {
+    if (t.status === "todo") await tickets.setTicketStatus({ id, status: "spec" });
+    return gestureReply(tickets, id, { already: true });
+  }
+  if (t.status !== "todo") throw new ChannelError(`${id} is ${t.status}: only a todo ticket is prepared on a screen`, "phase");
+  await tickets.setPreparation({ ticket: id, phase: "interview", openedBy: by });
+  await tickets.setTicketStatus({ id, status: "spec" });
+  d.log(`prepare ${id}: todo to spec, interview`);
+  return gestureReply(tickets, id, { already: false });
+}
+
+// `note` (une précision, aussi sur un ticket `todo`) et `tell` (un message au
+// Pilote) : un commentaire de l'humain, une fois par geste.
+async function textGesture(d: ChannelDeps, op: "note" | "tell", id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const body = text(req.text, `${op}: text`);
+  const gesture = gestureId(req.gesture, op);
+  const by = label(req.by, op);
+  const { comments } = await tickets.listComments({ ticket: id });
+  if (comments.some((c) => c.gesture === gesture)) return gestureReply(tickets, id, { already: true });
+  const t = await tickets.getTicket({ id });
+  if (!(op === "note" && t.status === "todo" && await tickets.getPreparation({ ticket: id }) === null)) {
+    await prepared(tickets, id, op, BEFORE_LAUNCH);
+  }
+  const c = await tickets.addComment({ ticket: id, author: HUMAN_AUTHOR, kind: op === "note" ? "detail" : "message", text: body, gesture, by });
+  d.log(`${op} ${id}: comment ${c.id}`);
+  return gestureReply(tickets, id, { already: false, comment: c.id });
+}
+
+// La réponse à une question du Pilote, en `interview` : un texte ou sa
+// proposition, sur la révision que l'écran a vue. La même réponse renvoyée
+// après avoir été écrite (sa révision est la suivante) : rejouée.
+async function answerQuestion(d: ChannelDeps, id: string, q: Request, req: Obj, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (req.accept !== undefined && req.accept !== true) throw new ChannelError("answer: accept must be true");
+  if ((req.accept === true) === ("text" in req)) throw new ChannelError(`answer: question ${q.id} of the Pilot takes a text, or accept, one of them`);
+  if (req.revision === undefined) {
+    throw new ChannelError(`answer: question ${q.id} of the Pilot is answered with its revision, the one the screen saw`);
+  }
+  const revision = revisionNumber(req.revision, "answer", 0);
+  const body = req.accept === true ? q.recommended : text(req.text, "answer: text");
+  if (body === null) throw new ChannelError(`answer: question ${q.id} has no proposal to accept`);
+  if (q.revision === revision + 1 && q.answer === body) return gestureReply(tickets, id, { already: true, request: { id: q.id, revision: q.revision } });
+  await prepared(tickets, id, "answer", ["interview"]);
+  if (q.revision !== revision) {
+    throw new ChannelError(`${id}: question ${q.id} is at revision ${q.revision}, not ${revision}: read it again`, "stale", q.revision);
+  }
+  const a = await tickets.answerRequest({ ticket: id, id: q.id, text: body, by });
+  d.log(`answer ${id}: question ${q.id}, revision ${a.revision}`);
+  return gestureReply(tickets, id, { already: false, request: { id: a.id, revision: a.revision } });
+}
+
+// `spec-request` : l'entretien fini et chaque question répondue, les réponses
+// vont dans le fichier `answers` ; la phase passe `spec-writing`. Plus tard : rejoué.
+async function specRequest(d: ChannelDeps, id: string, _by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  const now = await tickets.getPreparation({ ticket: id });
+  if (now !== null && now.phase !== "interview") return gestureReply(tickets, id, { already: true });
+  const { prep } = await prepared(tickets, id, "spec-request", ["interview"]);
+  if (prep.interviewEndedAt === null) {
+    throw new ChannelError(`${id}: the Pilot has not ended its interview: the spec is asked once it has no more questions`);
+  }
+  const questions = questionsOf(await tickets.listRequests({ ticket: id }));
+  const open = questions.filter((q) => q.answer === null);
+  if (open.length > 0) throw new ChannelError(`${id}: question ${open.map((q) => q.id).join(", ")} has no answer yet`);
+  await tickets.writeMission({ ticket: id, file: "answers", text: answersText(questions) });
+  await tickets.setPreparation({ ticket: id, phase: "spec-writing" });
+  d.log(`spec-request ${id}: ${questions.length} answers, spec-writing`);
+  return gestureReply(tickets, id, { already: false });
+}
+
+// Les phases où un changement se demande sur un fichier, et celle où il ramène.
+const CHANGE_PHASES: Record<RevisionFile, PreparationPhase[]> = { spec: ["spec-review", "splitting", "split-review"], split: ["split-review"] };
+const CHANGE_BACK: Record<RevisionFile, PreparationPhase> = { spec: "spec-writing", split: "splitting" };
+
+// `request-change` : sur la dernière version d'un fichier, un commentaire
+// `change-request` (sa première ligne, celle de forge), puis la phase revient à
+// l'écriture. Le même geste renvoyé : rejoué, et fini s'il s'était arrêté
+// entre le commentaire et la phase.
+async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const file = revisionFile(req.file, "request-change");
+  const revision = revisionNumber(req.revision, "request-change", 1);
+  const body = text(req.text, "request-change: text");
+  const gesture = gestureId(req.gesture, "request-change");
+  const by = label(req.by, "request-change");
+  const last = lastRevision(await tickets.listRevisions({ ticket: id }), file);
+  const mine = (await tickets.listComments({ ticket: id })).comments.find((c) => c.gesture === gesture);
+  if (mine !== undefined) {
+    const prep = await tickets.getPreparation({ ticket: id });
+    const t = await tickets.getTicket({ id });
+    if (prep !== null && t.status === "spec" && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(file, revision)}\n`) &&
+      last?.revision === revision && CHANGE_PHASES[file].includes(prep.phase)) {
+      await tickets.setPreparation({ ticket: id, phase: CHANGE_BACK[file] });
+    }
+    return gestureReply(tickets, id, { already: true, comment: mine.id });
+  }
+  await prepared(tickets, id, `request-change on the ${file}`, CHANGE_PHASES[file]);
+  if (last === null || last.revision !== revision) {
+    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
+  }
+  const c = await tickets.addComment({
+    ticket: id, author: HUMAN_AUTHOR, kind: "change-request", text: `${changeLine(file, revision)}\n${body}`, gesture, by,
+  });
+  await tickets.setPreparation({ ticket: id, phase: CHANGE_BACK[file] });
+  d.log(`request-change ${id}: ${file} ${revision}, ${CHANGE_BACK[file]}`);
+  return gestureReply(tickets, id, { already: false, comment: c.id });
+}
+
+const REVIEW: Record<RevisionFile, PreparationPhase> = { spec: "spec-review", split: "split-review" };
+
+// `approve` : la dernière version, en revue. La spec : son fichier de mission,
+// puis `splitting`. Le découpage : son fichier de mission, la pile créée des
+// sous-tâches de la version (décision 88), le ticket `dev`, puis `launched`
+// (décision 87). La version approuvée d'abord : rejoué tant que la phase n'a
+// pas bougé, le geste finit ce qui manque, chaque étape sans effet si on la refait.
+async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const file = revisionFile(req.file, "approve");
+  const revision = revisionNumber(req.revision, "approve", 1);
+  const by = label(req.by, "approve");
+  const last = lastRevision(await tickets.listRevisions({ ticket: id }), file);
+  if (last !== null && last.revision === revision && last.approvedAt !== null) {
+    const prep = await tickets.getPreparation({ ticket: id });
+    const extra = prep?.phase === REVIEW[file] ? await afterApproval(d, id, last) : file === "split" ? await stackIds(tickets, id) : {};
+    return gestureReply(tickets, id, { already: true, ...extra });
+  }
+  await prepared(tickets, id, `approve of the ${file}`, [REVIEW[file]]);
+  if (last === null || last.revision !== revision) {
+    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
+  }
+  const v = await tickets.approveRevision({ ticket: id, file, revision, by });
+  const extra = await afterApproval(d, id, v);
+  d.log(`approve ${id}: ${file} ${revision}`);
+  return gestureReply(tickets, id, { already: false, ...extra });
+}
+
+const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });
+
+async function afterApproval(d: ChannelDeps, id: string, v: Revision): Promise<Record<string, unknown>> {
+  const { tickets } = d;
+  if (v.file === "spec") {
+    await tickets.writeMission({ ticket: id, file: "spec", text: v.text! });
+    await tickets.setPreparation({ ticket: id, phase: "splitting" });
+    return {};
+  }
+  const items = v.items!;
+  await tickets.writeMission({ ticket: id, file: "split", text: splitText(items) });
+  // Repris après la pile, le ticket est déjà `dev` : la même liste ne crée rien.
+  const r = await createStack(d, id, items.map((it) => ({ repository: it.repository, title: it.title, text: it.text })), ["dev"]);
+  await tickets.setPreparation({ ticket: id, phase: "launched" });
+  return { subtasks: (r as unknown as { subtasks: string[] }).subtasks };
+}
+
+// `inbox` : ce que le Pilote lit avant d'agir (décision 85) ; il en note l'heure.
+async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
+  const { tickets } = d;
+  const { ticket, prep } = await prepared(tickets, id, "inbox", "any");
+  const [requests, { comments }, revisions] = await Promise.all([
+    tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }), tickets.listRevisions({ ticket: id }),
+  ]);
+  const questions = questionsOf(requests);
+  const since = prep.pilotReadAt;
+  const news = humanWrites(questions, comments, since);
+  const now = await tickets.setPreparation({ ticket: id, pilotRead: true });
+  const version = (v: Revision | null) => v === null ? null
+    : { revision: v.revision, note: v.note, at: v.at, approvedAt: v.approvedAt, text: v.text, items: v.items };
+  const said = (c: Comment) => ({ id: c.id, kind: c.kind, at: c.at, by: c.by, text: c.text });
+  d.log(`inbox ${id}`);
+  return {
+    ok: true,
+    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories },
+    preparation: now,
+    details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
+    questions: questions.map((q) => ({
+      id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision, answeredAt: q.answeredAt,
+    })),
+    since,
+    news: { answers: news.answers.map((q) => q.id), texts: news.texts.map(said) },
+    spec: version(lastRevision(revisions, "spec")),
+    split: version(lastRevision(revisions, "split")),
+  };
+}
+
+// `ask` : une demande par question, sans sous-tâche ; une question déjà ouverte
+// du même texte ne l'est pas deux fois. Une liste vide dit « rien ne change ».
+async function askQuestions(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length > QUESTIONS_MAX) throw new ChannelError(`ask: questions must be a list of at most ${QUESTIONS_MAX} questions`);
+  const items = raw.map((x, i) => {
+    const at = `ask: question ${i + 1}`;
+    if (!isObj(x) || Object.keys(x).length !== 3 || !("text" in x) || !("context" in x) || !("recommended" in x)) {
+      throw new ChannelError(`${at} must be {"text", "context", "recommended"}, all three: a proposal is a complete answer`);
+    }
+    return { text: text(x.text, `${at}: text`), context: line(x.context, `${at}: context`), recommended: text(x.recommended, `${at}: recommended`) };
+  });
+  await prepared(tickets, id, "ask", ["interview"]);
+  const open = questionsOf(await tickets.listRequests({ ticket: id, open: true }));
+  const opened: string[] = [];
+  for (const q of items) {
+    if (open.some((o) => o.text === q.text)) continue;
+    const r = await tickets.openRequest({ ticket: id, text: q.text, recommended: q.recommended, context: q.context });
+    open.push(r);
+    opened.push(r.id);
+  }
+  await tickets.setPreparation({ ticket: id, pilotWrote: true, ...(opened.length > 0 ? { interviewEnded: false } : {}) });
+  d.log(`ask ${id}: ${opened.length} opened`);
+  return { ok: true, opened };
+}
+
+// `propose-split` : chaque sous-tâche vérifiée comme celles de `create-stack`,
+// avec les points de la spec qu'elle couvre ; la phase passe `split-review`.
+async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > STACK_MAX) {
+    throw new ChannelError(`propose-split: subtasks must be a list of 1 to ${STACK_MAX} sub-tasks`);
+  }
+  const items: SplitItem[] = raw.map((x, i) => {
+    const at = `propose-split: sub-task ${i + 1}`;
+    if (!isObj(x) || Object.keys(x).length !== 4 || !isRepoName(x.repository) || !("title" in x) || !("text" in x) || !("covers" in x)) {
+      throw new ChannelError(`${at} must be {"repository", "title", "text", "covers"}`);
+    }
+    if (!Array.isArray(x.covers) || x.covers.length > COVERS_MAX) throw new ChannelError(`${at}: covers must be a list of at most ${COVERS_MAX} lines`);
+    return {
+      repository: x.repository, title: title(x.title, `${at}: the title`), text: text(x.text, `${at}: the text`),
+      covers: x.covers.map((c, k) => line(c, `${at}: covers line ${k + 1}`)),
+    };
+  });
+  const note = line(rawNote, "propose-split: note");
+  const { ticket } = await prepared(tickets, id, "propose-split", ["splitting"]);
+  const declared = new Set(ticket.repositories.map((r) => r.name));
+  const unknown = items.find((x) => !declared.has(x.repository));
+  if (unknown) throw new ChannelError(`propose-split: ${id} does not declare the repository ${unknown.repository}`);
+  if (Buffer.byteLength(splitText(items), "utf8") > CHANNEL_FILE_MAX) {
+    throw new ChannelError(`propose-split: the split would be longer than its mission file allows (${CHANNEL_FILE_MAX} bytes)`);
+  }
+  const v = await tickets.addRevision({ ticket: id, file: "split", items, note });
+  await tickets.setPreparation({ ticket: id, phase: "split-review", pilotWrote: true });
+  d.log(`propose-split ${id}: revision ${v.revision}, ${items.length} sub-tasks`);
+  return { ok: true, revision: v.revision };
+}
+
+// Les verbes d'un même ticket passent l'un après l'autre, sur les deux canaux,
+// qui tournent dans le même processus (#240, lot 4) : un geste lit l'état, le
+// compare à ce qu'il vise (décision 89), puis écrit, sans qu'un autre écrive
+// entre-temps. La base n'a pas de verrou : `setPreparation` et `answerRequest`
+// lisent puis réécrivent.
+const lanes = new Map<string, Promise<void>>();
+async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
+  if (key === null) return fn();
+  const before = lanes.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  const tail = before.then(() => mine);
+  lanes.set(key, tail);
+  try {
+    await before;
+    return await fn();
+  } finally {
+    release();
+    if (lanes.get(key) === tail) lanes.delete(key);
+  }
+}
+
 // Une requête, une réponse ; ne lève jamais.
 export async function handleChannel(d: ChannelDeps, line: string, verbs: ChannelVerbs = "pilot"): Promise<ChannelReply> {
   try {
     if (Buffer.byteLength(line, "utf8") > CHANNEL_LINE_MAX) throw new ChannelError(`the request is longer than ${CHANNEL_LINE_MAX} bytes`);
     const { op, req } = parse(line, verbs === "human" ? HUMAN_VERBS : VERBS);
-    return await run(d, op, req);
+    return await inTurn(typeof req.id === "string" ? req.id : null, () => run(d, op, req));
   } catch (e) {
+    if (e instanceof ChannelError && e.code !== undefined) {
+      return { ok: false, error: e.message, code: e.code, ...(e.current === undefined ? {} : { current: e.current }) };
+    }
     // Un refus de l'hôte dit quoi faire (une base absente, un dépôt non déclaré) : tel quel.
     if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError || e instanceof HostError) return { ok: false, error: e.message };
     return { ok: false, error: "internal error" };

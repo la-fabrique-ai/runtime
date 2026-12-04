@@ -528,6 +528,19 @@ test("a plain done of the last sub-task leaves the ticket in dev while one of it
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
 });
 
+// Une question du Pilote (sans sous-tâche, lot 4) n'attend rien d'un développeur : le ticket part en QA.
+test("decision 95: a question of the Pilot open on the ticket does not keep its last done sub-task from QA", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  const holder = host.executors.find((e) => e.mission?.subtask === "T-1.1")!;
+  await tickets.openRequest({ ticket: "T-1", text: "Which limit?", context: "The brief says none." });
+  host.finish(holder.name);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+});
+
 // ---------------------------------------------------------------- ask : une question pour l'humain (décision 35)
 
 test("ask: the request is opened, the emitter released, the sub-task ready; the ticket gets no mission while it waits", async () => {

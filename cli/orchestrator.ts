@@ -132,7 +132,7 @@ async function main(): Promise<number> {
     let human: Promise<void> = Promise.resolve();
     if (args.human !== null) {
       human = serveChannel({
-        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs,
+        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
         retry: (id) => clearWaits(refusals, why, id),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
