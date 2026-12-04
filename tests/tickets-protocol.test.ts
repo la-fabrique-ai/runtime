@@ -33,7 +33,7 @@ test("serveLine refuse les lignes et les opérations invalides, sans pile", asyn
     assert.equal(r.ok, false);
     assert.doesNotMatch(r.error, /\n\s+at /);
   }
-  assert.ok(OPS.includes("getTicket") && OPS.length === 19);
+  assert.ok(OPS.includes("getTicket") && OPS.length === 24);
 });
 
 test("une erreur inattendue ne donne que internal error", async () => {
@@ -93,4 +93,14 @@ test("briefWritten: sent with its set, path and text; an adapter that does not k
   assert.equal(base.briefWritten, undefined);
   assert.deepEqual(JSON.parse(await serveLine(base, JSON.stringify({ op: "briefWritten", args: { set: "s", path: "a.md", text: "x" } }))),
     { ok: false, error: 'unknown op "briefWritten"' });
+});
+
+// #240, lot 4 : la préparation et les versions passent par le protocole.
+test("the preparation's five operations are in the protocol; a phase outside the vocabulary is refused, null is no preparation", async () => {
+  for (const op of ["getPreparation", "setPreparation", "addRevision", "listRevisions", "approveRevision"]) assert.ok((OPS as string[]).includes(op), op);
+  const prep = { ticket: "T-1", phase: "interview", at: "2026-12-04T09:00:00.000Z", openedBy: null, interviewEndedAt: null, pilotReadAt: null, pilotWroteAt: null };
+  assert.deepEqual(await client(fixed(JSON.stringify({ ok: true, result: prep }))).getPreparation({ ticket: "T-1" }), prep);
+  assert.equal(await client(fixed('{"ok":true,"result":null}')).getPreparation({ ticket: "T-1" }), null);
+  await assert.rejects(client(fixed(JSON.stringify({ ok: true, result: { ...prep, phase: "drafting" } }))).getPreparation({ ticket: "T-1" }),
+    (e: Error) => e.message.startsWith("adapter my-adapter: invalid result for getPreparation"));
 });

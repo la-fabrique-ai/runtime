@@ -253,6 +253,95 @@ export function conformance(
     }
   });
 
+  // #240, lot 4: what a preparation on a screen keeps.
+  it("a question of the Pilot has no sub-task and a context; a new answer replaces the old one, with its revision and its label", async (c) => {
+    const t = await newTicket(c);
+    const q = await c.openRequest({ ticket: t.id, text: "Paginate by page or by cursor?", context: "The list may hold thousands of rows.", recommended: "By cursor." });
+    assert.deepEqual([q.subtask, q.context, q.recommended, q.answer, q.revision, q.answeredAt, q.answeredBy],
+      [null, "The list may hold thousands of rows.", "By cursor.", null, 0, null, null]);
+    const first = await c.answerRequest({ ticket: t.id, id: q.id, text: "By cursor.", by: "Ana" });
+    assert.deepEqual([first.answer, first.revision, first.answeredBy], ["By cursor.", 1, "Ana"]);
+    assert.ok(isIsoDate(first.answeredAt), String(first.answeredAt));
+    const second = await c.answerRequest({ ticket: t.id, id: q.id, text: TRICKY });
+    assert.deepEqual([second.answer, second.revision, second.answeredBy], [TRICKY, 2, null]);
+    assert.deepEqual((await c.listRequests({ ticket: t.id }))[0], second);
+  });
+
+  it("a developer's request is still answered once: a second answer is refused, its first answer and revision kept", async (c) => {
+    const t = await newTicket(c);
+    const s = await newSubtask(c, t.id, 1);
+    const r = await c.openRequest({ ticket: t.id, subtask: s.id, text: "Which limit?" });
+    assert.equal(r.context, null);
+    await c.answerRequest({ ticket: t.id, id: r.id, text: "50", by: "Ana" });
+    await assert.rejects(c.answerRequest({ ticket: t.id, id: r.id, text: "100" }), isConnectorError);
+    const [back] = await c.listRequests({ ticket: t.id });
+    assert.deepEqual([back.answer, back.revision, back.answeredBy], ["50", 1, "Ana"]);
+  });
+
+  it("the human's texts are comments of three kinds, with the gesture and the name the screen gave", async (c) => {
+    const t = await newTicket(c);
+    const kinds = ["detail", "message", "change-request"] as const;
+    for (const [i, kind] of kinds.entries()) await c.addComment({ ticket: t.id, author: "human", kind, text: `text ${i}`, gesture: `g-${i}`, by: "Ana" });
+    const plain = await c.addComment({ ticket: t.id, author: "pilot", kind: "note", text: "x" });
+    assert.deepEqual([plain.gesture, plain.by], [null, null]);
+    assert.deepEqual((await c.listComments({ ticket: t.id })).comments.map((x) => [x.author, x.kind, x.gesture, x.by]), [
+      ["human", "detail", "g-0", "Ana"], ["human", "message", "g-1", "Ana"], ["human", "change-request", "g-2", "Ana"], ["pilot", "note", null, null],
+    ]);
+  });
+
+  it("a preparation: none, then created with its phase; at moves with the phase, the stamps are the manager's", async (c) => {
+    const t = await newTicket(c);
+    assert.equal(await c.getPreparation({ ticket: t.id }), null);
+    await assert.rejects(c.setPreparation({ ticket: t.id, pilotRead: true }), isConnectorError, "created without a phase");
+    const p = await c.setPreparation({ ticket: t.id, phase: "interview", openedBy: "Ana" });
+    assert.deepEqual([p.ticket, p.phase, p.openedBy, p.interviewEndedAt, p.pilotReadAt, p.pilotWroteAt], [t.id, "interview", "Ana", null, null, null]);
+    assert.ok(isIsoDate(p.at), String(p.at));
+    const read = await c.setPreparation({ ticket: t.id, pilotRead: true, interviewEnded: true });
+    assert.ok(isIsoDate(read.pilotReadAt) && isIsoDate(read.interviewEndedAt));
+    assert.deepEqual([read.phase, read.at, read.pilotWroteAt, read.openedBy], ["interview", p.at, null, "Ana"]);
+    const same = await c.setPreparation({ ticket: t.id, phase: "interview", interviewEnded: false, pilotWrote: true });
+    assert.deepEqual([same.at, same.interviewEndedAt], [p.at, null]);
+    assert.ok(isIsoDate(same.pilotWroteAt));
+    const next = await c.setPreparation({ ticket: t.id, phase: "spec-writing" });
+    assert.equal(next.phase, "spec-writing");
+    assert.ok(Date.parse(next.at) >= Date.parse(p.at));
+    assert.deepEqual(await c.getPreparation({ ticket: t.id }), next);
+  });
+
+  it("versions: numbered per file, read back to the byte, approved once; a version that does not exist is refused", async (c) => {
+    const t = await newTicket(c, { repositories: [{ name: "api", base: "main" }, { name: "web", base: "main" }] });
+    const tricky = `${TRICKY}=== item 1\n\\=== item 2\n`;
+    const s1 = await c.addRevision({ ticket: t.id, file: "spec", text: tricky, note: "From the brief and your answers." });
+    const items = [
+      { repository: "api", title: "The cursor API", text: tricky, covers: ["Paginate by cursor", "status: done"] },
+      { repository: "web", title: "The list", text: "no newline", covers: [] },
+    ];
+    const p1 = await c.addRevision({ ticket: t.id, file: "split", items, note: "Two sub-tasks." });
+    const s2 = await c.addRevision({ ticket: t.id, file: "spec", text: "v2\n", note: "The limit is 50." });
+    assert.deepEqual([s1.revision, s2.revision, p1.revision], [1, 2, 1]);
+    assert.deepEqual([s1.text, s1.items, p1.text, p1.items], [tricky, null, null, items]);
+    assert.deepEqual([s1.approvedAt, s1.approvedBy], [null, null]);
+    assert.ok(isIsoDate(s1.at), String(s1.at));
+    assert.deepEqual(await c.listRevisions({ ticket: t.id }), [s1, s2, p1]);
+    const ok = await c.approveRevision({ ticket: t.id, file: "spec", revision: 2, by: "Ana" });
+    assert.equal(ok.approvedBy, "Ana");
+    assert.ok(isIsoDate(ok.approvedAt), String(ok.approvedAt));
+    await assert.rejects(c.approveRevision({ ticket: t.id, file: "spec", revision: 2, by: "Bo" }), isConnectorError, "approved twice");
+    await assert.rejects(c.approveRevision({ ticket: t.id, file: "split", revision: 2 }), isConnectorError, "no such version");
+    assert.deepEqual((await c.listRevisions({ ticket: t.id }))[1], ok);
+    const refused: [string, () => Promise<unknown>][] = [
+      ["a spec with items", () => c.addRevision({ ticket: t.id, file: "spec", text: "x", items, note: "n" })],
+      ["a split without items", () => c.addRevision({ ticket: t.id, file: "split", items: [], note: "n" })],
+      ["a split with a text", () => c.addRevision({ ticket: t.id, file: "split", text: "x", items, note: "n" })],
+      ["an item in a repository the ticket does not list", () =>
+        c.addRevision({ ticket: t.id, file: "split", items: [{ ...items[0]!, repository: "docs" }], note: "n" })],
+      ["a note of two lines", () => c.addRevision({ ticket: t.id, file: "spec", text: "x", note: "a\nb" })],
+      ["a file outside the vocabulary", () => c.addRevision({ ticket: t.id, file: "answers" as "spec", text: "x", note: "n" })],
+    ];
+    for (const [what, call] of refused) await assert.rejects(call(), isConnectorError, what);
+    assert.equal((await c.listRevisions({ ticket: t.id })).length, 3);
+  });
+
   it("an unknown ticket, sub-task or request is a ConnectorError, never another error", async (c) => {
     const t = await newTicket(c);
     const s = await newSubtask(c, t.id, 1);
@@ -281,6 +370,11 @@ export function conformance(
       ["openRun, unknown sub-task", () => c.openRun({ ticket: t.id, subtask, executor: "agent-executor-1", kind: "dev" })],
       ["closeRun, unknown run", () => c.closeRun({ ticket: t.id, id: "999999999", outcome: "done" })],
       ["getTicket, malformed id", () => c.getTicket({ id: "../x" })],
+      ["getPreparation", () => c.getPreparation({ ticket })],
+      ["setPreparation", () => c.setPreparation({ ticket, phase: "interview" })],
+      ["addRevision", () => c.addRevision({ ticket, file: "spec", text: "x", note: "n" })],
+      ["listRevisions", () => c.listRevisions({ ticket })],
+      ["approveRevision", () => c.approveRevision({ ticket, file: "spec", revision: 1 })],
     ];
     for (const [what, call] of calls) await assert.rejects(call(), isConnectorError, what);
     // Nothing of that touched the real ones.
@@ -309,6 +403,7 @@ export function conformance(
       }],
       ["writeMission file", () => c.writeMission({ ticket: t.id, file: "bogus" as "spec", text: "x" })],
       ["createTicket priority", () => newTicket(c, { priority: 9 as 1 })],
+      ["setPreparation phase", () => c.setPreparation({ ticket: t.id, phase: "drafting" as "interview" })],
     ];
     for (const [what, call] of refused) await assert.rejects(call(), isConnectorError, what);
     assert.equal((await c.getTicket({ id: t.id })).status, "todo");

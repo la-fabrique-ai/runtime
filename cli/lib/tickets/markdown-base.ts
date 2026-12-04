@@ -7,7 +7,10 @@ import {
   ConnectorError,
   isBranchBase,
   isCommentId,
+  isCoverLine,
   isExecutorName,
+  isGesture,
+  isLabel,
   isRepoName,
   isSeq,
   isSubtaskId,
@@ -15,14 +18,18 @@ import {
   isTitle,
   parseComment,
   parseMission,
+  parsePreparation,
   parseRequest,
+  parseRevision,
   parseRun,
   parseSubtask,
   parseTicket,
+  PREPARATION_PHASES,
+  REVISION_FILES,
   RUN_KINDS,
   RUN_OUTCOMES,
 } from "./model.ts";
-import type { Comment, MissionFile, Problem, Repo, Request, Run, Subtask, Ticket } from "./model.ts";
+import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Subtask, Ticket } from "./model.ts";
 
 // Au-delà, un fichier n'est pas chargé : une base qui enfle ne doit pas
 // épuiser la mémoire de la forge.
@@ -37,6 +44,54 @@ const orNull = (v: string | undefined): string | null | undefined => (v === "" ?
 const newer = (v: string | undefined): string | null => (v === undefined || v === "" ? null : v);
 // L'heure de modification d'un fichier, en ISO 8601.
 const mtimeOf = (path: string): string => new Date(statSync(path).mtimeMs).toISOString();
+
+// Les sous-tâches d'un découpage dans un seul fichier (#240, lot 4) : chacune
+// ouvre par `=== item <k>`, puis son en-tête (`repository`, `title`, une ligne
+// `cover` par point couvert), une ligne vide et son texte. Une ligne d'un texte
+// qui commence par `=== item ` (derrière des barres obliques inverses) prend une
+// barre de plus à l'écriture et en perd une à la lecture : le texte revient à l'octet.
+const ITEM_LINE = /^\\*=== item /;
+const escapeItemText = (t: string): string => t.split("\n").map((l) => (ITEM_LINE.test(l) ? `\\${l}` : l)).join("\n");
+const unescapeItemText = (t: string): string => t.split("\n").map((l) => (/^\\+=== item /.test(l) ? l.slice(1) : l)).join("\n");
+
+function formatItems(items: SplitItem[]): string {
+  return items.map((it, i) => {
+    const head = [`=== item ${i + 1}`, `repository: ${it.repository}`, `title: ${it.title}`, ...it.covers.map((c) => `cover: ${c}`)];
+    // Chaque texte est suivi d'un saut de ligne que la lecture retire.
+    return `${head.join("\n")}\n\n${escapeItemText(it.text)}\n`;
+  }).join("");
+}
+
+function parseItems(body: string, path: string): unknown[] {
+  const bad = (why: string): never => {
+    throw new ConnectorError(`${path}: ${why}`);
+  };
+  const lines = body.split("\n");
+  if (!/^=== item [1-9][0-9]*$/.test(lines[0] ?? "")) bad("a split starts with a line \"=== item 1\"");
+  const out: unknown[] = [];
+  let i = 0;
+  while (i < lines.length && /^=== item [1-9][0-9]*$/.test(lines[i]!)) {
+    i++;
+    const fields: Record<string, string> = {};
+    const covers: string[] = [];
+    for (; i < lines.length && lines[i] !== ""; i++) {
+      const m = /^([a-z][a-z-]*): (.*)$/.exec(lines[i]!);
+      if (!m) bad(`item ${out.length + 1}: header line is not "key: value"`);
+      if (m![1] === "cover") covers.push(m![2]!);
+      else if (Object.hasOwn(fields, m![1]!)) bad(`item ${out.length + 1}: header key repeated: ${m![1]}`);
+      else fields[m![1]!] = m![2]!;
+    }
+    i++; // la ligne vide
+    const start = i;
+    while (i < lines.length && !/^=== item [1-9][0-9]*$/.test(lines[i]!)) i++;
+    // Avant l'item suivant, le saut de ligne qui suit le texte est celui que
+    // la coupure en lignes a mangé ; le dernier va jusqu'à la fin et perd le sien.
+    let text = lines.slice(start, i).join("\n");
+    if (i >= lines.length) text = text.replace(/\n$/, "");
+    out.push({ repository: fields.repository, title: fields.title, text: unescapeItemText(text), covers });
+  }
+  return out;
+}
 
 // Lit un fichier après avoir vérifié sa taille.
 function readText(path: string): string {
@@ -233,16 +288,27 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     const path = join(folder, `${n}.md`);
     const { fields, body } = readDocument(path);
     const answerPath = join(folder, `${n}.answer.md`);
+    const answer = existsSync(answerPath) ? readText(answerPath) : null;
+    // La réponse reste le texte brut de `<n>.answer.md`, qu'un humain peut écrire
+    // à la main ; sa révision, son heure et son nom sont à côté (#240, lot 4).
+    // Sans ce fichier, une réponse d'avant : révision 1, ni heure ni nom.
+    const metaPath = join(folder, `${n}.answered.md`);
+    const meta = answer !== null && existsSync(metaPath) ? readDocument(metaPath).fields : null;
     return same(parseRequest({
       id: fields.id,
       ticket,
-      subtask: fields.subtask,
+      // Vide : une question du Pilote sur le ticket entier (#240, lot 4).
+      subtask: newer(fields.subtask),
       text: body,
       recommended: orNull(fields.recommended),
-      answer: existsSync(answerPath) ? readText(answerPath) : null,
+      answer,
       // Une demande d'avant n'a pas d'`at` : son fichier, écrit une fois à son
       // ouverture et jamais réécrit (la réponse en est un autre), en a l'heure.
       at: newer(fields.at) ?? mtimeOf(path),
+      context: newer(fields.context),
+      revision: answer === null ? 0 : meta === null ? 1 : num(meta.revision),
+      answeredAt: meta === null ? null : newer(meta.at),
+      answeredBy: meta === null ? null : newer(meta.by),
     }), n, path);
   }
 
@@ -261,7 +327,10 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     if (!existsSync(path)) throw new ConnectorError(`comment not found: ${id}`);
     const { fields, body } = readDocument(path);
     return same(
-      parseComment({ id: fields.id, ticket, author: fields.author, kind: fields.kind, subtask: newer(fields.subtask), at: fields.at, text: body }),
+      parseComment({
+        id: fields.id, ticket, author: fields.author, kind: fields.kind, subtask: newer(fields.subtask), at: fields.at, text: body,
+        gesture: newer(fields.gesture), by: newer(fields.by),
+      }),
       id,
       path,
     );
@@ -296,6 +365,44 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
   function loadRuns(ticket: string): Run[] {
     return numbered(join(ticketDir(ticket), "runs"), ".md").map(({ n }) => loadRun(ticket, n));
+  }
+
+  // La préparation d'un ticket sur un écran (#240, lot 4) : `preparation.md`, un en-tête sans texte.
+  function loadPreparation(ticket: string): Preparation | null {
+    const path = join(ticketDir(ticket), "preparation.md");
+    if (!existsSync(path)) return null;
+    const { fields } = readDocument(path);
+    return parsePreparation({
+      ticket, phase: fields.phase, at: fields.at, openedBy: newer(fields["opened-by"]),
+      interviewEndedAt: newer(fields["interview-ended"]), pilotReadAt: newer(fields["pilot-read"]), pilotWroteAt: newer(fields["pilot-wrote"]),
+    });
+  }
+
+  // Les versions : `revisions/<file>-<n>.md`, un en-tête, la note sur une ligne,
+  // puis le texte d'une spec ou les sous-tâches d'un découpage.
+  const REVISION_NAME = /^(spec|split)-([1-9][0-9]{0,8})\.md$/;
+  function loadRevision(ticket: string, file: RevisionFile, n: number): Revision {
+    const path = join(ticketDir(ticket), "revisions", `${file}-${n}.md`);
+    if (!existsSync(path)) throw new ConnectorError(`${file} version not found: ${n}`);
+    const { fields, body } = readDocument(path);
+    if (fields.revision !== String(n)) throw new ConnectorError(`${path}: header revision ${fields.revision} does not match its name (${n})`);
+    const cut = body.indexOf("\n\n");
+    const note = cut === -1 ? body.replace(/\n$/, "") : body.slice(0, cut);
+    const rest = cut === -1 ? "" : body.slice(cut + 2);
+    return parseRevision({
+      ticket, file, revision: n, note, at: fields.at, approvedAt: newer(fields.approved), approvedBy: newer(fields.by),
+      text: file === "spec" ? rest : null, items: file === "split" ? parseItems(rest, path) : null,
+    });
+  }
+
+  function loadRevisions(ticket: string): Revision[] {
+    const found: { file: RevisionFile; n: number }[] = [];
+    for (const name of entries(join(ticketDir(ticket), "revisions"))) {
+      const m = REVISION_NAME.exec(name);
+      if (m) found.push({ file: m[1] as RevisionFile, n: Number(m[2]) });
+    }
+    found.sort((a, b) => REVISION_FILES.indexOf(a.file) - REVISION_FILES.indexOf(b.file) || a.n - b.n);
+    return found.map((r) => loadRevision(ticket, r.file, r.n));
   }
 
   function subtaskById(id: string): Subtask {
@@ -442,13 +549,17 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       if (pr !== undefined) change.pr = pr;
       return rewriteSubtask(id, change);
     },
-    async openRequest({ ticket: ticketId, subtask, text, recommended }) {
+    async openRequest({ ticket: ticketId, subtask, text, recommended, context }) {
       loadTicket(ticketId);
-      if (!isSubtaskId(subtask) || !loadSubtasks(ticketId).some((s) => s.id === subtask)) {
-        throw new ConnectorError(`not a sub-task of ${ticketId}: ${JSON.stringify(subtask)}`);
+      const on = subtask ?? null;
+      if (on !== null && (!isSubtaskId(on) || !loadSubtasks(ticketId).some((s) => s.id === on))) {
+        throw new ConnectorError(`not a sub-task of ${ticketId}: ${JSON.stringify(on)}`);
       }
       const at = now().toISOString();
-      parseRequest({ id: "1", ticket: ticketId, subtask, text, recommended: recommended ?? null, answer: null, at });
+      parseRequest({
+        id: "1", ticket: ticketId, subtask: on, text, recommended: recommended ?? null, answer: null, at,
+        context: context ?? null, revision: 0, answeredAt: null, answeredBy: null,
+      });
       const folder = join(ticketDir(ticketId), "requests");
       mkdirSync(folder, { recursive: true });
       const n = claimNext(
@@ -456,25 +567,39 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         (k) =>
           claimFile(
             join(folder, `${k}.md`),
-            formatDocument({ id: String(k), subtask, recommended: recommended ?? "", at }, text),
+            formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}) }, text),
           ),
       );
       return loadRequest(ticketId, String(n));
     },
-    async answerRequest({ ticket: ticketId, id, text }) {
+    async answerRequest({ ticket: ticketId, id, text, by }) {
       requireTicket(ticketId);
       const folder = join(ticketDir(ticketId), "requests");
       if (!isSeq(id) || !existsSync(join(folder, `${id}.md`))) throw new ConnectorError(`request not found: ${id}`);
-      try {
-        claimFile(join(folder, `${id}.answer.md`), text);
-      } catch (e) {
-        if (isExists(e)) throw new ConnectorError(`request ${id} is already answered`);
-        throw e;
+      if (typeof text !== "string") throw new ConnectorError("an answer is a text");
+      if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
+      const before = loadRequest(ticketId, id);
+      if (before.subtask !== null) {
+        // La demande d'un développeur : une réponse, une seule.
+        try {
+          claimFile(join(folder, `${id}.answer.md`), text);
+        } catch (e) {
+          if (isExists(e)) throw new ConnectorError(`request ${id} is already answered`);
+          throw e;
+        }
+      } else {
+        // Une question du Pilote : la nouvelle réponse remplace l'ancienne (#240, lot 4).
+        replaceFile(join(folder, `${id}.answer.md`), text);
       }
+      // Le texte d'abord, puis sa révision : un arrêt entre les deux laisse la révision d'avant.
+      replaceFile(join(folder, `${id}.answered.md`),
+        formatDocument({ revision: String(before.revision + 1), at: now().toISOString(), by: by ?? "" }, ""));
       return loadRequest(ticketId, id);
     },
-    async addComment({ ticket: ticketId, author, kind, subtask, text }) {
+    async addComment({ ticket: ticketId, author, kind, subtask, text, gesture, by }) {
       loadTicket(ticketId);
+      if (gesture !== undefined && gesture !== null && !isGesture(gesture)) throw new ConnectorError(`invalid gesture: ${JSON.stringify(gesture)}`);
+      if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
       const on = subtask ?? null;
       if (on !== null && (!isSubtaskId(on) || !loadSubtasks(ticketId).some((s) => s.id === on))) {
         throw new ConnectorError(`not a sub-task of ${ticketId}: ${JSON.stringify(on)}`);
@@ -482,12 +607,14 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       const folder = join(ticketDir(ticketId), "comments");
       mkdirSync(folder, { recursive: true });
       const at = now().toISOString();
-      parseComment({ id: "000001", ticket: ticketId, author, kind, subtask: on, at, text });
+      parseComment({ id: "000001", ticket: ticketId, author, kind, subtask: on, at, text, gesture: gesture ?? null, by: by ?? null });
       const pad = (k: number): string => String(k).padStart(6, "0");
       const n = claimNext(
         () => Math.max(0, ...entries(folder).map((f) => f.slice(0, -3)).filter(isCommentId).map(Number)),
         (k) =>
-          claimFile(join(folder, `${pad(k)}.md`), formatDocument({ id: pad(k), author, kind, subtask: on ?? "", at }, text)),
+          claimFile(join(folder, `${pad(k)}.md`), formatDocument({
+            id: pad(k), author, kind, subtask: on ?? "", at, ...(gesture ? { gesture } : {}), ...(by ? { by } : {}),
+          }, text)),
       );
       return loadComment(ticketId, pad(n));
     },
@@ -522,6 +649,79 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       const current = readDocument(path);
       replaceFile(path, formatDocument({ ...current.fields, ended: now().toISOString(), outcome }, current.body));
       return loadRun(ticketId, id);
+    },
+    async getPreparation({ ticket }) {
+      requireTicket(ticket);
+      return loadPreparation(ticket);
+    },
+    async setPreparation({ ticket: ticketId, phase, openedBy, interviewEnded, pilotRead, pilotWrote }) {
+      requireTicket(ticketId);
+      if (phase !== undefined && !(PREPARATION_PHASES as readonly string[]).includes(phase)) {
+        throw new ConnectorError(`invalid preparation phase: ${JSON.stringify(phase)}`);
+      }
+      if (openedBy !== undefined && openedBy !== null && !isLabel(openedBy)) throw new ConnectorError("openedBy must be one line of at most 64 bytes");
+      for (const [k, v] of Object.entries({ interviewEnded, pilotRead, pilotWrote })) {
+        if (v !== undefined && typeof v !== "boolean") throw new ConnectorError(`${k} must be a boolean`);
+      }
+      const current = loadPreparation(ticketId);
+      if (current === null && phase === undefined) throw new ConnectorError(`${ticketId} has no preparation: the first call gives its phase`);
+      const path = join(ticketDir(ticketId), "preparation.md");
+      // Les lignes d'en-tête existantes sont gardées (une ligne ajoutée à la main survit).
+      const fields: Record<string, string> = current === null ? {} : { ...readDocument(path).fields };
+      const stamp = now().toISOString();
+      if (current === null || (phase !== undefined && phase !== current.phase)) {
+        fields.phase = phase!;
+        fields.at = stamp;
+      }
+      if (current === null) fields["opened-by"] = "";
+      if (openedBy !== undefined) fields["opened-by"] = openedBy ?? "";
+      if (interviewEnded !== undefined) fields["interview-ended"] = interviewEnded ? stamp : "";
+      else if (current === null) fields["interview-ended"] = "";
+      if (pilotRead === true) fields["pilot-read"] = stamp;
+      else if (current === null) fields["pilot-read"] = "";
+      if (pilotWrote === true) fields["pilot-wrote"] = stamp;
+      else if (current === null) fields["pilot-wrote"] = "";
+      replaceFile(path, formatDocument(fields, ""));
+      return loadPreparation(ticketId)!;
+    },
+    async addRevision({ ticket: ticketId, file, text, items, note }) {
+      const t = loadTicket(ticketId);
+      if (!(REVISION_FILES as readonly string[]).includes(file)) throw new ConnectorError(`invalid version file: ${JSON.stringify(file)}`);
+      const at = now().toISOString();
+      // La version complète passe par le parseur avant tout fichier.
+      const draft = parseRevision({
+        ticket: ticketId, file, revision: 1, text: text ?? null, items: items ?? null, note, at, approvedAt: null, approvedBy: null,
+      });
+      for (const it of draft.items ?? []) {
+        if (!t.repositories.some((r) => r.name === it.repository)) {
+          throw new ConnectorError(`repository not listed by ${ticketId}: ${JSON.stringify(it.repository)}`);
+        }
+        if (!it.covers.every(isCoverLine)) throw new ConnectorError("a covered point is one line, not empty");
+      }
+      const body = `${draft.note}\n\n${draft.file === "spec" ? draft.text! : formatItems(draft.items!)}`;
+      const folder = join(ticketDir(ticketId), "revisions");
+      mkdirSync(folder, { recursive: true });
+      const highest = (): number => Math.max(0, ...entries(folder).map((n) => REVISION_NAME.exec(n)).filter((m) => m?.[1] === file).map((m) => Number(m![2])));
+      const n = claimNext(highest, (k) => claimFile(join(folder, `${file}-${k}.md`), formatDocument({ revision: String(k), at }, body)));
+      return loadRevision(ticketId, file, n);
+    },
+    async listRevisions({ ticket }) {
+      requireTicket(ticket);
+      return loadRevisions(ticket);
+    },
+    async approveRevision({ ticket: ticketId, file, revision, by }) {
+      requireTicket(ticketId);
+      if (!(REVISION_FILES as readonly string[]).includes(file)) throw new ConnectorError(`invalid version file: ${JSON.stringify(file)}`);
+      if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
+        throw new ConnectorError(`${file} version not found: ${JSON.stringify(revision)}`);
+      }
+      if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
+      const v = loadRevision(ticketId, file, revision);
+      if (v.approvedAt !== null) throw new ConnectorError(`${file} version ${revision} is already approved`);
+      const path = join(ticketDir(ticketId), "revisions", `${file}-${revision}.md`);
+      const current = readDocument(path);
+      replaceFile(path, formatDocument({ ...current.fields, approved: now().toISOString(), by: by ?? "" }, current.body));
+      return loadRevision(ticketId, file, revision);
     },
     async writeMission({ ticket: ticketId, file, text }) {
       const files: MissionFile[] = ["spec", "answers", "split"];
