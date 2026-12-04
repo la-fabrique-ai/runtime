@@ -39,12 +39,14 @@ const line = (error: object): string => JSON.stringify({ version: 1, error });
 
 // A line that is already a diagnostic: a host's, relayed by the dev machine
 // (forge team status --json), which ends its stderr with its own.
-function isDiagnostic(l: string): boolean {
+export function readDiagnostic(l: string): { code: string; message: string } | undefined {
   try {
     const v = JSON.parse(l) as { version?: unknown; error?: { code?: unknown; message?: unknown } };
-    return v.version === 1 && typeof v.error?.code === "string" && typeof v.error.message === "string";
+    if (v.version === 1 && typeof v.error?.code === "string" && typeof v.error.message === "string") {
+      return { code: v.error.code, message: v.error.message };
+    }
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -55,7 +57,7 @@ export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: 
   try {
     const code = await run(json ? tracked : ctx);
     // A command that said why on stderr and returned its code: that last line.
-    if (json && code !== 0 && !(lastErr !== null && isDiagnostic(lastErr))) {
+    if (json && code !== 0 && !(lastErr !== null && readDiagnostic(lastErr))) {
       ctx.err(line({ code: code === 2 ? "unreachable" : "failed", message: lastErr ?? `exit code ${code}` }));
     }
     return code;

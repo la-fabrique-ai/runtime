@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
 import { BRIEF_BOUNDS, hashFile, isBriefPath, isSetName, listSet } from "../briefs.ts";
 import { receiveSet, writeArchive, type SetDiff, type SentFile } from "../briefs-transfer.ts";
+import { noticeProblem } from "../pilot-notice.ts";
 import { printable, printableText } from "../printable.ts";
 import { readBrief, Unreachable } from "../laptop/reading.ts";
 import { remoteExec, remoteExecFiles } from "../laptop/remote.ts";
@@ -127,19 +128,22 @@ function checkBounds(dir: string, paths: string[]): void {
 }
 
 async function push(ctx: Context, dir: string, set: string, opts: BriefsOptions): Promise<number> {
-  const paths = await filesOf(ctx, dir);
-  checkBounds(dir, paths);
-  const host = await selectHost(ctx, opts.host);
-  const work = mkdtempSync(join(tmpdir(), "forge-briefs-"));
+  let attempted = false;
+  let work: string | undefined;
   try {
+    const paths = await filesOf(ctx, dir);
+    checkBounds(dir, paths);
+    const host = await selectHost(ctx, opts.host);
+    work = mkdtempSync(join(tmpdir(), "forge-briefs-"));
     const archive = join(work, "set.tar");
     writeArchive(archive, dir, paths);
     const hashes = Object.fromEntries(paths.map((p) => [p, hashFile(join(dir, p))]));
     ctx.out(`Sending ${paths.length} file${paths.length === 1 ? "" : "s"} to ${host.name} as ${set}…`);
+    attempted = true;
     const r = await remoteExecFiles(ctx, host, ["forge", "team", "briefs-receive", set], { inputFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name} refused the set: ${r.stderr.trim() || `exit code ${r.code}`}`);
     const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {
-      tickets?: { ticket: string; outcome: string }[]; pilot?: string;
+      tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string;
     };
     ctx.out(`${set}: ${d.added.length} added, ${d.changed.length} changed, ${d.removed.length} removed`);
     for (const kind of ["added", "changed", "removed"] as const) {
@@ -149,13 +153,21 @@ async function push(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     // Les tickets que le changement touche, et si le Pilote l'a su.
     if (d.tickets !== undefined && d.tickets.length > 0) {
       ctx.out(`${d.tickets.length} tickets touched: ${d.tickets.map((t) => `${t.ticket} (${t.outcome})`).join(", ")}.`);
-      if (d.pilot === "told") ctx.out("The Pilot was told.");
-      else if (d.pilot === "not running") ctx.out("The Pilot's session is not running: tell it when you open it.");
+      if (d.pilot !== "nothing") {
+        const problem = noticeProblem(d);
+        if (problem) ctx.err(`pilot_notice_unconfirmed: ${problem} If needed, tell the Pilot about the changed briefs in its terminal.`);
+        else ctx.out("The Pilot was told.");
+      }
     }
-    writeRecord(dir, { set, host: host.name, files: hashes });
+    try { writeRecord(dir, { set, host: host.name, files: hashes }); } catch (error) {
+      throw new ForgeError(`brief_receipt_failed: ${host.name} accepted ${set}, but its local receipt could not be saved (${(error as Error).message})`);
+    }
     return 0;
+  } catch (error) {
+    if (!attempted) throw new ForgeError(`brief_push_refused: ${(error as Error).message}`);
+    throw error;
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (work) rmSync(work, { recursive: true, force: true });
   }
 }
 

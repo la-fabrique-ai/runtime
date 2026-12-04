@@ -8,6 +8,7 @@ import { selectHost } from "../laptop/state.ts";
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
+import { noticeProblem, PEER_COMMENT_BATCH } from "../pilot-notice.ts";
 import { printable } from "../printable.ts";
 import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../laptop/github-comments.ts";
 import { prState, requireGh } from "../laptop/pr.ts";
@@ -16,8 +17,6 @@ import { readTicket } from "../laptop/ticket.ts";
 import { isTicketId } from "../tickets/model.ts";
 
 const USAGE = "Usage: forge comments <ticket> [--host <name>]";
-// At most this many comments per call to the host, the oldest first.
-const BATCH = 100;
 
 type State = "open" | "merged" | "closed";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -63,15 +62,23 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
   // The comments to the host, oldest first, a batch at a time, on stdin.
   found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   let added = 0;
-  let pilot: "told" | "not running" | "nothing new" = "nothing new";
-  for (let i = 0; i < found.length; i += BATCH) {
-    const batch = found.slice(i, i + BATCH).map(({ key, author, subtask, where, text }) => ({ key, author, subtask, where, text }));
+  const noticeProblems: string[] = [];
+  let lastNoticeCoveredTicket = false;
+  for (let i = 0; i < found.length; i += PEER_COMMENT_BATCH) {
+    const batch = found.slice(i, i + PEER_COMMENT_BATCH).map(({ key, author, subtask, where, text }) => ({ key, author, subtask, where, text }));
     const r = await remoteExec(ctx, host, ["forge", "team", "peer-comments", t.id], JSON.stringify(batch));
     if (r.code !== 0) throw new ForgeError(`forge team peer-comments ${t.id} failed on ${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
-    let v: { added?: unknown; pilot?: unknown };
+    let v: { added?: unknown; pilot?: unknown; pilotDelivery?: unknown };
     try { v = JSON.parse(r.stdout) as typeof v; } catch { throw new ForgeError(`${host.name} answered something unreadable to forge team peer-comments`); }
     if (Number.isSafeInteger(v.added)) added += v.added as number;
-    if (v.pilot === "told" || (v.pilot === "not running" && pilot !== "told")) pilot = v.pilot;
+    if (typeof v.added === "number" && v.added > 0) {
+      const problem = noticeProblem(v);
+      lastNoticeCoveredTicket = v.pilotDelivery === "told";
+      if (problem) {
+        const batchNumber = i / PEER_COMMENT_BATCH + 1;
+        noticeProblems.push(found.length > PEER_COMMENT_BATCH ? `Batch ${batchNumber} — ${problem}` : problem);
+      }
+    }
   }
 
   // Every pull request merged: the ticket is done.
@@ -89,9 +96,14 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
 
   report(ctx, t.id, done ? "done" : t.status, t.title, rows);
   if (added > 0) {
-    if (pilot === "not running") {
+    if (noticeProblems.length) {
       ctx.out(`${plural(added, "new comment")} stored in the ticket.`);
-      ctx.out(`The Pilot's session is not running: forge pilot ${t.id}, then ask it to read the ticket's comments.`);
+      if (lastNoticeCoveredTicket) {
+        ctx.out(`An earlier batch lacked a confirmed notice. The last notice asked the Pilot to read all comments on ${t.id}.`);
+      } else {
+        for (const problem of noticeProblems) ctx.out(problem);
+        ctx.out(`If needed, open ${t.id} with the Pilot and ask it to read the ticket's comments.`);
+      }
     } else {
       ctx.out(`${plural(added, "new comment")} handed to the Pilot: tell it what to do with them in its terminal.`);
     }

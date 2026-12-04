@@ -14,6 +14,8 @@ export type ExecResult = { code: number; stdout: string; stderr: string; timedOu
 // qui ne passent jamais par une chaîne.
 export type ExecOptions = {
   input?: string; env?: Record<string, string>; cwd?: string; timeoutMs?: number; inputFile?: string; stdoutFile?: string;
+  // With timeoutMs, also check a host deadline that counts time spent suspended.
+  expired?: () => boolean;
   // Des variables héritées à retirer de l'environnement de l'enfant (l'agent SSH d'un fetch par clé de déploiement).
   unsetEnv?: string[];
 };
@@ -106,14 +108,21 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
       detached: opts.timeoutMs !== undefined,
     });
     let timedOut = false;
-    const timer = opts.timeoutMs === undefined ? undefined : setTimeout(() => {
+    const expire = () => {
       timedOut = true;
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
       } catch {
         // Le groupe a déjà fini.
       }
-    }, opts.timeoutMs);
+    };
+    const timer = opts.timeoutMs === undefined ? undefined : setTimeout(expire, opts.timeoutMs);
+    // Node timers pause during Linux suspend. Check promptly on wake even if
+    // the in-flight child keeps its pipes open and the normal timeout remains.
+    const watch = opts.timeoutMs !== undefined && opts.expired ? setInterval(() => {
+      try { if (opts.expired?.()) expire(); }
+      catch { expire(); }
+    }, 500) : undefined;
     let stdout = "";
     let stderr = "";
     // setEncoding AVANT toute concaténation : sans lui les chunks arrivent en
@@ -135,10 +144,12 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     child.stderr.on("data", (c) => (stderr += c));
     child.on("error", (e) => {
       clearTimeout(timer);
+      clearInterval(watch);
       resolve({ code: 127, stdout, stderr: String(e) });
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
+      clearInterval(watch);
       void flushed.then(() => resolve(timedOut ? { code: 124, stdout, stderr, timedOut } : { code: exitCode(code, signal), stdout, stderr }));
     });
     // Un enfant qui sort sans lire son entrée : son code dit déjà l'échec.

@@ -100,8 +100,8 @@ test("startSession runs the agent in the given folder (an executor's clone), /wo
 
 test("sessionState maps hc get to a state", async () => {
   const get = (rule: ExecRule) => sessionState(setup([rule]).ctx, DEV);
-  assert.equal(await get({ match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"status":{"app":"claude-code","state":"working"}}' }), "working");
-  assert.equal(await get({ match: "hc get agent", stdout: '{"argv":["forge-agent","--forge-task","t"],"status":{"state":"done"}}' }), "done");
+  assert.equal(await get({ match: "hc get agent", stdout: '{"state":"live","argv":["/usr/local/bin/forge-agent"],"status":{"app":"claude-code","state":"working"}}' }), "working");
+  assert.equal(await get({ match: "hc get agent", stdout: '{"state":"live","argv":["forge-agent","--forge-task","t"],"status":{"state":"done"}}' }), "done");
   // L'agent attend une réponse à l'écran (l'écran de confiance de Claude Code, une question).
   assert.equal(await get({ match: "hc get agent", stdout: '{"argv":["forge-agent"],"state":"live","status":{"state":"blocked"}}' }), "blocked");
   // Un terminal gardé par hc, relancé en shell après un redémarrage : pas une session.
@@ -109,7 +109,7 @@ test("sessionState maps hc get to a state", async () => {
   assert.equal(await get({ match: "hc get agent", stdout: '{"state":"live","status":{"state":"idle"}}' }), "lost");
   // forge-agent sans statut : il démarre, rien ne dit encore qu'il vit.
   assert.equal(await get({ match: "hc get agent", stdout: '{"argv":["forge-agent"],"state":"live","status":null}' }), "unknown");
-  assert.equal(await get({ match: "hc get agent", code: 1 }), "none");
+  assert.equal(await get({ match: "hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }), "none");
   // Un terminal dont le programme est sorti : hc le garde, sans statut.
   assert.equal(await get({ match: "hc get agent", stdout: '{"state":"finished","reason":"exited","exit_code":1,"status":null}' }), "exited");
   assert.equal(await get({ match: "hc get agent", stdout: "not json" }), "unknown");
@@ -191,4 +191,21 @@ test("the script that writes as aiuser replaces a planted symbolic link instead 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a timeout after handing a notice to hc ignores partial output and never retries", async () => {
+  const ctx = fakeContext({ rules: [{ match: "hc send", timedOut: true, code: 124, stderr: "is still starting" }] });
+  await assert.rejects(typeNotice(ctx, LEAD, "Bonjour"), /timed out/);
+  assert.equal(ctx.calls.filter(argv => argv.includes("send")).length, 1);
+});
+
+test("executor notices preserve their draft wait outside the Pilot lock", async () => {
+  const { ctx, sends } = scriptedSend(withLead(), [OK]);
+  assert.equal(await typeNotice(ctx, LEAD, "Bonjour"), 3);
+  assert.deepEqual(sends[0].slice(sends[0].indexOf("--")), ["--", "hc", "send", "--json", "agent", "Bonjour"]);
+});
+
+test("hc without a Forge deadline preserves the reported failure on signal exit", async () => {
+  const ctx = fakeContext({ rules: [{ match: "hc send", code: 137, stderr: "connection lost" }] });
+  await assert.rejects(typeNotice(ctx, LEAD, "Bonjour"), /delivery to agent-executor-2 failed: connection lost/);
 });

@@ -1,8 +1,8 @@
 # Reading the tickets from your machine
 
 This page is for whoever builds screens on forge (the Herdr App screens, a
-script, a status bar). From the human's machine, five commands read
-everything about the tickets and the briefs, and one writes the human's
+script, a status bar). From the human's machine, forge reads the tickets,
+briefs and current Pilot conversation, and can write the human's
 answer to a question. None needs a session on the host: each runs one command
 on it over the SSH connection `forge install` set up.
 
@@ -13,6 +13,7 @@ on it over the SSH connection `forge install` set up.
 | `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file |
+| `forge pilot messages [--json] [--host <name>]` | the current Pilot session and recent conversation |
 | `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) |
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting |
 | `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed |
@@ -58,13 +59,61 @@ exit codes are the same with or without it.
 ## The JSON
 
 With `--json`, a command prints one line: an object whose `version` is `1`.
-Every field below is always present; a value that may be absent is `null`, a
-list may be empty. A field is never renamed or removed without changing the
+The schemas below identify optional fields. Other fields use `null` for a
+missing value or an empty array for an empty list. A field is never renamed or removed without changing the
 version: a reader that meets another version should say that forge must be
 updated, on the machine or on the host, and show nothing else. Texts (titles,
 descriptions, comments, briefs) are carried as they are, JSON-escaped; they
 may hold anything, escape sequences included, so a screen must not write them
 raw to a terminal.
+
+### `forge pilot messages --json`
+
+```json
+{"version":1,"session":"idle","conversation":"00000000-0000-4000-8000-000000000001","accepts":true,"truncated":false,"messages":[{"who":"human","at":"2026-01-02T03:04:05.000Z","text":"Which ticket is next?"}]}
+```
+
+The optional `conversation` field identifies the Claude session that produced
+the messages. It stays the same across reads, including an empty first journal.
+Starting a fresh session with `forge pilot <ticket> --fresh` or restarting the
+Pilot gives it a new UUID even if hc reuses its terminal address. Typing
+`/clear` in the Pilot terminal also starts a new conversation. Using `/resume`
+there switches to the UUID of the conversation you resume.
+`forge` omits the field when it cannot identify the session. Older v1 readers
+can also omit it. Keep the UUID with the host and the draft, then pass that
+same value to `forge pilot send --conversation <uuid>`.
+
+`session` uses the team status vocabulary. `accepts` is true only for an
+`idle`, `working` or `done` Pilot whose Claude session and live launcher PID were
+verified during this read and whose hc terminal address is available.
+A `blocked` Pilot needs an answer to a dialog in its terminal. If its launcher PID or conversation cannot be verified, the reply still reports `blocked`, with `accepts: false`, `truncated: false` and an empty message list. A recovered shell has `session: "lost"` and
+`accepts: false`. Use a fresh observation before offering to send.
+
+Each message has `who` (`human`, `pilot` or `forge`), its ISO 8601 timestamp
+`at` and visible `text`. Inside the control, the reader selects plain string
+prompts with Claude Code’s human input provenance, including a prompt queued during an active turn. It omits unmarked older
+turns, wrapped command output, attachments, tool results and system reminders.
+A verified prompt beginning with `[forge] ` is labelled `forge`. Only visible
+text blocks from the Pilot's main conversation are included.
+
+The reader runs as aiuser and checks the Claude child's parent, process
+start time, workspace and session ID before and after reading. Each call
+reads at most **1,179,648 bytes** of journal and identity data in total.
+It scans the last 1 MiB of the workspace JSONL, with up to 64 KiB for
+each of two identity checks. It drops a partial record at the window boundary.
+It returns up to 100 visible messages, oldest first, and sets `truncated`
+when the byte or message window omits earlier history. Each text is limited
+to 4,096 Unicode code points including the final ellipsis when shortened.
+
+An explicit missing terminal returns `session: "none"`, `accepts: false` and
+an empty list. A newly started session may also have an empty history.
+A stopped control, a failed session lookup, an eligible session with no readable
+launcher PID or identifiable Claude child, or an unreadable journal exits
+with an error and empty stdout. When a host answers but cannot verify the active conversation, `forge` exits 2.
+Its diagnostic starts with `pilot_session_unverified:`. With `--json`, read that
+prefix in `error.message` on the final stderr line. The laptop requests `--typed-only --checked-send` from the host. A version
+that lacks queued input or verified sending rejects the request before reading the journal.
+The console probes local forge with the same flags.
 
 ### `forge tickets --json`
 
@@ -378,6 +427,8 @@ should not ask more often than every few seconds.
 channel), `forge cancel` (a whole ticket; `--yes` skips its question, for a
 screen that asked the human itself) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
-that change a ticket. No status is set from the machine, and nothing
-here writes to a session: talking with the Pilot stays in its terminal.
+that change a ticket. To talk to the Pilot, send plain text on stdin with
+`forge pilot send --conversation <uuid>` using the UUID from the latest
+`forge pilot messages --json` reading. The message goes to that conversation.
+Use `forge answer` to record an answer in the ticket.
 `forge project` writes the host's configuration, never a ticket.

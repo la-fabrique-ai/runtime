@@ -2,9 +2,10 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ForgeError } from "../cli/lib/context.ts";
 import { withMissionLock } from "../cli/lib/api/mission-lock.ts";
 
 let dir: string;
@@ -21,7 +22,7 @@ function heldBy(pid: number, owner = `${pid} ${randomUUID()}\n`): void {
   writeFileSync(join(lock, "owner"), owner);
 }
 const deadPid = () => Number(spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim());
-const left = () => readdirSync(join(dir, "api")).filter((n) => !n.includes(".takeover-"));
+const left = () => readdirSync(join(dir, "api")).filter((n) => !existsSync(join(dir, "api", n, "retired", "owner")));
 
 test("the lock holds this process's pid and token while the change runs, and is gone after, even on a refusal", async () => {
   const seen = await withMissionLock(async () => readFileSync(join(lock, "owner"), "utf8"), { path: lock });
@@ -91,7 +92,7 @@ test("two waiters that see the same dead holder: one takes it over, the changes 
   await Promise.all([1, 2].map(() => withMissionLock(change, { path: lock, sleep, beforeTakeover })));
   assert.equal(reached, 2);
   assert.equal(overlap, false);
-  assert.equal(readdirSync(join(dir, "api")).filter((n) => n.includes(".takeover-")).length, 1);
+  assert.equal(readdirSync(join(dir, "api")).filter((n) => n.startsWith("mission.lock.dead-") && existsSync(join(dir, "api", n, "retired", "owner"))).length, 1);
   assert.deepEqual(left(), []);
 });
 
@@ -140,4 +141,118 @@ test("an owner write that fails leaves no lock behind", async () => {
   await assert.rejects(withMissionLock(async () => { ran = true; }, { path: lock, beforeOwnerWrite }));
   assert.equal(ran, false);
   assert.deepEqual(left(), []);
+});
+
+test("a reused live PID cannot keep a lock from another boot or another incarnation of the process", async () => {
+  const procRoot = join(dir, "proc");
+  const bootFile = join(procRoot, "sys/kernel/random/boot_id");
+  const statFile = join(procRoot, String(process.pid), "stat");
+  mkdirSync(join(procRoot, "sys/kernel/random"), { recursive: true });
+  mkdirSync(join(procRoot, String(process.pid)));
+  const stat = (start: number) => `${process.pid} (forge ) worker) S ${Array(18).fill("0").join(" ")} ${start} 0\n`;
+  const opts = { path: lock, waitMs: 0, procRoot };
+  const boot = randomUUID();
+  for (const change of ["boot", "process"]) {
+    writeFileSync(bootFile, boot);
+    writeFileSync(statFile, stat(12));
+    const saved = join(dir, change);
+    await withMissionLock(async () => {
+      await assert.rejects(withMissionLock(async () => assert.fail("live owner displaced"), opts), /busy/);
+      cpSync(lock, saved, { recursive: true });
+    }, opts);
+    cpSync(saved, lock, { recursive: true });
+    if (change === "boot") writeFileSync(bootFile, randomUUID());
+    else writeFileSync(statFile, stat(13));
+    assert.equal(await withMissionLock(async () => "recovered", opts), "recovered");
+  }
+});
+
+test("a late claimant cannot retire the new live holder after the old takeover marker is gone", async () => {
+  heldBy(deadPid());
+  const beforeTakeover = () => {
+    rmSync(lock, { recursive: true });
+    heldBy(process.pid);
+  };
+  await assert.rejects(withMissionLock(async () => assert.fail("displaced a live holder"),
+    { path: lock, waitMs: 0, beforeTakeover }), /busy/);
+  assert.match(readFileSync(join(lock, "owner"), "utf8"), new RegExp(`^${process.pid} `));
+});
+
+test("recovery can finish after a claimant crashes and a paused legacy claimant cannot move the live successor", async () => {
+  const pid = deadPid(), token = randomUUID();
+  heldBy(pid, `${pid} ${token}\n`);
+  mkdirSync(`${lock}.takeover-${token}`); // legacy claim, possibly still running
+  const tomb = `${lock}.dead-${token}`;
+  const opts = { path: lock, waitMs: 0 };
+  await withMissionLock(async () => {
+    assert.throws(() => renameSync(lock, tomb), /ENOTEMPTY|EEXIST/); // the old claimant resumes
+    assert.match(readFileSync(join(lock, "owner"), "utf8"), new RegExp(`^${process.pid} `));
+  }, opts);
+  assert.equal(readFileSync(join(tomb, "retired/owner"), "utf8"), `${pid} ${token}\n`);
+  // Reconstruct a crash after the new guard appeared but before the atomic rename.
+  renameSync(join(tomb, "retired"), lock);
+  assert.equal(await withMissionLock(async () => "recovered", opts), "recovered");
+});
+
+test("a missing boot ID reports a lock diagnostic and never enters the critical section", async () => {
+  await assert.rejects(withMissionLock(async () => assert.fail("ran"), { path: lock, procRoot: join(dir, "proc") }),
+    (error: Error) => error instanceof ForgeError && error.message.includes(lock) && /boot/i.test(error.message));
+  assert.equal(existsSync(lock), false);
+});
+
+test("restricted proc visibility preserves a live owner, and malformed identity names the correct lock", async () => {
+  const procRoot = join(dir, "proc");
+  const boot = randomUUID();
+  const pilot = join(dir, "pilot.lock");
+  mkdirSync(join(procRoot, "sys/kernel/random"), { recursive: true });
+  writeFileSync(join(procRoot, "sys/kernel/random/boot_id"), boot);
+  mkdirSync(join(procRoot, String(process.pid)));
+  writeFileSync(join(procRoot, String(process.pid), "stat"), `${process.pid} (forge) S ${Array(18).fill("0").join(" ")} 42 0\n`);
+  const other = spawn("sleep", ["30"]);
+  try {
+    const token = randomUUID();
+    mkdirSync(pilot);
+    const owner = `${other.pid} ${token}\n`;
+    writeFileSync(join(pilot, "owner"), owner);
+    // hidepid=2 hides the entire directory of another user's live PID.
+    for (const [identity, diagnostic] of [[`${boot} 12\n`, /busy/], ["broken\n", /no valid owner/]] as const) {
+      writeFileSync(join(pilot, `identity-${token}`), identity);
+      await assert.rejects(withMissionLock(async () => assert.fail("displaced a live holder"), { path: pilot, procRoot, waitMs: 0 }),
+        (error: Error) => {
+          assert.match(error.message, diagnostic);
+          if (identity === "broken\n") {
+            assert.ok(error.message.includes(pilot));
+            assert.doesNotMatch(error.message, /mission lock|remove|delete/i);
+          }
+          return true;
+        });
+      assert.equal(readFileSync(join(pilot, "owner"), "utf8"), owner);
+    }
+  } finally { other.kill(); }
+});
+
+test("a zero-wait contender whose owner lookup raced with a replacement reports contention", async () => {
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, "old"), "unreadable owner");
+  let reads = 0;
+  let entered = false;
+  let release!: () => void;
+  let successor: Promise<void> | undefined;
+  const now = () => {
+    if (++reads === 2) {
+      // The old holder leaves after the first owner read. A third process wins
+      // before the losing caller reports the result of its zero-length wait.
+      rmSync(lock, { recursive: true });
+      successor = withMissionLock(() => new Promise<void>(resolve => { release = resolve; }), { path: lock });
+    }
+    return 0;
+  };
+  try {
+    await assert.rejects(withMissionLock(async () => { entered = true; }, { path: lock, waitMs: 0, now }), /busy/);
+    assert.equal(entered, false);
+    assert.ok(existsSync(join(lock, "owner")));
+  } finally {
+    release?.();
+    await successor;
+  }
 });

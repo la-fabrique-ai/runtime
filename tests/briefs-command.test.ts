@@ -83,12 +83,45 @@ test("a push of a git work tree sends the tracked and untracked files, never an 
   assert.ok(!sent.includes(".forge-briefs.json"));
 });
 
+test("a missed Pilot notice leaves a usable receipt and tells the operator about the deposit", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  const reply = { ...JSON.parse(RECEIVED), tickets: [{ ticket: "T-3", outcome: "stopped" }], pilot: "not told" };
+  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: JSON.stringify(reply) }] });
+  assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).files["a.md"], hashFile(join(dir, "a.md")));
+  assert.match([...ctx.out_lines, ...ctx.err_lines].join("\n"), /Pilot.*(not|unconfirmed).*tell/i);
+});
+
+test("briefs distinguishes an inactive Pilot, a refusal and a lost acknowledgement across host versions", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  for (const [notice, why] of [
+    [{ pilot: "not running" }, /not running/i],
+    [{ pilot: "told" }, /host confirmed.*terminal/i],
+    [{ pilot: "not running", pilotDelivery: "not told" }, /not notified/i],
+    [{ pilot: "unconfirmed" }, /check.*conversation/i],
+    [{ pilot: "not running", pilotDelivery: "unconfirmed" }, /check.*conversation/i],
+  ] as const) {
+    const reply = { ...JSON.parse(RECEIVED), tickets: [{ ticket: "T-3", outcome: "stopped" }], ...notice };
+    const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: JSON.stringify(reply) }] });
+    assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
+    assert.match(ctx.err_lines.join(" "), /^pilot_notice_unconfirmed:/);
+    assert.match(ctx.err_lines.join(" "), why);
+  }
+});
+
+test("a local receipt failure identifies the deposit already acknowledged by the host", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  mkdirSync(recordOf("forge-local", "specs"), { recursive: true }); // cannot write a receipt over a directory
+  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: RECEIVED }] });
+  await assert.rejects(cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), /^Error: brief_receipt_failed:/);
+});
+
 test("a folder that is not a set name needs --name; a file over 25 MiB is refused here and nothing is sent", async () => {
   const dir = folder("Mes Specs", { "a.md": "a" });
   const ctx = hybridContext();
   await assert.rejects(cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), /give it a name: forge briefs push <folder> --name <set>/);
   const big = folder("big", { "mock.pdf": Buffer.alloc(26 * 1024 * 1024) });
-  await assert.rejects(cmdBriefs(ctx, ["push", big], { host: "forge-local" }), /mock\.pdf is larger than 25 MiB/);
+  await assert.rejects(cmdBriefs(ctx, ["push", big], { host: "forge-local" }), /brief_push_refused: .*mock\.pdf is larger than 25 MiB/);
   assert.ok(!ctx.calls.some((c) => c[0] === "ssh"), "nothing sent");
 });
 

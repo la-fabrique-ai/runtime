@@ -20,7 +20,7 @@ import { answered, HostUnreachable, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { cmdBriefs } from "./briefs.ts";
 import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
-import { PILOT_RUNNING } from "./pilot.ts";
+import { PILOT_RUNNING, pilotStartupCommand } from "./pilot.ts";
 import { askSize, cmdProject, type ProjectOptions } from "./project.ts";
 import { cmdTeamLaptop, teamReady } from "./team-laptop.ts";
 
@@ -83,7 +83,8 @@ const realDeps: InitDeps = {
 // tourne déjà (code 3) n'est pas une erreur ici : le message de l'hôte, qui
 // demande un ticket, n'est pas montré.
 export async function startPilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number> {
-  const r = answered(host, await remoteExec(ctx, host, ["forge", "pilot", ...(brief ? ["--brief", brief] : [])]));
+  const argv = await pilotStartupCommand(ctx, host, brief ? ["--brief", brief] : []);
+  const r = answered(host, await remoteExec(ctx, host, argv));
   if (r.code === PILOT_RUNNING) { ctx.out("The Pilot's session is already running."); return 0; }
   for (const line of r.stdout.trimEnd().split("\n")) if (line !== "") ctx.out(line);
   for (const line of r.stderr.trimEnd().split("\n")) if (line !== "") ctx.err(line);
