@@ -210,3 +210,31 @@ test("a link to nowhere in a ticket's folder does not break reading it", async (
   symlinkSync(join(base, "nowhere"), join(base, "T-1", "dangling.md"));
   assert.equal((await openMarkdownBase(base).getTicket({ id: "T-1" })).id, "T-1");
 });
+
+// #240, lot 4 (décision 80) : une base d'avant se lit encore sans changement à la main.
+test("a base written before lot 4 is read as it is: requests answered by hand, comments without gesture, no preparation, no version", async () => {
+  const base = fixture();
+  put(base, "T-2/subtasks/1.md", "id: T-2.1\nrepository: api\nposition: 1\nrank: 1\nstatus: in-dev\nkind: implementation\nfixes:\nreason:\nbranch:\npr:\ntitle: The API\n\nThe API\n");
+  put(base, "T-2/requests/1.md", "id: 1\nsubtask: T-2.1\nrecommended:\nat: 2026-12-03T09:00:00.000Z\n\nWhich limit?\n");
+  put(base, "T-2/requests/1.answer.md", "50, written by hand\n");
+  put(base, "T-2/requests/2.md", "id: 2\nsubtask: T-2.1\nrecommended:\nat: 2026-12-03T09:00:00.000Z\n\nAnd the order?\n");
+  put(base, "T-2/comments/000001.md", "id: 000001\nauthor: pilot\nkind: note\nsubtask:\nat: 2026-12-03T10:00:00.000Z\n\nA note.\n");
+  const c = openMarkdownBase(base);
+  const [answered, open] = await c.listRequests({ ticket: "T-2" });
+  assert.deepEqual([answered!.answer, answered!.context, answered!.revision, answered!.answeredAt, answered!.answeredBy], ["50, written by hand\n", null, 1, null, null]);
+  assert.deepEqual([open!.answer, open!.context, open!.revision, open!.answeredAt, open!.answeredBy], [null, null, 0, null, null]);
+  const [comment] = (await c.listComments({ ticket: "T-2" })).comments;
+  assert.deepEqual([comment!.gesture, comment!.by], [null, null]);
+  assert.equal(await c.getPreparation({ ticket: "T-2" }), null);
+  assert.deepEqual(await c.listRevisions({ ticket: "T-2" }), []);
+  // The developer's request answered by hand is still answered once.
+  await assert.rejects(c.answerRequest({ ticket: "T-2", id: "1", text: "100" }), /already answered/);
+});
+
+test("a version of a split is a file a human reads: the note, then each sub-task with its header", async () => {
+  const base = fixture();
+  const c = openMarkdownBase(base);
+  await c.addRevision({ ticket: "T-1", file: "split", note: "One sub-task.", items: [{ repository: "api", title: "The API", text: "Do it.\n", covers: ["Paginate"] }] });
+  const written = readFileSync(join(base, "T-1/revisions/split-1.md"), "utf8");
+  assert.match(written, /^revision: 1\nat: \S+\n\nOne sub-task\.\n\n=== item 1\nrepository: api\ntitle: The API\ncover: Paginate\n\nDo it\.\n\n$/);
+});

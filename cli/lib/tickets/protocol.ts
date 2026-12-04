@@ -7,8 +7,10 @@ import {
   ConnectorError,
   parseComment,
   parseMission,
+  parsePreparation,
   parseProblem,
   parseRequest,
+  parseRevision,
   parseRun,
   parseSubtask,
   parseTicket,
@@ -54,6 +56,11 @@ const PARSERS: Parsers = {
   listRuns: (raw) => list(raw, parseRun),
   openRun: parseRun,
   closeRun: parseRun,
+  getPreparation: (raw) => (raw === null ? null : parsePreparation(raw)),
+  setPreparation: parsePreparation,
+  addRevision: parseRevision,
+  listRevisions: (raw) => list(raw, parseRevision),
+  approveRevision: parseRevision,
   // Rien à rendre : le résultat est ignoré.
   briefWritten: () => undefined,
 };

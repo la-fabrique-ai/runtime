@@ -7,10 +7,10 @@ import type { Comment, Request } from "../cli/lib/tickets/model.ts";
 
 let n = 0;
 const note = (text: string, at: string, author = "orchestrator"): Comment =>
-  ({ id: String(++n).padStart(6, "0"), ticket: "T-1", author, kind: "note", subtask: null, at, text });
+  ({ id: String(++n).padStart(6, "0"), ticket: "T-1", author, kind: "note", subtask: null, at, text, gesture: null, by: null });
 const ok = (at: string) => note(verdictText(1, { verdict: "ok", defects: [], ran: [] }, "to human review", 1), at);
 const ship = (at: string) => note(shipText(1), at);
-const req = (at: string): Request => ({ id: String(++n), ticket: "T-1", subtask: "T-1.1", text: "?", recommended: null, answer: null, at });
+const req = (at: string): Request => ({ id: String(++n), ticket: "T-1", subtask: "T-1.1", text: "?", recommended: null, answer: null, at, context: null, revision: 0, answeredAt: null, answeredBy: null });
 
 test("a status set by hand after a later step of forge: no time from an earlier cycle", () => {
   // QA ok, shipped, then set back to human-review by hand: the verdict is from before the shipping.
