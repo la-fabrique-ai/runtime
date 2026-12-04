@@ -222,3 +222,28 @@ test("a question of the Pilot written like a brief change is not one: brief-chan
   assert.deepEqual([r.ok, r.outcome], [true, "stopped"]);
   assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).filter((q) => q.subtask === "T-1.1").length, 1);
 });
+
+test("an approval of the split cut after the stack is finished by its replay, even once the ticket went on to qa", async () => {
+  const { d, tickets } = await setup();
+  await toSpecReview(d);
+  await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 });
+  await pilot(d, { op: "propose-split", id: "T-1", subtasks: ITEMS, note: "Two steps." });
+  await human(d, { op: "approve", id: "T-1", file: "split", revision: 1 });
+  // L'orchestrateur arrêté avant la phase ; le tour a avancé le ticket depuis.
+  await tickets.setPreparation({ ticket: "T-1", phase: "split-review" });
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  const r = await human(d, { op: "approve", id: "T-1", file: "split", revision: 1 });
+  assert.deepEqual([r.ok, r.already, r.phase, r.subtasks], [true, true, "launched", ["T-1.1", "T-1.2"]]);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+});
+
+test("a terminal ticket's answer sends no by to the manager when none is given", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  const s = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
+  await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
+  const seen: object[] = [];
+  const spy: Connector = { ...tickets, answerRequest: async (a) => { seen.push(a); return tickets.answerRequest(a); } };
+  assert.equal((await human({ ...d, tickets: spy }, { op: "answer", id: "T-1", request: "1", text: "10" })).ok, true);
+  assert.deepEqual(seen, [{ ticket: "T-1", id: "1", text: "10" }]);
+});

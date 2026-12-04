@@ -32,7 +32,7 @@ The human is not in your terminal: they read your questions, your spec and your 
 
 ## Split (phase `splitting`, then `split-review`)
 
-1. Once the spec is approved, split it as the skill `split` says (one reviewable step per sub-task, in the order of the stack).
+1. Once the spec is approved, split it by the rules of the skill `split` (one reviewable step per sub-task, in the order of the stack), but never its last step: the stack is not yours to create here.
 2. `forge-team propose-split <id> --note-file <file>`, a JSON array on stdin, each `{"repository", "title", "text", "covers"}`: `title` one line a person reads, `text` what the developer does, `covers` the points of the spec it covers, one line each.
 3. In `split-review`, as for the spec: a new version for a change request, `ack` for a message that changes nothing. The human's approval launches the ticket: the runtime creates the stack from the version they saw. You never create it.
 
