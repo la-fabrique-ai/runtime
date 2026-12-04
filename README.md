@@ -121,6 +121,7 @@ La documentation détaillée est en anglais.
 | [Updating and release notes](docs/updating.md) | `forge update`, ce qui a changé |
 | [When something goes wrong](docs/troubleshooting.md) | Dépannage |
 | [Reading tickets from your machine](docs/reading.md) | La sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
+| [The console](docs/console.md) | Installer l'écran Herdr App et suivre un ticket de la demande à la livraison |
 | [Ticket connectors](docs/connector.md) | Brancher un autre gestionnaire de tickets |
 | [ansible/README.md](ansible/README.md) | Provisionner un hôte à la main |
 
