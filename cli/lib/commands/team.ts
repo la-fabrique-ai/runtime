@@ -24,6 +24,7 @@ import type { HeldMission } from "../orchestrator/host.ts";
 import { configPath } from "../paths.ts";
 import { printableText } from "../printable.ts";
 import { ensurePilot } from "../pilot.ts";
+import { refreshPilotClones } from "./pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
@@ -97,7 +98,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "gesture", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
   "project-read", "project-write", "repo-check",
 ];
 
@@ -149,6 +150,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
       return { op: "answer", id, request: b, text: (await (opts.stdin ?? readStdin)()).replace(/[\r\n]+$/, "") };
     });
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
+    case "gesture": return gestureCommand(ctx, p, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
     case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
@@ -981,9 +983,67 @@ async function humanClient(ctx: Context, req: object): Promise<{ code: number; r
   }
   if (r.code !== 0) {
     ctx.err(printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`));
-    return { code: r.code === 1 ? 1 : 2, reply: "" };
+    // Un refus : la ligne du canal, qui peut porter un code (lot 4).
+    return { code: r.code === 1 ? 1 : 2, reply: r.code === 1 ? r.stdout.trim() : "" };
   }
   return { code: 0, reply: r.stdout.trim() };
+}
+
+// Les gestes d'un écran sur un ticket qu'il prépare (lot 4, §6), tels que le canal réservé les nomme.
+const SCREEN_GESTURES = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve"];
+const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
+
+// `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et
+// les noms jamais dans un argv), au canal réservé. Puis, pour `prepare`, les
+// clones du Pilote mis à jour depuis les miroirs, sans atteindre l'origine
+// (décision 94) ; quand la réponse dit `wake`, la session du Pilote lancée si
+// elle est morte (ses clones d'abord), puis la ligne fixe qui le réveille, le
+// ticket seul (décision 90). Une ligne JSON. Un refus qui a un code (`phase`,
+// `stale`) finit stderr par la ligne du diagnostic, que lit la machine de dev.
+async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promise<string>): Promise<number> {
+  let req: unknown;
+  try {
+    req = JSON.parse(await stdin());
+  } catch {
+    throw new ForgeError("forge team gesture reads a JSON object on stdin");
+  }
+  const r0 = req as { op?: unknown; id?: unknown };
+  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !SCREEN_GESTURES.includes(r0.op)) {
+    throw new ForgeError(`forge team gesture: not a gesture of a screen (${SCREEN_GESTURES.join(", ")})`);
+  }
+  const id = requireTicketId(r0.id as string | undefined);
+  const r = await humanClient(ctx, req);
+  if (r.code === 2) return 2;
+  let reply: Record<string, unknown>;
+  try {
+    reply = JSON.parse(r.reply) as Record<string, unknown>;
+  } catch {
+    if (r.code === 1) return 1;
+    ctx.err("the reserved channel answered something unreadable");
+    return 2;
+  }
+  if (r.code === 1) {
+    const code = reply.code;
+    if ((code === "phase" || code === "stale") && typeof reply.error === "string") {
+      ctx.err(JSON.stringify({ version: 1, error: { code, message: reply.error, ...(Number.isSafeInteger(reply.current) ? { current: reply.current } : {}) } }));
+    }
+    return 1;
+  }
+  if (r0.op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
+  let pilot: "told" | "started" | null = null;
+  if (reply.wake === true) {
+    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+      if (r0.op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
+      await ensurePilot(ctx);
+      pilot = "started";
+    } else {
+      pilot = "told";
+    }
+    await typeNotice(ctx, CONTROL, wakeLine(id));
+  }
+  const { ok: _ok, ...rest } = reply;
+  ctx.out(JSON.stringify({ version: 1, ticket: id, ...rest, pilot }));
+  return 0;
 }
 
 // La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.

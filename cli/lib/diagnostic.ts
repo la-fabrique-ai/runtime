@@ -17,16 +17,30 @@ export class VersionMismatch extends ForgeError {
   }
 }
 
+// A gesture of a screen refused by its phase, or aimed at a version or a
+// revision that is no longer the current one (lot 4, decision 89): the host's
+// code, and `current` for `stale`.
+export class GestureRefused extends ForgeError {
+  readonly code: "phase" | "stale";
+  readonly current: number | undefined;
+  constructor(message: string, code: "phase" | "stale", current?: number) {
+    super(message);
+    this.code = code;
+    this.current = current;
+  }
+}
+
 // The command line itself is wrong: an unknown option, an option with the wrong
 // command, a missing argument caught before the command runs.
 export class UsageError extends ForgeError {}
 
 // The codes, a closed list here; docs/reading.md tells a console to read an
 // unknown one as `failed`.
-export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal";
+export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal" | "phase" | "stale";
 
-function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown } {
+function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown; current?: number } {
   const message = e instanceof Error ? e.message : String(e);
+  if (e instanceof GestureRefused) return { code: e.code, message, ...(e.current === undefined ? {} : { current: e.current }) };
   if (e instanceof VersionMismatch) return { code: "version-mismatch", message, expected: e.expected, received: e.received };
   if (e instanceof UsageError) return { code: "usage", message };
   if (e instanceof HostUnreachable) return { code: "unreachable", message };
@@ -39,7 +53,7 @@ const line = (error: object): string => JSON.stringify({ version: 1, error });
 
 // A line that is already a diagnostic: a host's, relayed by the dev machine
 // (forge team status --json), which ends its stderr with its own.
-function isDiagnostic(l: string): boolean {
+export function isDiagnostic(l: string): boolean {
   try {
     const v = JSON.parse(l) as { version?: unknown; error?: { code?: unknown; message?: unknown } };
     return v.version === 1 && typeof v.error?.code === "string" && typeof v.error.message === "string";

@@ -492,6 +492,58 @@ test("team peer-comments with the Pilot's session exited types nothing, starts n
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(" hc run ")));
 });
 
+// Lot 4 : les gestes d'un écran, par le canal réservé, puis la ligne qui réveille le Pilote (décision 90).
+const GESTURE_CLIENT = (reply: object, code = 0): ExecRule => ({
+  match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: `${JSON.stringify(reply)}\n`, code,
+  ...(code === 1 ? { stderr: `${(reply as { error?: string }).error}\n` } : {}),
+});
+const WAKE = "[forge] T-1: the human acted; read it with forge-team inbox T-1";
+const gesture = (req: object) => async () => JSON.stringify(req);
+const clones = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("git -C /workspace/") && c.includes("fetch origin"));
+const mirrors = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.startsWith("git ") && c.includes(".git"));
+
+test("team gesture: a reply that wakes types the fixed line once; one that does not types nothing", async () => {
+  const told = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, SENT]).ctx;
+  assert.equal(await cmdTeam(told, ["gesture"], { stdin: gesture({ op: "tell", id: "T-1", text: "Shorter, please.", gesture: "g-1" }) }), 0);
+  assert.deepEqual(typed(told).map((c) => c.endsWith(WAKE)), [true]);
+  assert.ok(!typed(told)[0]!.includes("Shorter"), typed(told)[0]);
+  assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { version: 1, ticket: "T-1", already: false, phase: "spec-writing", wake: true, pilot: "told" });
+  const quiet = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "launched", wake: false, subtasks: ["T-1.1"] }), LIVE_IDLE, SENT]).ctx;
+  assert.equal(await cmdTeam(quiet, ["gesture"], { stdin: gesture({ op: "approve", id: "T-1", file: "split", revision: 1 }) }), 0);
+  assert.deepEqual([typed(quiet), JSON.parse(quiet.out_lines.at(-1)!).pilot], [[], null]);
+  await assert.rejects(cmdTeam(project(inControl()).ctx, ["gesture"], { stdin: gesture({ op: "shipped", id: "T-1" }) }), /not a gesture of a screen/);
+});
+
+test("team gesture: prepare brings the Pilot's clones up to date from the mirrors, never the origin; a dead session is started first", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "interview", wake: true }),
+    { match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' }, SENT]);
+  const inner = ctx.exec;
+  let started = false;
+  ctx.exec = async (argv, opts) => {
+    if (argv.join(" ").includes("-- hc run ")) started = true;
+    if (started && argv.join(" ").includes("-- hc get agent")) {
+      ctx.calls.push(argv);
+      return { code: 0, stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"live","status":{"state":"idle"}}', stderr: "" };
+    }
+    return inner(argv, opts);
+  };
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture({ op: "prepare", id: "T-1", by: "Ada" }) }), 0);
+  const l = ctx.calls.map((c) => c.join(" "));
+  const run = l.findIndex((c) => c.includes("-- hc run "));
+  const send = l.findIndex((c) => c.includes(" hc send "));
+  assert.ok(clones(ctx).length > 0 && run >= 0 && send > run, l.join("\n"));
+  assert.deepEqual(mirrors(ctx), []);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "started");
+});
+
+test("team gesture: a refusal with a code ends stderr with the diagnostic line, stale with the current revision", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS,
+    GESTURE_CLIENT({ ok: false, error: "T-1: the last spec is revision 2, not 1: read it again", code: "stale", current: 2 }, 1)]);
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture({ op: "approve", id: "T-1", file: "spec", revision: 1 }) }), 1);
+  assert.deepEqual(JSON.parse(ctx.err_lines.at(-1)!), { version: 1, error: { code: "stale", message: "T-1: the last spec is revision 2, not 1: read it again", current: 2 } });
+  assert.deepEqual(typed(ctx), []);
+});
+
 // ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
 
 test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {

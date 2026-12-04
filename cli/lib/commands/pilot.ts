@@ -68,7 +68,7 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
 // se place, détaché, sur origin/HEAD. Le Pilote ne commite pas dans ces clones.
 // Un échec est un avertissement : le Pilote lit alors un code plus ancien.
 const CLONE_MS = 60_000;
-async function refreshPilotClones(ctx: Context, repos: string[]): Promise<void> {
+export async function refreshPilotClones(ctx: Context, repos: string[]): Promise<void> {
   for (const repo of repos) {
     const dir = cloneDir(repo);
     for (const args of [["fetch", "origin"], ["checkout", "--detach", "origin/HEAD"]]) {
