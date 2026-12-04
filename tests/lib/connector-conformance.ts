@@ -323,11 +323,15 @@ export function conformance(
     assert.deepEqual([s1.approvedAt, s1.approvedBy], [null, null]);
     assert.ok(isIsoDate(s1.at), String(s1.at));
     assert.deepEqual(await c.listRevisions({ ticket: t.id }), [s1, s2, p1]);
+    // A line separator is not a newline: a title and a covered point that hold one read back too.
+    const odd = [{ repository: "api", title: "a\u2028b", text: "z", covers: ["c\u2029d"] }];
+    assert.deepEqual((await c.addRevision({ ticket: t.id, file: "split", items: odd, note: "n\u2028m" })).items, odd);
+    assert.equal((await c.listRevisions({ ticket: t.id })).length, 4);
     const ok = await c.approveRevision({ ticket: t.id, file: "spec", revision: 2, by: "Ana" });
     assert.equal(ok.approvedBy, "Ana");
     assert.ok(isIsoDate(ok.approvedAt), String(ok.approvedAt));
     await assert.rejects(c.approveRevision({ ticket: t.id, file: "spec", revision: 2, by: "Bo" }), isConnectorError, "approved twice");
-    await assert.rejects(c.approveRevision({ ticket: t.id, file: "split", revision: 2 }), isConnectorError, "no such version");
+    await assert.rejects(c.approveRevision({ ticket: t.id, file: "split", revision: 9 }), isConnectorError, "no such version");
     assert.deepEqual((await c.listRevisions({ ticket: t.id }))[1], ok);
     const refused: [string, () => Promise<unknown>][] = [
       ["a spec with items", () => c.addRevision({ ticket: t.id, file: "spec", text: "x", items, note: "n" })],
@@ -339,7 +343,7 @@ export function conformance(
       ["a file outside the vocabulary", () => c.addRevision({ ticket: t.id, file: "answers" as "spec", text: "x", note: "n" })],
     ];
     for (const [what, call] of refused) await assert.rejects(call(), isConnectorError, what);
-    assert.equal((await c.listRevisions({ ticket: t.id })).length, 3);
+    assert.equal((await c.listRevisions({ ticket: t.id })).length, 4);
   });
 
   it("an unknown ticket, sub-task or request is a ConnectorError, never another error", async (c) => {

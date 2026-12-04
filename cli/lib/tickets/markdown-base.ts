@@ -75,7 +75,8 @@ function parseItems(body: string, path: string): unknown[] {
     const fields: Record<string, string> = {};
     const covers: string[] = [];
     for (; i < lines.length && lines[i] !== ""; i++) {
-      const m = /^([a-z][a-z-]*): (.*)$/.exec(lines[i]!);
+      // `[^\n]`, comme header.ts : `.` ne prend pas U+2028 ni U+2029, qu'un titre peut tenir.
+      const m = /^([a-z][a-z-]*): ([^\n]*)$/.exec(lines[i]!);
       if (!m) bad(`item ${out.length + 1}: header line is not "key: value"`);
       if (m![1] === "cover") covers.push(m![2]!);
       else if (Object.hasOwn(fields, m![1]!)) bad(`item ${out.length + 1}: header key repeated: ${m![1]}`);
@@ -699,6 +700,11 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         if (!it.covers.every(isCoverLine)) throw new ConnectorError("a covered point is one line, not empty");
       }
       const body = `${draft.note}\n\n${draft.file === "spec" ? draft.text! : formatItems(draft.items!)}`;
+      // Relu avant d'exister : un découpage que la lecture ne rendrait pas à l'identique
+      // n'est jamais écrit (un fichier illisible rendrait illisibles toutes les versions du ticket).
+      if (draft.items !== null && JSON.stringify(parseItems(formatItems(draft.items), "the split")) !== JSON.stringify(draft.items)) {
+        throw new ConnectorError("the split cannot be written so that it reads back the same");
+      }
       const folder = join(ticketDir(ticketId), "revisions");
       mkdirSync(folder, { recursive: true });
       const highest = (): number => Math.max(0, ...entries(folder).map((n) => REVISION_NAME.exec(n)).filter((m) => m?.[1] === file).map((m) => Number(m![2])));
