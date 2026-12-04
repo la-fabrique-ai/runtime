@@ -294,3 +294,12 @@ test("the ticket verb gives the Pilot's questions and every version, beside requ
   const t = await pilot(d, { op: "ticket", id: "T-1" }) as unknown as { questions: { id: string }[]; revisions: { file: string; revision: number }[]; requests: unknown[] };
   assert.deepEqual([t.questions.map((q) => q.id), t.revisions.map((r) => [r.file, r.revision]), t.requests], [["1", "2"], [["spec", 1]], []]);
 });
+
+test("a developer's request answered as a gesture replies like every gesture: already false, its phase, no wake", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  const s = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
+  await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
+  const r = await human(d, { op: "answer", id: "T-1", request: "1", text: "10", by: "Ada" });
+  assert.deepEqual([r.ok, r.already, r.phase, r.wake], [true, false, null, false]);
+});

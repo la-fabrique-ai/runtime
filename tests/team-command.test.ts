@@ -536,6 +536,14 @@ test("team gesture: prepare brings the Pilot's clones up to date from the mirror
   assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "started");
 });
 
+test("team gesture: a wake-up that fails after the gesture was applied is a warning, exit 0, pilot not told", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE,
+    { match: "-- hc send --json agent", code: 1, stderr: "delivery failed" }]);
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture({ op: "spec-request", id: "T-1" }) }), 0);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "not told");
+  assert.ok(ctx.err_lines.some((l) => l.includes("WARNING") && l.includes("T-1")), ctx.err_lines.join("\n"));
+});
+
 test("team gesture: a refusal with a code ends stderr with the diagnostic line, stale with the current revision", async () => {
   const { ctx } = project(inControl(), [...ORCH_IDS,
     GESTURE_CLIENT({ ok: false, error: "T-1: the last spec is revision 2, not 1: read it again", code: "stale", current: 2 }, 1)]);

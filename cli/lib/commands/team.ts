@@ -1030,16 +1030,23 @@ async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promi
     return 1;
   }
   if (r0.op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-  let pilot: "told" | "started" | null = null;
+  let pilot: "told" | "started" | "not told" | null = null;
   if (reply.wake === true) {
-    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-      if (r0.op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-      await ensurePilot(ctx);
-      pilot = "started";
-    } else {
-      pilot = "told";
+    // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
+    // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
+    try {
+      let started = false;
+      if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+        if (r0.op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
+        await ensurePilot(ctx);
+        started = true;
+      }
+      await typeNotice(ctx, CONTROL, wakeLine(id));
+      pilot = started ? "started" : "told";
+    } catch (e) {
+      ctx.err(`WARNING: ${id}: the gesture is applied, but the Pilot was not told: ${printableText(e instanceof Error ? e.message : String(e))}; send the gesture again to tell it`);
+      pilot = "not told";
     }
-    await typeNotice(ctx, CONTROL, wakeLine(id));
   }
   const { ok: _ok, ...rest } = reply;
   ctx.out(JSON.stringify({ version: 1, ticket: id, ...rest, pilot }));

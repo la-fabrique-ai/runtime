@@ -623,7 +623,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (!("text" in req)) throw new ChannelError("answer: text is required");
       await tickets.answerRequest({ ticket: id, id: req.request, text: text(req.text, "answer: text"), ...given(by) });
       d.log(`answer ${id}: request ${req.request}`);
-      return { ok: true };
+      // La réponse d'un geste (forge team gesture la lit), comme pour une question du Pilote.
+      return gestureReply(tickets, id, { already: false });
     }
     case "prepare":
       return prepareGesture(d, ticketId(req.id), label(req.by, "prepare"));
