@@ -90,6 +90,14 @@ link):
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
 | `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
+| `forge answer <ticket> <n> (--accept\|--body-file <file>) --revision <r> [--by <name>] [--json]` | Answer a question of the Pilot on a ticket prepared on a screen |
+| `forge prepare <ticket> [--by <name>] [--json]` | Open a `todo` ticket for a screen: the Pilot interviews you by questions, then proposes a spec and a split you approve ([tickets](tickets.md#prepare-a-ticket-on-a-screen)) |
+| `forge ticket note <ticket> --body-file <file> --gesture <id>` | Add a precision to a ticket, `todo` or in preparation |
+| `forge tell <ticket> --body-file <file> --gesture <id>` | Tell the Pilot something about a ticket in preparation |
+| `forge spec request <ticket>` | Ask for the spec, once the interview is ended and every question answered |
+| `forge request-change <ticket> <spec\|split> --revision <r> --body-file <file> --gesture <id>` | Ask for a change on the last version of the spec or the split |
+| `forge approve <ticket> <spec\|split> --revision <r>` | Approve the last version; the split's approval creates the stack and launches the ticket |
+| `forge ticket <id> revision <spec\|split> <n> [--json]` | One version of a prepared ticket's spec or split |
 | `forge sync [--watch [<minutes>]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60); needs `gh auth login` for the pull requests |
 | `forge cancel <ticket> [--yes] [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay; `--yes` cancels without the question, for a confirmation given elsewhere (a console), even without a terminal |
 | `forge retry <ticket> [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status |

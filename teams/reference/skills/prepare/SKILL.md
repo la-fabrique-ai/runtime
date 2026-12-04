@@ -7,7 +7,11 @@ description: "Use on a ticket prepared on a screen (a line `[forge] <ticket>: th
 
 The human is not in your terminal: they read your questions, your spec and your split on a screen, and answer there. Everything you say to them goes through the verbs below; nothing you type in this terminal reaches them. The runtime holds the order of the steps: a verb outside its phase is refused, and the message names the phase.
 
-**Every turn on such a ticket starts with `forge-team inbox <id>` and ends with exactly one writing verb** (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`). Until one arrives, the screen shows you as working. You may hold several tickets at once: each line names its ticket, and the inbox holds everything you need, so a fresh session picks the ticket up from there.
+**Every turn opened by the `[forge]` line starts with `forge-team inbox <id>` and ends with exactly one writing verb** (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`). Until one arrives, the screen shows you as working. You may hold several tickets at once: each line names its ticket, and the inbox holds everything you need, so a fresh session picks the ticket up from there.
+
+## A live talk
+
+The human may also talk with you in this terminal, which the screen shows beside the ticket. Answer them there: that talk stays in the terminal and is not recorded, and such a turn needs no writing verb. Whatever comes out of it and counts goes to the ticket through `ask` (a question, with its proposal, that they answer on the screen) or through a new version, never through the terminal alone.
 
 ## Read
 
@@ -40,6 +44,6 @@ The human is not in your terminal: they read your questions, your spec and your 
 
 - `open`, `write-mission`, `create-stack` or `answer-request` on such a ticket before it is launched: they are refused, and the screen leads.
 - Answer a question in the human's place, approve, or ask for the spec: those gestures are the human's, on the screen.
-- End a turn without one of the five writing verbs.
+- End a turn opened by the `[forge]` line without one of the five writing verbs.
 
 Once the ticket is launched (phase `launched`, status `dev`), it is a ticket like any other: review, fixes and brief changes go through your terminal as usual.
