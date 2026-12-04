@@ -1239,7 +1239,12 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
     tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id }), tickets.listRevisions({ ticket: id }),
   ]);
   const questions = questionsOf(requests);
-  const since = prep.pilotReadAt;
+  // Le repère des nouvelles : la plus ancienne de la dernière lecture et de la
+  // dernière écriture (tout, si l'une manque). Un Pilote qui lit puis s'arrête
+  // sans écrire revoit donc ce que l'humain a écrit à sa lecture suivante.
+  const read = prep.pilotReadAt;
+  const wrote = prep.pilotWroteAt;
+  const since = read === null || wrote === null ? null : Date.parse(read) <= Date.parse(wrote) ? read : wrote;
   const news = humanWrites(questions, comments, since);
   const now = await tickets.setPreparation({ ticket: id, pilotRead: true });
   const version = (v: Revision | null) => v === null ? null

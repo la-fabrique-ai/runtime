@@ -22,11 +22,15 @@ export const questionsOf = (requests: Request[]): Request[] => requests.filter((
 
 const after = (t: string | null, ref: string | null): boolean => t !== null && (ref === null || Date.parse(t) > Date.parse(ref));
 
+// Au plus tôt à `ref` : une écriture de l'humain à la même milliseconde qu'un
+// repère du Pilote compte, le relire et le réveiller étant sans danger.
+const from = (t: string | null, ref: string | null): boolean => t !== null && (ref === null || Date.parse(t) >= Date.parse(ref));
+
 // Ce que l'humain a écrit depuis `since` : les réponses aux questions, ses textes.
 export function humanWrites(questions: Request[], comments: Comment[], since: string | null): { answers: Request[]; texts: Comment[] } {
   return {
-    answers: questions.filter((q) => after(q.answeredAt, since)),
-    texts: comments.filter((c) => isHumanText(c) && after(c.at, since)),
+    answers: questions.filter((q) => from(q.answeredAt, since)),
+    texts: comments.filter((c) => isHumanText(c) && from(c.at, since)),
   };
 }
 

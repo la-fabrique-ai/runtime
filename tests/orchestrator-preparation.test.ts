@@ -247,3 +247,15 @@ test("a terminal ticket's answer sends no by to the manager when none is given",
   assert.equal((await human({ ...d, tickets: spy }, { op: "answer", id: "T-1", request: "1", text: "10" })).ok, true);
   assert.deepEqual(seen, [{ ticket: "T-1", id: "1", text: "10" }]);
 });
+
+test("inbox: what the human wrote stays in news until the Pilot writes, however many times it reads", async () => {
+  const { d } = await setup();
+  await toSpecReview(d);
+  await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "Say 25 rows.", gesture: "g-5" });
+  const first = await pilot(d, { op: "inbox", id: "T-1" });
+  const again = await pilot(d, { op: "inbox", id: "T-1" });
+  const texts = (r: Reply) => (r.news as { texts: { text: string }[] }).texts.map((c) => c.text);
+  assert.deepEqual(texts(first), ["[forge change] spec 1\nSay 25 rows."]);
+  assert.deepEqual(texts(again), ["[forge change] spec 1\nSay 25 rows."]);
+  assert.equal(again.since, (again.preparation as { pilotWroteAt: string }).pilotWroteAt);
+});
