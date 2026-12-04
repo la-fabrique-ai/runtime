@@ -263,3 +263,20 @@ test("on a remote host with a project, the size step is already done, with the p
   assert.equal(await cmdInit(ctx, { host: "forge-acme", tty: true, deps, platform: "linux" }), 0);
   assert.ok(ctx.out_lines.includes("Size: already done (2 executors of 4GiB, the control container 2GiB)"), ctx.out_lines.join("\n"));
 });
+
+test("a ticketless opening with an expired deadline stops before SSH from init and pilot, and before any host action", async () => {
+  const prior = process.env.FORGE_PILOT_DEADLINE_MS;
+  process.env.FORGE_PILOT_DEADLINE_MS = "0";
+  try {
+    const { cmdPilot, cmdPilotLaptop } = await import("../cli/lib/commands/pilot.ts");
+    const ctx = fakeContext();
+    saveHost(LOCAL);
+    await assert.rejects(startPilot(ctx, LOCAL, "product/a.md"), /deadline/i);
+    await assert.rejects(cmdPilotLaptop(ctx, [], { host: LOCAL.name, fresh: true }), /deadline/i);
+    await assert.rejects(cmdPilot(ctx, [], { fresh: true }), /deadline/i);
+    assert.deepEqual(ctx.calls, []);
+  } finally {
+    if (prior === undefined) delete process.env.FORGE_PILOT_DEADLINE_MS;
+    else process.env.FORGE_PILOT_DEADLINE_MS = prior;
+  }
+});

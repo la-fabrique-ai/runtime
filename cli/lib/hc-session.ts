@@ -5,6 +5,8 @@ import type { Context, ExecResult } from "./context.ts";
 import { ForgeError, inTime, mustSucceed } from "./context.ts";
 import { execAsAgentArgv, incus, writeAsAgent } from "./incus.ts";
 import { egressAfterStart, egressBeforeStart } from "./strict.ts";
+import { acceptsPilotInput, type SessionState } from "./pilot-conversation.ts";
+export type { SessionState } from "./pilot-conversation.ts";
 
 // Le nom du terminal hc de l'agent, le même dans chaque container.
 export const SESSION = "agent";
@@ -27,12 +29,12 @@ export const HC_ENV: Record<string, string> = {
 
 // `hc` en tant qu'aiuser, dans /workspace, avec ce qu'il faut pour joindre son
 // core (le bus de session de l'utilisateur) sans passer par un shell de login.
-export function hcArgv(container: string, args: string[]): string[] {
+export function hcArgv(container: string, args: string[], clientTimeoutMs?: number): string[] {
   return incus("exec", container,
     "--user", "1001", "--group", "1001", "--cwd", "/workspace",
     "--env", "HOME=/home/aiuser",
     ...Object.entries(HC_ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
-    "--", "hc", ...args);
+    "--", ...(clientTimeoutMs === undefined ? [] : ["timeout", "--signal=KILL", `${clientTimeoutMs / 1000}s`]), "hc", ...args);
 }
 
 // `lost` : un terminal `agent` vivant dont le programme n'est pas forge-agent
@@ -40,13 +42,12 @@ export function hcArgv(container: string, args: string[]): string[] {
 // n'est pas une session, rien n'y est livré. `blocked` : l'agent attend une
 // réponse à son écran (l'écran de confiance de Claude Code, une question) ;
 // il vit, mais n'avance plus sans l'humain.
-export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown";
 
 // Une session vivante est un terminal `agent` dont le programme est forge-agent
 // et qui a un statut d'agent.
-export const isLive = (s: SessionState) => s === "idle" || s === "working" || s === "done";
+export const isLive = acceptsPilotInput;
 
-// `hc get agent` : un code non nul veut dire qu'il n'y a pas de terminal. Un
+// Seul not_found de `hc get agent` établit l’absence de terminal. Un
 // terminal dont le programme est sorti reste listé par hc (`"state":"finished"`,
 // sans statut) : c'est une session morte, `exited`, pas un état inconnu.
 // `timeoutMs` : un `hc get` qui ne répond pas à temps vaut `unknown`, jamais
@@ -59,21 +60,31 @@ export async function sessionState(ctx: Context, container: string, opts: { time
 const execMaybeTimed = (ctx: Context, argv: string[], timeoutMs: number | undefined): Promise<ExecResult> =>
   timeoutMs === undefined ? ctx.exec(argv) : ctx.exec(argv, { timeoutMs });
 
-async function sessionInfo(
+export async function sessionInfo(
   ctx: Context, container: string, timeoutMs?: number,
-): Promise<{ state: SessionState; exitCode: unknown; timedOut?: boolean }> {
+): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean }> {
   const r = await execMaybeTimed(ctx, hcArgv(container, ["get", SESSION]), timeoutMs);
   if (r.timedOut) return { state: "unknown", exitCode: null, timedOut: true };
-  if (r.code !== 0) return { state: "none", exitCode: null };
+  if (r.code !== 0) {
+    if (r.code === 3) {
+      try {
+        if (JSON.parse(r.stderr.trim() || r.stdout).error?.kind === "not_found") return { state: "none", exitCode: null };
+      } catch { /* An unrecognised error is not proof of absence. */ }
+    }
+    return { state: "unknown", exitCode: null };
+  }
   try {
-    const t = JSON.parse(r.stdout) as { state?: unknown; exit_code?: unknown; argv?: unknown; status?: { state?: unknown } | null };
+    const t = JSON.parse(r.stdout) as { state?: unknown; exit_code?: unknown; argv?: unknown; address?: unknown; pid?: number; status?: { state?: unknown } | null };
     if (t.state === "finished") return { state: "exited", exitCode: t.exit_code };
+    if (t.state !== "live") return { state: "unknown", exitCode: null };
     // Sans programme lisible, rien ne prouve que c'est forge-agent.
     const program = Array.isArray(t.argv) && typeof t.argv[0] === "string" ? t.argv[0].split("/").pop() : undefined;
     if (program !== "forge-agent") return { state: "lost", exitCode: null };
     const state = t.status?.state;
-    const known = state === "idle" || state === "working" || state === "done" || state === "blocked";
-    return { state: known ? state : "unknown", exitCode: null };
+    const known = acceptsPilotInput(state) || state === "blocked";
+    const pid = typeof t.pid === "number" && Number.isSafeInteger(t.pid) && t.pid > 0 ? t.pid : undefined;
+    const address = typeof t.address === "string" && /^t[0-9]+$/.test(t.address) ? t.address : undefined;
+    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address };
   } catch {
     return { state: "unknown", exitCode: null };
   }
@@ -99,13 +110,17 @@ async function requireStarted(ctx: Context, container: string, timeoutMs?: numbe
     }
     // `blocked` : l'agent a démarré et attend à son écran ; l'orchestrateur et
     // `forge team status` le signalent.
-    if (s.state === "idle" || s.state === "working" || s.state === "done" || s.state === "blocked") return;
+    if (isLive(s.state) || s.state === "blocked") return;
   }
 }
 
 // Le mode de permission d'une session : `auto` pour le Pilote, qui parle à
 // l'humain ; `bypassPermissions` pour un exécuteur, que son container isole.
 export type PermissionMode = "auto" | "bypassPermissions";
+
+// A start that failed after its first operation on the terminal may already
+// have replaced the session. Egress precondition failures precede that point.
+export class SessionStartUnconfirmed extends ForgeError {}
 
 // Une session neuve : l'ancienne (s'il y en a une) est tuée et retirée, la
 // consigne est poussée comme fichier, puis `hc run` lance forge-agent, qui la
@@ -125,31 +140,36 @@ export async function startSession(
   const hc = (step: string, args: string[]) => inTime(`${step} in ${m.name}`, t, execMaybeTimed(ctx, hcArgv(m.name, args), t));
   const mode = await egressBeforeStart(ctx, m.name);
   await egressAfterStart(ctx, m.name, mode);
-  // Leur échec est sans importance : il n'y avait peut-être pas de session.
-  await hc("hc kill", ["kill", SESSION]);
-  await hc("hc rm", ["rm", SESSION]);
-  await clearMessages(ctx, m.name, { timeoutMs: t });
-  // En aiuser, le texte sur stdin : root n'écrit pas dans le home de l'agent.
-  await mustSucceed("write the instruction", inTime(`write the instruction in ${m.name}`, t,
-    writeAsAgent(ctx, m.name, INSTRUCTION_PATH, instruction, { timeoutMs: t })));
-  const marker = `${m.name}-${task ?? "session"}`;
-  await mustSucceed("hc run", hc("hc run", [
-    "run", "--bg", "--name", SESSION, "--cwd", opts.cwd ?? "/workspace",
-    // Herdr App ne montre que les terminaux étiquetés par un espace et un
-    // onglet ; des ids qu'il ne connaît pas deviennent un espace et un onglet
-    // neufs. Les mêmes ids à chaque tâche : la session suivante retombe au
-    // même endroit.
-    "--label", `${HERDR_SPACE_LABEL}=forge`, "--label", `${HERDR_TAB_LABEL}=agent`,
-    // L'ordre que forge-agent lit : --forge-task, puis --instruction-file, puis
-    // les arguments de claude.
-    "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH, "--permission-mode", opts.permissionMode ?? "auto",
-  ]));
-  await requireStarted(ctx, m.name, t);
+  try {
+    // Leur échec est sans importance : il n'y avait peut-être pas de session.
+    await hc("hc kill", ["kill", SESSION]);
+    await hc("hc rm", ["rm", SESSION]);
+    await clearMessages(ctx, m.name, { timeoutMs: t });
+    // En aiuser, le texte sur stdin : root n'écrit pas dans le home de l'agent.
+    await mustSucceed("write the instruction", inTime(`write the instruction in ${m.name}`, t,
+      writeAsAgent(ctx, m.name, INSTRUCTION_PATH, instruction, { timeoutMs: t })));
+    const marker = `${m.name}-${task ?? "session"}`;
+    await mustSucceed("hc run", hc("hc run", [
+      "run", "--bg", "--name", SESSION, "--cwd", opts.cwd ?? "/workspace",
+      // Herdr App ne montre que les terminaux étiquetés par un espace et un
+      // onglet ; des ids qu'il ne connaît pas deviennent un espace et un onglet
+      // neufs. Les mêmes ids à chaque tâche : la session suivante retombe au
+      // même endroit.
+      "--label", `${HERDR_SPACE_LABEL}=forge`, "--label", `${HERDR_TAB_LABEL}=agent`,
+      // L'ordre que forge-agent lit : --forge-task, puis --instruction-file, puis
+      // les arguments de claude.
+      "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH, "--permission-mode", opts.permissionMode ?? "auto",
+    ]));
+    await requireStarted(ctx, m.name, t);
+  } catch (error) {
+    throw new SessionStartUnconfirmed((error as Error).message);
+  }
 }
 
 export const MESSAGES_DIR = "/home/aiuser/.forge/messages";
 // hc refuse un envoi tant que la sortie du terminal n'a pas fini de bouger :
 // une dizaine de regards d'une seconde, puis un refus clair.
+export const PILOT_OPERATION_MS = 120_000;
 const SEND_ATTEMPTS = 10;
 const SEND_WAIT_MS = 1000;
 
@@ -176,18 +196,40 @@ export async function stopSession(ctx: Context, container: string, opts: { timeo
 
 // Tape une ligne que forge a écrite dans la session `agent` du container : un
 // seul élément d'argv, jamais un shell. Rend le numéro de tour de hc.
-export async function typeNotice(ctx: Context, container: string, notice: string): Promise<number> {
+export interface NoticeTarget { address: string; ifStatus?: "idle" | "working" }
+export class NoticeRefused extends ForgeError {
+  readonly reason: "absent" | "blocked" | "changed" | undefined;
+  constructor(message?: string, reason?: "absent" | "blocked" | "changed") {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+export async function typeNotice(ctx: Context, container: string, notice: string,
+  destination: () => Promise<NoticeTarget> = async () => ({ address: SESSION }),
+  remainingMs?: () => number): Promise<number> {
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let attempt = 1; ; attempt++) {
-    const r = await ctx.exec(hcArgv(container, ["send", "--json", SESSION, notice]));
+    const { address, ifStatus } = await destination();
+    const args = ["send", "--json", ...(ifStatus ? ["--if", ifStatus] : []), ...(notice.startsWith("-") ? ["--"] : []), address, notice];
+    const timeoutMs = remainingMs?.();
+    // Bound both the host Incus process and the hc client running inside the control.
+    const r = await execMaybeTimed(ctx, hcArgv(container, args, timeoutMs), timeoutMs);
+    if (r.timedOut || (timeoutMs !== undefined && (r.code === 124 || r.code === 137))) {
+      throw new ForgeError(`delivery to ${container} timed out before acknowledgment`);
+    }
     if (r.code === 0) return sentTurn(container, r.stdout);
     const why = hcError(r);
-    if (why.includes("has finished")) throw new ForgeError(`${container} ${NO_SESSION}`);
+    if (why.includes("has finished")) throw new NoticeRefused(`${container} ${NO_SESSION}`, "absent");
     if (why.includes("is still starting") && attempt < SEND_ATTEMPTS) {
       await sleep(SEND_WAIT_MS);
       continue;
     }
-    throw new ForgeError(`delivery to ${container} failed: ${why || `exit code ${r.code}`}`);
+    const message = `delivery to ${container} failed: ${why || `exit code ${r.code}`}`;
+    if (r.code === 3 || r.code === 11) throw new NoticeRefused(message, "absent");
+    if (r.code === 9) throw new NoticeRefused(message, "blocked");
+    if (r.code === 10 || why.includes("is still starting")) throw new NoticeRefused(message);
+    throw new ForgeError(message);
   }
 }
 

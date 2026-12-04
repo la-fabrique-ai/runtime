@@ -1,6 +1,8 @@
-import { test, beforeEach, afterEach } from "node:test";
+import { test, before, after, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
@@ -8,6 +10,22 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { cmdTeam } from "../cli/lib/commands/team.ts";
 import { recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
 import { recordBase } from "../cli/lib/repo-base.ts";
+
+// These tests run a Linux host command directly on the developer's machine.
+// On macOS ask the kernel for the opened file's path via the inherited fd.
+if (process.platform === "darwin") {
+  const readlink = fs.readlinkSync;
+  before(() => {
+    mock.method(fs, "readlinkSync", (...args: Parameters<typeof readlink>) => {
+      const fd = typeof args[0] === "string" && args.length === 1 && /^\/proc\/self\/fd\/(\d+)$/.exec(args[0]);
+      if (!fd) return Reflect.apply(readlink, fs, args);
+      const script = "import fcntl, sys; sys.stdout.buffer.write(fcntl.fcntl(3, fcntl.F_GETPATH, bytes(1024)).split(bytes(1))[0])";
+      return execFileSync("python3", ["-c", script], { stdio: ["ignore", "pipe", "pipe", Number(fd[1])], encoding: "utf8" });
+    });
+    syncBuiltinESMExports();
+  });
+  after(() => { mock.restoreAll(); syncBuiltinESMExports(); });
+}
 
 let home: string;
 beforeEach(() => {
@@ -83,7 +101,7 @@ test("converge of a project converges the present members, never deletes a stray
   await assert.rejects(() => cmdTeam(project().ctx, ["converge", "web"]), /a project converges as a whole: forge team converge, without a team/);
 });
 
-const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' };
+const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' };
 // systemctl is-active sort en 3 pour un service en échec, et en écrit l'état.
 const ORCH_FAILED: ExecRule = { match: "systemctl is-active forge-orchestrator", code: 3, stdout: "failed\n" };
 const HELD = { kind: "dev", ticket: "T-1", subtask: "T-1.2", repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
@@ -324,7 +342,14 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
     ctx.out_lines.join("\n"));
   assert.ok(!ctx.calls.some((c) => c.includes("agent-control") && c.join(" ").includes("-- hc run ")));
 
-  const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 1 }, LIVE_IDLE]).ctx;
+  const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
+  const exec = none.exec;
+  none.exec = (argv, opts) => {
+    if (argv.includes("agent-control") && argv.includes("hc") && argv.includes("get") && opts?.timeoutMs !== undefined) {
+      return Promise.resolve({ code: 124, timedOut: true, stdout: "", stderr: "" });
+    }
+    return exec(argv, opts);
+  };
   assert.equal(await cmdTeam(none, ["converge"]), 0);
   assert.ok(none.calls.some((c) => c.join(" ").includes("exec agent-control") && c.join(" ").includes("-- hc run ")), none.calls.map((c) => c.join(" ")).join("\n"));
 });
@@ -469,25 +494,63 @@ const ORCH_IDS: ExecRule[] = [{ match: "id -u forge-orch", stdout: "1002\n" }, {
 const CLIENT_RULE = (added: number): ExecRule => ({ match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: `{"ok":true,"added":${added}}\n` });
 const PEER_INPUT = async () => JSON.stringify([{ key: "https://github.com/o/web/pull/1#comment-1", author: "alice", subtask: "T-1.1", where: null, text: "Rename it." }]);
 const typed = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes(" hc send "));
-const SENT: ExecRule = { match: "-- hc send --json agent", stdout: '{"turn":1}' };
+const IDENTITY: ExecRule = { match: "--input-type=module-typescript", stdout: JSON.stringify("00000000-0000-4000-8000-000000000001") };
+const SENT: ExecRule = { match: " hc send --json --if idle t7", stdout: '{"turn":1}' };
 
 test("team peer-comments types one line in the Pilot's session only when comments were added: the ticket id and a count", async () => {
-  const told = project(inControl(), [...ORCH_IDS, CLIENT_RULE(2), LIVE_IDLE, SENT]).ctx;
+  const told = project(inControl(), [...ORCH_IDS, CLIENT_RULE(2), LIVE_IDLE, IDENTITY, SENT]).ctx;
   assert.equal(await cmdTeam(told, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
-  assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { added: 2, pilot: "told" });
+  assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { added: 2, pilot: "told", pilotDelivery: "told" });
   const [line] = typed(told);
-  assert.ok(line?.endsWith("[forge] ticket T-1: 2 new peer comments on its pull requests (forge-team ticket T-1)"), line);
+  assert.ok(line?.endsWith("[forge] ticket T-1: 2 new peer comments. Read all peer comments on this ticket (forge-team ticket T-1)"), line);
   assert.ok(!line.includes("alice") && !line.includes("Rename") && !line.includes("https://"), line);
   const none = project(inControl(), [...ORCH_IDS, CLIENT_RULE(0), LIVE_IDLE]).ctx;
   assert.equal(await cmdTeam(none, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
   assert.deepEqual([JSON.parse(none.out_lines.at(-1)!), typed(none)], [{ added: 0, pilot: "nothing new" }, []]);
 });
 
+test("a status mismatch after recording comments still acknowledges the batch", async () => {
+  const ctx = project(inControl(), [...ORCH_IDS, CLIENT_RULE(2), LIVE_IDLE, IDENTITY, { match: " hc send", code: 10 }]).ctx;
+  assert.equal(await cmdTeam(ctx, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: 2, pilot: "not running", pilotDelivery: "not told" });
+  assert.equal(typed(ctx).length, 1);
+});
+
+test("a 509182f workstation can only announce delivery after a confirmed notice covering the whole import", async () => {
+  const item = JSON.parse(await PEER_INPUT())[0];
+  const batch = async (count: number, sendCode: number, added = count) => {
+    const ctx = project(inControl(), [...ORCH_IDS, CLIENT_RULE(added), LIVE_IDLE, IDENTITY, { ...SENT, code: sendCode }]).ctx;
+    assert.equal(await cmdTeam(ctx, ["peer-comments", "T-1"], { stdin: async () => JSON.stringify(Array(count).fill(item)) }), 0);
+    return JSON.parse(ctx.out_lines.at(-1)!);
+  };
+  const full = await batch(100, 0), missed = await batch(1, 255);
+  assert.deepEqual(full, { added: 100, pilot: "not running", pilotDelivery: "told" });
+  assert.deepEqual(missed, { added: 1, pilot: "not running", pilotDelivery: "unconfirmed" });
+  for (const replies of [[full, missed], [await batch(100, 10), missed]]) {
+    assert.ok(replies.every(r => r.pilot === "not running"));
+  }
+  const final = await batch(1, 0), partial = await batch(100, 0, 3), duplicate = await batch(1, 0, 0);
+  assert.deepEqual(partial, { added: 3, pilot: "not running", pilotDelivery: "told" });
+  assert.equal(duplicate.pilot, "nothing new");
+  // 509182f retains any "told", then falls back to "not running".
+  function legacy(replies: typeof full[]) {
+    let pilot = "nothing new";
+    for (const r of replies) {
+      if (r.pilot === "told" || (r.pilot === "not running" && pilot !== "told")) pilot = r.pilot;
+    }
+    return pilot;
+  }
+  assert.equal(legacy([full]), "not running");
+  assert.equal(legacy([full, partial, duplicate]), "not running");
+  assert.equal(legacy([partial, missed]), "not running");
+  assert.equal(legacy([await batch(100, 10), final]), "told");
+});
+
 test("team peer-comments with the Pilot's session exited types nothing, starts nothing, and says so", async () => {
   const exited: ExecRule = { match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' };
   const ctx = project(inControl(), [...ORCH_IDS, CLIENT_RULE(1), exited]).ctx;
   assert.equal(await cmdTeam(ctx, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
-  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: 1, pilot: "not running" });
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: 1, pilot: "not running", pilotDelivery: "not running" });
   assert.deepEqual(typed(ctx), []);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(" hc run ")));
 });
@@ -498,17 +561,19 @@ const GESTURE_CLIENT = (reply: object, code = 0): ExecRule => ({
   ...(code === 1 ? { stderr: `${(reply as { error?: string }).error}\n` } : {}),
 });
 const WAKE = "[forge] T-1: the human acted; read it with forge-team inbox T-1";
+// Le réveil d'un geste passe par l'envoi simple, sans vérifier la conversation.
+const WOKEN: ExecRule = { match: "-- hc send --json agent", stdout: '{"turn":1}' };
 const gesture = (req: object) => async () => JSON.stringify(req);
 const clones = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("git -C /workspace/") && c.includes("fetch origin"));
 const mirrors = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.startsWith("git ") && c.includes(".git"));
 
 test("team gesture: a reply that wakes types the fixed line once; one that does not types nothing", async () => {
-  const told = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, SENT]).ctx;
+  const told = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, WOKEN]).ctx;
   assert.equal(await cmdTeam(told, ["gesture"], { stdin: gesture({ op: "tell", id: "T-1", text: "Shorter, please.", gesture: "g-1" }) }), 0);
   assert.deepEqual(typed(told).map((c) => c.endsWith(WAKE)), [true]);
   assert.ok(!typed(told)[0]!.includes("Shorter"), typed(told)[0]);
   assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { version: 1, ticket: "T-1", already: false, phase: "spec-writing", wake: true, pilot: "told" });
-  const quiet = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "launched", wake: false, subtasks: ["T-1.1"] }), LIVE_IDLE, SENT]).ctx;
+  const quiet = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "launched", wake: false, subtasks: ["T-1.1"] }), LIVE_IDLE, WOKEN]).ctx;
   assert.equal(await cmdTeam(quiet, ["gesture"], { stdin: gesture({ op: "approve", id: "T-1", file: "split", revision: 1 }) }), 0);
   assert.deepEqual([typed(quiet), JSON.parse(quiet.out_lines.at(-1)!).pilot], [[], null]);
   await assert.rejects(cmdTeam(project(inControl()).ctx, ["gesture"], { stdin: gesture({ op: "shipped", id: "T-1" }) }), /not a gesture of a screen/);
@@ -516,7 +581,7 @@ test("team gesture: a reply that wakes types the fixed line once; one that does 
 
 test("team gesture: prepare brings the Pilot's clones up to date from the mirrors, never the origin; a dead session is started first", async () => {
   const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "interview", wake: true }),
-    { match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' }, SENT]);
+    { match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' }, WOKEN]);
   const inner = ctx.exec;
   let started = false;
   ctx.exec = async (argv, opts) => {
@@ -607,7 +672,7 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
   writeFileSync(join(src, "story.md"), "v2");
   writeArchive(tar, src, ["story.md"]);
   const client: ExecRule = { match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
-  const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, SENT]);
+  const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, IDENTITY, SENT]);
   assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual([out.change, out.tickets, out.pilot], [{ number: 1, tickets: ["T-3"] }, [{ ticket: "T-3", outcome: "stopped" }], "told"]);
@@ -618,7 +683,7 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
   assert.ok(!line.includes("story.md"), line);
 });
 
-test("team briefs-receive with the Pilot's session exited types nothing", async () => {
+for (const failedSend of [false, true]) test(`briefs-receive keeps the deposit after ${failedSend ? "a status mismatch" : "the Pilot exits"}`, async () => {
   const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
   const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
   const src = join(home, "src");
@@ -633,10 +698,14 @@ test("team briefs-receive with the Pilot's session exited types nothing", async 
   writeArchive(tar, src, ["story.md"]);
   const exited: ExecRule = { match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' };
   const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"outcome":"noted"}\n' };
-  const { ctx } = project(inControl(), [...ORCH_IDS, client, exited]);
+  const { ctx } = project(inControl(), [...ORCH_IDS, client, ...(failedSend ? [LIVE_IDLE, IDENTITY, { match: " hc send", code: 10 }] : [exited])]);
   assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
-  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "not running");
-  assert.deepEqual(typed(ctx), []);
+  const reply = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.equal(reply.pilot, "not running");
+  assert.equal(reply.pilotDelivery, failedSend ? "not told" : "not running");
+  assert.equal(readFileSync(join(store, "shop/story.md"), "utf8"), "v2");
+  if (failedSend) assert.equal(typed(ctx).length, 1);
+  else assert.deepEqual(typed(ctx), []);
 });
 
 // Plan d des briefs, tâche 1 : l'hôte rend la liste des tickets, un ticket entier et un brief, en JSON.

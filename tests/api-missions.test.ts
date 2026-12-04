@@ -67,7 +67,7 @@ function setup(rules: ExecRule[] = []): void {
       if (verb === "get") {
         ctx.calls.push(argv);
         const state = sessions[container] ?? "none";
-        if (state === "none") return { code: 1, stdout: "", stderr: "no such terminal" };
+        if (state === "none") return { code: 3, stdout: "", stderr: '{"error":{"kind":"not_found"}}' };
         return { code: 0, stdout: JSON.stringify(
           state === "exited" ? { state: "finished", exit_code: 0, status: null }
             : state === "lost" ? { argv: ["/bin/bash"], state: "live", status: null }

@@ -16,7 +16,8 @@ import { Journal, journalPath } from "../api/journal.ts";
 import { SUMMARY_ALLOWED } from "../api/protocol.ts";
 import { isLive, sessionState, typeNotice } from "../hc-session.ts";
 import { configPath } from "../paths.ts";
-import { projectMemberNamed } from "../project.ts";
+import { tellPilot } from "../pilot.ts";
+import { CONTROL, projectMemberNamed } from "../project.ts";
 import { validateContainerName } from "../validate.ts";
 
 const USAGE = "Usage: forge notify <container> memory-kill --pid <n> --rss-kib <n>   (the process name on stdin)";
@@ -68,7 +69,11 @@ export async function cmdNotify(
   // tapé ni journalisé, et ce n'est pas une erreur : le surveillant ne l'attend pas.
   if (!isLive(await sessionState(ctx, container))) return 0;
   const notice = memoryKillNotice(pid, await (opts.stdin ?? readName)(), rssKib);
-  await typeNotice(ctx, container, notice);
+  if (container === CONTROL) {
+    const delivery = await tellPilot(ctx, notice);
+    if (delivery === "unconfirmed") throw new ForgeError("Pilot memory notice delivery unconfirmed");
+    if (delivery !== "told") return 0;
+  } else await typeNotice(ctx, container, notice);
   Journal.open(journalPath()).append({
     caller: "forge", op: "notify", to: container, task: null, outcome: "ok", error: null, summary: notice, text: null,
   }, new Date(), 0);
