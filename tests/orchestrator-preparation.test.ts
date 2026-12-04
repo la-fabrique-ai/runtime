@@ -259,3 +259,38 @@ test("inbox: what the human wrote stays in news until the Pilot writes, however 
   assert.deepEqual(texts(again), ["[forge change] spec 1\nSay 25 rows."]);
   assert.equal(again.since, (again.preparation as { pilotWroteAt: string }).pilotWroteAt);
 });
+
+type Line = { id: string; awaits: string | null; waitingSince: string | null; preparing: string | null; pilot: { state: string; on: string | null } | null };
+const lineOf = async (d: ChannelDeps) => ((await pilot(d, { op: "tickets" })) as unknown as { tickets: Line[] }).tickets.find((t) => t.id === "T-1")!;
+
+test("the list says what a prepared ticket waits for: question, spec-request, spec-approval; preparing and pilot", async () => {
+  const { d, tickets } = await setup();
+  await human(d, { op: "prepare", id: "T-1" });
+  const fresh = await lineOf(d);
+  assert.deepEqual([fresh.awaits, fresh.preparing, fresh.pilot], [null, "interview", { state: "working", on: "questions", since: (await tickets.getPreparation({ ticket: "T-1" }))!.at }]);
+  await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS });
+  const asked = await lineOf(d);
+  const q1 = (await tickets.listRequests({ ticket: "T-1" }))[0]!;
+  assert.deepEqual([asked.awaits, asked.waitingSince, asked.pilot!.state], ["question", q1.at, "waiting"]);
+  await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0 });
+  await human(d, { op: "answer", id: "T-1", request: "2", accept: true, revision: 0 });
+  await pilot(d, { op: "inbox", id: "T-1" });
+  await pilot(d, { op: "end-interview", id: "T-1" });
+  assert.equal((await lineOf(d)).awaits, "spec-request");
+  await human(d, { op: "spec-request", id: "T-1" });
+  assert.deepEqual([(await lineOf(d)).awaits, (await lineOf(d)).pilot!.on], [null, "spec"]);
+  await pilot(d, { op: "propose-spec", id: "T-1", text: "s", note: "n" });
+  const review = await lineOf(d);
+  assert.deepEqual([review.awaits, review.waitingSince, review.preparing], ["spec-approval", (await tickets.listRevisions({ ticket: "T-1" }))[0]!.at, "spec-review"]);
+  // Un ticket du terminal : ni préparation ni Pilote.
+  const other = await tickets.createTicket({ title: "Other", description: "d", repositories: [{ name: "web", base: "main" }] });
+  const plain = ((await pilot(d, { op: "tickets" })) as unknown as { tickets: Line[] }).tickets.find((t) => t.id === other.id)!;
+  assert.deepEqual([plain.preparing, plain.pilot], [null, null]);
+});
+
+test("the ticket verb gives the Pilot's questions and every version, beside requests", async () => {
+  const { d } = await setup();
+  await toSpecReview(d);
+  const t = await pilot(d, { op: "ticket", id: "T-1" }) as unknown as { questions: { id: string }[]; revisions: { file: string; revision: number }[]; requests: unknown[] };
+  assert.deepEqual([t.questions.map((q) => q.id), t.revisions.map((r) => [r.file, r.revision]), t.requests], [["1", "2"], [["spec", 1]], []]);
+});

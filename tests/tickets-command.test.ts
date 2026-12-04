@@ -146,7 +146,7 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
     awaits: "answer", working: [{ subtask: "T-2.1", executor: "agent-executor-1", kind: "dev" }, { subtask: "T-2.2", executor: null, kind: "dev" }] };
   const good = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [ok], problems: [] }))] });
   assert.equal(await cmdTickets(good, [], { host: "forge-local", json: true }), 0);
-  for (const bad of [{ awaits: "later" }, { working: [{ subtask: "T-2.1; rm", executor: null, kind: "dev" }] },
+  for (const bad of [{ awaits: "Later!" }, { working: [{ subtask: "T-2.1; rm", executor: null, kind: "dev" }] },
     { working: [{ subtask: "T-2.1", executor: "../x", kind: "dev" }] }, { working: [{ subtask: "T-2.1", executor: null, kind: "nap" }] },
     { heldReason: "tired" }]) {
     const ctx = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [{ ...ok, ...bad }], problems: [] }))] });
@@ -169,6 +169,41 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
   await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", held("bored"))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
   const okLine = { ...ok, held: true, heldReason: "two-kos" };
   assert.equal(await cmdTickets(fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [okLine], problems: [] }))] }), [], { host: "forge-local", json: true }), 0);
+});
+
+// Lot 4 : une valeur d'awaits inconnue se montre, la préparation se lit, une version aussi.
+test("an awaits this forge does not know is shown, never refused; the four of a preparation have their words", async () => {
+  const t = (awaits: string) => ({ id: "T-7", title: "Prep", status: "spec", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+    awaits, preparing: "interview", pilot: { state: "waiting", on: null, since: "2026-12-04T09:00:00.000Z" } });
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [t("question"), { ...t("spec-approval"), id: "T-8" }, { ...t("tea-time"), id: "T-9" }], problems: [] }))] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /T-7 .*waits for your answers to the Pilot's questions/);
+  assert.match(out, /T-8 .*waits for your approval of the spec/);
+  assert.match(out, /T-9 .*waits for you \(tea-time\)/);
+});
+
+test("forge ticket --json checks a preparation; forge ticket <id> revision spec 1 reads one version", async () => {
+  const prep = { phase: "spec-review", since: "2026-12-04T09:12:00.000Z", openedBy: null, interviewEnded: true,
+    pilot: { state: "waiting", on: null, since: "2026-12-04T09:12:00.000Z" },
+    questions: [{ id: "1", text: "Rows?", context: "c", recommended: "20", answer: "20", revision: 1, at: "2026-12-04T08:00:00.000Z", answeredAt: "2026-12-04T08:30:00.000Z", answeredBy: null }],
+    spec: { revisions: [{ revision: 1, writtenAt: "2026-12-04T09:12:00.000Z", note: "n", approvedAt: null, approvedBy: null }], text: "# Spec" },
+    split: { revisions: [], items: null } };
+  const whole = (p: unknown) => line({ ...JSON.parse(WHOLE), preparation: p });
+  assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(prep))] }), "T-3", { host: "forge-local", json: true }), 0);
+  assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(null))] }), "T-3", { host: "forge-local", json: true }), 0);
+  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole({ ...prep, phase: 4 }))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+  const shown = fakeContext({ rules: [hostSays("ticket-read", whole(prep))] });
+  assert.equal(await cmdTicket(shown, "T-3", { host: "forge-local" }), 0);
+  assert.match(shown.out_lines.join("\n"), /Preparation: spec-review/);
+  const v = { ticket: "T-3", file: "split", revision: 1, text: null, items: [{ repository: "web", title: "The pager", text: "Add it.", covers: ["20 rows"] }],
+    note: "Two steps.", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null };
+  const r = fakeContext({ rules: [hostSays("revision-read", line(v))] });
+  assert.equal(await cmdTicket(r, "T-3", { host: "forge-local", json: true, revision: { file: "split", n: "1" } }), 0);
+  assert.deepEqual(JSON.parse(r.out_lines.at(-1)!), { version: 1, ...v });
+  const text = fakeContext({ rules: [hostSays("revision-read", line(v))] });
+  assert.equal(await cmdTicket(text, "T-3", { host: "forge-local", revision: { file: "split", n: "1" } }), 0);
+  assert.match(text.out_lines.join("\n"), /The pager[\s\S]*covers: 20 rows/);
 });
 
 // #240, lot 2 : base, baseBranch et repository dans le détail, vérifiés comme dans la liste.
@@ -226,7 +261,7 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
   for (const [top, sub] of [[{}, {}], [{ waitingSince: null, awaits: null }, { title: null, runs: [{ ...run, endedAt: null, outcome: null }] }]] as const) {
     assert.equal(await cmdTicket(one(whole(top, sub)), "T-3", { host: "forge-local", json: true }), 0, JSON.stringify([top, sub]));
   }
-  for (const [top, sub] of [[{ awaits: "lunch" }, {}], [{ waitingSince: "x" }, {}], [{}, { title: 3 }], [{}, { title: "two\nlines" }],
+  for (const [top, sub] of [[{ awaits: 3 }, {}], [{ waitingSince: "x" }, {}], [{}, { title: 3 }], [{}, { title: "two\nlines" }],
     [{}, { runs: [{ ...run, kind: "nap" }] }], [{}, { runs: [{ ...run, outcome: "won" }] }], [{}, { runs: [{ ...run, executor: "../x" }] }],
     [{}, { runs: [{ ...run, startedAt: "now" }] }], [{}, { runs: [{ ...run, endedAt: null }] }]] as const) {
     await assert.rejects(cmdTicket(one(whole(top, sub)), "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify([top, sub]));

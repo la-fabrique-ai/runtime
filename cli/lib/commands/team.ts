@@ -30,10 +30,13 @@ import {
   convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
-import { isTicketId, TICKET_STATUSES, type Comment, type Request, type Run, type Subtask, type Ticket } from "../tickets/model.ts";
+import {
+  isTicketId, TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket,
+} from "../tickets/model.ts";
+import { preparationReading } from "../orchestrator/preparation.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
 import { mergedOf } from "../orchestrator/merged.ts";
-import { awaitsOf, waitingSince } from "../orchestrator/waiting.ts";
+import { awaitsAndSince } from "../orchestrator/waiting.ts";
 import { stackOf } from "../orchestrator/rule.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { randomUUID } from "node:crypto";
@@ -94,7 +97,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "brief-read", "repositories",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
   "project-read", "project-write", "repo-check",
 ];
 
@@ -154,6 +157,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "tickets-read": return ticketsRead(ctx, p, args.slice(1));
     case "repositories": return repositories(ctx, p);
     case "ticket-read": return ticketRead(ctx, p, a);
+    case "revision-read": return revisionRead(ctx, a, b, args[3]);
     case "brief-read": return briefRead(ctx, p, a);
     default: return uploadPack(ctx, p, a);
   }
@@ -793,8 +797,13 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   const reply = t as {
     ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null }[];
     problems?: { text: string; retryAt: string | null }[];
+    // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
+    preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
+  const prep = reply.preparation ?? null;
+  const questions = reply.questions ?? [];
+  const revisions = reply.revisions ?? [];
   const comments = ticketComments(id, t);
   const store = briefsDir(p);
   const tk = reply.ticket;
@@ -807,8 +816,8 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
   // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
   const held = heldForHuman(tk, comments);
-  const open = reply.requests.filter((r) => r.answer === null);
-  const awaits = awaitsOf(tk.status, open.length, held);
+  // Les demandes des développeurs (`requests`) et les questions du Pilote : ce qu'attend sa préparation passe avant.
+  const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
   // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
   const runs = reply.runs ?? [];
   ctx.out(JSON.stringify({
@@ -819,7 +828,7 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
-    awaits, waitingSince: waitingSince(awaits, open, comments),
+    awaits, waitingSince,
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
@@ -828,13 +837,32 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
       runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
     requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
     // La sous-tâche que la base garde (#240, lot 3) ; null pour un commentaire d'avant.
-    comments: comments.map((c) => ({ id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text })),
+    // `gesture` et `by` : ceux d'un texte de l'humain sur un écran (lot 4), null sinon.
+    comments: comments.map((c) => ({
+      id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text, gesture: c.gesture ?? null, by: c.by ?? null,
+    })),
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],
     // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
     qa: qaPasses(comments),
+    // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
+    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
   }));
+  return 0;
+}
+
+// `forge team revision-read <ticket> <spec|split> <n>` : une version entière (lot 4, §7).
+async function revisionRead(ctx: Context, raw: string | undefined, file: string | undefined, n: string | undefined): Promise<number> {
+  const id = requireTicketId(raw);
+  if ((file !== "spec" && file !== "split") || n === undefined || !/^[1-9][0-9]{0,8}$/.test(n)) {
+    throw new ForgeError("forge team revision-read <ticket> <spec|split> <n>: a file and a revision number");
+  }
+  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
+  if (typeof t === "number") return t;
+  const v = ((t as { revisions?: Revision[] }).revisions ?? []).find((r) => r.file === file && r.revision === Number(n));
+  if (v === undefined) throw new ForgeError(`${id} has no ${file} revision ${n}`);
+  ctx.out(JSON.stringify({ version: 1, ...v }));
   return 0;
 }
 

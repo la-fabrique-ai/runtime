@@ -594,12 +594,45 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "preparation"]);
+  assert.equal(out.preparation, null);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
   assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "title", "text", "runs"]);
   assert.deepEqual([out.held, out.lastQa, out.requests, out.comments, out.qa], [false, null, [], [], []]);
+});
+
+// Lot 4 : un ticket préparé sur un écran, tel que le canal le rend.
+const PREP = { ticket: "T-1", phase: "spec-review", at: "2026-12-04T09:12:00.000Z", openedBy: "Ada", interviewEndedAt: "2026-12-04T09:00:00.000Z",
+  pilotReadAt: "2026-12-04T09:10:00.000Z", pilotWroteAt: "2026-12-04T09:12:00.000Z" };
+const QUESTION = { id: "1", ticket: "T-1", subtask: null, text: "How many rows?", recommended: "20", answer: "20", at: "2026-12-04T08:00:00.000Z",
+  context: "None in the brief.", revision: 1, answeredAt: "2026-12-04T08:30:00.000Z", answeredBy: "Ada" };
+const SPEC_V1 = { ticket: "T-1", file: "spec", revision: 1, text: "# Spec\n", items: null, note: "From the answers.", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null };
+
+test("team ticket-read gives a prepared ticket's preparation: phase, questions, versions, the Pilot's state; awaits spec-approval", async () => {
+  const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, status: "spec" }, subtasks: [], preparation: PREP, questions: [QUESTION], revisions: [SPEC_V1],
+    comments: [{ id: "000001", ticket: "T-1", author: "human", kind: "message", subtask: null, at: "2026-12-04T09:05:00.000Z", text: "Hi", gesture: "g-1", by: "Ada" }] };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.awaits, out.waitingSince, out.requests], ["spec-approval", SPEC_V1.at, []]);
+  assert.deepEqual(out.comments[0], { id: "000001", author: "human", kind: "message", subtask: null, at: "2026-12-04T09:05:00.000Z", text: "Hi", gesture: "g-1", by: "Ada" });
+  assert.deepEqual(out.preparation, {
+    phase: "spec-review", since: PREP.at, openedBy: "Ada", interviewEnded: true,
+    pilot: { state: "waiting", on: null, since: PREP.pilotWroteAt },
+    questions: [{ id: "1", text: "How many rows?", context: "None in the brief.", recommended: "20", answer: "20", revision: 1, at: QUESTION.at, answeredAt: QUESTION.answeredAt, answeredBy: "Ada" }],
+    spec: { revisions: [{ revision: 1, writtenAt: SPEC_V1.at, note: "From the answers.", approvedAt: null, approvedBy: null }], text: "# Spec\n" },
+    split: { revisions: [], items: null },
+  });
+  const v = project(inControl(), [{ match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) }]).ctx;
+  assert.equal(await cmdTeam(v, ["revision-read", "T-1", "spec", "1"]), 0);
+  assert.deepEqual(JSON.parse(v.out_lines.at(-1)!), { version: 1, ticket: "T-1", file: "spec", revision: 1, text: "# Spec\n", items: null,
+    note: "From the answers.", at: SPEC_V1.at, approvedAt: null, approvedBy: null });
+  await assert.rejects(cmdTeam(project(inControl(), [{ match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) }]).ctx, ["revision-read", "T-1", "spec", "2"]), /T-1 has no spec revision 2/);
 });
 
 test("team brief-read gives a set's files, or one file whose text is null when it is not text; ../x is refused", async () => {
@@ -716,7 +749,7 @@ test("team ticket-read gives each comment the sub-task the base keeps, or null",
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual(out.comments.map((c: { id: string; subtask: string | null }) => [c.id, c.subtask]), [["000001", null], ["000002", "T-1.3"], ["000003", null]]);
-  assert.deepEqual(Object.keys(out.comments[0]), ["id", "author", "kind", "subtask", "at", "text"]);
+  assert.deepEqual(Object.keys(out.comments[0]), ["id", "author", "kind", "subtask", "at", "text", "gesture", "by"]);
 });
 
 // #240, lot 3 : depuis quand le ticket a changé et attend, et chaque sous-tâche avec son titre et ses passages.

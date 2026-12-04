@@ -5,17 +5,27 @@
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
-import { readTicketWhole, readTickets, Unreachable, type Stuck, type TicketLine } from "../laptop/reading.ts";
+import { readRevision, readTicketWhole, readTickets, Unreachable, type Stuck, type TicketLine } from "../laptop/reading.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 
-export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split" };
+export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split"; revision?: { file: string; n: string } };
 
 const p = (s: string) => printableText(s);
+
+// What a prepared ticket waits for (lot 4), in words.
+const PREPARATION_WAITS: Record<string, string> = {
+  question: "waits for your answers to the Pilot's questions", "spec-request": "waits for you to ask for the spec",
+  "spec-approval": "waits for your approval of the spec", "split-approval": "waits for your approval of the split",
+};
+const KNOWN_AWAITS = ["answer", "review", "merge"];
 
 // What waits for the human, by order of precedence; null: nothing.
 export function waitsFor(t: TicketLine): string | null {
   if (t.held) return "waits for you after two failed QAs";
+  if (typeof t.awaits === "string" && Object.hasOwn(PREPARATION_WAITS, t.awaits)) return PREPARATION_WAITS[t.awaits]!;
+  // A value of a newer host: shown as it is, never dropped.
+  if (typeof t.awaits === "string" && !KNOWN_AWAITS.includes(t.awaits)) return `waits for you (${p(t.awaits)})`;
   if (t.waiting > 0) return `waits for ${t.waiting} ${t.waiting === 1 ? "answer" : "answers"}`;
   if (t.status === "human-review") return "waits for your review";
   if (t.status === "pr-review") return "waits for the merge";
@@ -87,6 +97,29 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     if (picked === null) return 2;
     id = picked;
   }
+  const version = opts.revision;
+  if (version !== undefined) {
+    if ((version.file !== "spec" && version.file !== "split") || !/^[1-9][0-9]{0,8}$/.test(version.n)) {
+      throw new ForgeError("forge ticket <id> revision takes spec or split and a revision number: forge ticket T-3 revision spec 2");
+    }
+    return guarded(ctx, async () => {
+      const { raw, reply: v } = await readRevision(ctx, host, id!, version.file, version.n);
+      if (opts.json) {
+        ctx.out(raw);
+        return 0;
+      }
+      ctx.out(`${id}, ${v.file} revision ${v.revision}${v.approvedAt === null ? "" : ` (approved${v.approvedBy === null ? "" : ` by ${p(v.approvedBy)}`})`}`);
+      ctx.out(`  ${p(v.note)}`);
+      ctx.out("");
+      if (v.text !== null) for (const l of p(v.text).replace(/\n$/, "").split("\n")) ctx.out(l);
+      for (const [i, it] of (v.items ?? []).entries()) {
+        ctx.out(`${i + 1}. ${p(it.title)} (${p(it.repository)})`);
+        for (const c of it.covers) ctx.out(`   covers: ${p(c)}`);
+        for (const l of p(it.text).replace(/\n$/, "").split("\n")) ctx.out(`   ${l}`);
+      }
+      return 0;
+    });
+  }
   return guarded(ctx, async () => {
     const { raw, reply } = await readTicketWhole(ctx, host, id);
     if (opts.json) {
@@ -101,7 +134,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     }
     const t = reply.ticket;
     const line: TicketLine = {
-      id: t.id, title: t.title, status: t.status, priority: t.priority, held: reply.held, lastQa: reply.lastQa, prs: [],
+      id: t.id, title: t.title, status: t.status, priority: t.priority, held: reply.held, lastQa: reply.lastQa, prs: [], awaits: reply.awaits ?? null,
       waiting: reply.requests.filter((r) => r.answer === null).length, subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
     };
     const w = waitsFor(line);
@@ -109,6 +142,24 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     for (const l of stuckLines(reply.problems)) ctx.out(l);
     ctx.out("");
     for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
+    const prep = reply.preparation ?? null;
+    if (prep !== null) {
+      // A ticket prepared on a screen (lot 4): its phase, who owes the next step, its questions and versions.
+      ctx.out("");
+      const who = prep.pilot.state === "working" ? `the Pilot works on the ${prep.pilot.on ?? "ticket"}` : "waits for you";
+      ctx.out(`Preparation: ${p(prep.phase)} (${prep.phase === "launched" ? "launched" : who})`);
+      for (const q of prep.questions) {
+        ctx.out(`  question ${q.id} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
+        ctx.out(q.answer === null
+          ? `    proposed: ${p(q.recommended ?? "")}  (forge answer ${t.id} ${q.id} --accept --revision ${q.revision})`
+          : `    answer: ${p(q.answer.split("\n", 1)[0] ?? "")}`);
+      }
+      for (const file of ["spec", "split"] as const) {
+        for (const v of prep[file].revisions) {
+          ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}  (forge ticket ${t.id} revision ${file} ${v.revision})`);
+        }
+      }
+    }
     if (reply.briefs.length > 0) {
       ctx.out("");
       ctx.out("Briefs:");

@@ -32,7 +32,7 @@ import {
 } from "./preparation.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "./verdicts.ts";
-import { awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "./waiting.ts";
+import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "./waiting.ts";
 import { activeSubtask, RuleError, stackOf } from "./rule.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
@@ -409,6 +409,20 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         }
       }));
       const waiting = open.map((x) => x.length);
+      // La préparation d'un ticket préparé sur un écran (lot 4, §7) : ses
+      // questions et ses versions, pour `awaits`, `preparing` et `pilot`.
+      const prepOf = await Promise.all(r.tickets.map(async (t) => {
+        try {
+          const prep = await tickets.getPreparation({ ticket: t.id });
+          if (prep === null) return null;
+          const [requests, revisions] = await Promise.all([tickets.listRequests({ ticket: t.id }), tickets.listRevisions({ ticket: t.id })]);
+          return { prep, requests, revisions };
+        } catch (e) {
+          if (!(e instanceof ConnectorError)) throw e;
+          problems.push(e.message.startsWith(`${t.id}:`) ? e.message : `${t.id}: ${e.message}`);
+          return null;
+        }
+      }));
       // `held` : en human-review après deux QA en échec (la borne de la boucle) ;
       // `lastQa` : le dernier verdict ; `prs` et les comptes de sous-tâches, pour
       // qu'une lecture depuis la machine de l'humain se fasse en un appel (plan d).
@@ -468,11 +482,18 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         // `repositories` : ses dépôts, que forge project lit avant d'en retirer un.
         // `updatedAt` et `waitingSince` (#240, lot 3) : dits par la base, jamais par un développeur.
         tickets: r.tickets.map((t, i) => {
-          const awaits = awaitsOf(t.status, waiting[i]!, more[i]!.held);
+          const comments = commentsOf.get(t.id) ?? [];
+          const p = prepOf[i]!;
+          let awaits = awaitsOf(t.status, waiting[i]!, more[i]!.held);
+          let since = waitingSince(awaits, open[i]!, comments);
+          if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, p.requests, p.revisions, comments));
           return {
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
-            awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: waitingSince(awaits, open[i]!, commentsOf.get(t.id) ?? []),
+            awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
+            // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
+            preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
+            pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
           };
         }),
         problems: [...now.map(problemText), ...problems],
@@ -487,9 +508,12 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // `requests` : celles des développeurs (décision 95) ; `preparation` : celle d'un
       // ticket préparé sur un écran, que forge pilot lit (décision 84), ou null.
       const preparation = await tickets.getPreparation({ ticket: id });
+      // Les questions du Pilote et les versions, que la lecture de l'hôte rend dans `preparation`.
+      const revisions = await tickets.listRevisions({ ticket: id });
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
       const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
-      return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation };
+      return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
+        questions: questionsOf(requests), revisions };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
@@ -908,9 +932,9 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<Channe
 // position compte les sous-tâches du même dépôt. Une pile interrompue reprend :
 // les sous-tâches déjà là doivent être le début de la liste (même dépôt, même
 // texte, dans l'ordre), les autres sont créées, puis le ticket passe `dev`.
-async function createStack(d: ChannelDeps, id: string, items: StackItem[], also: TicketStatus[] = []): Promise<ChannelReply> {
+async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Promise<ChannelReply> {
   const { tickets } = d;
-  const ticket = await inSpec(tickets, id, "a stack is created", also);
+  const ticket = await inSpec(tickets, id, "a stack is created");
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`create-stack: ${id} does not declare the repository ${unknown.repository}`);
