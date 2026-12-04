@@ -7,7 +7,9 @@ import type { Request } from "../tickets/model.ts";
 
 const MARK = "[forge brief] change ";
 
-export const isBriefChange = (r: Request): boolean => r.text.startsWith(MARK);
+// Toujours sur une sous-tâche : une question du Pilote (lot 4), sans sous-tâche,
+// n'en est jamais une, quel que soit son texte.
+export const isBriefChange = (r: Request): boolean => r.subtask !== null && r.text.startsWith(MARK);
 
 // Le numéro du changement que nomme la première ligne d'un texte, ou null.
 export function briefChangeOf(text: string): number | null {

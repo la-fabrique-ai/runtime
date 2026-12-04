@@ -89,10 +89,22 @@ export async function cmdPilot(ctx: Context, args: string[], opts: { fresh?: boo
   const id = ticketArg(args);
   const p = loadConfig(configPath()).project;
   if (p === null) throw new ForgeError(`no project in ${configPath()}: declare "project" there first (see docs/project.md).`);
-  const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id], { timeoutMs: TICKET_MS });
+  const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id, "--json"], { timeoutMs: TICKET_MS });
   if (r.timedOut || r.code !== 0) {
     const why = r.timedOut ? `no answer from the control container in ${TICKET_MS / 1000} s` : r.stderr.trim().split("\n")[0] || `exit code ${r.code}`;
     throw new ForgeError(`ticket ${id}: ${why}`);
+  }
+  // Décision 84 : un ticket préparé sur un écran, jusqu'à son lancement, ne s'ouvre
+  // pas dans le terminal. Un contrôle d'avant le lot 4 ne dit aucune préparation.
+  let phase: unknown = null;
+  try {
+    phase = (JSON.parse(r.stdout) as { preparation?: { phase?: unknown } | null }).preparation?.phase ?? null;
+  } catch {
+    throw new ForgeError(`ticket ${id}: the control container answered something that is not JSON`);
+  }
+  if (phase !== null && phase !== "launched") {
+    throw new ForgeError(`${id} is prepared on a screen (phase ${typeof phase === "string" ? phase : "unknown"}): it goes on there, not in the Pilot's terminal; ` +
+      "its terminal stays readable from Herdr App");
   }
   for (const repo of Object.keys(p.repositories)) await refreshOriginMirror(ctx, p, repo);
   await refreshPilotClones(ctx, Object.keys(p.repositories));

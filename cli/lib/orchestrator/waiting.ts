@@ -4,6 +4,11 @@
 import { isIsoDate, type Comment, type Request } from "../tickets/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 
+// Une demande d'un développeur (ou l'arrêt d'un brief changé) : sur une
+// sous-tâche. Une question du Pilote n'en a pas (lot 4) : elle ne retient
+// aucune sous-tâche et n'entre pas dans `requests` d'une lecture (décision 95).
+export const fromDeveloper = (r: Request): boolean => r.subtask !== null;
+
 export type Awaits = "answer" | "review" | "merge" | null;
 
 // Retenu après deux QA, une revue ; une demande sans réponse ; la revue ; la
