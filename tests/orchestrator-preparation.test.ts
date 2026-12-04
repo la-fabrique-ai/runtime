@@ -211,3 +211,14 @@ test("decision 84: open, write-mission, create-stack and answer-request are refu
   assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: r.id, text: "10" })).ok, true);
   assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: "1", text: "x" })).ok, false, "never a question of the Pilot");
 });
+
+test("a question of the Pilot written like a brief change is not one: brief-changed still stops the ticket", async () => {
+  const { d, tickets } = await setup();
+  await tickets.openRequest({ ticket: "T-1", text: "[forge brief] change 1", context: "c" });
+  await tickets.answerRequest({ ticket: "T-1", id: "1", text: "x" });
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
+  const r = await human(d, { op: "brief-changed", id: "T-1", change: 1, paths: ["shop/a.md"] });
+  assert.deepEqual([r.ok, r.outcome], [true, "stopped"]);
+  assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).filter((q) => q.subtask === "T-1.1").length, 1);
+});

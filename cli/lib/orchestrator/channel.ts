@@ -792,7 +792,7 @@ async function briefChanged(d: ChannelDeps, id: string, change: unknown, paths: 
   const t = await tickets.getTicket({ id });
   if (t.status === "done" || t.status === "cancelled") return { ok: true, outcome: "ignored" };
   const requests = await tickets.listRequests({ ticket: id });
-  if (requests.some((r) => briefChangeOf(r.text) === change)) return { ok: true, outcome: "stopped" };
+  if (requests.some((r) => isBriefChange(r) && briefChangeOf(r.text) === change)) return { ok: true, outcome: "stopped" };
   const { comments } = await tickets.listComments({ ticket: id });
   if (comments.some((c) => c.author === "orchestrator" && briefChangeOf(c.text) === change)) return { ok: true, outcome: "noted" };
   const text = briefChangeText(change, paths as string[]);
