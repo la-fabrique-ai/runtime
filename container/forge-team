@@ -49,7 +49,14 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs} on stdin)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
        forge-team write-brief <set> <path>                  (the Markdown text on stdin)
-       forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)`;
+       forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
+  on a ticket prepared on a screen (forge prepare):
+       forge-team inbox <id>                                (read it before you act; JSON)
+       forge-team ask <id>                                  (a JSON array of {text, context, recommended} on stdin; [] for none)
+       forge-team end-interview <id>
+       forge-team propose-spec <id> --note-file <file>      (the spec on stdin)
+       forge-team ack <id>
+       forge-team propose-split <id> --note-file <file>     (a JSON array of {repository, title, text, covers} on stdin)`;
 const USAGE = CONTROL ? CONTROL_USAGE : EXECUTOR_USAGE;
 
 function usage(message) {
@@ -135,6 +142,38 @@ function controlRequest(command, args) {
       }
       if (typeof t !== "object" || t === null || Array.isArray(t)) usage(shape);
       return { op: "create-ticket", from: args[0], title: t.title, text: t.text };
+    }
+    case "inbox":
+    case "end-interview":
+    case "ack":
+      exactly(1, "a ticket id");
+      return { op: command, id: args[0] };
+    case "ask": {
+      exactly(1, "a ticket id");
+      const shape = "ask reads a JSON array of {text, context, recommended} on stdin ([] when nothing changes)";
+      let questions;
+      try {
+        questions = JSON.parse(readStdin("list of questions"));
+      } catch {
+        usage(shape);
+      }
+      if (!Array.isArray(questions)) usage(shape);
+      return { op: "ask", id: args[0], questions };
+    }
+    case "propose-spec":
+    case "propose-split": {
+      if (args.length !== 3 || args[1] !== "--note-file") usage(`${command} takes a ticket id and --note-file <file>`);
+      const note = readFile(args[2], "note file").replace(/[\r\n]+$/, "");
+      if (command === "propose-spec") return { op: command, id: args[0], text: readStdin("spec"), note };
+      const shape = "propose-split reads a JSON array of {repository, title, text, covers} on stdin";
+      let subtasks;
+      try {
+        subtasks = JSON.parse(readStdin("list of sub-tasks"));
+      } catch {
+        usage(shape);
+      }
+      if (!Array.isArray(subtasks)) usage(shape);
+      return { op: command, id: args[0], subtasks, note };
     }
     case "cancel-subtasks":
       if (args.length < 2) usage("cancel-subtasks takes a ticket id and the sub-tasks to cancel");
@@ -295,6 +334,8 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) {
         return w(JSON.stringify({
           ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
+          // Un ticket préparé sur un écran (forge pilot le refuse avant son lancement), ou null.
+          preparation: reply.preparation ?? null,
           // Ce qui bloque le ticket au dernier tour (forge ticket <id> le montre).
           problems: reply.problems ?? [],
         }));
@@ -359,6 +400,17 @@ function printControl(req, reply) {
       return;
     case "cancel-subtasks":
       w(`ok ${reply.cancelled.join(" ")}`);
+      return;
+    case "inbox": {
+      const { ok: _ok, ...read } = reply;
+      return w(JSON.stringify(read, null, 2));
+    }
+    case "ask":
+      w(reply.opened.length === 0 ? "ok (no question opened)" : `ok ${reply.opened.join(" ")}`);
+      return;
+    case "propose-spec":
+    case "propose-split":
+      w(`ok revision ${reply.revision}`);
       return;
     case "write-brief":
       // Les tickets qui pointent vers ce fichier : le Pilote s'en occupe dans la même conversation.

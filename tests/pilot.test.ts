@@ -20,7 +20,8 @@ const state = (s: string): ExecRule => s === "none"
 function setup(rules: ExecRule[]) {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", CONTROL, { status: "Running" });
-  const ctx = fakeContext({ incus: fake, rules });
+  // Le ticket lu en JSON, sans préparation, sauf règle du test.
+  const ctx = fakeContext({ incus: fake, rules: [...rules, { match: "forge-team ticket ", stdout: '{"preparation":null}' }] });
   const inner = ctx.exec;
   let started = false;
   ctx.exec = async (argv, opts) => {
@@ -103,7 +104,7 @@ test("forge pilot T-3: the ticket asked to the channel, each mirror refreshed, t
   const ctx = setup([state("idle"), SENT]);
   assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0);
   const l = lines(ctx);
-  const ticket = l.findIndex((c) => c.includes(`exec ${CONTROL} --user 1001`) && c.endsWith("forge-team ticket T-3"));
+  const ticket = l.findIndex((c) => c.includes(`exec ${CONTROL} --user 1001`) && c.endsWith("forge-team ticket T-3 --json"));
   const web = l.findIndex((c) => c.startsWith("git ") && c.includes("repo-web.git"));
   const api = l.findIndex((c) => c.startsWith("git ") && c.includes("repo-api.git"));
   const send = l.findIndex((c) => c.includes("-- hc send --json agent"));
@@ -118,6 +119,15 @@ test("Review Focus 1: a ticket the channel does not know is refused before any g
   await assert.rejects(cmdPilot(ctx, ["T-9"], {}), /^ForgeError: ticket T-9: forge-team: ticket T-9 not found$|ticket T-9: forge-team: ticket T-9 not found/);
   assert.ok(!lines(ctx).some((c) => c.startsWith("git ")), lines(ctx).join("\n"));
   await assert.rejects(cmdPilot(setup([]), ["nope"], {}), /usage: forge pilot \[<ticket>\]/);
+}));
+
+test("decision 84: forge pilot on a ticket prepared on a screen is refused before any mirror, and types nothing", withProject(async () => {
+  const ctx = setup([{ match: "forge-team ticket T-3", stdout: '{"preparation":{"phase":"spec-review"}}' }, state("idle"), SENT]);
+  await assert.rejects(cmdPilot(ctx, ["T-3"], {}), /T-3 is prepared on a screen \(phase spec-review\)/);
+  assert.ok(!lines(ctx).some((c) => c.startsWith("git ") || c.includes("-- hc send")), lines(ctx).join("\n"));
+  // Lancé, c'est un ticket comme un autre.
+  const launched = setup([{ match: "forge-team ticket T-3", stdout: '{"preparation":{"phase":"launched"}}' }, state("idle"), SENT]);
+  assert.equal(await cmdPilot(launched, ["T-3"], {}), 0);
 }));
 
 test("Review Focus 2: with a dead Pilot session, hc run comes before hc send", withProject(async () => {

@@ -145,11 +145,25 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
-  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, reply]);
+  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null }]);
   assert.equal(received.at(-1), JSON.stringify({ op: "ticket", id: "T-1" }));
   answer = JSON.stringify({ ok: true, mission: { spec: "s", answers: null, split: null } });
   const m = await control(["mission", "T-1", "--json"]);
   assert.deepEqual([m.code, JSON.parse(m.stdout)], [0, { spec: "s", answers: null, split: null }]);
+});
+
+test("control: propose-spec sends the spec on stdin and the note file's line; ask the stdin array; without --note-file it exits 64", async () => {
+  answer = '{"ok":true,"revision":2}';
+  const note = join(dir, "note.txt");
+  writeFileSync(note, "25 rows, as asked.\n");
+  const r = await control(["propose-spec", "T-1", "--note-file", note], "# Spec\n\n25 rows.\n");
+  assert.deepEqual([r.code, r.stdout], [0, "ok revision 2\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "propose-spec", id: "T-1", text: "# Spec\n\n25 rows.", note: "25 rows, as asked." }));
+  answer = '{"ok":true,"opened":[]}';
+  assert.equal((await control(["ask", "T-1"], "[]")).stdout, "ok (no question opened)\n");
+  assert.equal(received[1], JSON.stringify({ op: "ask", id: "T-1", questions: [] }));
+  assert.equal((await control(["propose-split", "T-1"], "[]")).code, 64);
+  assert.equal(received.length, 2);
 });
 
 test("with the channel's socket, done is a usage error; without it, tickets is", async () => {

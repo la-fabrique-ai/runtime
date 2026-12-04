@@ -203,4 +203,11 @@ test("decision 84: open, write-mission, create-stack and answer-request are refu
   assert.deepEqual(await tickets.listSubtasks({ ticket: "T-1" }), []);
   // Le ticket voit sa préparation (forge pilot la lit).
   assert.equal(((await pilot(d, { op: "ticket", id: "T-1" })).preparation as { phase: string }).phase, "interview");
+  // Lancé, c'est un ticket comme un autre : la demande d'un développeur se répond par le Pilote.
+  await tickets.setPreparation({ ticket: "T-1", phase: "launched" });
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  const s = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
+  const r = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
+  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: r.id, text: "10" })).ok, true);
+  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: "1", text: "x" })).ok, false, "never a question of the Pilot");
 });
