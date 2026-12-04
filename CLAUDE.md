@@ -16,6 +16,7 @@ Ce fichier décrit la v2, sortie sur `main` (la v1, LXD, n'est plus maintenue). 
 
 ## Périmètre
 - CLI dans `cli/` (`cli/forge`, `cli/forge.ts`, `cli/lib/`)
+- Console Herdr App dans `herdr/console/` (écran, moteur local et installation). Voir [la documentation de la console](docs/console.md).
 - Fichiers poussés dans les containers dans `container/`
 - Playbooks, rôles et tests Ansible dans `ansible/`, template Lima dans `ansible/lima/`
 - Specs, plans et spikes dans `docs/superpowers/`
@@ -89,7 +90,7 @@ strict), `docs/superpowers/specs/2026-10-17-v2-orchestration-herdr-design.md`
   `report`, et `qa` pour une QA) et `status` pour un exécuteur). L'orchestrateur sert aussi un canal
   local au Pilote ; ses problèmes du dernier tour et les tickets en cours se lisent dans `forge team
   status`. `forge pilot <ticket>` ouvre un
-  ticket avec le Pilote. `forge team assign <exécuteur> <sous-tâche>` et
+  ticket avec le Pilote. `forge pilot messages --json` lit la conversation de sa session courante en aiuser dans le contrôle (contrat dans `docs/reading.md`). `forge team assign <exécuteur> <sous-tâche>` et
   `release` restent la main de l'humain, sans l'orchestrateur, journalisées sous
   l'appelant `human`. `forge fetch [<ticket>]`, `forge ship <ticket>` et
   `forge comments <ticket>` travaillent depuis le miroir des agents de chaque
