@@ -763,3 +763,25 @@ test("Studio refuses a host token inside a mounted directory before sharing file
     rmSync(alias);
   }
 });
+
+test("Studio checks the existing control mounts before updating ACLs or installing a token", async () => {
+  const cfg = studioConfig();
+  const previous = join(home, "previous");
+  mkdirSync(previous);
+  writeFileSync(join(previous, "sample"), "test-file", { mode: 0o600 });
+  writeFileSync(join(home, "studio-token"), "test-file", { mode: 0o600 });
+  for (const [device, mount, credential, reason] of [
+    ["tickets", TICKETS_MOUNT, join(previous, "sample"), /studio.credential.*mounted/],
+    ["briefs", "/workspace/briefs", join(previous, "sample"), /studio.credential.*mounted/],
+    ["tickets", TICKETS_MOUNT, "~/studio-token", /mounted ticket base.*project.tickets.base/],
+  ] as const) {
+    const { fake, ctx } = setup();
+    cfg.project!.tickets.studio!.credential = credential;
+    fake.addInstance("agent-forge", CONTROL, {
+      status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+      devices: { [device]: { type: "disk", source: previous, path: mount } },
+    });
+    await assert.rejects(convergeControl(ctx, cfg, member(cfg, CONTROL)), reason);
+    assert.ok(!flat(ctx).some(call => call.includes("setfacl") || call.includes("chgrp -R") || call.includes("file push")));
+  }
+});

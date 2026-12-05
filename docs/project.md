@@ -180,7 +180,8 @@ to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
 1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
    Studio token with read access to the backlog. This example transfers the
    token over SSH to a private file owned by the forge user on that host.
-   Keep it outside every directory mounted in a container.
+   Keep it outside every directory mounted in a container. On an existing
+   control, its ticket mount must match `project.tickets.base` before activation.
 
    ```sh
    host=forge-local

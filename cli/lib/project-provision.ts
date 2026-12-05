@@ -139,6 +139,28 @@ function requireTickets(p: ProjectConfig): string | null {
   return readStudioCredential(location);
 }
 
+// Une ancienne base ou un ancien dossier de briefs peut toujours être monté
+// après une modification de config. Converge applique les ACL au device réel.
+async function checkStudioMounts(ctx: Context, p: ProjectConfig, control: string): Promise<void> {
+  if (!p.tickets.studio) return;
+  const instances = await listInstances(ctx);
+  if (!instances.some(i => i.name === control)) throw new ForgeError("Could not verify the control container's mounts for Studio import.");
+  const token = realPath(hostPath(p.tickets.studio.credential));
+  const base = ticketsBase(p);
+  for (const instance of instances) {
+    for (const [name, device] of Object.entries({ ...instance.devices, ...instance.expandedDevices })) {
+      const source = device.type === "disk" && device.source?.startsWith("/") ? realPath(device.source) : null;
+      if (source && within(token, source)) {
+        throw new ForgeError("project.tickets.studio.credential must be outside folders mounted in the containers.");
+      }
+      if (instance.name === control && (name === TICKETS_DEVICE || device.path === TICKETS_MOUNT) &&
+          (source !== base || device.path !== TICKETS_MOUNT || name !== TICKETS_DEVICE)) {
+        throw new ForgeError("The mounted ticket base differs from project.tickets.base. Reconcile the mount before enabling Studio import.");
+      }
+    }
+  }
+}
+
 // Le jeton voyage sur stdin et le renommage final est atomique. Un service
 // encore chargé avec l’ancienne origine ne peut pas ouvrir le nouveau jeton.
 async function installStudioCredential(ctx: Context, name: string, studio: StudioSettings | undefined, token: string | null) {
@@ -441,6 +463,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   // n'y a été monté ni poussé.
   try {
     await requireOrchestratorImage(ctx, m.name);
+    await checkStudioMounts(ctx, p, m.name);
   } catch (e) {
     await deleteInstance(ctx, m.name);
     throw e;
@@ -466,6 +489,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
 export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
   const studioToken = requireTickets(p);
+  await checkStudioMounts(ctx, p, m.name);
   await ensureRunning(ctx, m.name);
   await applyMemory(ctx, m.name, p.control.memory);
   await requireOrchestratorImage(ctx, m.name);
