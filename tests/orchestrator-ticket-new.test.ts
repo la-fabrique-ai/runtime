@@ -30,6 +30,9 @@ test("new creates a todo ticket with its gesture and its name, and nobody is wok
   const t = await tickets.getTicket({ id: "T-1" });
   assert.deepEqual([t.status, t.priority, t.title, t.description, t.repositories, t.gesture, t.createdBy],
     ["todo", 0, "Export the cart", "A CSV of the cart.\n", [{ name: "web", base: "main" }], "new-1", "Ana"]);
+  // Ce qu'un écran lit (§6) : createdBy dans la ligne de la liste.
+  const listed = (await handleChannel(d, JSON.stringify({ op: "tickets" }))) as unknown as { tickets: { createdBy?: unknown }[] };
+  assert.equal(listed.tickets[0]!.createdBy, "Ana");
   assert.match((await handleChannel(d, JSON.stringify(NEW))).error as string, /unknown|not a verb/, "the Pilot's channel has no new");
 });
 

@@ -674,6 +674,8 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "preparation"]);
   assert.equal(out.preparation, null);
+  // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
+  assert.equal(out.ticket.createdBy, null);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });

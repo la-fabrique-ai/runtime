@@ -496,6 +496,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
+            // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
+            createdBy: t.createdBy,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),

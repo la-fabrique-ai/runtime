@@ -825,7 +825,9 @@ async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefine
   ctx.out(JSON.stringify({
     version: 1,
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
-      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null },
+      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
+      // Le nom donné par l'écran qui l'a créé (décision 96) ; null d'un contrôle d'avant.
+      createdBy: tk.createdBy ?? null },
     held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
