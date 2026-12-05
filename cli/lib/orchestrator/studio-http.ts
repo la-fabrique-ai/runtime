@@ -4,9 +4,12 @@ const MAX_RETRY_SECONDS = 3_600;
 export class StudioError extends Error {
   status: number;
   retryAfterMs: number;
-  constructor(message: string, status = 0, retryAfterMs = 0) {
+  kind: "other" | "network" | "oversize";
+  method?: "POST" | "PATCH";
+  constructor(message: string, status = 0, retryAfterMs = 0, kind: StudioError["kind"] = "other") {
     super(message);
     this.status = status;
+    this.kind = kind;
     this.retryAfterMs = retryAfterMs;
   }
 }
@@ -49,7 +52,7 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
       bytes += value.length;
       if (bytes > MAX_RESPONSE) {
         await reader.cancel();
-        throw new StudioError("Studio response exceeds 1 MiB.");
+        throw new StudioError("Studio response exceeds 1 MiB.", 0, 0, "oversize");
       }
       chunks.push(value);
     }
@@ -59,7 +62,9 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
       throw new StudioError("unreadable Studio response.");
     }
   } catch (error) {
-    if (error instanceof StudioError) throw error;
-    throw new StudioError("could not reach the Studio. Check the HTTPS origin and network access.");
+    const issue = error instanceof StudioError ? error
+      : new StudioError("could not reach the Studio. Check the HTTPS origin and network access.", 0, 0, "network");
+    issue.method = write?.method;
+    throw issue;
   }
 }

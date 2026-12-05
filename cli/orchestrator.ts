@@ -102,7 +102,7 @@ async function main(): Promise<number> {
     mkdirSync(args.state, { recursive: true, mode: 0o700 });
     // Un adaptateur (docs/connector.md) : lancé à chaque appel, son fichier
     // d'identifiants passé par l'environnement ; sinon la base Markdown.
-    const markdown = args.base === null ? null : openMarkdownBase(args.base, { prefix: args.prefix, studio: !!args.studio });
+    const markdown = args.base === null ? null : openMarkdownBase(args.base, { prefix: args.prefix });
     const tickets = args.adapter !== null
       ? execAdapter(spawnExec, { argv: [args.adapter], ...(args.adapterCredential === null ? {} : { credentialFile: args.adapterCredential }) })
       : markdown!;

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync, statSync, utimesSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -20,13 +21,15 @@ function fixture(t: TestContext) {
   const epic = { id: randomUUID(), key: settings.epic, backlog, type: "epic" };
   const statuses = ["todo", "in_progress", "done"].map((category, order) => ({ category, order, id: randomUUID() }));
   const task = (n: number) => ({ id: randomUUID(), key: "PLAN-" + n, type: "tache", parentId: epic.id, parent: epic,
-    backlog, status: statuses[0], comments: [] as { id: string; body: string; deletedAt: null }[] });
+    backlog, status: statuses[0], activities: [] as string[], comments: [] as { id: string; body: string; deletedAt: null }[] });
   const items = [task(3), task(4)];
-  const db = openMarkdownBase(dir, { studio: true });
+  const db = openMarkdownBase(dir);
   const draft = { title: "Task", description: "", repositories: [{ name: "demo", base: "trunk" }] };
   const ids = items.map(it => db.importStudioTicket({ ...settings, key: it.key, id: it.id }, draft));
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
   const calls: string[] = [];
-  const fake = { failure: 0, lost: "", moved: false, large: false };
+  const fake = { failure: 0, lost: "", moved: false, large: false, writeFailure: 0, delayed: "" };
   const send: typeof fetch = async (input, init) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
@@ -44,11 +47,13 @@ function fixture(t: TestContext) {
     if (!it) return Response.json({}, { status: 404 });
     if (req.method === "GET") return Response.json({ item: { ...it, parentId: fake.moved && it === items[0] ? randomUUID() : it.parentId,
       description: fake.large ? "x".repeat(1_100_000) : "" } });
+    if (fake.writeFailure) return new Response(null, { status: fake.writeFailure });
     const data = await req.json() as Record<string, string>;
     if (req.method === "PATCH") {
       const target = statuses.find(s => s.id === data.statusId);
       assert.ok(target);
       it.status = target;
+      it.activities.push(target.category);
       if (fake.lost === "patch") { fake.lost = ""; throw Error(secret); }
       return Response.json({ item: it });
     }
@@ -56,29 +61,36 @@ function fixture(t: TestContext) {
     assert.equal(data.body, data.body.trim());
     assert.ok(data.body.length <= 5000 && !data.body.includes(secret));
     assert.equal(req.headers.get("idempotency-key"), null);
-    const comment = { id: randomUUID(), body: data.body, deletedAt: null };
+    const comment = { id: randomUUID(), body: data.body.trim(), deletedAt: null };
+    if (it === items[0] && fake.lost === "delayed") { fake.lost = ""; fake.delayed = comment.body; throw Error(secret); }
     it.comments.push(comment);
     if (fake.lost === "comment") { fake.lost = ""; throw Error(secret); }
     return Response.json({ comment }, { status: 201 });
   };
-  const publish = () => createStudioPublish(settings, openMarkdownBase(dir, { studio: true }), send)();
-  return { dir, db, ids, items, statuses, calls, fake, draft, publish, secret, settings };
+  const run = createStudioPublish(settings, db, send);
+  const publish = (advance = 3_600_001) => { now += advance; return run(); };
+  return { dir, db, ids, items, statuses, calls, fake, draft, publish, secret, settings, send };
 }
 
-test("all offline transitions and Pilot answers reach Studio in order, once after restarts and racing publishers", async t => {
+test("all observed transitions and Pilot answers reach Studio in order, once after restarts and racing publishers", async t => {
   const { db, ids: [id], items: [item], fake, draft, publish, calls, dir } = fixture(t);
   const local = await db.createTicket(draft);
   await db.setTicketStatus({ id: local.id, status: "dev" });
+  await publish();
+  fake.writeFailure = 403;
   await db.setTicketStatus({ id, status: "dev" });
   const q = await db.openRequest({ ticket: id, text: "  Quel fichier ?\n", context: "Choix du format", recommended: "docs/spec.md" });
-  for (const text of ["  Premier choix.\n", "  Second choix.\n"]) await db.answerRequest({ ticket: id, id: q.id, text });
+  for (const text of ["  Premier choix.\n", "  Second choix.\n"]) {
+    await db.answerRequest({ ticket: id, id: q.id, text });
+    await publish();
+  }
   await db.setTicketStatus({ id, status: "qa" });
+  await publish();
   const sub = await db.createSubtask({ ticket: id, repository: "demo", position: 1, rank: 1, kind: "implementation", title: "Work", text: "" });
   await db.setSubtaskLinks({ id: sub.id, branch: "agent/" + sub.id, pr: "https://github.com/example/demo/pull/42" });
   await db.setTicketStatus({ id, status: "done" });
-  fake.failure = 403;
   assert.match((await publish()).problems.join(" "), /access|permission|write/i);
-  fake.failure = 0;
+  fake.writeFailure = 0;
   fake.lost = "comment";
   assert.ok((await publish()).problems.length);
   fake.lost = "patch";
@@ -90,7 +102,7 @@ test("all offline transitions and Pilot answers reach Studio in order, once afte
   assert.ok(history[3].includes("  Premier choix.\n") && history[4].includes("  Second choix.\n"));
   assert.ok(history[5].includes("qa") && history[6].includes("agent/" + sub.id) && history[6].includes("/pull/42"));
   assert.equal(item.status?.category, "done");
-  assert.equal(calls.filter(c => c === "PATCH /api/v1/items/PLAN-3").length, 2);
+  assert.deepEqual(item.activities, ["in_progress", "done"]);
   assert.equal(readFileSync(join(dir, id, "requests/1.answer.md"), "utf8"), "  Second choix.\n");
 });
 
@@ -153,7 +165,7 @@ test("a killed publisher releases its lock and simultaneous processes recover th
     import { readFileSync, writeFileSync } from "node:fs";
     import { randomUUID } from "node:crypto";
     import { setTimeout } from "node:timers/promises";
-    const db = openMarkdownBase(process.argv[1], { studio: true });
+    const db = openMarkdownBase(process.argv[1]);
     const run = createStudioPublish(JSON.parse(process.argv[2]), db, async (input, init) => {
       const path = new URL(input).pathname;
       const item = JSON.parse(readFileSync(process.argv[3], "utf8"));
@@ -181,10 +193,13 @@ test("a killed publisher releases its lock and simultaneous processes recover th
 test("missing status category preserves the exact phase and a stand-alone answer quotes its question", async t => {
   const { db, ids: [ticket], items: [item], statuses, publish } = fixture(t);
   statuses.splice(1, 1);
+  await publish();
   await db.setTicketStatus({ id: ticket, status: "spec" });
   await db.openRequest({ ticket, text: "Faut-il conserver docs/spec.md ?" });
   await db.answerRequest({ ticket, id: "1", text: "Oui." });
+  await publish();
   await db.setTicketStatus({ id: ticket, status: "human-review" });
+  await publish();
   await db.setTicketStatus({ id: ticket, status: "pr-review" });
   assert.deepEqual((await publish()).problems, []);
   assert.deepEqual(item.status?.category, "todo");
@@ -220,32 +235,6 @@ test("the orchestrator tries to publish a legacy ticket and reports missing writ
   assert.ok(JSON.stringify(result).includes("studio-import"));
 });
 
-test("a process killed between answer text and metadata recovers that revision before the following one", async t => {
-  const { dir, db, ids: [ticket], items: [item], publish } = fixture(t);
-  await db.openRequest({ ticket, text: "Quelle couleur ?" });
-  await db.answerRequest({ ticket, id: "1", text: "Bleu" });
-  const child = `
-    import fs from "node:fs";
-    import { syncBuiltinESMExports } from "node:module";
-    const rename = fs.renameSync;
-    fs.renameSync = (from, to) => {
-      rename(from, to);
-      if (to.endsWith("/1.answer.md")) process.kill(process.pid, "SIGKILL");
-    };
-    syncBuiltinESMExports();
-    const { openMarkdownBase } = await import("./cli/lib/tickets/markdown-base.ts");
-    await openMarkdownBase(process.argv[1], { studio: true }).answerRequest({ ticket: process.argv[2], id: "1", text: "Vert" });
-  `;
-  await assert.rejects(promisify(execFile)(process.execPath, ["--input-type=module", "-e", child, dir, ticket]), { signal: "SIGKILL" });
-  await db.answerRequest({ ticket, id: "1", text: "Violet" });
-  assert.deepEqual((await publish()).problems, []);
-  assert.deepEqual(item.comments.slice(2).map(c => c.body.split("\n\n").slice(0, 2).join(" ")), [
-    "Forge · T-1 · Réponse à la demande 1 · version 1 Bleu",
-    "Forge · T-1 · Réponse à la demande 1 · version 2 Vert",
-    "Forge · T-1 · Réponse à la demande 1 · version 3 Violet",
-  ]);
-});
-
 test("a foreign-origin ticket restored during a GET suspends outbound writes", async t => {
   const { db, dir, ids: [ticket], draft, settings, items: [item] } = fixture(t);
   await db.openRequest({ ticket, text: "Demande en attente" });
@@ -275,4 +264,192 @@ test("private question fields are withheld as a whole before truncation, while r
   await publish();
   for (const c of item.comments.slice(1, 6)) assert.match(c.body, /données privées/);
   assert.match(item.comments[6].body, /src\/parser.ts et .\/test\/demo.ts/);
+});
+
+function journals(dir: string) {
+  const root = join(dir, ".studio-outbox");
+  return readdirSync(root, { recursive: true, encoding: "utf8" }).filter(p => p.endsWith("events.sqlite")).sort().map(p => join(root, p));
+}
+
+test("a corrupt or busy publication database leaves forge writes and other tickets available", async t => {
+  const { dir, db, ids, publish } = fixture(t);
+  await publish();
+  const [first, second] = journals(dir);
+  writeFileSync(first, "invalid sqlite database");
+  const lock = new DatabaseSync(second);
+  lock.exec("BEGIN IMMEDIATE");
+  try {
+    const start = performance.now();
+    for (const id of ids) {
+      await db.setTicketStatus({ id, status: "dev" });
+      const q = await db.openRequest({ ticket: id, text: "Quel format ?" });
+      await db.answerRequest({ ticket: id, id: q.id, text: "Texte" });
+    }
+    assert.ok((await publish()).problems.length >= 2);
+    assert.ok(performance.now() - start < 1500);
+    assert.ok(journals(dir).every(path => ids.some(id => path.split("/").includes(id))));
+    for (const path of journals(dir)) {
+      const parent = join(path, "..");
+      assert.equal(statSync(parent).mode & 0o050, 0o050);
+    }
+  } finally { lock.close(); }
+});
+
+test("initial observation and a human closure never move a Studio task backwards", async t => {
+  const { db, ids, items, statuses, calls, publish } = fixture(t);
+  items[0].status = statuses[1];
+  await db.setTicketStatus({ id: ids[1], status: "done" });
+  await publish();
+  assert.equal(calls.filter(c => c.startsWith("PATCH")).length, 0);
+  items[0].status = statuses[2];
+  await db.setTicketStatus({ id: ids[0], status: "dev" });
+  await publish();
+  assert.equal(items[0].status.category, "done");
+  assert.match(items[0].comments.at(-1)!.body, /dev/);
+});
+
+test("ambiguous POST waits a pass and rereads the exact receipt before advancing", async t => {
+  const { db, ids: [id], items: [item], fake, calls, publish } = fixture(t);
+  await db.openRequest({ ticket: id, text: "Quel chemin ?" });
+  fake.lost = "delayed";
+  await publish();
+  const posts = () => calls.filter(c => c === "POST /api/v1/items/PLAN-3/comments").length;
+  assert.equal(posts(), 1);
+  const saved = fake.delayed;
+  const marker = saved.split("\n").at(-1)!;
+  item.comments.push({ id: randomUUID(), body: "Copie de marqueur\n\n" + marker, deletedAt: null });
+  await publish();
+  assert.equal(posts(), 1);
+  item.comments.push({ id: randomUUID(), body: saved, deletedAt: null });
+  await publish();
+  assert.equal(posts(), 2);
+  assert.match(item.comments.at(-1)!.body, /Quel chemin/);
+});
+
+test("missing remote receipts are retried only after a confirmation pass", async t => {
+  const { fake, items: [item], publish } = fixture(t);
+  fake.lost = "delayed";
+  await publish();
+  await publish();
+  assert.equal(item.comments.length, 0);
+  await publish();
+  assert.equal(item.comments[0].body, fake.delayed);
+});
+
+test("write access denial stops the pass and a missing ticket backs off independently", async t => {
+  const { fake, calls, publish, items } = fixture(t);
+  fake.writeFailure = 403;
+  await publish();
+  assert.equal(calls.filter(c => c.startsWith("POST")).length, 1);
+  const before = calls.length;
+  await publish(1000);
+  assert.equal(calls.length, before);
+  fake.writeFailure = 0;
+  items.splice(0, 1);
+  await publish();
+  const gets = calls.filter(c => c.endsWith("/PLAN-3")).length;
+  await publish(10_000);
+  assert.equal(calls.filter(c => c.endsWith("/PLAN-3")).length, gets);
+  assert.ok(items[0].comments.length);
+});
+
+test("a permanently rejected event or oversized detail is abandoned with a visible durable diagnostic", async t => {
+  for (const kind of ["oversize", "rejected"]) {
+    const { fake, items, db, settings, send, publish } = fixture(t);
+    fake.large = kind === "oversize";
+    fake.writeFailure = kind === "rejected" ? 400 : 0;
+    let issues: string[] = [];
+    for (let i = 0; i < 4; i++) issues = (await publish()).problems;
+    assert.match(issues.join(" "), /abandon|skipped/i);
+    fake.large = false;
+    fake.writeFailure = 0;
+    assert.match((await createStudioPublish(settings, db, send)()).problems.join(" "), /abandon|skipped/i);
+    assert.equal(items[0].comments.length, 0);
+    await db.openRequest({ ticket: "T-1", text: "Événement suivant" });
+    await publish();
+    assert.match(items[0].comments[0].body, /Événement suivant/);
+  }
+});
+
+test("manual answer files are published in modification-time order", async t => {
+  const { dir, db, ids: [ticket], items: [item], publish } = fixture(t);
+  for (const text of ["Une ?", "Deux ?"]) await db.openRequest({ ticket, text });
+  await publish();
+  for (const [id, delay] of [["1", 2], ["2", 1]] as const) {
+    const path = join(dir, ticket, "requests", id + ".answer.md");
+    writeFileSync(path, "Réponse " + id);
+    utimesSync(path, new Date(Date.now() + delay * 1000), new Date(Date.now() + delay * 1000));
+  }
+  await publish();
+  assert.match(item.comments.at(-2)!.body, /Réponse à la demande 2/);
+  assert.match(item.comments.at(-1)!.body, /Réponse à la demande 1/);
+});
+
+test("privacy examples from review distinguish private values from team design questions", async t => {
+  const { db, ids: [id], items: [item], publish } = fixture(t);
+  const cases = [
+    ["AWS_SECRET_ACCESS_KEY=private-value", true], ["STRIPE_SECRET_KEY=sk_live_abcdefgh12345", true],
+    ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZW1vIn0.abcdefgh12345", true], ["glpat-abcdefgh12345", true],
+    ["private_key: example-value", true], ["pwd=example-value", true], ["Cookie: session=example-value", true],
+    ["dossier:/home/demo/x", true], ["[/tmp/demo]", true], ["</etc/demo>", true], ["«/Users/demo/.config»", true],
+    ["npm ERR! build failed", true], ["fatal: repository missing", true],
+    ["garder la route /login ?", false], ["/api/v1/items", false], ["Error handling in the client", false],
+    ["Info sur la version", false], ["Quel token: JWT ou opaque ?", false], ["Mot de passe : 8 ou 12 caractères ?", false],
+    ["basic auth pour l'instant", false], ["2026-01-01T10:00:00Z date prévue", false],
+  ] as const;
+  for (const [text] of cases) await db.openRequest({ ticket: id, text });
+  for (let i = 0; i < 4; i++) await publish();
+  for (const [index, [text, hide]] of cases.entries()) {
+    const body = item.comments[index + 1].body;
+    assert.equal(body.includes(text), !hide, text);
+    assert.equal(body.includes("données privées"), hide, text);
+  }
+});
+
+test("empty queues share the time budget and the next pass resumes at another ticket", async t => {
+  const { db, settings, send, publish } = fixture(t);
+  await publish();
+  let ms = Date.now();
+  t.mock.method(Date, "now", () => ms);
+  const seen: string[] = [];
+  const original = db.studioOutbox.bind(db);
+  t.mock.method(db, "studioOutbox", (...[ticket, source]: Parameters<typeof db.studioOutbox>) => {
+    seen.push(ticket);
+    ms += 11_000;
+    return original(ticket, source);
+  });
+  const run = createStudioPublish(settings, db, send);
+  await run();
+  assert.equal(seen.length, 1);
+  await run();
+  assert.deepEqual(seen, ["T-1", "T-2"]);
+});
+
+test("duplicate restored UUIDs cannot mix the local ticket histories", async t => {
+  const { dir, db, ids: [ticket], items: [item], draft, publish } = fixture(t);
+  const other = await db.createTicket(draft);
+  const file = join(dir, other.id, "ticket.md");
+  writeFileSync(file, readFileSync(join(dir, ticket, "ticket.md"), "utf8").replace("id: " + ticket, "id: " + other.id));
+  await db.openRequest({ ticket: other.id, text: "Texte du doublon" });
+  await db.openRequest({ ticket, text: "Question légitime" });
+  assert.ok((await publish()).problems.length);
+  rmSync(join(dir, other.id), { recursive: true });
+  await publish();
+  assert.match(item.comments.at(-1)!.body, /Question légitime/);
+  assert.doesNotMatch(JSON.stringify(item.comments), /Texte du doublon/);
+});
+
+test("two writes between observations expose only the last phase and answer", async t => {
+  const { db, ids: [id], items: [item], publish } = fixture(t);
+  await publish();
+  await db.setTicketStatus({ id, status: "dev" });
+  await db.setTicketStatus({ id, status: "qa" });
+  const q = await db.openRequest({ ticket: id, text: "Quel format ?" });
+  await db.answerRequest({ ticket: id, id: q.id, text: "Premier" });
+  await db.answerRequest({ ticket: id, id: q.id, text: "Dernier" });
+  await publish();
+  const text = item.comments.map(c => c.body).join("\n");
+  assert.match(text, /Dernier/);
+  assert.match(text, /\(qa\)/);
+  assert.doesNotMatch(text, /Premier|\(dev\)/);
 });

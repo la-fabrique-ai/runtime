@@ -85,17 +85,18 @@ entire import until the configuration and base agree.
 An interrupted or competing allocation can leave a gap in the ticket numbers.
 Keep the hidden `.studio-outbox/` directory in the same backup as the ticket
 files and import receipts. Stop the orchestrator or take a consistent filesystem
-snapshot. It contains the per-task SQLite publication history, receipt markers,
-and any interrupted answer write. Restoring just the visible files discards the
-delivery history and can repeat comments. The Markdown files supply the ticket
-state used to schedule missions. A worker can wait on Studio while another
-process records the next local change.
+snapshot. The journal groups receipts by local ticket, Studio origin and task UUID.
+Its directories inherit the ticket base's shared group access. Restoring only
+the visible files discards delivery history and can repeat comments. The
+publisher reads Markdown independently. A locked or damaged publication journal
+is reported in `forge tickets` while local operations continue.
 
 On first activation, Runtime publishes the current phase and the requests and
-answer revisions still present on disk. During operation, use the forge or Pilot
-commands to preserve every transition and answer. Direct file edits are picked
-up at the next observation. Edits overwritten between observations, or before
-activation, have no recoverable history.
+answers still present on disk. Each later pass compares the current files with
+the previous observation. A status or answer overwritten between two passes
+has no recoverable history, including changes made through the Pilot or CLI.
+For manual answers without revision metadata, publication uses the answer
+file's modification time to order the answers.
 
 [Configure the Studio bridge](project.md#import-tasks-from-le-studio)
 

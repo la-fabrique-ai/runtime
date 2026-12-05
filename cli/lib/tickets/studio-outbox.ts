@@ -3,9 +3,13 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
+import type { StudioSource } from "./studio-source.ts";
 import type { Request, Subtask, Ticket, TicketStatus } from "./model.ts";
 
-export type Publication = { seq: number; marker: string; heading: string; text: string; status: TicketStatus | null };
+export type Publication = {
+  seq: number; marker: string; heading: string; text: string; status: TicketStatus | null;
+  permanentFailures: number; attempts: number; retryAt: number; attemptedBody: string | null; confirming: number; issue: string;
+};
 // Charger SQLite seulement pour une base avec publication Studio activée.
 const require = createRequire(import.meta.url);
 const openDatabase = (file: string): DatabaseSync => new (require("node:sqlite") as typeof import("node:sqlite")).DatabaseSync(file);
@@ -24,8 +28,8 @@ function references(subtasks: Subtask[]): string {
   return [...refs].join("\n");
 }
 
-export function outboxFolder(base: string, origin: string, uuid: string) {
-  return join(base, ".studio-outbox", createHash("sha256").update(origin).digest("hex"), uuid);
+export function outboxFolder(base: string, ticket: string, source: StudioSource) {
+  return join(base, ".studio-outbox", ticket, createHash("sha256").update(source.origin).digest("hex"), source.id);
 }
 
 // Les transactions de capture restent synchrones et courtes. Le verrou de livraison
@@ -35,13 +39,16 @@ export class StudioOutbox {
   readonly folder: string;
   constructor(folder: string) {
     this.folder = folder;
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // Le groupe partagé de la base peut traverser le journal pour les sauvegardes.
+    mkdirSync(folder, { recursive: true, mode: 0o770 });
     this.db = openDatabase(join(folder, "events.sqlite"));
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      this.db.exec(`PRAGMA busy_timeout=0;
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY, fact TEXT NOT NULL, version TEXT NOT NULL,
-          marker TEXT NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL, status TEXT, sent INTEGER NOT NULL DEFAULT 0
+          marker TEXT NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL, status TEXT, sent INTEGER NOT NULL DEFAULT 0,
+          permanentFailures INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, retryAt INTEGER NOT NULL DEFAULT 0, attemptedBody TEXT,
+          confirming INTEGER NOT NULL DEFAULT 0, issue TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS fact_history ON events(fact, seq);
         CREATE INDEX IF NOT EXISTS pending ON events(sent, seq);`);
@@ -60,12 +67,12 @@ export class StudioOutbox {
     }
   }
 
-  capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[]): void {
+  capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string): void {
     const append = (fact: string, version: string, heading: string, text: () => string, status: TicketStatus | null = null) => {
       const last = this.db.prepare("SELECT version FROM events WHERE fact=? ORDER BY seq DESC LIMIT 1").get(fact);
       if (last?.version === version) return;
       this.db.prepare("INSERT INTO events(fact,version,marker,heading,text,status) VALUES (?,?,?,?,?,?)")
-        .run(fact, version, randomUUID(), heading, text(), status);
+        .run(fact, version, randomUUID(), heading, text(), last ? status : null);
     };
     const trackStatus = () => append("status", ticket.status, labels[ticket.status] + " (" + ticket.status + ")", () =>
       ticket.status === "done" || ticket.status === "cancelled" ? references(subtasks()) : "", ticket.status);
@@ -80,7 +87,7 @@ export class StudioOutbox {
       if (q.answer !== null) {
         const answer = q.answer;
         const version = q.revision + "-" + createHash("sha256").update(answer).digest("hex");
-        facts.push({ at: q.answeredAt ?? q.at, record: () => append("answer-" + q.id, version,
+        facts.push({ at: q.answeredAt ?? answerMtime(q.id), record: () => append("answer-" + q.id, version,
           "Réponse à la demande " + q.id + " · version " + q.revision + about, () => answer + "\n\nQuestion · " + q.text) });
       }
     }
@@ -89,10 +96,30 @@ export class StudioOutbox {
   }
 
   next(): Publication | undefined {
-    return this.db.prepare("SELECT seq,marker,heading,text,status FROM events WHERE sent=0 ORDER BY seq LIMIT 1").get() as Publication | undefined;
+    return this.db.prepare("SELECT * FROM events WHERE sent=0 ORDER BY seq LIMIT 1").get() as Publication | undefined;
   }
   acknowledge(seq: number) {
-    this.db.prepare("UPDATE events SET sent=1 WHERE seq=?").run(seq);
+    this.db.prepare("UPDATE events SET sent=1,text='',attemptedBody=NULL,issue='' WHERE seq=?").run(seq);
+  }
+  sending(seq: number, body: string) {
+    this.db.prepare("UPDATE events SET attemptedBody=?,confirming=1 WHERE seq=?").run(body, seq);
+  }
+  waitForReceipt(seq: number) {
+    this.db.prepare("UPDATE events SET confirming=0,retryAt=?,issue=? WHERE seq=?")
+      .run(Date.now() + 20_000, "waiting one pass to confirm the comment before retrying.", seq);
+  }
+  failed(event: Publication, reason: string, delay: number, permanent: boolean, rejected: boolean) {
+    const attempts = event.attempts + 1;
+    const permanentFailures = permanent ? (event.issue === reason ? event.permanentFailures + 1 : 1) : 0;
+    const abandoned = permanentFailures >= 3;
+    const issue = abandoned ? "Event " + event.seq + " abandoned after three attempts: " + reason : reason;
+    this.db.prepare(`UPDATE events SET sent=?,attempts=?,permanentFailures=?,issue=?,retryAt=?,
+      attemptedBody=CASE WHEN ? THEN NULL ELSE attemptedBody END WHERE seq=?`)
+      .run(abandoned ? 2 : 0, attempts, permanentFailures, issue, Date.now() + delay, Number(rejected || abandoned), event.seq);
+  }
+  problems(): string[] {
+    const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 ORDER BY seq DESC LIMIT 1").get();
+    return [abandoned?.issue, this.next()?.issue].filter((s): s is string => typeof s === "string" && !!s);
   }
   async deliver(action: () => Promise<void>): Promise<void> {
     const lock = openDatabase(join(this.folder, "delivery.sqlite"));

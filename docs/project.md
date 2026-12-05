@@ -247,8 +247,7 @@ base for the new origin. [Ticket files and provenance](tickets.md#studio-provena
 
 #### What appears on the Studio task
 
-Open an imported task in the Studio to follow the Runtime. Each change of
-phase, request for a decision and recorded answer appears in its comments.
+Open an imported task in the Studio to follow the Runtime. The background poller adds comments for each phase, request and answer revision it observes in the Markdown ticket.
 The answer names the request and its revision and quotes the question.
 A closing comment says whether the work was delivered or abandoned and lists
 the recorded forge branches and GitHub pull requests that can be shared.
@@ -259,10 +258,11 @@ the recorded forge branches and GitHub pull requests that can be shared.
 | `spec`, `dev`, `qa`, `human-review`, `pr-review` | `in_progress` |
 | `done`, `cancelled` | `done` |
 
-If the task already belongs to the target category, it keeps its current
-Studio status. For a transition, Runtime uses the first status in the
-category in the backlog's configured order. When a category is missing,
-the comment still records the exact forge phase.
+The first observation records the current phase in a comment and preserves
+the task's Studio status. On later transitions, Runtime can advance it from
+`todo` to `in_progress` or `done`, and from `in_progress` to `done`.
+It selects the first status in the destination category in backlog order.
+An equal, earlier or missing category leaves the exact phase in the comment.
 
 The comment heading and final receipt marker protect leading and trailing
 whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
@@ -276,17 +276,26 @@ Answer in forge or the console. Editing a Studio comment has no effect on a miss
 Publication runs in the background. `forge tickets` reports pending failures
 with code `studio-import`. Check the token's scope and permissions after a 403.
 Restore a deleted or moved task to its original key and epic to resume its queue.
-Other tickets continue. A rate limit pauses both directions for the reported
-delay. Disabling the bridge stops contact with Studio and journal capture.
+Retries for a failing ticket start at 20 seconds and double up to one hour.
+A write refusal (403) pauses outgoing requests for at least a minute while
+imports continue. A rate limit pauses both directions for the reported delay.
+Disabling the bridge stops contact with Studio and journal capture.
 
-Each comment has a unique marker. Before retrying, Runtime reads the task and
-looks for that marker. If the task detail exceeds 1 MiB or its comments are
-unreadable, its queue pauses to avoid a blind resend. The Studio v1 comment
-endpoint has no idempotency key. If an earlier POST is still executing when
-the recovery read finds no marker, both requests can commit. Editing or
-deleting a marker before recovery can also cause a repeat. The status PATCH
-sets an absolute value and a retry first checks the current category.
-A concurrent Studio edit can race with either write.
+Before posting, Runtime saves the comment body and its unique marker locally.
+After an uncertain send, it looks for that exact body on the task. If absent,
+it leaves the event at the head of the queue for a confirmation pass and reads
+again before retrying. Later events wait for confirmation or abandonment.
+Three consecutive identical permanent errors (HTTP 400, 409, 413, 422, or a
+response over 1 MiB) abandon that event. The diagnostic remains visible in
+`forge tickets` and the next event can proceed. Check the local ticket for
+any work the Studio could not display.
+
+The Studio v1 comment endpoint has no idempotency key. A first POST that
+commits after the recovery reads can still duplicate a comment, even after a
+later event. Editing or deleting a posted comment before confirmation can
+also cause a repeat. Studio checks permissions when writing, but a task
+moved between the identity check and the POST may receive the comment under
+its new parent. Concurrent edits to its status can likewise race with a PATCH.
 
 Only imported tickets have a destination. Publishing a ticket created in
 Markdown or by the Pilot would require creating its Studio item with
