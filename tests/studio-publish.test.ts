@@ -389,12 +389,14 @@ test("three identical POST rejections span more than a minute and the next succe
     if (result.problems.join(" ").includes("abandoned")) { abandonedAt = Date.now(); break; }
   }
   assert.ok(abandonedAt - start > 60_000);
-  assert.match((await createStudioPublish(settings, db, send)()).problems.join(" "), /abandoned/);
+  const warning = (await createStudioPublish(settings, db, send)()).problems.join(" ");
+  assert.match(warning, /abandoned.*HTTP 400/);
+  assert.doesNotMatch(warning, /will retry/i);
   fake.writeFailure = 0;
   await db.openRequest({ ticket: "T-1", text: "Suivant" });
   const { problems } = await publish();
   assert.ok(!problems.some(p => p.startsWith("T-1:") && p.includes("abandoned")));
-  assert.match(items[0].comments.at(-1)!.body, /Suivant/);
+  assert.deepEqual(items[0].comments.map(c => c.body.split("\n\n")[1]), ["Suivant"]);
 });
 
 test("manual answer files are published in modification-time order", async t => {
@@ -426,11 +428,18 @@ test("privacy examples from review distinguish private values from team design q
     ["//registry.example/:_authToken=abcdefghijklmnop12345", true], ["passphrase: abcdefghijklmnop", true],
     ["mdp=abcdefghijklmnop", true], ["SECRET_KEY_BASE=abcdefghijklmnop", true], ["npm_abcdefgh123456789", true],
     ["Configuration: SECRET_KEY_BASE=abcdefghijklmnop", true],
+    ["clientSecret=some-long-example-value", true], ["refreshToken=another-long-example", true],
+    ["password=s3cret", true], ["mdp: court", true], ["postgres://user:pass@database.example/db", true],
+    ["Bearer a1b2c3d4e5f6", true], ["rk_live_abcdefghijklmnop", true],
+    ["Pour le cookie : Lax ou Strict ?", false], ["En-tête Authorization : obligatoire ou non ?", false],
+    ["Authorization: abcdef0123456789", true], ["Authorization: ApiKey abcdef0123456789", true],
+    ["Où déclarer npm_config_registry ?", false], ["password: z.string().min(12)", false],
+    ["token: Promise<string>", false], ["secret: process.env.X", false],
     ["AIza" + "z".repeat(35), true], ["-----BEGIN PRIVATE KEY-----", true], ["sk-example123456", true],
     ["Authorization: Bearer example", true], ["basic auth pour l'instant", false], ["2026-01-01T10:00:00Z date prévue", false],
   ] as const;
   for (const [text] of cases) await db.openRequest({ ticket: id, text });
-  for (let i = 0; i < 4; i++) await publish();
+  for (let n = 0; n < cases.length + 1; n += 12) await publish();
   for (const [index, [text, hide]] of cases.entries()) {
     const body = item.comments[index + 1].body;
     assert.equal(body.includes(text), !hide, text);
@@ -543,11 +552,11 @@ test("token scope backoff starts at twenty seconds, doubles, and resets on succe
   assert.ok(writes() > before);
 });
 
-test("a backup from before the first send recognizes a marked comment with no attemptedBody", async t => {
+test("a backup from before the first send recognizes the exact comment without a saved hash", async t => {
   const { dir, items, publish } = fixture(t);
   await publish();
   const sql = new DatabaseSync(journals(dir)[0]);
-  sql.prepare("UPDATE events SET sent=0,attemptedBody=NULL,confirming=0,issue=''").run();
+  sql.prepare("UPDATE events SET sent=0,attemptedHash=NULL,confirming=0,issue=''").run();
   sql.close();
   await publish();
   assert.equal(items[0].comments.length, 1);
@@ -619,4 +628,95 @@ test("a later comment clears the previous abandonment for the same ticket", asyn
   await db.openRequest({ ticket, text: "Suite" });
   const { problems } = await publish(20_000);
   assert.ok(!problems.some(p => p.startsWith(ticket + ":") && p.includes("abandoned")));
+});
+
+test("authentication failures leave the event's network delay and refusal count independent", async t => {
+  const { dir, fake, publish, items, calls } = fixture(t, 1);
+  fake.writeFailure = 400;
+  await publish(0);
+  for (const status of [401, 403, 401, 403]) {
+    fake.writeFailure = status;
+    await publish(3_600_000);
+  }
+  const sql = new DatabaseSync(journals(dir)[0]);
+  const event = sql.prepare("SELECT attempts, permanentFailures FROM events WHERE sent=0").get();
+  sql.close();
+  assert.equal(event?.attempts, 1);
+  assert.equal(event?.permanentFailures, 1);
+  fake.writeFailure = 0;
+  fake.failure = -1;
+  await publish(3_600_000);
+  const before = calls.length;
+  fake.failure = 0;
+  await publish(39_999);
+  assert.equal(calls.length, before);
+  await publish(1);
+  assert.equal(items[0].comments.length, 1);
+});
+
+test("migrating an old journal discards legacy read failures and scrubs the backup bytes", async t => {
+  for (const version of [0, 1]) {
+    const { dir, secret, fake, publish } = fixture(t, 1);
+    fake.failure = 400;
+    await publish(0);
+    const file = journals(dir)[0];
+    const sql = new DatabaseSync(file);
+    sql.exec("ALTER TABLE events RENAME COLUMN attemptedHash TO attemptedBody; PRAGMA secure_delete=OFF; PRAGMA user_version=" + version);
+    const long = (secret + " ").repeat(600);
+    sql.prepare("UPDATE events SET text=?,attemptedBody=?,attempts=2,permanentFailures=2,retryAt=0").run(long, long);
+    // Version 1 already filtered the row, but left private data in free pages.
+    if (version === 1) sql.exec("UPDATE events SET text='',attemptedBody=NULL");
+    sql.close();
+    assert.ok(readFileSync(file).includes(secret));
+    fake.failure = 0;
+    fake.writeFailure = 400;
+    const result = await publish();
+    const migrated = new DatabaseSync(file);
+    const row = migrated.prepare("SELECT sent, attempts, permanentFailures, text FROM events").get()!;
+    migrated.close();
+    assert.equal(row.sent, 0);
+    assert.equal(row.attempts, 1);
+    assert.equal(row.permanentFailures, 1);
+    assert.doesNotMatch(String(row.text), new RegExp(secret));
+    assert.ok(!readFileSync(file).includes(secret));
+    assert.doesNotMatch(result.problems.join(" "), /abandoned/);
+  }
+});
+
+test("a signed comment edited in Studio blocks only its ticket until the exact body is restored", async t => {
+  const { db, ids, items, fake, publish, calls, settings, send } = fixture(t);
+  await publish();
+  await db.openRequest({ ticket: ids[0], text: "Question originale" });
+  fake.lost = "comment";
+  await publish();
+  const comment = items[0].comments.at(-1)!;
+  const original = comment.body;
+  comment.body = original.replace("Question originale", "Texte révisé");
+  await db.openRequest({ ticket: ids[0], text: "Question suivante" });
+  await db.openRequest({ ticket: ids[1], text: "Autre ticket" });
+  const posts = () => calls.filter(line => line === "POST /api/v1/items/PLAN-3/comments").length;
+  const before = posts();
+  assert.match((await publish()).problems.join(" "), /commentaire modifié dans le Studio/);
+  assert.match(items[1].comments.at(-1)!.body, /Autre ticket/);
+  comment.body = "Signature retirée après le diagnostic";
+  await publish();
+  assert.match((await createStudioPublish(settings, db, send)()).problems.join(" "), /commentaire modifié dans le Studio/);
+  assert.equal(posts(), before);
+  comment.body = original;
+  assert.deepEqual((await publish()).problems, []);
+  assert.equal(posts(), before + 1);
+  assert.match(items[0].comments.at(-1)!.body, /Question suivante/);
+});
+
+test("a refused status transition is reported once per ticket across restarts", async t => {
+  const { db, ids, items, publish, intercept, settings, send } = fixture(t);
+  await publish();
+  intercept(req => req.method === "PATCH" ? Response.json({}, { status: 409 }) : undefined);
+  for (const ticket of ids) await db.setTicketStatus({ id: ticket, status: "dev" });
+  const refusal = /transition.*refused/i;
+  const first = (await publish()).problems;
+  for (const ticket of ids) assert.equal(first.filter(p => p.startsWith(ticket + ":") && refusal.test(p)).length, 1);
+  for (const ticket of ids) await db.setTicketStatus({ id: ticket, status: "qa" });
+  assert.ok(!(await createStudioPublish(settings, db, send)()).problems.some(p => refusal.test(p)));
+  for (const item of items) assert.match(item.comments.at(-1)!.body, /\(qa\)/);
 });

@@ -92,6 +92,11 @@ markers for comments already delivered. Newer journal entries with older
 Markdown can publish stale decisions or a stale closure. Reusing a request
 number after restoration can suppress a new question under the old receipt.
 
+On first opening an older journal, the publisher clears the mixed attempt
+counts for pending events, filters stored text and runs SQLite `VACUUM` to
+remove old text from free pages. Backups made before migration still contain
+their original bytes.
+
 If a journal is corrupt, stop the orchestrator and save a copy of the affected journal and ticket files.
 Restore a consistent backup, restart the orchestrator, and check `forge tickets` and the Studio task for gaps or repeats.
 

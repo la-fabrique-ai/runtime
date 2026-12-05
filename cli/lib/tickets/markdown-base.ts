@@ -601,6 +601,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       checkSource(ticket, source);
       const box = new StudioOutbox(outboxFolder(dir, ticket, source));
       try {
+        box.migrate(token);
         box.transaction(() => {
           const requests = loadRequests(ticket);
           box.capture(loadTicket(ticket), requests, () => loadSubtasks(ticket), id =>

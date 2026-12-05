@@ -267,7 +267,8 @@ On later transitions, Runtime can advance the Studio category from
 It selects the first status in the destination category in backlog order.
 An equal, earlier or missing category leaves the exact phase in the comment.
 A task-level refusal of a transition (403 forbidden, 409 or 422) also leaves
-the Studio status in place and publishes the phase comment.
+the Studio status in place and publishes the phase comment. `forge tickets`
+reports the first refused transition for each ticket, including the HTTP status.
 
 The comment heading and final receipt marker protect leading and trailing
 whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
@@ -286,12 +287,20 @@ Restore a deleted or moved task to its original key and epic to resume its queue
 Retries for a failing ticket start at 20 seconds and double up to one hour.
 A permission refusal on one task affects that ticket. A 401 or a token with
 insufficient scope pauses all publication for 20 seconds initially. That
-delay doubles up to an hour and resets after a successful delivery. A rate
+delay doubles up to an hour and resets after a successful delivery. Authentication
+failures leave each event’s attempt and refusal counts intact. A rate
 limit pauses both directions for the reported delay.
 Disabling the bridge stops contact with Studio and journal capture.
+An unreadable credential file also pauses capture because the publisher needs
+the current token to filter the local text. Restore the file and its owner and
+permissions, then run `forge team up`. The next pass sees the current Markdown.
+A phase or answer overwritten during the interruption can be lost.
 
-Before posting, Runtime saves the comment body and its unique marker locally.
-Before every POST it checks for a forge comment with the event's marker.
+Before posting, Runtime records the SHA-256 hash of the exact comment body.
+On every attempt it reads the task and checks the forge heading, marker and
+full body. A matching signature with different text raises `commentaire modifié
+dans le Studio` and holds that ticket's queue. Restore the exact comment to
+release it. Other tickets continue publishing.
 After an uncertain send it gives a missing receipt another pass to appear.
 A failed read, including a task detail over 1 MiB, keeps the event pending.
 Three consecutive identical permanent refusals of the comment POST (HTTP
@@ -301,8 +310,8 @@ delivered. The Markdown ticket retains the full record.
 
 The Studio v1 comment endpoint has no idempotency key. A first POST that
 commits after the recovery reads can still duplicate a comment, even after a
-later event. Editing or deleting a posted comment before confirmation can
-also cause a repeat. Studio checks permissions when writing, but a task
+later event. Deleting a posted comment or removing its signature before
+the publisher first observes it can also cause a repeat. Studio checks permissions when writing, but a task
 moved between the identity check and the POST may receive the comment under
 its new parent. Runtime reads the backlog statuses first and the current task
 category immediately before the PATCH. Studio offers no conditional status

@@ -8,7 +8,7 @@ import type { Request, Subtask, Ticket, TicketStatus } from "./model.ts";
 
 export type Publication = {
   seq: number; marker: string; heading: string; text: string; status: TicketStatus | null;
-  permanentFailures: number; attempts: number; retryAt: number; attemptedBody: string | null; confirming: number; issue: string;
+  permanentFailures: number; attempts: number; retryAt: number; attemptedHash: string | null; confirming: number; issue: string;
 };
 // Charger SQLite seulement pour une base avec publication Studio activée.
 const require = createRequire(import.meta.url);
@@ -17,14 +17,29 @@ const openDatabase = (file: string): DatabaseSync => new (require("node:sqlite")
 const withheld = "Texte conservé dans forge pour protéger des données privées.";
 const credentials = [
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----/,
-  /\b(?:npm_|AIza|gh[pousr]_|[a-z][a-z0-9]{0,24}_pat_|glpat-|sk_live_|sk_test_|sk-|AKIA|xox[baprs]-)[\w-]{8,}/i,
+  /\b(?:AIza|gh[pousr]_|[a-z][a-z0-9]{0,24}_pat_|glpat-|[sr]k_live_|sk_test_|sk-|AKIA|xox[baprs]-)[\w-]{8,}/i,
+  /\bnpm_[a-z0-9]{8,}\b/i,
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/,
-  /(?:^|[\s{"'])(?:authorization|(?:set-)?cookie)["']?[ \t]*:[ \t]*\S/im,
-  /(?:^|[^a-z0-9])(?:auth[_-]?token|token|password|passwd|passphrase|pwd|mdp|mot de passe|(?:api|access|private)[_-]?key|secret(?:[_-]key(?:[_-]base)?)?)["']?[ \t]*[:=][ \t]*["']?[^\s"'{};,]{12,}/i,
+  /\b[a-z][\w+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i,
+  /\bBearer[ \t]+[a-z0-9._~+/-]{3,}=*/i,
+  /\bauthorization["']?[ \t]*:[ \t]*["']?(?:Bearer|Basic|Digest|Negotiate|Token)[ \t]+\S/i,
+  /\bauthorization["']?[ \t]*:[ \t]*["']?(?:[\w.-]+[ \t]+)?[a-z\d._~+/-]{12,}=*(?=["'\r\n]|[ \t]*$)/im,
+  /\b(?:set-)?cookie["']?[ \t]*:[ \t]*["']?[\w.-]+=\S+/i,
 ];
+const assignment = /(?:^|[^a-z0-9])((?:auth|refresh)[_-]?token|client[_-]?secret|token|password|passwd|passphrase|pwd|mdp|mot de passe|(?:api|access|private)[_-]?key|secret(?:[_-]key(?:[_-]base)?)?)["']?[ \t]*[:=][ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'{};,]+))/gi;
 
 export function studioText(text: string, token: string): string {
-  return text.includes(token) || credentials.some(pattern => pattern.test(text)) ? withheld : text;
+  if (text.includes(token) || credentials.some(pattern => pattern.test(text))) return withheld;
+  for (const [, key, doubleQuoted, singleQuoted, bare] of text.matchAll(assignment)) {
+    if (bare && /^(?:z\.\w+\(.*\)|Promise<[^>]+>|process\.env\.\w+)$/.test(bare)) continue;
+    if (/^(?:password|mdp|client[_-]?secret|refresh[_-]?token)$/i.test(key) ||
+        (doubleQuoted ?? singleQuoted ?? bare).length >= 12) return withheld;
+  }
+  return text;
+}
+
+export function commentHash(body: string): string {
+  return createHash("sha256").update(body).digest("hex");
 }
 
 const labels: Record<TicketStatus, string> = {
@@ -64,7 +79,8 @@ export class StudioOutbox {
           confirming INTEGER NOT NULL DEFAULT 0, issue TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS fact_history ON events(fact, seq);
-        CREATE INDEX IF NOT EXISTS pending ON events(sent, seq);`);
+        CREATE INDEX IF NOT EXISTS pending ON events(sent, seq);
+        CREATE TABLE IF NOT EXISTS transition_refusal (id INTEGER PRIMARY KEY, status INTEGER NOT NULL, shown INTEGER DEFAULT 0);`);
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -80,18 +96,28 @@ export class StudioOutbox {
     }
   }
 
+  migrate(token: string) {
+    const version = () => Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
+    if (version() >= 3) return;
+    this.transaction(() => {
+      if (version() >= 2) return;
+      this.db.exec("ALTER TABLE events RENAME COLUMN attemptedBody TO attemptedHash");
+      for (const row of this.db.prepare("SELECT seq,text,attemptedHash FROM events WHERE text<>'' OR attemptedHash IS NOT NULL").all()) {
+        const hash = typeof row.attemptedHash === "string" ? commentHash(row.attemptedHash) : null;
+        this.db.prepare("UPDATE events SET text=?,attemptedHash=? WHERE seq=?").run(studioText(String(row.text), token), hash, row.seq);
+      }
+      // Les anciens compteurs mélangeaient lectures, authentification et refus de POST.
+      this.db.exec(`UPDATE events SET attempts=0,permanentFailures=0,retryAt=0,issue='' WHERE sent=0;
+        UPDATE events SET issue=replace(issue,' Publication will retry.','') WHERE sent=2;
+        PRAGMA user_version=2;`);
+    });
+    // La version 2 reprend ici après un arrêt, même si les lignes sont déjà filtrées.
+    this.db.exec("VACUUM");
+    this.db.exec("PRAGMA user_version=3");
+  }
+
   capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string,
     phaseAt: string, token: string): void {
-    // Les journaux du prototype contiennent parfois les textes avant filtrage.
-    if (this.db.prepare("PRAGMA user_version").get()?.user_version === 0) {
-      for (const row of this.db.prepare("SELECT seq,text,attemptedBody FROM events WHERE text<>'' OR attemptedBody IS NOT NULL").all()) {
-        const text = studioText(String(row.text), token);
-        const body = typeof row.attemptedBody === "string" && studioText(row.attemptedBody, token) !== row.attemptedBody ? null : row.attemptedBody;
-        if (text !== row.text || body !== row.attemptedBody)
-          this.db.prepare("UPDATE events SET text=?,attemptedBody=? WHERE seq=?").run(text, body, row.seq);
-      }
-      this.db.exec("PRAGMA user_version=1");
-    }
     const first = !this.db.prepare("SELECT 1 FROM events WHERE fact='status' LIMIT 1").get();
     const closed = ticket.status === "done" || ticket.status === "cancelled";
     const skipHistory = first && closed;
@@ -125,22 +151,35 @@ export class StudioOutbox {
     return this.db.prepare("SELECT * FROM events WHERE sent=0 ORDER BY seq LIMIT 1").get() as Publication | undefined;
   }
   acknowledge(seq: number) {
-    this.db.prepare("UPDATE events SET sent=1,text='',attemptedBody=NULL,issue='' WHERE seq=?").run(seq);
+    this.db.prepare("UPDATE events SET sent=1,text='',attemptedHash=NULL,issue='' WHERE seq=?").run(seq);
   }
   sending(seq: number, body: string) {
-    this.db.prepare("UPDATE events SET attemptedBody=?,confirming=1 WHERE seq=?").run(body, seq);
+    this.db.prepare("UPDATE events SET attemptedHash=?,confirming=1 WHERE seq=?").run(commentHash(body), seq);
   }
   waitForReceipt(seq: number) {
     this.db.prepare("UPDATE events SET confirming=0,retryAt=?,issue=? WHERE seq=?")
       .run(Date.now() + 20_000, "waiting one pass to confirm the comment before retrying.", seq);
   }
-  failed(event: Publication, reason: string, delay: number, permanent: boolean, rejected: boolean) {
+  modified(seq: number) {
+    this.db.prepare("UPDATE events SET confirming=2,retryAt=?,issue=? WHERE seq=?")
+      .run(Date.now() + 20_000, "commentaire modifié dans le Studio. Restaurez le texte envoyé pour reprendre la publication de ce ticket.", seq);
+  }
+  transitionRefused(status: number) {
+    this.db.prepare("INSERT OR IGNORE INTO transition_refusal(id,status) VALUES (1,?)").run(status);
+  }
+  takeTransitionRefusal() {
+    return this.db.prepare("UPDATE transition_refusal SET shown=1 WHERE shown=0 RETURNING status").get()?.status;
+  }
+  rejectedPost(seq: number) {
+    this.db.prepare("UPDATE events SET confirming=0 WHERE seq=?").run(seq);
+  }
+  failed(event: Publication, reason: string, delay: number, permanentStatus: number, rejected: boolean) {
     const attempts = event.attempts + 1;
-    const permanentFailures = permanent ? (event.issue === reason ? event.permanentFailures + 1 : 1) : 0;
+    const permanentFailures = permanentStatus ? (event.issue === reason ? event.permanentFailures + 1 : 1) : 0;
     const abandoned = permanentFailures >= 3;
-    const issue = abandoned ? "Event " + event.seq + " abandoned after three attempts: " + reason : reason;
+    const issue = abandoned ? "Event " + event.seq + " abandoned after three identical comment refusals (HTTP " + permanentStatus + "). The local ticket retains the text." : reason;
     this.db.prepare(`UPDATE events SET sent=?,attempts=?,permanentFailures=?,issue=?,retryAt=?,
-      attemptedBody=CASE WHEN ? THEN NULL ELSE attemptedBody END, confirming=CASE WHEN ? THEN 0 ELSE confirming END WHERE seq=?`)
+      attemptedHash=CASE WHEN ? THEN NULL ELSE attemptedHash END, confirming=CASE WHEN ? THEN 0 ELSE confirming END WHERE seq=?`)
       .run(abandoned ? 2 : 0, attempts, permanentFailures, issue, Date.now() + delay, Number(rejected || abandoned), Number(rejected || abandoned), event.seq);
   }
   problems(): string[] {
