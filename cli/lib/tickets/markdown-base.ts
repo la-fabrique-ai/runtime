@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync,
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { studioId, studioKey, studioOrigin, type StudioSource } from "./studio-source.ts";
+import { StudioOutbox, outboxFolder } from "./studio-outbox.ts";
 import type { Connector } from "./connector.ts";
 import { formatDocument, parseDocument } from "./header.ts";
 import {
@@ -188,13 +189,16 @@ type Draft = Parameters<Connector["createTicket"]>[0];
 export class StudioBaseError extends ConnectorError {}
 
 export interface MarkdownBase extends Connector {
+  studioTargets(origin: string): { ticket: string; source: StudioSource }[];
+  studioOutbox(ticket: string, source: StudioSource): StudioOutbox;
+  assertStudioTarget(ticket: string, source: StudioSource): void;
   scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; problems: string[] };
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
 }
 
-export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date } = {}): MarkdownBase {
+export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date; studio?: boolean } = {}): MarkdownBase {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ConnectorError(`ticket base ${dir} is not a folder`);
   const prefix = opts.prefix ?? "T";
   if (!isTicketId(`${prefix}-1`)) throw new ConnectorError(`invalid ticket prefix: ${JSON.stringify(prefix)}`);
@@ -544,6 +548,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
     return {
       resume,
+      known,
       hasTicket: (uuid: string) => known.has(uuid),
       recover() {
         const problems: string[] = [];
@@ -564,7 +569,82 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     };
   }
 
+  function provenance(ticket: string): StudioSource | null {
+    requireTicket(ticket);
+    const f = readDocument(join(ticketDir(ticket), "ticket.md")).fields;
+    const origin = f["studio-origin"], id = f["studio-id"], key = f["studio-key"], backlog = f["studio-backlog"];
+    return f.id === ticket && origin && studioOrigin(origin) === origin && studioId(id) && studioKey(key, backlog)
+      ? { origin, id, key, backlog } : null;
+  }
+
+  // Une réponse du Pilote remplace le fichier précédent. Si le processus meurt
+  // entre le texte et sa révision, rejouer les deux avant toute nouvelle capture.
+  function finishAnswer(ticket: string, box: StudioOutbox) {
+    const intent = join(box.folder, "answer-intent.md");
+    if (!existsSync(intent)) return;
+    const { fields, body } = readDocument(intent);
+    if (!isSeq(fields.id) || !isSeq(fields.revision) || fields.ticket !== ticket) throw new ConnectorError("invalid pending Studio answer");
+    const folder = join(ticketDir(ticket), "requests");
+    const answer = readText(join(box.folder, "answer.txt"));
+    if (createHash("sha256").update(answer).digest("hex") !== body) throw new ConnectorError("invalid pending Studio answer text");
+    replaceFile(join(folder, fields.id + ".answer.md"), answer);
+    replaceFile(join(folder, fields.id + ".answered.md"), formatDocument({ revision: fields.revision, at: fields.at, by: fields.by }, ""));
+    unlinkSync(intent);
+    unlinkSync(join(box.folder, "answer.txt"));
+  }
+
+  const capture = (ticket: string, box: StudioOutbox) =>
+    box.capture(loadTicket(ticket), loadRequests(ticket), () => loadSubtasks(ticket));
+
+  function checkSource(ticket: string, source: StudioSource) {
+    const current = provenance(ticket);
+    if (!current || current.origin !== source.origin || current.id !== source.id ||
+        current.key !== source.key || current.backlog !== source.backlog) {
+      throw new StudioBaseError("Studio publication: ticket provenance changed.");
+    }
+  }
+
+  function snapshot(ticket: string, source: StudioSource): StudioOutbox {
+    const box = new StudioOutbox(outboxFolder(dir, source.origin, source.id));
+    try {
+      box.transaction(() => {
+        checkSource(ticket, source);
+        finishAnswer(ticket, box);
+        capture(ticket, box);
+      });
+      return box;
+    } catch (error) { box.db.close(); throw error; }
+  }
+
+  function change<T>(ticket: string, action: (box: StudioOutbox | null) => T): T {
+    const source = opts.studio && provenance(ticket);
+    if (!source) return action(null);
+    const box = snapshot(ticket, source);
+    try {
+      return box.transaction(() => {
+        // Un autre processus a pu s'arrêter depuis le premier COMMIT.
+        checkSource(ticket, source);
+        finishAnswer(ticket, box);
+        capture(ticket, box);
+        const value = action(box);
+        capture(ticket, box);
+        return value;
+      });
+    } finally { box.db.close(); }
+  }
+
   return {
+    studioTargets(origin) {
+      const imports = studioImports(origin);
+      return [...imports.known.values()].map(ticket => ({ ticket, source: provenance(ticket)! }));
+    },
+    assertStudioTarget(ticket, source) {
+      if (studioImports(source.origin).resume(source.id) !== ticket) throw new StudioBaseError("Studio publication: check the import receipt.");
+      checkSource(ticket, source);
+    },
+    studioOutbox(ticket, source) {
+      return snapshot(ticket, source);
+    },
     scanStudioImports(origin) {
       const imports = studioImports(origin);
       return { hasTicket: imports.hasTicket, problems: imports.recover() };
@@ -639,12 +719,14 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return loadTicket(id);
     },
     async setTicketStatus({ id, status }) {
-      const t = parseTicket({ ...loadTicket(id), status });
-      const path = join(ticketDir(id), "ticket.md");
-      // Les lignes d'en-tête existantes sont gardées ; seul le statut change.
-      const current = readDocument(path);
-      replaceFile(path, formatDocument({ ...current.fields, status: t.status }, current.body));
-      return loadTicket(id);
+      return change(id, () => {
+        const t = parseTicket({ ...loadTicket(id), status });
+        const path = join(ticketDir(id), "ticket.md");
+        // Les lignes d'en-tête existantes sont gardées ; seul le statut change.
+        const current = readDocument(path);
+        replaceFile(path, formatDocument({ ...current.fields, status: t.status }, current.body));
+        return loadTicket(id);
+      });
     },
     async createSubtask({ ticket: ticketId, repository, position, rank, kind, fixes, title, text }) {
       const t = loadTicket(ticketId);
@@ -700,51 +782,64 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return rewriteSubtask(id, change);
     },
     async openRequest({ ticket: ticketId, subtask, text, recommended, context }) {
-      loadTicket(ticketId);
-      const on = subtask ?? null;
-      if (on !== null && (!isSubtaskId(on) || !loadSubtasks(ticketId).some((s) => s.id === on))) {
-        throw new ConnectorError(`not a sub-task of ${ticketId}: ${JSON.stringify(on)}`);
-      }
-      const at = now().toISOString();
-      parseRequest({
-        id: "1", ticket: ticketId, subtask: on, text, recommended: recommended ?? null, answer: null, at,
-        context: context ?? null, revision: 0, answeredAt: null, answeredBy: null,
+      return change(ticketId, () => {
+        loadTicket(ticketId);
+        const on = subtask ?? null;
+        if (on !== null && (!isSubtaskId(on) || !loadSubtasks(ticketId).some((s) => s.id === on))) {
+          throw new ConnectorError(`not a sub-task of ${ticketId}: ${JSON.stringify(on)}`);
+        }
+        const at = now().toISOString();
+        parseRequest({
+          id: "1", ticket: ticketId, subtask: on, text, recommended: recommended ?? null, answer: null, at,
+          context: context ?? null, revision: 0, answeredAt: null, answeredBy: null,
+        });
+        const folder = join(ticketDir(ticketId), "requests");
+        mkdirSync(folder, { recursive: true });
+        const n = claimNext(
+          () => Math.max(0, ...numbered(folder, ".md").map((e) => Number(e.n))),
+          (k) =>
+            claimFile(
+              join(folder, `${k}.md`),
+              formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}) }, text),
+            ),
+        );
+        return loadRequest(ticketId, String(n));
       });
-      const folder = join(ticketDir(ticketId), "requests");
-      mkdirSync(folder, { recursive: true });
-      const n = claimNext(
-        () => Math.max(0, ...numbered(folder, ".md").map((e) => Number(e.n))),
-        (k) =>
-          claimFile(
-            join(folder, `${k}.md`),
-            formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}) }, text),
-          ),
-      );
-      return loadRequest(ticketId, String(n));
     },
     async answerRequest({ ticket: ticketId, id, text, by }) {
-      requireTicket(ticketId);
-      const folder = join(ticketDir(ticketId), "requests");
-      if (!isSeq(id) || !existsSync(join(folder, `${id}.md`))) throw new ConnectorError(`request not found: ${id}`);
-      if (typeof text !== "string") throw new ConnectorError("an answer is a text");
-      if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
-      const before = loadRequest(ticketId, id);
-      if (before.subtask !== null) {
-        // La demande d'un développeur : une réponse, une seule.
-        try {
-          claimFile(join(folder, `${id}.answer.md`), text);
-        } catch (e) {
-          if (isExists(e)) throw new ConnectorError(`request ${id} is already answered`);
-          throw e;
+      return change(ticketId, box => {
+        requireTicket(ticketId);
+        const folder = join(ticketDir(ticketId), "requests");
+        if (!isSeq(id) || !existsSync(join(folder, `${id}.md`))) throw new ConnectorError(`request not found: ${id}`);
+        if (typeof text !== "string") throw new ConnectorError("an answer is a text");
+        if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
+        const before = loadRequest(ticketId, id);
+        if (box) {
+          if (before.subtask !== null && before.answer !== null) throw new ConnectorError(`request ${id} is already answered`);
+          replaceFile(join(box.folder, "answer.txt"), text);
+          replaceFile(join(box.folder, "answer-intent.md"), formatDocument({
+            ticket: ticketId, id, revision: String(before.revision + 1), at: now().toISOString(), by: by ?? "",
+          }, createHash("sha256").update(text).digest("hex")));
+          finishAnswer(ticketId, box);
+          return loadRequest(ticketId, id);
         }
-      } else {
-        // Une question du Pilote : la nouvelle réponse remplace l'ancienne (#240, lot 4).
-        replaceFile(join(folder, `${id}.answer.md`), text);
-      }
-      // Le texte d'abord, puis sa révision : un arrêt entre les deux laisse la révision d'avant.
-      replaceFile(join(folder, `${id}.answered.md`),
-        formatDocument({ revision: String(before.revision + 1), at: now().toISOString(), by: by ?? "" }, ""));
-      return loadRequest(ticketId, id);
+        if (before.subtask !== null) {
+          // La demande d'un développeur : une réponse, une seule.
+          try {
+            claimFile(join(folder, `${id}.answer.md`), text);
+          } catch (e) {
+            if (isExists(e)) throw new ConnectorError(`request ${id} is already answered`);
+            throw e;
+          }
+        } else {
+          // Une question du Pilote : la nouvelle réponse remplace l'ancienne (#240, lot 4).
+          replaceFile(join(folder, `${id}.answer.md`), text);
+        }
+        // Le texte d'abord, puis sa révision : un arrêt entre les deux laisse la révision d'avant.
+        replaceFile(join(folder, `${id}.answered.md`),
+          formatDocument({ revision: String(before.revision + 1), at: now().toISOString(), by: by ?? "" }, ""));
+        return loadRequest(ticketId, id);
+      });
     },
     async addComment({ ticket: ticketId, author, kind, subtask, text, gesture, by }) {
       loadTicket(ticketId);

@@ -83,7 +83,21 @@ ticket to rebuild its receipt with the local document and original ticket
 number. A base containing tickets from another Studio origin suspends the
 entire import until the configuration and base agree.
 An interrupted or competing allocation can leave a gap in the ticket numbers.
-[Configure Studio import](project.md#import-tasks-from-le-studio)
+Keep the hidden `.studio-outbox/` directory in the same backup as the ticket
+files and import receipts. Stop the orchestrator or take a consistent filesystem
+snapshot. It contains the per-task SQLite publication history, receipt markers,
+and any interrupted answer write. Restoring just the visible files discards the
+delivery history and can repeat comments. The Markdown files supply the ticket
+state used to schedule missions. A worker can wait on Studio while another
+process records the next local change.
+
+On first activation, Runtime publishes the current phase and the requests and
+answer revisions still present on disk. During operation, use the forge or Pilot
+commands to preserve every transition and answer. Direct file edits are picked
+up at the next observation. Edits overwritten between observations, or before
+activation, have no recoverable history.
+
+[Configure the Studio bridge](project.md#import-tasks-from-le-studio)
 
 ## Follow your tickets
 

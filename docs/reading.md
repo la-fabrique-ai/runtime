@@ -126,7 +126,7 @@ the rest. A problem's `code` is absent from an older host's answer.
 | `session-silent` | a session announces nothing for minutes: read its screen |
 | `ticket-invalid` | the ticket breaks a rule of its stack (a fix of a merged sub-task, every sub-task cancelled, several repositories): fix it with the Pilot |
 | `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then `forge retry` |
-| `studio-import` | the Studio bridge reports an import problem at project level. Read the line at the end of `forge tickets` for the affected task, configuration, receipt or retry delay |
+| `studio-import` | the Studio bridge reports an import or publication problem. Read the affected ticket or the line at the end of `forge tickets` for the permission, task identity, receipt or retry delay |
 | `mission-refused` | the host refused a mission; it is tried again at `retryAt`, or at once with `forge retry` |
 | `host-error` | the host's API failed: `forge team status` |
 | `internal` | a bug of forge: report it |

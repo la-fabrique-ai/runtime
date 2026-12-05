@@ -185,7 +185,9 @@ from the configuration. Studio priorities 4, 3, 2, 1 map
 to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
 
 1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
-   Studio token with read access to the backlog. This example transfers the
+   Studio token with the write scope. Its owner needs permission to read the backlog,
+   comment on tasks and transition their status. A read-only token still imports
+   tasks and leaves publications pending. This example transfers the
    token over SSH to a private file owned by the forge user on that host.
    The token directory must also belong to that user and have mode 0700.
    Keep it outside every directory mounted in a container. On an existing
@@ -242,6 +244,53 @@ missing, forge rebuilds it from the ticket's provenance and preserves local
 edits. If a ticket belongs to a different Studio origin, import stops for the
 whole base. Restore the corresponding origin or select a separate Markdown
 base for the new origin. [Ticket files and provenance](tickets.md#studio-provenance)
+
+#### What appears on the Studio task
+
+Open an imported task in the Studio to follow the Runtime. Each change of
+phase, request for a decision and recorded answer appears in its comments.
+The answer names the request and its revision and quotes the question.
+A closing comment says whether the work was delivered or abandoned and lists
+the recorded forge branches and GitHub pull requests that can be shared.
+
+| Forge status | Studio category |
+| --- | --- |
+| `todo` | `todo` |
+| `spec`, `dev`, `qa`, `human-review`, `pr-review` | `in_progress` |
+| `done`, `cancelled` | `done` |
+
+If the task already belongs to the target category, it keeps its current
+Studio status. For a transition, Runtime uses the first status in the
+category in the backlog's configured order. When a category is missing,
+the comment still records the exact forge phase.
+
+The comment heading and final receipt marker protect leading and trailing
+whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
+with an excerpt notice. The full text remains in Markdown. Write questions
+and answers for readers of the backlog. Runtime withholds text containing a
+recognizable credential, host path or log signature. Ordinary repository
+paths can be shared. A secret written as ordinary prose can reach the Studio.
+Mission files, general comments, raw logs and execution reports stay on the host.
+Answer in forge or the console. Editing a Studio comment has no effect on a mission.
+
+Publication runs in the background. `forge tickets` reports pending failures
+with code `studio-import`. Check the token's scope and permissions after a 403.
+Restore a deleted or moved task to its original key and epic to resume its queue.
+Other tickets continue. A rate limit pauses both directions for the reported
+delay. Disabling the bridge stops contact with Studio and journal capture.
+
+Each comment has a unique marker. Before retrying, Runtime reads the task and
+looks for that marker. If the task detail exceeds 1 MiB or its comments are
+unreadable, its queue pauses to avoid a blind resend. The Studio v1 comment
+endpoint has no idempotency key. If an earlier POST is still executing when
+the recovery read finds no marker, both requests can commit. Editing or
+deleting a marker before recovery can also cause a repeat. The status PATCH
+sets an absolute value and a retry first checks the current category.
+A concurrent Studio edit can race with either write.
+
+Only imported tickets have a destination. Publishing a ticket created in
+Markdown or by the Pilot would require creating its Studio item with
+`Idempotency-Key` and persisting the returned identity with the local ticket.
 
 ### Executors have a `.env`
 

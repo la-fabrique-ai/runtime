@@ -1,3 +1,4 @@
+import { createStudioPublish } from "./studio-publish.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
@@ -6,70 +7,11 @@ import { isGitRef, isTitle, type Ticket } from "../tickets/model.ts";
 import type { HostApi } from "./host.ts";
 import { readStudioCredential } from "./studio-credential.ts";
 
-const MAX_RESPONSE = 1024 * 1024;
+import { object, StudioError, studioRequest, type Obj } from "./studio-http.ts";
+
 const POLL_MS = 20_000;
 const MAX_PROBLEMS = 64;
 const MAX_PAGES = 1_000;
-const MAX_RETRY_SECONDS = 3_600;
-
-class StudioError extends Error {
-  status: number;
-  retryAfterMs: number;
-  constructor(message: string, status = 0, retryAfterMs = 0) {
-    super(message);
-    this.status = status;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
-type Obj = Record<string, unknown>;
-const object = (v: unknown): Obj => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Obj : {};
-
-async function get(url: URL, token: string, send: typeof fetch, signal?: AbortSignal): Promise<Obj> {
-  const timeout = AbortSignal.timeout(6_000);
-  try {
-    const response = await send(url, { redirect: "manual", headers: { authorization: `Bearer ${token}` },
-      signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
-    if (!response.ok) {
-      await response.body?.cancel();
-      const status = response.status;
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        throw new StudioError("redirect refused. Set the final HTTPS origin in project.tickets.studio.", status);
-      }
-      if (status === 429) {
-        const raw = response.headers.get("retry-after") ?? "";
-        const seconds = /^[0-9]+$/.test(raw) && Number(raw) > 0 ? Math.min(Number(raw), MAX_RETRY_SECONDS) : 60;
-        throw new StudioError(`rate limit reached. Import will retry in ${seconds} seconds.`, status, seconds * 1000);
-      }
-      if (status === 401) throw new StudioError("token refused or expired. Replace the credential and run forge team up.", status);
-      if (status === 403) throw new StudioError("access refused. Check the token owner's backlog permissions.", status);
-      if (status === 404) throw new StudioError("not found or inaccessible. Check the backlog and item keys.", status);
-      throw new StudioError(`Studio returned HTTP ${status}. Import will retry.`, status);
-    }
-    const reader = response.body?.getReader();
-    if (!reader) throw new StudioError("empty Studio response.");
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.length;
-      if (bytes > MAX_RESPONSE) {
-        await reader.cancel();
-        throw new StudioError("Studio response exceeds 1 MiB.");
-      }
-      chunks.push(value);
-    }
-    try {
-      return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))));
-    } catch {
-      throw new StudioError("unreadable Studio response.");
-    }
-  } catch (error) {
-    if (error instanceof StudioError) throw error;
-    throw new StudioError("could not reach the Studio. Check the HTTPS origin and network access.");
-  }
-}
 
 type Scan = {
   epic: { id: string; backlogId: string } | null; cursor: string | null; seen: Set<string>; pages: number;
@@ -87,7 +29,7 @@ function eligible(item: Obj, backlog: string, epic: { id: string; backlogId: str
   return true;
 }
 
-export type ImportResult = { problems: string[]; retryAfterMs: number };
+export type ImportResult = { problems: string[]; retryAfterMs: number; quota?: boolean };
 
 function report(problems: string[], message: string) {
   if (problems.length < MAX_PROBLEMS) problems.push(message);
@@ -110,7 +52,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       } catch {
         throw new StudioError("cannot read the private token file. Check its ownership and run forge team up.");
       }
-      const read = (url: URL) => get(url, token, send, signal);
+      const read = (url: URL) => studioRequest(url, token, send, signal);
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
       // Seules les réponses traitées font avancer la position.
       const state = scan;
@@ -202,7 +144,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       const issue = error instanceof StudioError ? error : new StudioError(error instanceof StudioBaseError ? error.message : "cannot read the local import receipts. Check the Markdown base.");
       const problems = [...recovery, ...(scan?.problems ?? []), `Studio ${backlog} (${epic}): ${issue.message}`];
       if (issue.status !== 429) scan = null;
-      return { problems, retryAfterMs: issue.retryAfterMs || POLL_MS };
+      return { problems, retryAfterMs: issue.retryAfterMs || POLL_MS, ...(issue.status === 429 && { quota: true }) };
     }
   };
 }
@@ -217,7 +159,22 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
       if (!run) {
         try {
           const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
-          run = createStudioImport(settings, db, base, send);
+          const bridges = [createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send)];
+          const due = [0, 0], issues: string[][] = [[], []];
+          let first = 0;
+          run = async signal => {
+            for (const i of [first, 1 - first]) {
+              if (signal?.aborted || due[i] > Date.now()) continue;
+              const pass = await bridges[i](signal);
+              issues[i] = pass.problems;
+              due[i] = Date.now() + pass.retryAfterMs;
+              if (pass.quota) {
+                first = 1 - i;
+                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs };
+              }
+            }
+            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()) };
+          };
         } catch {
           publish(["Studio import: cannot read its configuration in the control container. Run forge team up."]);
           return;
