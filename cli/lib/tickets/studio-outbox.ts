@@ -243,9 +243,12 @@ export class StudioOutbox {
     if (phase === "done" || phase === "cancelled") { this.clearTransitionRefusal(); return false; }
     return refusal.retryAt <= Date.now();
   }
-  deferStatusRead(issue = "") {
-    this.db.prepare(`UPDATE transition_refusal SET delay=min(2*delay,3600000),retryAt=?+min(2*delay,3600000),issue=? WHERE id=1`)
-      .run(Date.now(), issue);
+  deferStatusRead(issue = "", minimumDelay = 0) {
+    this.db.prepare(`UPDATE transition_refusal SET delay=min(2*delay,3600000),
+      retryAt=?+max(min(2*delay,3600000),?),issue=? WHERE id=1`).run(Date.now(), minimumDelay, issue);
+  }
+  clearStatusReadError() {
+    this.db.exec("UPDATE transition_refusal SET issue='' WHERE id=1");
   }
   clearTransitionRefusal() {
     this.db.exec("DELETE FROM transition_refusal");

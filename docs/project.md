@@ -267,13 +267,15 @@ On later transitions, Runtime can advance the Studio category from
 It selects the first status in the destination category in backlog order.
 An equal, earlier or missing category leaves the exact phase in the comment.
 A task-level refusal of a transition (403 forbidden, 409 or 422) also leaves
-the Studio status in place and publishes the phase comment. `forge tickets`
-shows the refusal and its HTTP status until the publisher observes that Studio
-has reached or passed the category requested by the refused PATCH. For an open
-ticket with an empty queue, the first check is due after 20 seconds. Subsequent
-checks double the interval up to one hour. A read error replaces the refusal
-in `forge tickets`. A 404 ends these checks and appears for one publication
-pass. An empty queue on a closed forge ticket also ends the checks.
+the Studio status in place and publishes the phase comment. On an open ticket,
+`forge tickets` shows the refusal until a read finds that Studio has reached or
+passed the requested category. With an empty queue, checks start after 20 seconds
+and the interval doubles up to one hour. A correction in Studio can therefore
+take up to one hour to appear. A read error replaces the refusal until the next
+successful task read. A rate limit also delays the check until `Retry-After`
+has elapsed. A 404 is reported for one publication pass and ends these checks.
+If Studio refuses the closing transition, `forge tickets` reports it for one
+pass and checks stop once the closed ticket’s queue is empty.
 
 The comment heading and final receipt marker protect leading and trailing
 whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
