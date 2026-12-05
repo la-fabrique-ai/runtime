@@ -8,9 +8,9 @@ import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import { createStudioImport } from "../cli/lib/orchestrator/studio.ts";
 
 const origin = "https://studio.example";
-const backlog = { key: "DEMO", id: randomUUID() };
-const epic = { id: randomUUID(), key: "DEMO-2", type: "epic", backlog };
-const item = (num: number) => ({ id: randomUUID(), key: "DEMO-" + num, backlog, parentId: epic.id, type: "tache", kind: "feature",
+const backlog = { key: "PLAN", id: randomUUID() };
+const epic = { id: randomUUID(), key: "PLAN-2", type: "epic", backlog };
+const item = (num: number) => ({ id: randomUUID(), key: "PLAN-" + num, backlog, parentId: epic.id, status: { category: "todo" }, type: "tache", kind: "feature",
   title: "Tâche " + num, priority: num % 5, description: "  Texte\n\nSuite\n" });
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 function fixture(t: TestContext, respond: (url: URL) => Response, present = true) {
@@ -25,7 +25,7 @@ function fixture(t: TestContext, respond: (url: URL) => Response, present = true
     async repo => { assert.equal(repo, "demo"); return { base: "trunk", present }; },
     async (input, init) => {
       const request = new Request(input, init);
-      assert.equal(request.redirect, "error");
+      assert.equal(request.redirect, "manual");
       assert.equal(request.method, "GET");
       assert.equal(request.headers.get("authorization"), "Bearer " + secret);
       const url = new URL(request.url);
@@ -33,10 +33,10 @@ function fixture(t: TestContext, respond: (url: URL) => Response, present = true
       requests.push(url.pathname);
       return respond(url);
     });
-  return { run, db, requests, dir };
+  return { run, db, requests, dir, credential };
 }
 
-test("two passes of a paginated local Studio import valid tasks once and report each skipped task", async t => {
+test("two passes of a paginated local Studio import eligible tasks once and report only identity or content errors", async t => {
   const good = Array.from({ length: 5 }, (_, i) => item(i + 3));
   const invalid = [ { ...item(8), parentId: randomUUID() }, item(9), item(10), item(11) ];
   const all = [...invalid, ...good];
@@ -45,23 +45,25 @@ test("two passes of a paginated local Studio import valid tasks once and report 
     if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
     if (url.pathname === "/api/v1/items") {
       assert.equal(url.searchParams.get("type"), "tache");
-      assert.equal(url.searchParams.get("backlog"), "DEMO");
+      assert.equal(url.searchParams.get("backlog"), "PLAN");
       const next = url.searchParams.get("cursor");
       if (!next) return json({ items: invalid, nextCursor: cursor });
       assert.equal(next, cursor);
       return json({ items: good, nextCursor: null });
     }
     const detail = all.find(x => url.pathname.endsWith("/" + x.key))!;
-    if (detail.key === "DEMO-9") return json({ item: { ...detail, id: randomUUID() } });
-    if (detail.key === "DEMO-10") return json({ item: { ...detail, description: "X".repeat(1024 * 1024 + 1) } });
-    if (detail.key === "DEMO-11") return json({ error: "PRIVATE-BODY" }, 404);
+    if (detail.key === "PLAN-9") return json({ item: { ...detail, id: randomUUID() } });
+    if (detail.key === "PLAN-10") return json({ item: { ...detail, description: "X".repeat(1024 * 1024 + 1) } });
+    if (detail.key === "PLAN-11") return json({ error: "PRIVATE-BODY" }, 404);
     return json({ item: detail });
   });
   for (let pass = 0; pass < 2; pass++) {
     const p = (await run()).problems.join("\n");
-    for (const bad of invalid) assert.ok(p.includes(bad.key), p);
+    assert.doesNotMatch(p, /PLAN-8/);
+    for (const bad of invalid.slice(1)) assert.ok(p.includes(bad.key), p);
     assert.ok(!p.includes("PRIVATE-BODY"));
   }
+  assert.ok(!requests.includes("/api/v1/items/PLAN-8"));
   const { tickets } = await db.listTickets({});
   assert.equal(tickets.length, good.length);
   for (const g of good) {
@@ -93,7 +95,7 @@ test("quota within a page resumes the same detail after Retry-After; a repeated 
   const { db, run } = fixture(t, url => {
     if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
     if (url.pathname.endsWith("/items")) return json({ items: url.searchParams.has("cursor") ? [] : tasks, nextCursor: "again" });
-    if (quota && url.pathname.endsWith("DEMO-4")) {
+    if (quota && url.pathname.endsWith("PLAN-4")) {
       quota = false;
       return new Response(null, { status: 429, headers: { "Retry-After": "30" } });
     }
@@ -114,7 +116,7 @@ test("automatic polling exposes the imported ticket and diagnostics on the forge
   const config = join(dir, "studio.json");
   const credential = join(dir, ".token");
   writeFileSync(credential, randomUUID(), { mode: 0o600 });
-  writeFileSync(config, JSON.stringify({ origin, backlog: "DEMO", epic: epic.key, repository: "demo", credential }));
+  writeFileSync(config, JSON.stringify({ origin, backlog: "PLAN", epic: epic.key, repository: "demo", credential }));
   const stop = new AbortController();
   const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
   const { handleChannel } = await import("../cli/lib/orchestrator/channel.ts");
@@ -141,7 +143,7 @@ test("a new Studio task is picked up by the running poller within a minute", asy
   const credential = join(dir, ".token");
   writeFileSync(credential, randomUUID(), { mode: 0o600 });
   const config = join(dir, "studio.json");
-  writeFileSync(config, JSON.stringify({ origin, backlog: "DEMO", epic: epic.key, repository: "demo", credential }));
+  writeFileSync(config, JSON.stringify({ origin, backlog: "PLAN", epic: epic.key, repository: "demo", credential }));
   const db = openMarkdownBase(dir);
   const task = item(4);
   let visible = false;
@@ -173,7 +175,7 @@ test("a new Studio task is picked up by the running poller within a minute", asy
 test("repairing a local receipt clears the problem and finishes publication even while Studio is offline", async t => {
   const { run, db, dir } = fixture(t, () => { throw new Error("offline"); });
   const task = item(4);
-  const id = db.importStudioTicket({ origin, id: task.id, key: task.key, backlog: "DEMO" },
+  const id = db.importStudioTicket({ origin, id: task.id, key: task.key, backlog: "PLAN" },
     { title: task.title, description: task.description, repositories: [{ name: "demo", base: "trunk" }] });
   const path = join(dir, id, "ticket.md");
   writeFileSync(path, "unreadable");
@@ -190,9 +192,9 @@ test("a large epic detail is unnecessary; paginated epic summaries resolve the e
     if (url.pathname.endsWith("/" + epic.key)) return json({ item: { ...epic, comments: ["x".repeat(1_100_000)] } });
     if (url.searchParams.get("type") === "epic") {
       assert.equal(url.searchParams.get("q"), epic.key);
-      assert.equal(url.searchParams.get("backlog"), "DEMO");
+      assert.equal(url.searchParams.get("backlog"), "PLAN");
       return url.searchParams.has("cursor") ? json({ items: [epic], nextCursor: null })
-        : json({ items: [{ ...epic, id: randomUUID(), key: "DEMO-20" }], nextCursor: "more-epics" });
+        : json({ items: [{ ...epic, id: randomUUID(), key: "PLAN-20" }], nextCursor: "more-epics" });
     }
     if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null });
     return json({ item: task });
@@ -200,4 +202,131 @@ test("a large epic detail is unnecessary; paginated epic summaries resolve the e
   assert.deepEqual((await run()).problems, []);
   assert.equal((await db.listTickets({})).tickets.length, 1);
   assert.ok(!requests.includes("/api/v1/items/" + epic.key));
+});
+
+test("moving or completing a task after import leaves the forge ticket alone", async t => {
+  const moved = item(3), completed = item(4);
+  const done = { ...item(5), status: { category: "done" } };
+  const changed = item(6), finished = item(7);
+  const wrongBacklog = { ...item(8), parentId: null, backlog: { ...backlog, id: randomUUID() } };
+  const tasks = [moved, completed, done, changed, finished, wrongBacklog];
+  const { db, run, requests } = fixture(t, url => {
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+    if (url.pathname.endsWith("/items")) return json({ items: tasks, nextCursor: null });
+    const task = tasks.find(x => url.pathname.endsWith("/" + x.key));
+    if (task === changed) return json({ item: { ...changed, parentId: null } });
+    if (task === finished) return json({ item: { ...finished, status: { category: "done" } } });
+    return json({ item: task });
+  });
+  const first = await run();
+  assert.equal(first.problems.length, 1);
+  assert.match(first.problems[0]!, /PLAN-8.*identity/);
+  const original = (await db.listTickets({})).tickets;
+  assert.deepEqual(original.map(x => x.title).sort(), [moved.title, completed.title]);
+  moved.parentId = randomUUID();
+  completed.status.category = "done";
+  assert.deepEqual((await run()).problems, first.problems);
+  assert.deepEqual((await db.listTickets({})).tickets, original);
+  assert.ok(!requests.includes("/api/v1/items/" + done.key));
+});
+
+test("a mixed-origin base stops every import before receipt repair and recovers when corrected", async t => {
+  const task = item(5);
+  const { db, run, requests, dir } = fixture(t, url => {
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+    if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null });
+    return json({ item: task });
+  });
+  const draft = { title: "Existing", description: "", repositories: [] };
+  const other = db.importStudioTicket({ origin: "https://old.example", backlog: backlog.key, id: randomUUID(), key: "PLAN-3" }, draft);
+  rmSync(join(dir, ".studio-imports"), { recursive: true });
+  // Copie d’un autre hôte, arrivée avec ses tickets des deux origines.
+  const same = await db.createTicket(draft);
+  const path = join(dir, same.id, "ticket.md");
+  const { readFileSync, existsSync } = await import("node:fs");
+  writeFileSync(path, readFileSync(path, "utf8").replace("\n\n",
+    `\nstudio-origin: ${origin}\nstudio-id: ${randomUUID()}\nstudio-backlog: ${backlog.key}\nstudio-key: PLAN-4\n\n`));
+  assert.match((await run()).problems.join(" "), /different Studio origin/i);
+  assert.deepEqual(requests, []);
+  assert.equal(existsSync(join(dir, ".studio-imports")), false);
+  assert.equal((await db.listTickets({})).tickets.length, 2);
+  rmSync(join(dir, other), { recursive: true });
+  assert.deepEqual((await run()).problems, []);
+  assert.equal((await db.listTickets({})).tickets.length, 2);
+});
+
+test("extreme Retry-After is capped at one hour and the quota remains visible", async t => {
+  for (const seconds of ["999999999", "9".repeat(100)]) {
+    const { run } = fixture(t, () => new Response(null, { status: 429, headers: { "Retry-After": seconds } }));
+    const result = await run();
+    assert.equal(result.retryAfterMs, 3_600_000);
+    assert.match(result.problems.join(" "), /rate limit.*3600 seconds/i);
+  }
+});
+
+test("the page budget spans poll iterations even if every cursor is distinct", async t => {
+  let pages = 0;
+  const { run } = fixture(t, () => json({ items: [], nextCursor: String(++pages) }));
+  for (let i = 0; i < 30; i++) {
+    const result = await run();
+    if (result.problems.length) {
+      assert.match(result.problems.join(" "), /page limit/i);
+      return;
+    }
+  }
+  assert.fail("unbounded pagination");
+});
+
+test("an HTTP redirect is diagnosed without requesting or exposing its destination", async t => {
+  const { run, requests } = fixture(t, () => new Response(null, { status: 302, headers: { location: "https://private.example/" } }));
+  const text = (await run()).problems.join(" ");
+  assert.match(text, /redirect/i);
+  assert.doesNotMatch(text, /private\.example/);
+  assert.equal(requests.length, 1);
+});
+
+test("an unexpected publication error is logged, exposed, and retried by the Studio loop", async t => {
+  const { db, dir, credential } = fixture(t, () => json({}));
+  const config = join(dir, "studio.json");
+  writeFileSync(config, JSON.stringify({ origin, backlog: backlog.key, epic: epic.key, repository: "demo", credential }));
+  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const logs = t.mock.method(console, "error", () => {});
+  const published: string[][] = [];
+  let notify!: () => void;
+  const notified = new Promise<void>(resolve => { notify = resolve; });
+  const polling = pollStudio(config, db, async () => ({ present: true, base: "main" }), stop.signal, problems => {
+    published.push(problems);
+    if (published.length === 1) throw new Error("PRIVATE-DETAIL");
+    if (published.length === 2) notify();
+    else stop.abort();
+  }, async input => json({ items: new URL(String(input)).searchParams.get("type") === "epic" ? [epic] : [], nextCursor: null }));
+  await Promise.race([notified, polling]);
+  assert.match(published[1]!.join(" "), /unexpected.*retry/i);
+  assert.match(JSON.stringify(logs.mock.calls.map(c => c.arguments)), /unexpected.*retry/i);
+  assert.doesNotMatch(JSON.stringify([published, logs.mock.calls.map(c => c.arguments)]), /PRIVATE-DETAIL/);
+  t.mock.timers.tick(20_000);
+  await polling;
+  assert.deepEqual(published.at(-1), []);
+});
+
+test("a paused scan rechecks local provenance before resuming a rate-limited task", async t => {
+  const task = item(9);
+  let pause = true;
+  const { run, db } = fixture(t, url => {
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+    if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null });
+    if (pause) {
+      pause = false;
+      return new Response(null, { status: 429, headers: { "Retry-After": "30" } });
+    }
+    return json({ item: task });
+  });
+  assert.equal((await run()).retryAfterMs, 30_000);
+  db.importStudioTicket({ origin: "https://other.example", backlog: backlog.key, key: task.key, id: task.id },
+    { title: "Restored while paused", description: "", repositories: [] });
+  assert.match((await run()).problems.join(" "), /different Studio origin/);
+  assert.equal((await db.listTickets({})).tickets.length, 1);
 });

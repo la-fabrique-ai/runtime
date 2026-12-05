@@ -172,43 +172,51 @@ back it up, with the folder.
 
 A host with Markdown tickets can import tasks from one Studio backlog. The
 orchestrator checks at startup and polls again 20 seconds after each completed
-pass. Each direct child of the selected epic whose type is `tache` becomes one
-`todo` ticket, including existing tasks, features and bugs. The Markdown ticket
-keeps its title, description and repository. Studio priorities 4, 3, 2, 1 map
+pass. Each direct child of the selected epic whose type is `tache` and whose
+status category is `todo` or `in_progress` becomes one `todo` ticket. This
+includes existing features and bugs. Tasks under other parents and tasks
+already in the `done` category are skipped silently. Moving or completing a
+task after import leaves its forge ticket at its current status.
+
+The Pilot reads imported titles and descriptions when preparing work. Give
+write access to this backlog to people you trust to supply that material.
+The ticket takes its title and description from Studio and its repository
+from the configuration. Studio priorities 4, 3, 2, 1 map
 to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
 
 1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
    Studio token with read access to the backlog. This example transfers the
    token over SSH to a private file owned by the forge user on that host.
+   The token directory must also belong to that user and have mode 0700.
    Keep it outside every directory mounted in a container. On an existing
    control, its ticket mount must match `project.tickets.base` before activation.
 
    ```sh
    host=forge-local
    ssh "$host" 'set -eu
-     dir="$HOME/.config/la-fabrique-studio"
+     dir="$HOME/.config/studio-example"
      install -d -m 0700 "$dir"
      tmp=$(mktemp "$dir/.api-token.XXXXXX")
      trap '\''rm -f "$tmp"'\'' EXIT
      cat > "$tmp"
      chmod 0600 "$tmp"
-     mv -f "$tmp" "$dir/api-token"' < ~/.config/la-fabrique-studio/api-token
+     mv -f "$tmp" "$dir/api-token"' < ~/.config/studio-example/api-token
    ```
 
 2. Edit `~/.config/agent-forge/config.json` as that user on the host. In
    `project.repositories`, find the local name whose `repo` is
-   `la-fabrique-ai/demo-presences`. The example assumes it is `demo`. Add this
+   `owner/repo`. The example assumes it is `demo`. Add this
    member inside the existing `project.tickets` object. Keep its `base` and
    `prefix` if set. This setting requires the Markdown base and is mutually
    exclusive with `project.tickets.adapter`.
 
    ```json
    "studio": {
-     "origin": "https://la-fabrique-studio.vercel.app",
-     "backlog": "DEMO",
-     "epic": "DEMO-2",
+     "origin": "https://studio.example",
+     "backlog": "PLAN",
+     "epic": "PLAN-2",
      "repository": "demo",
-     "credential": "~/.config/la-fabrique-studio/api-token"
+     "credential": "~/.config/studio-example/api-token"
    }
    ```
 
@@ -219,16 +227,21 @@ to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
    project's strict egress setting applies to its executors.
 
 4. Run `forge tickets --host "$host"` on your computer. Under normal network
-   conditions a task added under `DEMO-2` appears within a minute. Its branch
+   conditions a task added under `PLAN-2` appears within a minute. Its branch
    comes from the repository's base on the host. The list also reports
-   skipped tasks, access failures, an unavailable base or a Studio quota.
-   After a quota the import resumes at the interrupted task or page.
+   identity mismatches, unreadable eligible tasks, access failures, an
+   unavailable base or a Studio quota. A quota diagnostic gives the wait in
+   seconds. After at most one hour the import retries the interrupted request.
+   A scan stops and reports a pagination problem after 1,000 pages if more remain.
 
 To rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
 `studio` member and repeat step 3. This removes the control container's
 credential. Existing Markdown tickets retain their provenance. Back up the
-whole ticket base, including the hidden import receipts. Subsequent Studio
-edits do not overwrite imported tickets. [Ticket files and provenance](tickets.md#studio-provenance)
+whole ticket base, including the hidden import receipts. If a receipt is
+missing, forge rebuilds it from the ticket's provenance and preserves local
+edits. If a ticket belongs to a different Studio origin, import stops for the
+whole base. Restore the corresponding origin or select a separate Markdown
+base for the new origin. [Ticket files and provenance](tickets.md#studio-provenance)
 
 ### Executors have a `.env`
 

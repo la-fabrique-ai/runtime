@@ -698,7 +698,7 @@ function studioConfig() {
   return parseConfig("/config", { project: {
     repositories: { web: { repo: "o/web" } }, executors: { count: 1 },
     tickets: { base: "~/tickets", studio: {
-      origin: "https://studio.example", backlog: "DEMO", epic: "DEMO-2", repository: "web", credential: "~/studio-token",
+      origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", credential: "~/studio-token",
     } },
   } });
 }
@@ -767,7 +767,7 @@ test("Studio refuses a host token inside a mounted directory before sharing file
 test("Studio checks the existing control mounts before updating ACLs or installing a token", async () => {
   const cfg = studioConfig();
   const previous = join(home, "previous");
-  mkdirSync(previous);
+  mkdirSync(previous, { mode: 0o700 });
   writeFileSync(join(previous, "sample"), "test-file", { mode: 0o600 });
   writeFileSync(join(home, "studio-token"), "test-file", { mode: 0o600 });
   for (const [device, mount, credential, reason] of [
@@ -784,4 +784,24 @@ test("Studio checks the existing control mounts before updating ACLs or installi
     await assert.rejects(convergeControl(ctx, cfg, member(cfg, CONTROL)), reason);
     assert.ok(!flat(ctx).some(call => call.includes("setfacl") || call.includes("chgrp -R") || call.includes("file push")));
   }
+});
+
+test("Studio refuses a private token in a group-readable folder before provisioning", async () => {
+  const folder = join(home, "studio");
+  mkdirSync(folder, { mode: 0o700 });
+  chmodSync(folder, 0o750);
+  writeFileSync(join(folder, "token"), "private-sample", { mode: 0o600 });
+  const cfg = studioConfig();
+  cfg.project!.tickets.studio!.credential = join(folder, "token");
+  const { ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /credential.*directory.*0700/);
+  assert.equal(ctx.calls.length, 0);
+});
+
+test("a missing Studio credential directory gives a public diagnostic", async () => {
+  const cfg = studioConfig();
+  cfg.project!.tickets.studio!.credential = join(home, "PRIVATE-PATH", "token");
+  const { ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)),
+    (e: Error) => /studio.credential/.test(e.message) && !e.message.includes("PRIVATE-PATH"));
 });

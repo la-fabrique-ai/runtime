@@ -1,8 +1,15 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { dirname } from "node:path";
 
 // Vérifier le descripteur effectivement lu, même si le chemin est remplacé.
 // O_NONBLOCK permet aussi de refuser un FIFO sans attendre son écrivain.
 export function readStudioCredential(path: string): string {
+  try {
+    const parent = lstatSync(dirname(path));
+    if (!parent.isDirectory() || parent.uid !== process.getuid!() || (parent.mode & 0o777) !== 0o700) throw new Error();
+  } catch {
+    throw new Error("project.tickets.studio.credential requires a private directory owned by the current user (mode 0700).");
+  }
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

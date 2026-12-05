@@ -34,6 +34,12 @@ A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
 of `forge tickets`.
 
+Studio import problems use the code `studio-import`. A rate-limit message gives
+the wait in seconds. The bridge retries automatically, within an hour. If a
+ticket belongs to another Studio origin, check the host's `project.tickets.studio.origin`
+and `project.tickets.base`. Restore the matching configuration or use a separate
+Markdown base for the new origin, then run `forge team up`.
+[Studio import settings](project.md#import-tasks-from-le-studio)
 
 - **A container was half provisioned** (provisioning stopped midway):
   `forge team converge` reports it and leaves it alone. Delete it

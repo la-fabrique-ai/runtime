@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
-import type { MarkdownBase } from "../tickets/markdown-base.ts";
+import { StudioBaseError, type MarkdownBase } from "../tickets/markdown-base.ts";
 import { isGitRef, isTitle, type Ticket } from "../tickets/model.ts";
 import type { HostApi } from "./host.ts";
 import { readStudioCredential } from "./studio-credential.ts";
@@ -9,6 +9,8 @@ import { readStudioCredential } from "./studio-credential.ts";
 const MAX_RESPONSE = 1024 * 1024;
 const POLL_MS = 20_000;
 const MAX_PROBLEMS = 64;
+const MAX_PAGES = 1_000;
+const MAX_RETRY_SECONDS = 3_600;
 
 class StudioError extends Error {
   status: number;
@@ -26,15 +28,18 @@ const object = (v: unknown): Obj => typeof v === "object" && v !== null && !Arra
 async function get(url: URL, token: string, send: typeof fetch, signal?: AbortSignal): Promise<Obj> {
   const timeout = AbortSignal.timeout(6_000);
   try {
-    const response = await send(url, { redirect: "error", headers: { authorization: `Bearer ${token}` },
+    const response = await send(url, { redirect: "manual", headers: { authorization: `Bearer ${token}` },
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     if (!response.ok) {
       await response.body?.cancel();
       const status = response.status;
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        throw new StudioError("redirect refused. Set the final HTTPS origin in project.tickets.studio.", status);
+      }
       if (status === 429) {
-        const delay = Number(response.headers.get("retry-after"));
-        throw new StudioError("rate limit reached. Import will resume after Retry-After.", status,
-          Number.isSafeInteger(delay) && delay > 0 ? delay * 1000 : 60_000);
+        const raw = response.headers.get("retry-after") ?? "";
+        const seconds = /^[0-9]+$/.test(raw) && Number(raw) > 0 ? Math.min(Number(raw), MAX_RETRY_SECONDS) : 60;
+        throw new StudioError(`rate limit reached. Import will retry in ${seconds} seconds.`, status, seconds * 1000);
       }
       if (status === 401) throw new StudioError("token refused or expired. Replace the credential and run forge team up.", status);
       if (status === 403) throw new StudioError("access refused. Check the token owner's backlog permissions.", status);
@@ -67,10 +72,20 @@ async function get(url: URL, token: string, send: typeof fetch, signal?: AbortSi
 }
 
 type Scan = {
-  epic: { id: string; backlogId: string } | null; cursor: string | null; seen: Set<string>;
+  epic: { id: string; backlogId: string } | null; cursor: string | null; seen: Set<string>; pages: number;
   page: { items: unknown[]; index: number; next: string | null } | null;
   problems: string[];
 };
+
+function eligible(item: Obj, backlog: string, epic: { id: string; backlogId: string }): boolean {
+  if (item.type !== "tache" || object(item.backlog).key !== backlog || object(item.backlog).id !== epic.backlogId ||
+      !(item.parentId === null || studioId(item.parentId))) throw new StudioError("invalid Studio item identity.");
+  if (item.parentId !== epic.id) return false;
+  const category = object(item.status).category;
+  if (category === "done") return false;
+  if (category !== "todo" && category !== "in_progress") throw new StudioError("unreadable Studio status category.");
+  return true;
+}
 
 export type ImportResult = { problems: string[]; retryAfterMs: number };
 
@@ -83,10 +98,12 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
   const { origin, epic, backlog, repository } = settings;
   const itemUrl = (key: string) => new URL("/api/v1/items/" + key, origin);
   let scan: Scan | null = null;
-  let recovery: string[] | undefined;
   return async (signal?: AbortSignal): Promise<ImportResult> => {
+    let recovery: string[] = [];
     try {
-      if (!recovery || recovery.length > 0) recovery = db.recoverStudioImports(origin);
+      const imports = db.studioImports(origin);
+      recovery = imports.recover();
+      scan ??= { epic: null, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
       let token: string;
       try {
         token = readStudioCredential(settings.credential);
@@ -94,7 +111,6 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         throw new StudioError("cannot read the private token file. Check its ownership and run forge team up.");
       }
       const read = (url: URL) => get(url, token, send, signal);
-      scan ??= { epic: null, cursor: null, seen: new Set(), page: null, problems: [] };
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
       // Seules les réponses traitées font avancer la position.
       const state = scan;
@@ -103,6 +119,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       for (let pages = 0; pages < 50 && Date.now() - started < 15_000; ) {
         if (signal?.aborted) break;
         if (!state.page) {
+          if (state.pages >= MAX_PAGES) throw new StudioError(`page limit reached (${MAX_PAGES}). Check the backlog and Studio pagination.`);
           const url = new URL("/api/v1/items", origin);
           url.search = new URLSearchParams({ backlog, type: state.epic ? "tache" : "epic", limit: "100" }).toString();
           if (!state.epic) url.searchParams.set("q", epic);
@@ -114,6 +131,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
           }
           state.page = { items, next: nextCursor, index: 0 };
           pages++;
+          state.pages++;
         }
         const page = state.page;
         if (!state.epic) {
@@ -148,14 +166,15 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         }
         const summary = object(page.items[page.index]);
         const key = studioKey(summary.key, backlog) ? summary.key : null;
-        const validTask = (item: Obj) => item.type === "tache" && object(item.backlog).key === backlog &&
-          object(item.backlog).id === state.epic?.backlogId && item.parentId === state.epic?.id;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
-          if (!validTask(summary)) throw new StudioError(`task is outside backlog ${backlog} or epic ${epic}.`);
-          if (!db.resumeStudioTicket(origin, summary.id)) {
+          if (eligible(summary, backlog, state.epic!) && !imports.resume(summary.id)) {
             const task = object((await read(itemUrl(key))).item);
-            if (!validTask(task) || task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
+            if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
+            if (!eligible(task, backlog, state.epic!)) {
+              page.index++;
+              continue;
+            }
             const { title, description, priority } = task;
             if (!isTitle(title) || title.length > 200 || !(description === null || typeof description === "string") ||
                 typeof priority !== "number" || !Number.isInteger(priority) || priority < 0 || priority > 4) {
@@ -166,7 +185,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
               if (!resolved.present || !isGitRef(resolved.base)) throw new StudioError(`base branch unavailable for ${repository}. Run forge sync.`);
               branch = resolved.base;
             }
-            db.importStudioTicket({ origin, id: summary.id, key, backlog }, {
+            imports.importTicket({ id: summary.id, key, backlog }, {
               title, description: description ?? "", priority: (priority === 0 ? 0 : 5 - priority) as Ticket["priority"],
               repositories: [{ name: repository, base: branch }],
             });
@@ -180,8 +199,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       }
       return { problems: [...recovery, ...state.problems], retryAfterMs: 1_000 };
     } catch (error) {
-      const issue = error instanceof StudioError ? error : new StudioError("cannot read the local import receipts. Check the Markdown base.");
-      const problems = [...(recovery ?? []), ...(scan?.problems ?? []), `Studio ${backlog} (${epic}): ${issue.message}`];
+      const issue = error instanceof StudioError ? error : new StudioError(error instanceof StudioBaseError ? error.message : "cannot read the local import receipts. Check the Markdown base.");
+      const problems = [...recovery, ...(scan?.problems ?? []), `Studio ${backlog} (${epic}): ${issue.message}`];
       if (issue.status !== 429) scan = null;
       return { problems, retryAfterMs: issue.retryAfterMs || POLL_MS };
     }
@@ -192,25 +211,29 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
 // n’interrompt ni le canal de lecture du contrôle ni les missions en cours.
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
   publish: (problems: string[]) => void, send = fetch): Promise<void> {
-  let run: ReturnType<typeof createStudioImport>;
-  try {
-    const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
-    run = createStudioImport(settings, db, base, send);
-  } catch {
-    publish(["Studio import: cannot read its configuration in the control container. Run forge team up."]);
-    return;
-  }
+  let run: ReturnType<typeof createStudioImport> | undefined;
   while (!signal.aborted) {
-    const { problems, retryAfterMs } = await run(signal);
-    publish(problems);
-    // Node coerces delays over 2^31-1 ms to 1 ms. Sleep in chunks for long quotas.
-    const until = Date.now() + retryAfterMs;
-    while (!signal.aborted && Date.now() < until) {
-      try {
-        await timers.setTimeout(Math.min(until - Date.now(), 2_147_483_647), undefined, { signal });
-      } catch (e) {
-        if (!signal.aborted) throw e;
+    try {
+      if (!run) {
+        try {
+          const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
+          run = createStudioImport(settings, db, base, send);
+        } catch {
+          publish(["Studio import: cannot read its configuration in the control container. Run forge team up."]);
+          return;
+        }
       }
+      const { problems, retryAfterMs } = await run(signal);
+      publish(problems);
+      await timers.setTimeout(retryAfterMs, undefined, { signal });
+    } catch {
+      if (signal.aborted) return;
+      run = undefined;
+      const message = "Studio import: unexpected error. Import will retry in 20 seconds.";
+      console.error(`[orchestrator] problem: ${message}`);
+      // Le canal peut lui-même être à l’origine de l’exception.
+      try { publish([message]); } catch {}
+      await timers.setTimeout(POLL_MS, undefined, { signal }).catch(() => {});
     }
   }
 }

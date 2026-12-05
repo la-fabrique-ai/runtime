@@ -78,6 +78,10 @@ The hidden `.studio-imports/<sha256-of-origin>/<uuid>.md` receipt records the
 allocated forge ticket ID and its initial document. Keep it with the ticket
 base when copying or restoring a host. After an interrupted import, forge
 can finish writing the ticket from the receipt even while Studio is offline.
+When a restored base lacks receipts, forge uses the origin and UUID in each
+ticket to rebuild its receipt with the local document and original ticket
+number. A base containing tickets from another Studio origin suspends the
+entire import until the configuration and base agree.
 An interrupted or competing allocation can leave a gap in the ticket numbers.
 [Configure Studio import](project.md#import-tasks-from-le-studio)
 

@@ -122,7 +122,7 @@ async function main(): Promise<number> {
     const studio = args.studio && markdown
       ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
           const previous = new Set(studioProblems.map(problemText));
-          studioProblems = lines.map(line => asProblem(line, "base-error"));
+          studioProblems = lines.map(line => asProblem(line, "studio-import"));
           for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
         })
       : Promise.resolve();

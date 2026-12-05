@@ -184,7 +184,17 @@ function claimNext(highest: () => number, attempt: (n: number) => void): number 
 }
 
 type Draft = Parameters<Connector["createTicket"]>[0];
+// Only fixed diagnostics and validated local ticket IDs may reach the Studio channel.
+export class StudioBaseError extends ConnectorError {}
+
+interface StudioImports {
+  resume(uuid: string): string | null;
+  recover(): string[];
+  importTicket(source: Omit<StudioSource, "origin">, draft: Draft): string;
+}
+
 export interface MarkdownBase extends Connector {
+  studioImports(origin: string): StudioImports;
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
@@ -457,72 +467,127 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
   const receipts = (origin: string) => join(dir, ".studio-imports", createHash("sha256").update(origin).digest("hex"));
 
-  // Le reçu est publié avant ticket.md. Un autre processus peut terminer la
-  // publication. Les deux fichiers doivent pouvoir être édités indépendamment.
-  function resumeStudioTicket(origin: string, uuid: string): string | null {
-    if (!studioId(uuid)) throw new ConnectorError("invalid Studio UUID");
-    const path = join(receipts(origin), uuid + ".md");
-    let receipt: string;
-    try {
-      receipt = readText(path);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw e;
-    }
-    const { fields, body } = parseDocument(receipt);
-    const id = fields.id;
-    if (!isTicketId(id) || fields["studio-id"] !== uuid || fields["studio-origin"] !== origin ||
-        !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) throw new ConnectorError("invalid Studio receipt");
-    const target = join(ticketDir(id), "ticket.md");
-    if (!existsSync(target)) {
-      parseTicket({ id, title: fields.title, description: body, status: fields.status, priority: num(fields.priority),
-        repositories: parseRepositories(fields.repositories), updatedAt: now().toISOString() });
+  // Vérifie toute la base avant la première écriture. L’index vit le temps d’un
+  // tour de lecture, jusqu’à la prochaine pause. Un fichier Markdown restauré suffit.
+  function studioImports(origin: string): StudioImports {
+    if (studioOrigin(origin) !== origin) throw new ConnectorError("invalid Studio origin");
+    const known = new Map<string, string>();
+    for (const name of entries(dir)) {
+      if (!isTicketId(name)) continue;
+      let fields: Record<string, string>;
       try {
-        claimFile(target, receipt);
+        fields = readDocument(join(ticketDir(name), "ticket.md")).fields;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw new StudioBaseError(`Studio receipt: cannot verify ${name}/ticket.md. Repair the ticket to resume import.`);
+      }
+      const source = fields["studio-origin"];
+      const uuid = fields["studio-id"];
+      if (source === undefined && uuid === undefined) continue;
+      if (source !== undefined && source !== origin) {
+        throw new StudioBaseError(`${name} belongs to a different Studio origin. Restore the configured origin or select a separate Markdown base.`);
+      }
+      if (source !== origin || !studioId(uuid) || fields.id !== name || !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) {
+        throw new StudioBaseError(`Studio receipt: invalid provenance in ${name}/ticket.md. Repair the ticket to resume import.`);
+      }
+      if (known.has(uuid)) throw new StudioBaseError(`${known.get(uuid)} and ${name} have the same Studio identity. Reconcile the tickets to resume import.`);
+      known.set(uuid, name);
+    }
+    const folder = receipts(origin);
+    function publishReceipt(uuid: string, content: string) {
+      mkdirSync(folder, { recursive: true });
+      try {
+        claimFile(join(folder, uuid + ".md"), content);
       } catch (e) {
         if (!isExists(e)) throw e;
       }
     }
-    const ticket = readDocument(target).fields;
-    if (ticket.id !== id || ticket["studio-id"] !== uuid || ticket["studio-origin"] !== origin) {
-      throw new ConnectorError("ticket and Studio receipt disagree");
+
+    function resume(uuid: string): string | null {
+      if (!studioId(uuid)) throw new ConnectorError("invalid Studio UUID");
+      const path = join(folder, uuid + ".md");
+      const existing = known.get(uuid);
+      let receipt: string;
+      try {
+        receipt = readText(path);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        if (existing === undefined) return null;
+        const restored = readText(join(ticketDir(existing), "ticket.md"));
+        const { fields } = parseDocument(restored);
+        if (fields.id !== existing || fields["studio-id"] !== uuid || fields["studio-origin"] !== origin) {
+          throw new ConnectorError("changed Studio identity during receipt repair");
+        }
+        publishReceipt(uuid, restored);
+        receipt = readText(path); // en cas de concurrence, vérifier le gagnant
+      }
+      const { fields, body } = parseDocument(receipt);
+      const id = fields.id;
+      if (!isTicketId(id) || (existing !== undefined && existing !== id) || fields["studio-id"] !== uuid ||
+          fields["studio-origin"] !== origin || !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) {
+        throw new ConnectorError("invalid Studio receipt");
+      }
+      const target = join(ticketDir(id), "ticket.md");
+      if (!existsSync(target)) {
+        parseTicket({ id, title: fields.title, description: body, status: fields.status, priority: num(fields.priority),
+          repositories: parseRepositories(fields.repositories), updatedAt: now().toISOString() });
+        try {
+          claimFile(target, receipt);
+        } catch (e) {
+          if (!isExists(e)) throw e;
+        }
+      }
+      const ticket = readDocument(target).fields;
+      if (ticket.id !== id || ticket["studio-id"] !== uuid || ticket["studio-origin"] !== origin) {
+        throw new ConnectorError("ticket and Studio receipt disagree");
+      }
+      known.set(uuid, id);
+      return id;
     }
-    return id;
+
+    return {
+      resume,
+      recover() {
+        const problems: string[] = [];
+        const uuids = new Set(known.keys());
+        for (const name of entries(folder)) {
+          if (name.endsWith(".md")) uuids.add(name.slice(0, -3));
+        }
+        for (const uuid of uuids) {
+          try {
+            resume(uuid);
+          } catch {
+            problems.push(studioId(uuid) ? `Studio receipt ${uuid}: check the receipt and ticket.md in the Markdown base.`
+              : "Studio import: invalid receipt filename in the Markdown base.");
+          }
+        }
+        return problems;
+      },
+      importTicket({ id: uuid, backlog, key }, draft) {
+        if (!studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+        const old = resume(uuid);
+        if (old !== null) return old;
+        const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
+        mkdirSync(folder, { recursive: true });
+        const id = reserveId();
+        publishReceipt(uuid, doc(id));
+        return resume(uuid)!;
+      },
+    };
   }
 
   return {
-    resumeStudioTicket,
+    studioImports,
+    resumeStudioTicket: (origin, uuid) => studioImports(origin).resume(uuid),
     recoverStudioImports(origin) {
-      const problems: string[] = [];
-      for (const name of entries(receipts(origin))) {
-        if (!name.endsWith(".md")) continue;
-        const uuid = name.slice(0, -3);
-        try {
-          resumeStudioTicket(origin, uuid);
-        } catch {
-          problems.push(studioId(uuid) ? `Studio receipt ${uuid}: check the receipt and ticket.md in the Markdown base.`
-            : "Studio import: invalid receipt filename in the Markdown base.");
-        }
-      }
-      return problems;
-    },
-    importStudioTicket(source, draft) {
-      const { origin, id: uuid, backlog, key } = source;
-      if (studioOrigin(origin) !== origin || !studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
-      const old = resumeStudioTicket(origin, uuid);
-      if (old !== null) return old;
-
-      const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
-      const folder = receipts(origin);
-      mkdirSync(folder, { recursive: true });
-      const id = reserveId();
       try {
-        claimFile(join(folder, uuid + ".md"), doc(id));
+        return studioImports(origin).recover();
       } catch (e) {
-        if (!isExists(e)) throw e;
+        if (e instanceof StudioBaseError) return [e.message];
+        throw e;
       }
-      return resumeStudioTicket(origin, uuid)!;
     },
+    importStudioTicket: (source, draft) => studioImports(source.origin).importTicket(source, draft),
     async listTickets({ status }) {
       const tickets: Ticket[] = [];
       const problems: Problem[] = [];
