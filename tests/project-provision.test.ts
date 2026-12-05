@@ -692,3 +692,41 @@ test("a size changed since reaches the running containers at the next converge; 
   assert.equal(fake.instances.get("agent-forge")!.get(name)!.config["limits.memory"], "2GiB");
   assert.ok(!flat(ctx).some((c) => c.includes(`config set ${CONTROL} limits.memory`)), flat(ctx).join("\n"));
 });
+
+// #190, point 6 : le manifeste ne se pose qu'après un redémarrage réussi.
+test("a restart that fails leaves the old manifest: the next converge installs and restarts again (#190, point 6)", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "forge-repo-copy-"));
+  try {
+    for (const d of ["cli", "container", "teams"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
+    process.env.FORGE_REPO_DIR = repo;
+    const cfg = controlConfig("T");
+    const { fake, ctx } = setup();
+    await provisionControl(ctx, cfg, member(cfg, CONTROL));
+    appendFileSync(join(repo, "cli", "lib", "orchestrator", "tick.ts"), "\n// changé\n");
+    const failing = fakeContext({ incus: fake, rules: [{ match: "-- systemctl restart forge-orchestrator", code: 1, stderr: "failed" }, ...ACTIVE, ...IDENTITY] });
+    await assert.rejects(convergeControl(failing, cfg, member(cfg, CONTROL)));
+    const again = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
+    await convergeControl(again, cfg, member(cfg, CONTROL));
+    assert.equal(restarts(again).length, 1);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    delete process.env.FORGE_REPO_DIR;
+  }
+});
+
+// #190, point 9 : un `lfs` changé ne s'applique pas à un clone déjà là.
+test("converge says when a repository's lfs no longer matches its clone, and leaves the clone alone (#190, point 9)", async () => {
+  const cfg = config({ web: { repo: "o/web", lfs: true }, api: { repo: "o/api" } });
+  const name = executorName(1);
+  const { fake, ctx } = setup([{ match: "/workspace/web config --local --get filter.lfs.smudge", stdout: "git-lfs smudge --skip -- %f\n" },
+    { match: "/workspace/api config --local --get filter.lfs.smudge", stdout: "git-lfs smudge --skip -- %f\n" }]);
+  fake.addInstance("agent-forge", name, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "executor" },
+    devices: { "origin-web": { type: "disk" }, "team-web": { type: "disk" }, "origin-api": { type: "disk" }, "team-api": { type: "disk" } },
+  });
+  await convergeExecutor(ctx, cfg, member(cfg, name));
+  const notes = ctx.out_lines.filter((l) => l.startsWith("NOTE:"));
+  assert.equal(notes.length, 1, ctx.out_lines.join("\n"));
+  assert.match(notes[0]!, /web.*lfs/);
+  assert.ok(!flat(ctx).some((c) => c.includes("lfs install --local") || c.includes("git clone")), flat(ctx).join("\n"));
+});

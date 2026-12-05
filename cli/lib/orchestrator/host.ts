@@ -125,6 +125,8 @@ export interface HostApi {
 export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
 
 export class HostError extends Error {}
+// Une requête restée sans réponse dans son délai : l'hôte a pu l'appliquer.
+export class HostTimeout extends HostError {}
 
 const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown"];
 const MAX_REPLY = 4 * 1024 * 1024;
@@ -269,7 +271,9 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
       else resolve(value as Obj);
     };
     const fail = (why: string): void => finish(new HostError(`hôte, ${op} : ${why}`));
-    const timer = setTimeout(() => fail(`délai de ${timeoutMs} ms dépassé`), timeoutMs);
+    const timer = setTimeout(() => {
+      if (!done) finish(new HostTimeout(`hôte, ${op} : délai de ${timeoutMs} ms dépassé`));
+    }, timeoutMs);
     socket.setEncoding("utf8");
     socket.on("connect", () => socket.write(JSON.stringify(request) + "\n"));
     socket.on("data", (chunk: string) => {

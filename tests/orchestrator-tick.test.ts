@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
-import { HostError } from "../cli/lib/orchestrator/host.ts";
+import { HostError, HostTimeout } from "../cli/lib/orchestrator/host.ts";
 import type { ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
 import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../cli/lib/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
@@ -49,7 +49,7 @@ class FakeHost implements HostApi {
     e.mission = held;
     e.session = "working";
     this.assigned.push({ to, mission });
-    if (this.loseReply?.(mission)) throw new HostError("hôte, assign : délai de 30000 ms dépassé");
+    if (this.loseReply?.(mission)) throw new HostTimeout("hôte, assign : délai de 30000 ms dépassé");
   }
   async release(to: string): Promise<void> {
     this.calls.push(`release ${to}`);
@@ -1452,4 +1452,13 @@ test("a QA released by the human and taken again by another executor: the first 
   // forge team release a, without the orchestrator; the QA goes to b.
   await turn({ tickets, host: new FakeHost(["b"]), cursor });
   assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "released"], ["T-2.2", "b", "qa", null]]);
+});
+
+test("an assign whose reply never came may have been accepted: its executor is not offered to the next candidate in the same turn (#190)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.loseReply = (m) => m.subtask === "T-2.1";
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign a T-2.1"]);
+  assert.deepEqual(r.assigned, []);
 });

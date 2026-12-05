@@ -9,7 +9,7 @@ import { ConnectorError } from "../tickets/model.ts";
 import type { Request, RunKind, RunOutcome, Subtask, Ticket } from "../tickets/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "./base-messages.ts";
-import { HostError } from "./host.ts";
+import { HostError, HostTimeout } from "./host.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
 import { readLinks } from "./links.ts";
 import { mergedOf } from "./merged.ts";
@@ -82,6 +82,8 @@ export function fileCursor(path: string): Cursor {
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+// La marque, dans `failed`, d'un assign resté sans réponse (HostTimeout).
+const unanswered = (id: string): string => `${id} unanswered`;
 // Une erreur qui ne concerne qu'un ticket : le tour continue avec les autres.
 const local = (e: unknown): boolean => e instanceof ConnectorError || e instanceof RuleError;
 // Une erreur hors du domaine (ni hôte, ni base, ni règle) est un bug : `internal: `
@@ -431,7 +433,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un refus de l'hôte : la mission attend son délai, l'exécuteur reste libre
   // pour le tour, en fin de file, sauf s'il a déjà refusé ailleurs dans ce tour.
   const refusedNow = new Set<string>();
-  const refused = (key: string, to: string): void => {
+  const refused = (key: string, to: string, offerAgain = true): void => {
     refusedNow.add(key);
     refusals.set(key, t + RETRY_AFTER_REFUSAL_MS);
     // Le problème que le refus vient d'écrire : celui du ticket, le dernier du tour.
@@ -444,7 +446,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
     const n = (refusedBy.get(to) ?? 0) + 1;
     refusedBy.set(to, n);
-    if (n < REFUSALS_PER_EXECUTOR) free.push(to);
+    if (offerAgain && n < REFUSALS_PER_EXECUTOR) free.push(to);
   };
   const touched = new Set<string>();
   // Après la QA (décision 48) : un ticket en `human-review` ou en `pr-review`
@@ -498,7 +500,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       continue;
     }
     // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
-    if (failed.has(id)) {
+    // Sans réponse, l'hôte a pu l'accepter : l'exécuteur n'est proposé à
+    // personne d'autre dans ce tour ; le suivant le trouve tenant la sous-tâche (#190).
+    if (failed.has(unanswered(id))) {
+      refused(id, to, false);
+    } else if (failed.has(id)) {
       refused(id, to);
     } else {
       free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
@@ -813,6 +819,7 @@ async function launch(
     await host.assign(to, mission);
   } catch (e) {
     failed.add(s.id);
+    if (e instanceof HostTimeout) failed.add(unanswered(s.id));
     say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     try {
       await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
