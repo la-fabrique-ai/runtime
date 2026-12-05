@@ -41,6 +41,22 @@ Work
                                     One ticket whole: briefs, sub-tasks, requests, comments
   answer <ticket> <n> [--host <name>]
                                     Answer a request (the answer on stdin, or typed at the terminal)
+  answer <ticket> <n> (--accept | --body-file <file>) --revision <r> [--by <name>] [--json]
+                                    Answer a question of the Pilot on a ticket prepared on a screen
+
+Prepare a ticket on a screen (each takes --by <name>, --json and --host <name>)
+  prepare <ticket>                  Open a todo ticket for the screen: the Pilot interviews you by questions
+  ticket note <ticket> --body-file <file> --gesture <id>
+                                    Add a precision to the ticket
+  tell <ticket> --body-file <file> --gesture <id>
+                                    Tell the Pilot something
+  spec request <ticket>             Ask for the spec, once the interview is ended and every question answered
+  request-change <ticket> <spec|split> --revision <r> --body-file <file> --gesture <id>
+                                    Ask for a change on the last version
+  approve <ticket> <spec|split> --revision <r>
+                                    Approve the last version; the split's approval launches the ticket
+  ticket <id> revision <spec|split> <n> [--json]
+                                    One version of the spec or the split, whole
   retry <ticket> [--host <name>]    The orchestrator tries a stuck ticket again at its next turn (forge tickets
                                     says why it is stuck)
   cancel <ticket> [--yes] [--host <name>]

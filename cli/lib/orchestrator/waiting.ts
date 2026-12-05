@@ -1,7 +1,8 @@
 // Ce que le ticket attend de l'humain, et depuis quand (#240) : la règle de
 // docs/reading.md (« What "waits for the human" means »), lue par la liste du
 // canal et par le ticket entier de l'hôte.
-import { isIsoDate, type Comment, type Request } from "../tickets/model.ts";
+import { isIsoDate, type Comment, type Preparation, type Request, type Revision } from "../tickets/model.ts";
+import { preparationAwaits, questionsOf, type PreparationAwaits } from "./preparation.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 
 // Une demande d'un développeur (ou l'arrêt d'un brief changé) : sur une
@@ -9,7 +10,7 @@ import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 // aucune sous-tâche et n'entre pas dans `requests` d'une lecture (décision 95).
 export const fromDeveloper = (r: Request): boolean => r.subtask !== null;
 
-export type Awaits = "answer" | "review" | "merge" | null;
+export type Awaits = "answer" | "review" | "merge" | PreparationAwaits | null;
 
 // Retenu après deux QA, une revue ; une demande sans réponse ; la revue ; la
 // fusion de ses PR.
@@ -57,4 +58,17 @@ export function waitingSince(awaits: Awaits, open: Request[], comments: Comment[
   if (awaits === "review") return step?.kind === "verdict" && !step.fixes ? date(step.at) : null;
   if (awaits === "merge") return step?.kind === "ship" ? date(step.at) : null;
   return null;
+}
+
+// Ce qu'attend un ticket et depuis quand, préparation comprise (lot 4, §7) :
+// retenu d'abord, puis ce qu'attend sa préparation, avant la réponse à un
+// développeur. `requests` : toutes les demandes du ticket (questions du Pilote comprises).
+export function awaitsAndSince(
+  status: string, held: boolean, prep: Preparation | null, requests: Request[], revisions: Revision[], comments: Comment[],
+): { awaits: Awaits; waitingSince: string | null } {
+  const open = requests.filter((r) => r.answer === null && fromDeveloper(r));
+  const p = held || prep === null ? null : preparationAwaits(prep, questionsOf(requests), revisions);
+  if (p !== null) return { awaits: p.awaits, waitingSince: p.since !== null && isIsoDate(p.since) ? p.since : null };
+  const awaits = awaitsOf(status, open.length, held);
+  return { awaits, waitingSince: waitingSince(awaits, open, comments) };
 }

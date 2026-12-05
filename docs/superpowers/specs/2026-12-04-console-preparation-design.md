@@ -221,7 +221,9 @@ after it was applied is not an error: it answers as a success, with `"already":
 true` and the current state. The cases:
 
 - `prepare` on a ticket already in preparation; `spec request` in
-  `spec-writing` or later; `approve` of a version already approved;
+  `spec-writing` or later; `approve` of the last version, already approved
+  (an approved version that is no longer the last, the spec reopened by a
+  change, is `stale`: the screen must read it again);
 - `answer` whose text (or the proposal, for `--accept`) is the current answer
   and whose `--revision` is the current one minus one.
 

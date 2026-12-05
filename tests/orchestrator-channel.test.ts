@@ -710,7 +710,7 @@ test("tickets: each ticket carries its last QA, its pull requests and its sub-ta
 test("answer on the reserved channel answers an open request; one already answered or absent is refused, nothing written; the Pilot's channel has no answer", async () => {
   const { d, tickets, logs } = await setup();
   const [r] = await tickets.listRequests({ ticket: "T-1", open: true });
-  assert.deepEqual(await human(d, { op: "answer", id: "T-1", request: r!.id, text: "100 per page" }), { ok: true });
+  assert.deepEqual(await human(d, { op: "answer", id: "T-1", request: r!.id, text: "100 per page" }), { ok: true, already: false, phase: null, wake: false });
   assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, "100 per page");
   assert.ok(logs.includes(`answer T-1: request ${r!.id}`), logs.join("\n"));
   const again = await human(d, { op: "answer", id: "T-1", request: r!.id, text: "200" });

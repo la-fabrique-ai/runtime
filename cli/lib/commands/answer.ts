@@ -2,6 +2,11 @@
 // human's answer to a request, through the orchestrator's reserved channel on
 // the host (`forge team answer`), without the Pilot. The answer travels on
 // standard input, never in an argv.
+//
+// A question of the Pilot on a ticket prepared on a screen (lot 4, §6) is
+// answered with --revision (the one the screen saw) and --accept (its
+// proposal) or --body-file; these, --by or --json send the answer as a
+// gesture (`forge team gesture`), whose refusals carry their code.
 import { createInterface } from "node:readline";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
@@ -9,12 +14,17 @@ import { readTicketWhole, Unreachable } from "../laptop/reading.ts";
 import { remoteExec } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
+import { UsageError } from "../diagnostic.ts";
+import { bodyOf, byOf, revisionOf, sendGesture } from "./gestures.ts";
 
 // `input` : le flux du terminal (stdin par défaut) ; `stdin` : l'entrée lue d'un
 // coup, quand elle ne vient pas d'un terminal.
 export type AnswerOptions = {
   host?: string; stdin?: () => Promise<string>; tty?: boolean; input?: NodeJS.ReadableStream & { isTTY?: boolean };
+  accept?: boolean; revision?: string; bodyFile?: string; by?: string; json?: boolean;
 };
+
+const GESTURE_USAGE = "forge answer <ticket> <n> (--accept | --body-file <file>) [--revision <r>] [--by <name>] [--json]";
 
 async function readAll(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -69,6 +79,13 @@ async function typeAnswer(ctx: Context, input: NodeJS.ReadableStream, question: 
 export async function cmdAnswer(ctx: Context, id: string | undefined, n: string | undefined, opts: AnswerOptions = {}): Promise<number> {
   if (!isTicketId(id) || n === undefined || !/^[1-9][0-9]{0,8}$/.test(n)) {
     throw new ForgeError("forge answer takes a ticket and a request number: forge answer <ticket> <n> < answer.md");
+  }
+  if (opts.accept === true || opts.bodyFile !== undefined || opts.revision !== undefined || opts.by !== undefined || opts.json === true) {
+    if ((opts.accept === true) === (opts.bodyFile !== undefined)) throw new UsageError(`--accept or --body-file, one of them: ${GESTURE_USAGE}`);
+    return sendGesture(ctx, opts.host, {
+      op: "answer", id, request: n, ...(opts.accept === true ? { accept: true } : { text: bodyOf(opts.bodyFile, GESTURE_USAGE) }),
+      ...(opts.revision === undefined ? {} : { revision: revisionOf(opts.revision, GESTURE_USAGE, 0) }), ...byOf(opts.by),
+    }, opts.json === true);
   }
   const input = opts.input ?? process.stdin;
   const tty = opts.tty ?? (opts.stdin === undefined && input.isTTY === true);

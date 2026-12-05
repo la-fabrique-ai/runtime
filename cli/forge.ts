@@ -29,6 +29,7 @@ import { cmdTicket, cmdTickets } from "./lib/commands/tickets.ts";
 import { cmdSync } from "./lib/commands/sync.ts";
 import { cmdRetry } from "./lib/commands/retry.ts";
 import { cmdAnswer } from "./lib/commands/answer.ts";
+import { cmdGesture } from "./lib/commands/gestures.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
 import { cmdRelay } from "./lib/commands/relay.ts";
 import { cmdApi } from "./lib/commands/api.ts";
@@ -46,9 +47,15 @@ const usage = (): string => helpFor(currentSide());
 
 type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  // The gestures of a screen (lot 4).
+  by?: string; gesture?: string; revision?: string; accept?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string };
 type NoticeArgs = { pid?: string; rssKib?: string };
+
+const gestureOpts = (laptop: LaptopOptions, relay: RelayArgs) => ({
+  host: laptop.host, json: relay.json, by: laptop.by, gesture: laptop.gesture, revision: laptop.revision, bodyFile: relay.bodyFile, accept: laptop.accept,
+});
 
 function dispatch(
   ctx: Context, positionals: string[], force: boolean, laptop: LaptopOptions, relay: RelayArgs, notice: NoticeArgs,
@@ -91,8 +98,28 @@ function dispatch(
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
-    case "ticket": return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
-    case "answer": return cmdAnswer(ctx, a, b, { host: laptop.host });
+    case "ticket": {
+      // forge ticket note <ticket> (a gesture), forge ticket <id> revision <spec|split> <n>, or one ticket whole.
+      if (a === "note") return cmdGesture(ctx, "note", positionals.slice(2), gestureOpts(laptop, relay));
+      if (b === "revision") {
+        if (positionals.length !== 5) throw new UsageError("forge ticket <id> revision <spec|split> <n> [--json]");
+        return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, revision: { file: positionals[3]!, n: positionals[4]! } });
+      }
+      if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
+      return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
+    }
+    case "answer": return cmdAnswer(ctx, a, b, {
+      host: laptop.host, json: relay.json, accept: laptop.accept, revision: laptop.revision, by: laptop.by,
+      ...(relay.bodyFile === undefined ? {} : { bodyFile: relay.bodyFile }),
+    });
+    case "prepare": return cmdGesture(ctx, "prepare", positionals.slice(1), gestureOpts(laptop, relay));
+    case "tell": return cmdGesture(ctx, "tell", positionals.slice(1), gestureOpts(laptop, relay));
+    case "request-change": return cmdGesture(ctx, "request-change", positionals.slice(1), gestureOpts(laptop, relay));
+    case "approve": return cmdGesture(ctx, "approve", positionals.slice(1), gestureOpts(laptop, relay));
+    case "spec": {
+      if (a !== "request") throw new UsageError(`forge spec takes request: forge spec request <ticket>\n${usage()}`);
+      return cmdGesture(ctx, "spec-request", positionals.slice(2), gestureOpts(laptop, relay));
+    }
     case "retry": return cmdRetry(ctx, a, { host: laptop.host });
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
     case "cancel": return cmdCancel(ctx, a, { host: laptop.host, yes: laptop.yes });
@@ -139,6 +166,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
       pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
+      by: { type: "string" }, gesture: { type: "string" }, revision: { type: "string" }, accept: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -154,22 +182,28 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if (values.remote !== undefined && cmd !== "install") {
     throw new ForgeError("--remote only goes with install: forge install --remote <address>");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot"].includes(cmd)) {
+  if (values.host !== undefined && !["install", "update", "remove", "init", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) {
     throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }
   if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
   if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
-  if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
-    throw new ForgeError("--title and --body-file only go with relay: forge relay pr <task> --title <text> --body-file <file>");
+  if (values.title !== undefined && cmd !== "relay") throw new ForgeError("--title only goes with relay: forge relay pr <task> --title <text> --body-file <file>");
+  if (values["body-file"] !== undefined && !["relay", "answer", "tell", "request-change", "ticket"].includes(cmd)) {
+    throw new ForgeError("--body-file only goes with relay, answer, tell, request-change and ticket note: forge tell <ticket> --body-file <file> --gesture <id>");
   }
+  // The gestures of a screen (lot 4): their options with them only.
+  if (values.gesture !== undefined && !["tell", "request-change", "ticket"].includes(cmd)) throw new ForgeError("--gesture only goes with tell, request-change and ticket note");
+  if (values.revision !== undefined && !["answer", "request-change", "approve"].includes(cmd)) throw new ForgeError("--revision only goes with answer, request-change and approve");
+  if (values.accept && cmd !== "answer") throw new ForgeError("--accept only goes with answer: forge answer <ticket> <n> --accept --revision <r>");
+  if (values.by !== undefined && !["answer", "ticket", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) throw new ForgeError("--by only goes with the gestures of a screen: prepare, ticket note, answer, tell, spec request, request-change and approve");
   if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
   if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
     throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
   }
-  if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
-    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
+  if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch", "answer", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) {
+    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts, fetch, answer and the gestures of a screen: forge team status --json, forge tickets --json");
   }
   if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
@@ -186,6 +220,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
+    by: values.by, gesture: values.gesture, revision: values.revision, accept: values.accept === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base },

@@ -18,12 +18,29 @@ export type TicketLine = {
   problems?: Stuck[];
   // What the ticket waits for from the human, and who works on it (#240).
   heldReason?: HeldReason | null;
-  awaits?: "answer" | "review" | "merge" | null;
+  // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
+  awaits?: string | null;
   working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
   // Its repositories, by their name in the project (first install, the maintainer's review of #234).
   repositories?: string[];
   // Its last change, and since when it waits for the human (#240, lot 3): absent from an older host.
   updatedAt?: string | null; waitingSince?: string | null;
+  // A ticket prepared on a screen (lot 4): its phase until its launch, and who owes the next step; absent from an older host.
+  preparing?: string | null; pilot?: PilotLine | null;
+};
+export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
+export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null };
+export type SplitItemLine = { repository: string; title: string; text: string; covers: string[] };
+export type PreparationLine = {
+  phase: string; since: string; openedBy: string | null; interviewEnded: boolean; pilot: PilotLine;
+  questions: { id: string; text: string; context: string | null; recommended: string | null; answer: string | null; revision: number;
+    at: string; answeredAt: string | null; answeredBy: string | null }[];
+  spec: { revisions: VersionLine[]; text: string | null };
+  split: { revisions: VersionLine[]; items: SplitItemLine[] | null };
+};
+export type RevisionReply = {
+  version: 1; ticket: string; file: "spec" | "split"; revision: number; text: string | null; items: SplitItemLine[] | null;
+  note: string; at: string; approvedAt: string | null; approvedBy: string | null;
 };
 // `code`: what the human must do (#240, lot 3), from an open list (docs/reading.md); absent from an older host.
 export type Stuck = { code?: string; text: string; retryAt: string | null };
@@ -34,7 +51,7 @@ export type TicketWhole = {
   ticket: { id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[]; updatedAt?: string | null };
   held: boolean; lastQa: "ok" | "ko" | null;
   // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
-  awaits?: "answer" | "review" | "merge" | null; waitingSince?: string | null;
+  awaits?: string | null; waitingSince?: string | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
@@ -48,11 +65,14 @@ export type TicketWhole = {
   }[];
   requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
   // `subtask`: the sub-task a comment is about, or null (#240, lot 2); absent from an older host.
-  comments: { id: string; author: string; kind: string; subtask?: string | null; at: string; text: string }[];
+  // `gesture` and `by`: a human's text on a screen (lot 4); absent from an older host.
+  comments: { id: string; author: string; kind: string; subtask?: string | null; at: string; text: string; gesture?: string | null; by?: string | null }[];
   mission: { spec: string | null; answers: string | null; split: string | null };
   problems?: Stuck[];
   // Each QA pass, oldest first (#240); absent from an older host.
   qa?: QaPass[];
+  // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
+  preparation?: PreparationLine | null;
 };
 export type RunLine = {
   id: string; executor: string; kind: "dev" | "rebase" | "qa"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
@@ -120,7 +140,21 @@ const baseOk = (t: Obj) => (t.base === undefined || t.base === null || t.base ==
 
 // A date, null, or absent (an older host).
 const dateOk = (v: unknown) => v === undefined || v === null || isIsoDate(v);
-const awaitsOk = (v: unknown) => v === undefined || v === null || v === "answer" || v === "review" || v === "merge";
+// A value of awaits by its form: a newer host may give one this forge does not know (lot 4), shown as it is.
+const awaitsOk = (v: unknown) => v === undefined || v === null || (typeof v === "string" && /^[a-z][a-z-]{0,39}$/.test(v));
+const pilotOk = (p: unknown): p is PilotLine => isObj(p) && (p.state === "working" || p.state === "waiting") &&
+  (p.on === null || p.on === "questions" || p.on === "spec" || p.on === "split") && isIsoDate(p.since);
+const PHASE = /^[a-z][a-z-]{0,39}$/;
+const versionLine = (r: unknown): r is VersionLine => isObj(r) && int(r.revision) && isIsoDate(r.writtenAt) && str(r.note) &&
+  (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy);
+const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str);
+const preparationOk = (p: unknown): boolean => p === undefined || p === null || (isObj(p) && str(p.phase) && PHASE.test(p.phase) &&
+  isIsoDate(p.since) && strOrNull(p.openedBy) && typeof p.interviewEnded === "boolean" && pilotOk(p.pilot) &&
+  list(p.questions, (q): q is PreparationLine["questions"][number] => isObj(q) && str(q.id) && str(q.text) && strOrNull(q.context) &&
+    strOrNull(q.recommended) && strOrNull(q.answer) && int(q.revision) && isIsoDate(q.at) && (q.answeredAt === null || isIsoDate(q.answeredAt)) &&
+    strOrNull(q.answeredBy)) &&
+  isObj(p.spec) && list(p.spec.revisions, versionLine) && strOrNull(p.spec.text) &&
+  isObj(p.split) && list(p.split.revisions, versionLine) && (p.split.items === null || list(p.split.items, splitItem)));
 // A run is open (no end, no outcome) or closed (both).
 const runLine = (r: unknown): r is RunLine => isObj(r) && isSeq(r.id) && isExecutorName(r.executor) &&
   (RUN_KINDS as readonly unknown[]).includes(r.kind) && isIsoDate(r.startedAt) &&
@@ -138,7 +172,9 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
   awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
-  (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason);
+  (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) &&
+  (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
+  (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot));
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, ["tickets-read", ...statuses], "a list of tickets");
@@ -160,12 +196,23 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
     strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
   if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&
-    (c.subtask === undefined || c.subtask === null || isSubtaskId(c.subtask)))) throw bad();
+    (c.subtask === undefined || c.subtask === null || isSubtaskId(c.subtask)) &&
+    (c.gesture === undefined || strOrNull(c.gesture)) && (c.by === undefined || strOrNull(c.by)))) throw bad();
+  if (!preparationOk(v.preparation)) throw bad();
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();
   return { raw, reply: v as unknown as TicketWhole };
+}
+
+// One version of a ticket's spec or split, whole (lot 4).
+export async function readRevision(ctx: Context, host: LaptopHost, id: string, file: string, n: string): Promise<{ raw: string; reply: RevisionReply }> {
+  const { raw, value: v } = await ask(ctx, host, ["revision-read", id, file, n], "a version");
+  const bad = () => new ForgeError(`${host.name} answered something that is not a version`);
+  if (v.ticket !== id || v.file !== file || v.revision !== Number(n) || !strOrNull(v.text) || !(v.items === null || list(v.items, splitItem)) ||
+    !str(v.note) || !isIsoDate(v.at) || !(v.approvedAt === null || isIsoDate(v.approvedAt)) || !strOrNull(v.approvedBy)) throw bad();
+  return { raw, reply: v as unknown as RevisionReply };
 }
 
 export async function readBrief(ctx: Context, host: LaptopHost, target: string): Promise<{ raw: string; reply: BriefSetReply | BriefFileReply }> {

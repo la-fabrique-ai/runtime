@@ -34,7 +34,15 @@ export function humanWrites(questions: Request[], comments: Comment[], since: st
   };
 }
 
-export type PilotState = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null };
+export type PilotState = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
+
+// La plus tardive de plusieurs dates (null ignorées) ; null s'il n'y en a aucune.
+const latest = (...ts: (string | null)[]): string | null =>
+  ts.reduce<string | null>((a, t) => (t === null ? a : a === null || Date.parse(t) > Date.parse(a) ? t : a), null);
+
+// La dernière écriture de l'humain sur la préparation : une réponse, un de ses textes.
+const humanLast = (questions: Request[], comments: Comment[]): string | null =>
+  latest(...questions.map((q) => q.answeredAt), ...comments.filter(isHumanText).map((c) => c.at));
 
 // Décision 92 : le Pilote doit l'étape suivante quand l'humain a écrit après sa
 // dernière lecture, ou qu'il a lu après sa dernière écriture ; en entretien,
@@ -42,12 +50,15 @@ export type PilotState = { state: "working" | "waiting"; on: "questions" | "spec
 // en écriture de la spec ou du découpage, toujours. Sinon, l'humain.
 export function pilotState(prep: Preparation, questions: Request[], comments: Comment[]): PilotState {
   const on = prep.phase === "interview" ? "questions" : prep.phase === "spec-writing" || prep.phase === "spec-review" ? "spec" : "split";
-  if (prep.phase === "launched") return { state: "waiting", on: null };
+  if (prep.phase === "launched") return { state: "waiting", on: null, since: prep.at };
   const wrote = humanWrites(questions, comments, prep.pilotReadAt);
   const owed = wrote.answers.length > 0 || wrote.texts.length > 0 || after(prep.pilotReadAt, prep.pilotWroteAt);
   const byPhase = prep.phase === "spec-writing" || prep.phase === "splitting" ||
     (prep.phase === "interview" && prep.interviewEndedAt === null && !questions.some((q) => q.answer === null));
-  return owed || byPhase ? { state: "working", on } : { state: "waiting", on: null };
+  // `since` : l'étape qui l'a fait ainsi, jamais avant l'entrée dans la phase.
+  return owed || byPhase
+    ? { state: "working", on, since: latest(prep.at, humanLast(questions, comments))! }
+    : { state: "waiting", on: null, since: latest(prep.at, prep.pilotWroteAt)! };
 }
 
 // Le fichier de mission `answers`, écrit par `spec-request` : chaque question
@@ -72,4 +83,38 @@ export function splitText(items: SplitItem[]): string {
     it.text, "",
   ].join("\n"));
   return ["# The split", "", "Approved by the human on a screen; each item is a sub-task, in the order of the stack.", "", ...blocks].join("\n");
+}
+
+// Ce qu'un ticket préparé attend de l'humain (lot 4, §7), et depuis quand :
+// une question sans réponse ; la demande de la spec, l'entretien fini et tout
+// répondu ; l'approbation de la version en revue. null : rien de la préparation.
+export type PreparationAwaits = "question" | "spec-request" | "spec-approval" | "split-approval";
+export function preparationAwaits(prep: Preparation, questions: Request[], revisions: Revision[]): { awaits: PreparationAwaits; since: string | null } | null {
+  if (prep.phase === "interview") {
+    const open = questions.filter((q) => q.answer === null);
+    if (open.length > 0) return { awaits: "question", since: open.map((q) => q.at).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) };
+    if (prep.interviewEndedAt !== null) return { awaits: "spec-request", since: latest(prep.interviewEndedAt, ...questions.map((q) => q.answeredAt)) };
+    return null;
+  }
+  if (prep.phase === "spec-review") return { awaits: "spec-approval", since: lastRevision(revisions, "spec")?.at ?? null };
+  if (prep.phase === "split-review") return { awaits: "split-approval", since: lastRevision(revisions, "split")?.at ?? null };
+  return null;
+}
+
+// La préparation d'un ticket telle qu'une lecture la rend (docs/reading.md) :
+// les questions du Pilote (décision 95), chaque version de chaque fichier, le
+// texte et les sous-tâches de la dernière, et qui doit l'étape suivante.
+export function preparationReading(prep: Preparation, questions: Request[], revisions: Revision[], comments: Comment[]) {
+  const versions = (file: RevisionFile) => revisions.filter((r) => r.file === file).sort((a, b) => a.revision - b.revision)
+    .map((r) => ({ revision: r.revision, writtenAt: r.at, note: r.note, approvedAt: r.approvedAt, approvedBy: r.approvedBy }));
+  return {
+    phase: prep.phase, since: prep.at, openedBy: prep.openedBy, interviewEnded: prep.interviewEndedAt !== null,
+    pilot: pilotState(prep, questions, comments),
+    questions: questions.map((q) => ({
+      id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision,
+      at: q.at, answeredAt: q.answeredAt, answeredBy: q.answeredBy,
+    })),
+    spec: { revisions: versions("spec"), text: lastRevision(revisions, "spec")?.text ?? null },
+    split: { revisions: versions("split"), items: lastRevision(revisions, "split")?.items ?? null },
+  };
 }

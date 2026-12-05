@@ -336,6 +336,8 @@ function printControl(req, reply) {
           ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
           // Un ticket préparé sur un écran (forge pilot le refuse avant son lancement), ou null.
           preparation: reply.preparation ?? null,
+          // Ses questions (les demandes sans sous-tâche) et ses versions (lot 4).
+          questions: reply.questions ?? [], revisions: reply.revisions ?? [],
           // Ce qui bloque le ticket au dernier tour (forge ticket <id> le montre).
           problems: reply.problems ?? [],
         }));

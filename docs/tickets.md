@@ -144,6 +144,59 @@ no developer and no orchestrator message reaches it. It reaches the tickets
 only through a few verbs of the orchestrator (read a ticket, write its mission
 files, create its stack, answer a request), never the files themselves.
 
+## Prepare a ticket on a screen
+
+A ticket can also be prepared from a screen (a console), without reading a
+terminal. You choose the way when you open it: `forge pilot T-1` opens it in
+the Pilot's terminal, as above; `forge prepare T-1` opens it for the screen.
+Nothing below applies to a ticket opened in the terminal, and a ticket
+opened for the screen refuses `forge pilot` until it is launched.
+
+`forge prepare T-1` sets the ticket `spec`, gives it a **preparation** in its
+first phase, `interview`, brings the Pilot's clones up to date from the
+host's mirrors (without your key: keep them fresh with a deploy key or
+`forge sync`) and wakes the Pilot. From there, the runtime holds the order of
+the steps, and each of your gestures is a command (the screen runs them):
+
+1. **interview**: the Pilot asks its questions, each with a line of context
+   and the answer it proposes. You answer each one, its proposal as it
+   stands (`forge answer T-1 2 --accept --revision 0`) or a text
+   (`--body-file`); an answer can be changed until you ask for the spec.
+   Once the Pilot says it has no more questions, you ask for the spec:
+   `forge spec request T-1`. Your answers go into the ticket's `answers.md`.
+2. **spec-writing**, then **spec-review**: the Pilot proposes a version of
+   the spec, with a note on what it is written from. You approve it
+   (`forge approve T-1 spec --revision 1`: it becomes `spec.md`) or ask for a
+   change (`forge request-change T-1 spec --revision 1 --body-file c.md
+   --gesture <id>`), which brings a new version.
+3. **splitting**, then **split-review**: the same for the split, each
+   sub-task with the points of the spec it covers. Approving it is launching:
+   the runtime creates the stack from the version you saw, writes `split.md`
+   and sets the ticket `dev` (phase **launched**). From then on, it is a ticket
+   like any other: the review goes through the Pilot's terminal.
+
+At any phase before the launch, `forge tell T-1 --body-file m.md --gesture
+<id>` tells the Pilot something, and `forge ticket note` adds a precision to
+the ticket. After each gesture the Pilot owes something on, forge types one
+line in its session, the ticket's id and nothing you wrote; the Pilot reads
+what you wrote through its channel. You can also talk with it in its terminal,
+which a screen may show beside the ticket: that talk is not recorded, and what
+comes out of it reaches the ticket only as a question or a new version.
+`forge tickets` says what each ticket waits for (your answers, your request
+for the spec, your approval) and `forge ticket T-1` shows its questions and
+versions; [Reading from your machine](reading.md#the-preparation) gives the
+JSON.
+
+In the ticket's folder, the Markdown base keeps the preparation in
+`preparation.md` (a header: `phase`, `at`, `opened-by`, `interview-ended`,
+`pilot-read`, `pilot-wrote`), each version in `revisions/<spec|split>-<n>.md`
+(a header with `revision`, `at`, and `approved`, `by` once approved; the
+note; then the spec, or each sub-task after a line `=== item <k>`), the
+Pilot's questions as requests without a `subtask` (their `context` in the
+header, the time and name of the last answer in `requests/<n>.answered.md`),
+and your texts as comments of author `human` (kind `detail`, `message` or
+`change-request`, with their `gesture` and `by`).
+
 ## Questions
 
 A developer with a doubt that blocks it first asks a sub-agent of its own

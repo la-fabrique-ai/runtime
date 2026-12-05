@@ -492,6 +492,66 @@ test("team peer-comments with the Pilot's session exited types nothing, starts n
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(" hc run ")));
 });
 
+// Lot 4 : les gestes d'un écran, par le canal réservé, puis la ligne qui réveille le Pilote (décision 90).
+const GESTURE_CLIENT = (reply: object, code = 0): ExecRule => ({
+  match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: `${JSON.stringify(reply)}\n`, code,
+  ...(code === 1 ? { stderr: `${(reply as { error?: string }).error}\n` } : {}),
+});
+const WAKE = "[forge] T-1: the human acted; read it with forge-team inbox T-1";
+const gesture = (req: object) => async () => JSON.stringify(req);
+const clones = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("git -C /workspace/") && c.includes("fetch origin"));
+const mirrors = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.startsWith("git ") && c.includes(".git"));
+
+test("team gesture: a reply that wakes types the fixed line once; one that does not types nothing", async () => {
+  const told = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, SENT]).ctx;
+  assert.equal(await cmdTeam(told, ["gesture"], { stdin: gesture({ op: "tell", id: "T-1", text: "Shorter, please.", gesture: "g-1" }) }), 0);
+  assert.deepEqual(typed(told).map((c) => c.endsWith(WAKE)), [true]);
+  assert.ok(!typed(told)[0]!.includes("Shorter"), typed(told)[0]);
+  assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { version: 1, ticket: "T-1", already: false, phase: "spec-writing", wake: true, pilot: "told" });
+  const quiet = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "launched", wake: false, subtasks: ["T-1.1"] }), LIVE_IDLE, SENT]).ctx;
+  assert.equal(await cmdTeam(quiet, ["gesture"], { stdin: gesture({ op: "approve", id: "T-1", file: "split", revision: 1 }) }), 0);
+  assert.deepEqual([typed(quiet), JSON.parse(quiet.out_lines.at(-1)!).pilot], [[], null]);
+  await assert.rejects(cmdTeam(project(inControl()).ctx, ["gesture"], { stdin: gesture({ op: "shipped", id: "T-1" }) }), /not a gesture of a screen/);
+});
+
+test("team gesture: prepare brings the Pilot's clones up to date from the mirrors, never the origin; a dead session is started first", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "interview", wake: true }),
+    { match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' }, SENT]);
+  const inner = ctx.exec;
+  let started = false;
+  ctx.exec = async (argv, opts) => {
+    if (argv.join(" ").includes("-- hc run ")) started = true;
+    if (started && argv.join(" ").includes("-- hc get agent")) {
+      ctx.calls.push(argv);
+      return { code: 0, stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"live","status":{"state":"idle"}}', stderr: "" };
+    }
+    return inner(argv, opts);
+  };
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture({ op: "prepare", id: "T-1", by: "Ada" }) }), 0);
+  const l = ctx.calls.map((c) => c.join(" "));
+  const run = l.findIndex((c) => c.includes("-- hc run "));
+  const send = l.findIndex((c) => c.includes(" hc send "));
+  assert.ok(clones(ctx).length > 0 && run >= 0 && send > run, l.join("\n"));
+  assert.deepEqual(mirrors(ctx), []);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "started");
+});
+
+test("team gesture: a wake-up that fails after the gesture was applied is a warning, exit 0, pilot not told", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE,
+    { match: "-- hc send --json agent", code: 1, stderr: "delivery failed" }]);
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture({ op: "spec-request", id: "T-1" }) }), 0);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "not told");
+  assert.ok(ctx.err_lines.some((l) => l.includes("WARNING") && l.includes("T-1")), ctx.err_lines.join("\n"));
+});
+
+test("team gesture: a refusal with a code ends stderr with the diagnostic line, stale with the current revision", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS,
+    GESTURE_CLIENT({ ok: false, error: "T-1: the last spec is revision 2, not 1: read it again", code: "stale", current: 2 }, 1)]);
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture({ op: "approve", id: "T-1", file: "spec", revision: 1 }) }), 1);
+  assert.deepEqual(JSON.parse(ctx.err_lines.at(-1)!), { version: 1, error: { code: "stale", message: "T-1: the last spec is revision 2, not 1: read it again", current: 2 } });
+  assert.deepEqual(typed(ctx), []);
+});
+
 // ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
 
 test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
@@ -594,12 +654,45 @@ test("team ticket-read holds the ticket, its briefs with whether they are presen
   ]);
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa"]);
+  assert.deepEqual(Object.keys(out), ["version", "ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "preparation"]);
+  assert.equal(out.preparation, null);
   assert.equal(out.version, 1);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
   assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "title", "text", "runs"]);
   assert.deepEqual([out.held, out.lastQa, out.requests, out.comments, out.qa], [false, null, [], [], []]);
+});
+
+// Lot 4 : un ticket préparé sur un écran, tel que le canal le rend.
+const PREP = { ticket: "T-1", phase: "spec-review", at: "2026-12-04T09:12:00.000Z", openedBy: "Ada", interviewEndedAt: "2026-12-04T09:00:00.000Z",
+  pilotReadAt: "2026-12-04T09:10:00.000Z", pilotWroteAt: "2026-12-04T09:12:00.000Z" };
+const QUESTION = { id: "1", ticket: "T-1", subtask: null, text: "How many rows?", recommended: "20", answer: "20", at: "2026-12-04T08:00:00.000Z",
+  context: "None in the brief.", revision: 1, answeredAt: "2026-12-04T08:30:00.000Z", answeredBy: "Ada" };
+const SPEC_V1 = { ticket: "T-1", file: "spec", revision: 1, text: "# Spec\n", items: null, note: "From the answers.", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null };
+
+test("team ticket-read gives a prepared ticket's preparation: phase, questions, versions, the Pilot's state; awaits spec-approval", async () => {
+  const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, status: "spec" }, subtasks: [], preparation: PREP, questions: [QUESTION], revisions: [SPEC_V1],
+    comments: [{ id: "000001", ticket: "T-1", author: "human", kind: "message", subtask: null, at: "2026-12-04T09:05:00.000Z", text: "Hi", gesture: "g-1", by: "Ada" }] };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  assert.deepEqual([out.awaits, out.waitingSince, out.requests], ["spec-approval", SPEC_V1.at, []]);
+  assert.deepEqual(out.comments[0], { id: "000001", author: "human", kind: "message", subtask: null, at: "2026-12-04T09:05:00.000Z", text: "Hi", gesture: "g-1", by: "Ada" });
+  assert.deepEqual(out.preparation, {
+    phase: "spec-review", since: PREP.at, openedBy: "Ada", interviewEnded: true,
+    pilot: { state: "waiting", on: null, since: PREP.pilotWroteAt },
+    questions: [{ id: "1", text: "How many rows?", context: "None in the brief.", recommended: "20", answer: "20", revision: 1, at: QUESTION.at, answeredAt: QUESTION.answeredAt, answeredBy: "Ada" }],
+    spec: { revisions: [{ revision: 1, writtenAt: SPEC_V1.at, note: "From the answers.", approvedAt: null, approvedBy: null }], text: "# Spec\n" },
+    split: { revisions: [], items: null },
+  });
+  const v = project(inControl(), [{ match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) }]).ctx;
+  assert.equal(await cmdTeam(v, ["revision-read", "T-1", "spec", "1"]), 0);
+  assert.deepEqual(JSON.parse(v.out_lines.at(-1)!), { version: 1, ticket: "T-1", file: "spec", revision: 1, text: "# Spec\n", items: null,
+    note: "From the answers.", at: SPEC_V1.at, approvedAt: null, approvedBy: null });
+  await assert.rejects(cmdTeam(project(inControl(), [{ match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) }]).ctx, ["revision-read", "T-1", "spec", "2"]), /T-1 has no spec revision 2/);
 });
 
 test("team brief-read gives a set's files, or one file whose text is null when it is not text; ../x is refused", async () => {
@@ -716,7 +809,7 @@ test("team ticket-read gives each comment the sub-task the base keeps, or null",
   assert.equal(await cmdTeam(ctx, ["ticket-read", "T-1"]), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual(out.comments.map((c: { id: string; subtask: string | null }) => [c.id, c.subtask]), [["000001", null], ["000002", "T-1.3"], ["000003", null]]);
-  assert.deepEqual(Object.keys(out.comments[0]), ["id", "author", "kind", "subtask", "at", "text"]);
+  assert.deepEqual(Object.keys(out.comments[0]), ["id", "author", "kind", "subtask", "at", "text", "gesture", "by"]);
 });
 
 // #240, lot 3 : depuis quand le ticket a changé et attend, et chaque sous-tâche avec son titre et ses passages.

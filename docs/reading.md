@@ -2,8 +2,9 @@
 
 This page is for whoever builds screens on forge (the Herdr App screens, a
 script, a status bar). From the human's machine, five commands read
-everything about the tickets and the briefs, and one writes the human's
-answer to a question. None needs a session on the host: each runs one command
+everything about the tickets and the briefs, one writes the human's answer to
+a question, and a few more are the gestures of a screen that prepares a ticket
+([The gestures of a screen](#the-gestures-of-a-screen)). None needs a session on the host: each runs one command
 on it over the SSH connection `forge install` set up.
 
 ## The commands
@@ -17,6 +18,8 @@ on it over the SSH connection `forge install` set up.
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting |
 | `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed |
 | `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself |
+| `forge ticket <id> revision <spec\|split> <n> [--json] [--host <name>]` | one version of a prepared ticket's spec or split, whole |
+| `forge prepare`, `forge ticket note`, `forge answer --revision`, `forge tell`, `forge spec request`, `forge request-change`, `forge approve` | the gestures of a screen on a ticket it prepares ([below](#the-gestures-of-a-screen)) |
 
 `<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`. Without one, `forge tickets` lists every
@@ -26,7 +29,8 @@ hosts; without it, the only one, or a menu.
 ### Exit codes
 
 - `0`: done.
-- `1`: refused: an unknown ticket, a request already answered, a bad argument.
+- `1`: refused: an unknown ticket, a request already answered, a bad argument,
+  a gesture outside its phase or on a version that is no longer the last.
   The reason is on standard error.
 - `2`: the host, or its control container, does not answer. The message names
   which (`agent-control is not running: forge team up`). Nothing is printed on
@@ -50,6 +54,8 @@ in place of its `Error: …` line (what it said before stays above it):
 | `unreachable` | 2 | the host, or its control container, does not answer |
 | `failed` | 1 | forge or the host refused or failed: an unknown ticket, a request already answered, a check that did not pass |
 | `internal` | 1 | something forge did not expect: a bug, to report |
+| `phase` | 1 | a gesture of a screen outside the phase it goes in (the message names the phase): read the ticket again |
+| `stale` | 1 | a gesture aims at a version or a revision that is no longer the current one; `current` gives the current one: read the ticket again before you send it |
 
 The list may grow: a console reads a code it does not know as `failed`, and
 relies on the exit code. Without `--json`, standard error is unchanged. The
@@ -79,6 +85,7 @@ raw to a terminal.
               "awaits": "answer", "waitingSince": "2026-11-30T09:12:00.000Z",
               "updatedAt": "2026-11-30T09:40:00.000Z",
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
+              "preparing": null, "pilot": null,
               "problems": [{"code": "branch-missing",
                             "text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
                             "retryAt": "2026-11-30T10:05:00.000Z"}]}],
@@ -99,8 +106,10 @@ raw to a terminal.
 | `baseBranch` | string or `null` | the base branch of its repository |
 | `repository` | string or `null` | its repository, `owner/repo` |
 | `repositories` | strings | its repositories, by their name in the project |
-| `awaits` | `"answer"`, `"review"`, `"merge"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, `answer` for a request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human |
-| `waitingSince` | string or `null` | since when it waits for the human (ISO 8601), by `awaits`: the oldest request without an answer, the QA verdict that sent it to `human-review`, or its shipping; `null` when it waits for nothing, or when forge wrote no such time ([since when](#since-when)) |
+| `awaits` | `"answer"`, `"review"`, `"merge"`, `"question"`, `"spec-request"`, `"spec-approval"`, `"split-approval"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, the four of a ticket prepared on a screen, `answer` for a developer's request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human. The list may grow: show a value you do not know as it is, never refuse the ticket for it |
+| `waitingSince` | string or `null` | since when it waits for the human (ISO 8601), by `awaits` ([since when](#since-when)); `null` when it waits for nothing, or when forge wrote no such time |
+| `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket prepared in the terminal, and once launched |
+| `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket prepared in the terminal |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
@@ -108,7 +117,8 @@ raw to a terminal.
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt` and `problems` are absent from an older host's answer. The reply's own `problems` holds every line of the
+`waitingSince`, `updatedAt`, `problems`, `preparing` and `pilot` are absent from an older host's answer.
+`waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The reply's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
 
@@ -174,6 +184,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note", "subtask": "T-3.1",
                "at": "2026-11-29T10:00:00Z", "text": "[forge report] T-3.1\n\n…"}],
  "mission": {"spec": "…", "answers": null, "split": "…"},
+ "preparation": null,
  "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
          "subtask": "T-3.2", "ran": ["npm test"],
          "defects": [{"subtask": "T-3.1", "text": "…"}, {"subtask": null, "text": "…"}],
@@ -205,9 +216,16 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   a lost session, a cancelled ticket, `forge team release`). A sub-task worked
   on before runs existed has none. `title` and `runs` are absent from an
   older host's answer.
-- `requests`: `answer` is `null` while the human has not answered.
-- `comments`, oldest first: `kind` is `note`, `qa-report`, `link` or
-  `answer`; the orchestrator's QA verdicts are notes whose first line starts
+- `requests`: a developer's requests; `answer` is `null` while the human has
+  not answered. The Pilot's questions on a ticket prepared on a screen are
+  never here: they are in `preparation.questions`.
+- `comments`, oldest first: `kind` is `note`, `qa-report`, `link`,
+  `answer`, or one of the human's texts on a screen (author `human`):
+  `detail` (a precision), `message` (said to the Pilot), `change-request`
+  (a change asked on a version, whose first line is `[forge change] <file>
+  <revision>`); `gesture` and `by` are the gesture id and the name the
+  screen gave, `null` for any other comment (absent from an older host's
+  answer); the orchestrator's QA verdicts are notes whose first line starts
   with `[forge qa]`, followed by the sub-task tested, the fixes created, what
   the QA ran and the defects; `qa` gives the same, already read.
 - A comment's `subtask`: the sub-task it is about, or `null` for one about
@@ -239,6 +257,88 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   fields has `subtask` `null` and empty `fixes`, its `defects` only when it
   was held, and as `reportId` the last `qa-report` written since the verdict
   before it. Absent from an older host's answer, as is `reportId` alone.
+
+### The preparation
+
+`preparation` in `forge ticket <id> --json`: `null` for a ticket prepared in
+the terminal (absent from an older host's answer), else:
+
+```json
+{"phase": "spec-review", "since": "2026-12-04T09:12:00.000Z", "openedBy": "Ada",
+ "interviewEnded": true,
+ "pilot": {"state": "waiting", "on": null, "since": "2026-12-04T09:12:00.000Z"},
+ "questions": [{"id": "1", "text": "How many rows per page?", "context": "The brief names no size.",
+                "recommended": "20", "answer": "20", "revision": 1, "at": "2026-12-04T08:50:00.000Z",
+                "answeredAt": "2026-12-04T09:00:00.000Z", "answeredBy": "Ada"}],
+ "spec": {"revisions": [{"revision": 1, "writtenAt": "2026-12-04T09:12:00.000Z", "note": "From your two answers.",
+                         "approvedAt": null, "approvedBy": null}],
+          "text": "…"},
+ "split": {"revisions": [], "items": null}}
+```
+
+- `phase`: `interview`, `spec-writing`, `spec-review`, `splitting`,
+  `split-review` or `launched`; `since`: when it entered it. `openedBy`: the
+  name given to `forge prepare`. `interviewEnded`: the Pilot said it has no
+  more questions.
+- `pilot`: who owes the next step, computed from the ticket, never told by a
+  session. `state` is `working` when the Pilot owes it (the human wrote since
+  it last read, it read since it last wrote, or the phase is `spec-writing` or
+  `splitting`, or the interview goes on with no question waiting), `waiting`
+  when the human does, and once launched. `on`: `questions`, `spec` or
+  `split` while it works, else `null`. `since`: working, the later of the
+  human's last write and the phase's `since`; waiting, the later of the
+  Pilot's last write and the phase's `since`. A Pilot silent for a long time
+  is `working` with an old `since`: forge restarts nothing.
+- `questions`: the Pilot's questions, oldest first. `revision` counts the
+  answers (0 without one); `answer` is replaced by a new one until the spec
+  is asked for. A name is a label the screen gave, never checked.
+- `spec` and `split`: every version of each, oldest first, and the `text` of
+  the last spec, the `items` of the last split (`{repository, title, text,
+  covers}` each, in the order of the stack). `forge ticket <id> revision
+  <spec|split> <n> --json` reads another one whole:
+
+```json
+{"version": 1, "ticket": "T-3", "file": "split", "revision": 1, "text": null,
+ "items": [{"repository": "web", "title": "The pager", "text": "…", "covers": ["20 rows per page"]}],
+ "note": "Two steps.", "at": "2026-12-04T09:40:00.000Z", "approvedAt": null, "approvedBy": null}
+```
+
+### The gestures of a screen
+
+On a ticket prepared on a screen, the human acts by these commands. Each
+takes `--by <name>` (one line, 64 bytes at most, kept with what it writes
+and never checked), `--json` and `--host <name>`; a text is read from
+`--body-file`, never from an argument.
+
+| Command | Phase | What it does |
+|---|---|---|
+| `forge prepare <ticket>` | ticket `todo` | sets it `spec` and opens its preparation in `interview`; brings the Pilot's clones up to date from the host's mirrors, without your key |
+| `forge ticket note <ticket> --body-file <f> --gesture <id>` | ticket `todo`, or before `launched` | adds a precision (`detail`) |
+| `forge answer <ticket> <n> (--accept \| --body-file <f>) --revision <r>` | `interview` | answers a question of the Pilot: its proposal, or a text; `--revision` is the question's `revision` the screen saw |
+| `forge tell <ticket> --body-file <f> --gesture <id>` | before `launched` | tells the Pilot something (`message`) |
+| `forge spec request <ticket>` | `interview` | asks for the spec, once the interview is ended and every question answered; the answers are then fixed |
+| `forge request-change <ticket> <spec\|split> --revision <r> --body-file <f> --gesture <id>` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
+| `forge approve <ticket> <spec\|split> --revision <r>` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
+
+With `--json`, a gesture prints one line:
+
+```json
+{"version": 1, "ticket": "T-3", "already": false, "phase": "splitting", "wake": true, "pilot": "told"}
+```
+
+`already` is `true` when the same gesture was applied before: sending it twice
+does no harm. A gesture that names a version or a revision is refused with
+`stale` when it is not the current one, an approval of a version that is no
+longer the last included; one in the wrong phase with `phase`
+([the diagnostic](#the-diagnostic-on-standard-error)). A gesture that adds
+(`ticket note`, `tell`, `request-change`) carries `--gesture <id>`, 1 to 64
+characters of `[A-Za-z0-9._-]` the screen chooses: a comment that already
+carries it is not added again. `wake`: the Pilot owes the next step, and
+`pilot` says what forge did: `told` (one line typed in its session, the
+ticket's id and nothing you wrote), `started` (its session was not running:
+started, then told), or `null`. The answer adds `request` (`{id, revision}`)
+to `forge answer`, `comment` to a gesture that adds one, `subtasks` to the
+split's approval.
 
 ### `forge briefs show <set> --json` and `<set>/<path> --json`
 
@@ -341,11 +441,15 @@ precedence, the first that holds:
 
 1. `held` is true: a ticket in `human-review` after two failed QAs, or a
    failed QA that named no defect (`heldReason` says which), its defects in the ticket (`awaits`: `review`).
-2. `waiting` is more than 0: a question waits for an answer (`forge answer`,
-   or the Pilot; `awaits`: `answer`).
-3. `status` is `human-review`: the ticket waits for the human's review
+2. A ticket prepared on a screen, by its phase: a question of the Pilot
+   waits for an answer (`question`); the interview is ended and every
+   question answered (`spec-request`); a version of the spec or of the split
+   waits for approval (`spec-approval`, `split-approval`).
+3. `waiting` is more than 0: a developer's question waits for an answer
+   (`forge answer`, or the Pilot; `awaits`: `answer`).
+4. `status` is `human-review`: the ticket waits for the human's review
    (`awaits`: `review`).
-4. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
+5. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
    `merge`).
 
 ### Since when
@@ -354,6 +458,10 @@ precedence, the first that holds:
 developer wrote:
 
 - `answer`: when its oldest request without an answer was opened;
+- `question`: when the oldest question of the Pilot without an answer was
+  asked; `spec-request`: the later of the interview's end and the last
+  answer; `spec-approval`, `split-approval`: when the version to approve
+  was written;
 - `review`: the time of the last QA verdict that sent it to `human-review`
   (`[forge qa] … to human review`, or `held for the human`);
 - `merge`: the time of its shipping, the orchestrator's `[forge ship]` note
@@ -375,9 +483,10 @@ should not ask more often than every few seconds.
 ## The only writes
 
 `forge answer` (a request's answer, through the orchestrator's reserved
-channel), `forge cancel` (a whole ticket; `--yes` skips its question, for a
+channel), the gestures of a screen (the same channel), `forge cancel` (a whole ticket; `--yes` skips its question, for a
 screen that asked the human itself) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
 that change a ticket. No status is set from the machine, and nothing
-here writes to a session: talking with the Pilot stays in its terminal.
+here writes to a session but a gesture's fixed line, which names the ticket
+and nothing the human wrote: talking with the Pilot stays in its terminal.
 `forge project` writes the host's configuration, never a ticket.

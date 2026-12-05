@@ -145,7 +145,7 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
-  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null }]);
+  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [] }]);
   assert.equal(received.at(-1), JSON.stringify({ op: "ticket", id: "T-1" }));
   answer = JSON.stringify({ ok: true, mission: { spec: "s", answers: null, split: null } });
   const m = await control(["mission", "T-1", "--json"]);
