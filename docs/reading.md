@@ -87,7 +87,7 @@ raw to a terminal.
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
               "preparing": null, "pilot": null,
               "problems": [{"code": "branch-missing",
-                            "text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge team sync web",
+                            "text": "T-3: assign T-3.2 to agent-executor-1: web has no branch main: push it, then run forge sync from your machine",
                             "retryAt": "2026-11-30T10:05:00.000Z"}]}],
  "problems": ["T-9: header line 1 is not \"key: value\""]}
 ```
@@ -130,7 +130,7 @@ the rest. A problem's `code` is absent from an older host's answer.
 
 | `code` | What to do |
 |---|---|
-| `branch-missing` | the repository has no commit, or not its base branch: push it, then `forge team sync <repository>` |
+| `branch-missing` | the repository has no commit, or not its base branch: push it, then `forge sync` |
 | `repository-refresh` | the host could not refresh a repository with its deploy key: check the key (`forge project`) or run `forge sync` |
 | `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
 | `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |

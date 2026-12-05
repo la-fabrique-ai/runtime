@@ -399,13 +399,13 @@ test("guards: a ticket made without a base starts on the repository's default br
   git(["init", "-q", "--bare", docs], h!.root);
   git(["--git-dir", docs, "remote", "add", "origin", "git@github.com:forge-selftest/throwaway-docs.git"], h!.root);
   const converged = must("team converge with an empty repository", h!.forge(["team", "converge"]));
-  assert.match(converged.stderr, /docs \(forge-selftest\/throwaway-docs\) has no commit yet: push a first commit to it, then run forge team sync docs/);
+  assert.match(converged.stderr, /docs \(forge-selftest\/throwaway-docs\) has no commit yet: push a first commit to it, then run forge sync from your machine/);
   // A ticket on it, in spec: no stack goes on a base the origin mirror does not have.
   const dir = join(h!.ticketBase, "T-90");
   mkdirSync(join(dir, "subtasks"), { recursive: true });
   writeFileSync(join(dir, "ticket.md"), "id: T-90\ntitle: On docs\nstatus: spec\npriority: 0\nrepositories: docs:main\n\nOn the empty repository.\n");
   const refused = await h!.asAiuser(CONTROL, ["forge-team", "create-stack", "T-90"], JSON.stringify([{ repository: "docs", title: "x", text: "x" }]));
   assert.notEqual(refused.status, 0, raw("create-stack on an empty repository", refused));
-  assert.match(refused.stderr, /docs has no commit yet: push a first commit to it, then run forge team sync docs/);
+  assert.match(refused.stderr, /docs has no commit yet: push a first commit to it, then run forge sync from your machine/);
   assert.equal((await base.getTicket({ id: "T-90" })).status, "spec");
 });

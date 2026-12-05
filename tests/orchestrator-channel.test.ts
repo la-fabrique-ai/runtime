@@ -771,7 +771,7 @@ test("create-tickets: a ticket without a base gets its repository's default bran
   const before = (await tickets.listTickets({})).tickets.length;
   d.host = basesHost({ web: null }, [], d.host as object);
   assert.deepEqual(await ask(d, { op: "create-tickets", tickets: [{ title: "Two", text: "t", repository: "web", briefs: ["shop/stories/s1.md"] }] }),
-    { ok: false, error: "web has no commit yet: push a first commit to it, then run forge team sync web" });
+    { ok: false, error: "web has no commit yet: push a first commit to it, then run forge sync from your machine" });
   assert.equal((await tickets.listTickets({})).tickets.length, before);
 });
 
@@ -781,7 +781,7 @@ test("create-stack on a ticket whose base is not in the origin mirror is refused
   await ask(d, { op: "open", id });
   d.host = basesHost({}, ["main"]);
   assert.deepEqual(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", title: "T a", text: "a" }] }),
-    { ok: false, error: "web has no branch main: push it, then run forge team sync web" });
+    { ok: false, error: "web has no branch main: push it, then run forge sync from your machine" });
   assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
   assert.equal((await tickets.getTicket({ id })).status, "spec");
 });
