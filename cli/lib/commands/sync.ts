@@ -144,7 +144,7 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 }
 
 // null when gh can read the pull requests; the reason otherwise.
-async function ghReady(ctx: Context): Promise<string | null> {
+export async function ghReady(ctx: Context): Promise<string | null> {
   if ((await ctx.exec(["gh", "--version"], { cwd: homedir() })).code !== 0) return "gh is not installed (https://cli.github.com)";
   const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() });
   // Logged out, or GitHub out of reach: gh says which.

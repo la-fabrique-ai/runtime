@@ -59,6 +59,8 @@ Prepare a ticket on a screen (each takes --by <name>, --json and --host <name>)
                                     Approve the last version; the split's approval launches the ticket
   ticket <id> revision <spec|split> <n> [--json]
                                     One version of the spec or the split, whole
+  ticket <id> prs [--json]          Each pull request of a ticket: its state, its checks, its review and its
+                                    merge, read with gh on this machine
   retry <ticket> [--by <name>] [--json] [--host <name>]
                                     The orchestrator tries a stuck ticket again at its next turn (forge tickets
                                     says why it is stuck)

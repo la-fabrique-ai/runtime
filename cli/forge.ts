@@ -39,6 +39,7 @@ import { cmdTeamLaptop } from "./lib/commands/team-laptop.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdPilot, cmdPilotLaptop } from "./lib/commands/pilot.ts";
 import { cmdHcExec } from "./lib/commands/hc-exec.ts";
+import { cmdTicketPrs } from "./lib/commands/ticket-prs.ts";
 import { currentSide, requireSide } from "./lib/side.ts";
 import { help, helpFor } from "./lib/help.ts";
 
@@ -99,7 +100,8 @@ function dispatch(
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": {
-      // forge ticket new and forge ticket note <ticket> (gestures), forge ticket <id> revision <spec|split> <n>, or one ticket whole.
+      // forge ticket new and forge ticket note <ticket> (gestures), forge ticket <id> revision <spec|split> <n>,
+      // forge ticket <id> prs (lot 5), or one ticket whole.
       if (a === "new") {
         return cmdGesture(ctx, "new", positionals.slice(2), { ...gestureOpts(laptop, relay), title: relay.title, repository: relay.repository, base: relay.base });
       }
@@ -107,6 +109,10 @@ function dispatch(
       if (b === "revision") {
         if (positionals.length !== 5) throw new UsageError("forge ticket <id> revision <spec|split> <n> [--json]");
         return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, revision: { file: positionals[3]!, n: positionals[4]! } });
+      }
+      if (b === "prs") {
+        if (positionals.length !== 3) throw new UsageError("forge ticket <id> prs [--json] [--host <name>]");
+        return cmdTicketPrs(ctx, a, { host: laptop.host, json: relay.json });
       }
       if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
       return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
