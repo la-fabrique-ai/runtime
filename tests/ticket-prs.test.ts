@@ -81,6 +81,9 @@ test("one pull request of each state, in the order of the stack; a cancelled sub
   assert.ok(!call.some((a) => a.includes("github.com")), call.join(" "));
   // Of a check, its name and its state: the query asks for no text of it.
   assert.doesNotMatch(call.join(" "), /\b(summary|title|text|description|detailsUrl|targetUrl|annotations)\b/);
+  // Decision 100: one call to the host, the ticket read, before gh is asked anything.
+  const order = ctx.calls.map((c) => (c[0] === "gh" && c[1] === "api" ? "gh" : c.join(" ").includes("'forge' 'team'") ? "host" : "other")).filter((k) => k !== "other");
+  assert.deepEqual(order, ["host", "gh", "gh", "gh"]);
 });
 
 test("ci in four words; a check's name is filtered and cut; the text lists the checks that fail or have not ended", async () => {

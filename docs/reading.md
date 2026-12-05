@@ -291,8 +291,8 @@ see it.
   characters; show it as data. `required`: whether the branch's rules ask for
   it, `null` when GitHub does not say. The first 100 checks are read.
 - `ci`: `failing` when one check fails, else `pending` when one has not
-  ended, else `passing`; `none` without a check. A skipped check counts as
-  neither.
+  ended, else `passing`; `none` without a check. A skipped check neither fails
+  nor waits: checks that are all skipped give `passing`.
 - `review`: `approved`, `changes-requested`, `required` (a review is asked
   for and not given yet) or `none` (the repository asks for none).
 - `merge`, for an open pull request: `ready`, `blocked`, `conflicts`,
@@ -321,7 +321,7 @@ that fails or has not ended.
 | | `COMPLETED` with `FAILURE`, `TIMED_OUT`, `CANCELLED`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`, or a value forge does not know | `failing` |
 | a commit status's `state` | `SUCCESS` | `passing` |
 | | `PENDING`, `EXPECTED` | `pending` |
-| | `FAILURE`, `ERROR` | `failing` |
+| | `FAILURE`, `ERROR`, or a value forge does not know | `failing` |
 | `required` | the check's `isRequired` for this pull request | `true` or `false`; `null` when absent |
 | `review` | `reviewDecision`: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, none | `approved`, `changes-requested`, `required`, `none` |
 | `merge` | `mergeable` `CONFLICTING`, or `mergeStateStatus` `DIRTY` | `conflicts` |
