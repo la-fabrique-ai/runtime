@@ -1,15 +1,13 @@
 ---
-# The firewall accepts SSH on the external interface only: check it names a
-# real interface, and that Ansible's own session arrives through it, before
-# anything changes on the host (preflight runs this). Otherwise the next run
-# would be locked out.
+# Check container egress and the path back in for Ansible before preflight
+# lets provisioning change the host.
 - name: Check the external interface is known
   ansible.builtin.assert:
     that:
       - firewall_external_interface | length > 0
     fail_msg: >-
-      The host has no default IPv4 route, so the firewall cannot tell which
-      interface SSH arrives on: set forge_external_interface.
+      The host has no default IPv4 route. Set forge_external_interface to
+      the interface containers should use for Internet access.
     quiet: true
 
 - name: Check the external interface exists
@@ -21,16 +19,39 @@
       interface of this host ({{ firewall_host_facts.interfaces | default([]) | join(', ') }}).
     quiet: true
 
-- name: Check Ansible's SSH session arrives on the external interface
+- name: Check the declared SSH interface
   ansible.builtin.assert:
     that:
-      - firewall_ssh_server_address in firewall_external_addresses
+      - forge_ssh_interface is string
+      - forge_ssh_interface in (firewall_host_facts.interfaces | default([]))
+      # Address labels also appear in interfaces. Only the device name can
+      # match iifname, even when two names map to the same Ansible fact key.
+      - firewall_ssh_facts.device | default('') == forge_ssh_interface
+      - forge_ssh_interface is not search(firewall_unsafe_ifname_chars)
+      - forge_ssh_interface != firewall_bridge
+    fail_msg: >-
+      Set forge_ssh_interface to the literal name of the host network device
+      carrying SSH. Address labels, wildcards and the container bridge
+      ({{ firewall_bridge }}) are invalid. Got {{ forge_ssh_interface }}.
+      Ansible reports {{ firewall_host_facts.interfaces | default([]) | join(', ') }}.
+    quiet: true
+  vars:
+    # iifname interprets a trailing '*' as a wildcard, even inside quotes.
+    # Quotes, backslashes and control characters cannot be copied literally.
+    firewall_unsafe_ifname_chars: '["*\\\x00-\x1f\x7f]'
+  when: forge_ssh_interface | default('') != ''
+
+- name: Check Ansible's SSH session arrives on the SSH interface
+  ansible.builtin.assert:
+    that:
+      - firewall_ssh_server_address in firewall_ssh_addresses
     fail_msg: >-
       Ansible's SSH session arrives on {{ firewall_ssh_server_address }}, which
-      is not an address of {{ firewall_external_interface }}
-      ({{ firewall_external_addresses | join(', ') }}). The firewall accepts SSH
+      is not an address of {{ firewall_ssh_interface }}
+      ({{ firewall_ssh_addresses | join(', ') }}). The firewall accepts SSH
       on that interface only, so the next run would be locked out. Connect
-      through one of its addresses, or set forge_external_interface.
+      through one of its addresses, or set forge_ssh_interface to the interface
+      Ansible connects through (for example, tailscale0 for Tailscale).
     quiet: true
   # Loopback is always accepted (iif lo); no SSH_CONNECTION, nothing to check.
   when:

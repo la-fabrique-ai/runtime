@@ -9,6 +9,7 @@
     forge_ssh_port: "{{ forge_ssh_port | default(22) | int }}"
     forge_ssh_allowed_sources: "{{ forge_ssh_allowed_sources | default([]) }}"
     forge_external_interface: "{{ forge_external_interface | default('') }}"
+    forge_ssh_interface: "{{ forge_ssh_interface | default('') }}"
     forge_incus_storage_size: "{{ forge_incus_storage_size | default('') | string }}"
     forge_incus_storage_source: "{{ forge_incus_storage_source | default('') | string }}"
     forge_fail2ban_ignoreip: "{{ forge_fail2ban_ignoreip | default([]) }}"

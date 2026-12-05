@@ -10,12 +10,13 @@ firewall_ssh_burst: 5
 # the unit tests can pass their own inputs and facts).
 firewall_host_facts: "{{ ansible_facts }}"
 firewall_external_interface: "{{ forge_external_interface or (firewall_host_facts.default_ipv4.interface | default('')) }}"
-# Facts of the external interface (fact names turn "-" and ":" into "_").
-firewall_external_facts: "{{ firewall_host_facts[firewall_external_interface | replace('-', '_') | replace(':', '_')] | default({}) }}"
-firewall_external_addresses: >-
-  {{ ([firewall_external_facts.ipv4.address | default('')]
-      + (firewall_external_facts.ipv4_secondaries | default([]) | map(attribute='address') | list)
-      + (firewall_external_facts.ipv6 | default([]) | map(attribute='address') | list))
+firewall_ssh_interface: "{{ forge_ssh_interface if forge_ssh_interface | default('') != '' else firewall_external_interface }}"
+# Facts of the SSH interface (fact names turn "-" and ":" into "_").
+firewall_ssh_facts: "{{ firewall_host_facts[firewall_ssh_interface | replace('-', '_') | replace(':', '_')] | default({}) }}"
+firewall_ssh_addresses: >-
+  {{ ([firewall_ssh_facts.ipv4.address | default('')]
+      + (firewall_ssh_facts.ipv4_secondaries | default([]) | map(attribute='address') | list)
+      + (firewall_ssh_facts.ipv6 | default([]) | map(attribute='address') | list))
      | select | list }}
 # The host address Ansible's own SSH session arrived on (SSH_CONNECTION is
 # "client_ip client_port server_ip server_port").

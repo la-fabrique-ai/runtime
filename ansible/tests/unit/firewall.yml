@@ -20,6 +20,7 @@
         - {name: lan-both, exposure: lan, sources: [192.0.2.0/24, "2001:db8::/32"], open: false, v4: true, v6: true}
         - {name: local-v4, exposure: local, sources: [192.0.2.0/24], open: false, v4: true, v6: false}
         - {name: public-v6, exposure: public, sources: ["2001:db8::/32"], open: false, v4: false, v6: true}
+        - {name: lan-vpn, ssh_interface: tailscale0, exposure: lan, sources: [], open: true, v4: false, v6: false}
       loop_control:
         loop_var: unit_case
         label: "{{ unit_case.name }}"
@@ -50,9 +51,69 @@
           message: is not an interface
         - name: ssh-elsewhere
           interface: ""
-          facts: "{{ unit_facts | combine({'env': {'SSH_CONNECTION': '198.51.100.1 50000 10.8.0.1 22'}}) }}"
+          facts: "{{ unit_vpn_session }}"
+          expect: failed
+          message: forge_ssh_interface
+        - name: ssh-on-declared-vpn
+          interface: ""
+          ssh_interface: tailscale0
+          facts: "{{ unit_vpn_session }}"
+          expect: passed
+        - name: ssh-on-external-instead-of-vpn
+          interface: ""
+          ssh_interface: tailscale0
+          facts: "{{ unit_facts }}"
           expect: failed
           message: locked out
+        - name: missing-ssh-interface-without-session
+          interface: ""
+          ssh_interface: tailscale1
+          facts: "{{ unit_facts | combine({'env': {}}) }}"
+          expect: failed
+          message: forge_ssh_interface
+        - name: missing-external-interface-with-vpn
+          interface: eth8
+          ssh_interface: tailscale0
+          facts: "{{ unit_vpn_session }}"
+          expect: failed
+          message: forge_external_interface
+        - name: invalid-ssh-interface-type
+          interface: ""
+          ssh_interface: false
+          facts: "{{ unit_facts }}"
+          expect: failed
+          message: forge_ssh_interface
+        - name: wildcard-ssh-interface
+          interface: ""
+          ssh_interface: "vpn*"
+          facts: "{{ unit_facts | combine({'interfaces': ['eth9', 'vpn*'], 'vpn*': {'device': 'vpn*'}, 'env': {}}) }}"
+          expect: failed
+          message: forge_ssh_interface
+        - name: ssh-on-container-bridge
+          interface: ""
+          ssh_interface: forgebr0
+          facts: "{{ unit_facts | combine({'interfaces': ['eth9', 'forgebr0'], 'forgebr0': {'device': 'forgebr0'}, 'env': {}}) }}"
+          expect: failed
+          message: forge_ssh_interface
+        - name: ssh-on-address-label
+          interface: ""
+          ssh_interface: eth9_1
+          # Ansible lists the address label eth9:1 as eth9_1, without a device.
+          facts: >-
+            {{ unit_facts | combine({'interfaces': ['eth9', 'eth9_1'],
+                                     'eth9_1': {'ipv4': {'address': '192.0.2.11'}},
+                                     'env': {'SSH_CONNECTION': '198.51.100.1 50000 192.0.2.11 22'}}) }}
+          expect: failed
+          message: forge_ssh_interface
+        - name: ssh-interface-facts-belong-to-another-device
+          interface: ""
+          ssh_interface: vpn-lan
+          # Both names map to the same Ansible fact key.
+          facts: >-
+            {{ unit_vpn_session | combine({'interfaces': ['eth9', 'vpn-lan', 'vpn_lan'],
+                                           'vpn_lan': {'device': 'vpn_lan', 'ipv4': {'address': '198.51.100.8'}}}) }}
+          expect: failed
+          message: forge_ssh_interface
         - name: ssh-loopback
           interface: ""
           facts: "{{ unit_facts | combine({'env': {'SSH_CONNECTION': '127.0.0.1 50000 127.0.0.1 22'}}) }}"
@@ -61,17 +122,21 @@
         loop_var: unit_case
         label: "{{ unit_case.name }}"
       vars:
-        # A host with its default route on eth9 and a VPN on wg0; Ansible's
+        # A host with its default route on eth9 and a VPN on tailscale0; Ansible's
         # session arrives on eth9's address unless a case says otherwise.
         unit_facts:
           default_ipv4: {interface: eth9, address: 192.0.2.10}
-          interfaces: [lo, eth9, wg0]
+          interfaces: [lo, eth9, tailscale0]
           eth9:
+            device: eth9
             ipv4: {address: 192.0.2.10}
+            ipv4_secondaries: [{address: 192.0.2.11}]
             ipv6: [{address: "2001:db8::10"}]
-          wg0:
-            ipv4: {address: 10.8.0.1}
+          tailscale0:
+            device: tailscale0
+            ipv4: {address: 198.51.100.8}
           env: {SSH_CONNECTION: "198.51.100.1 50000 192.0.2.10 22"}
+        unit_vpn_session: "{{ unit_facts | combine({'env': {'SSH_CONNECTION': '198.51.100.1 50000 198.51.100.8 22'}}) }}"
 
     - name: Remove the scratch directory
       ansible.builtin.file:
