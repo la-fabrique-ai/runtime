@@ -185,13 +185,13 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
               if (!resolved.present || !isGitRef(resolved.base)) throw new StudioError(`base branch unavailable for ${repository}. Run forge sync.`);
               branch = resolved.base;
             }
-            imports.importTicket({ id: summary.id, key, backlog }, {
+            db.importStudioTicket({ origin, id: summary.id, key, backlog }, {
               title, description: description ?? "", priority: (priority === 0 ? 0 : 5 - priority) as Ticket["priority"],
               repositories: [{ name: repository, base: branch }],
             });
           }
         } catch (error) {
-          if (error instanceof StudioError && [401, 429].includes(error.status)) throw error;
+          if (error instanceof StudioBaseError || (error instanceof StudioError && [401, 429].includes(error.status))) throw error;
           const reason = error instanceof StudioError ? error.message : "cannot import the task. Check the Markdown base and repository.";
           report(state.problems, `Studio ${key ?? "item"}: ${reason}`);
         }

@@ -330,3 +330,21 @@ test("a paused scan rechecks local provenance before resuming a rate-limited tas
   assert.match((await run()).problems.join(" "), /different Studio origin/);
   assert.equal((await db.listTickets({})).tickets.length, 1);
 });
+
+test("tickets restored during a Studio detail request are checked at publication", async t => {
+  for (const restoredOrigin of [origin, "https://old.example"]) {
+    const task = item(3);
+    const { db, run, dir } = fixture(t, url => {
+      if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+      if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null });
+      db.importStudioTicket({ origin: restoredOrigin, backlog: backlog.key, key: task.key, id: task.id },
+        { title: "Local version", description: "", repositories: [] });
+      rmSync(join(dir, ".studio-imports"), { recursive: true });
+      return json({ item: task });
+    });
+    const { problems } = await run();
+    if (restoredOrigin === origin) assert.deepEqual(problems, []);
+    else assert.match(problems.join(" "), /different Studio origin/);
+    assert.deepEqual((await db.listTickets({})).tickets.map(t => [t.id, t.title]), [["T-1", "Local version"]]);
+  }
+});

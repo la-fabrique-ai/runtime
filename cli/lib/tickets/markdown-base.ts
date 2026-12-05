@@ -190,7 +190,6 @@ export class StudioBaseError extends ConnectorError {}
 interface StudioImports {
   resume(uuid: string): string | null;
   recover(): string[];
-  importTicket(source: Omit<StudioSource, "origin">, draft: Draft): string;
 }
 
 export interface MarkdownBase extends Connector {
@@ -467,6 +466,15 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
   const receipts = (origin: string) => join(dir, ".studio-imports", createHash("sha256").update(origin).digest("hex"));
 
+  function publishReceipt(folder: string, uuid: string, content: string) {
+    mkdirSync(folder, { recursive: true });
+    try {
+      claimFile(join(folder, uuid + ".md"), content);
+    } catch (e) {
+      if (!isExists(e)) throw e;
+    }
+  }
+
   // Vérifie toute la base avant la première écriture. L’index vit le temps d’un
   // tour de lecture, jusqu’à la prochaine pause. Un fichier Markdown restauré suffit.
   function studioImports(origin: string): StudioImports {
@@ -494,15 +502,6 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       known.set(uuid, name);
     }
     const folder = receipts(origin);
-    function publishReceipt(uuid: string, content: string) {
-      mkdirSync(folder, { recursive: true });
-      try {
-        claimFile(join(folder, uuid + ".md"), content);
-      } catch (e) {
-        if (!isExists(e)) throw e;
-      }
-    }
-
     function resume(uuid: string): string | null {
       if (!studioId(uuid)) throw new ConnectorError("invalid Studio UUID");
       const path = join(folder, uuid + ".md");
@@ -518,7 +517,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         if (fields.id !== existing || fields["studio-id"] !== uuid || fields["studio-origin"] !== origin) {
           throw new ConnectorError("changed Studio identity during receipt repair");
         }
-        publishReceipt(uuid, restored);
+        publishReceipt(folder, uuid, restored);
         receipt = readText(path); // en cas de concurrence, vérifier le gagnant
       }
       const { fields, body } = parseDocument(receipt);
@@ -563,16 +562,6 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         }
         return problems;
       },
-      importTicket({ id: uuid, backlog, key }, draft) {
-        if (!studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
-        const old = resume(uuid);
-        if (old !== null) return old;
-        const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
-        mkdirSync(folder, { recursive: true });
-        const id = reserveId();
-        publishReceipt(uuid, doc(id));
-        return resume(uuid)!;
-      },
     };
   }
 
@@ -587,7 +576,20 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         throw e;
       }
     },
-    importStudioTicket: (source, draft) => studioImports(source.origin).importTicket(source, draft),
+    importStudioTicket({ origin, id: uuid, backlog, key }, draft) {
+      if (!studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+      // La lecture du détail ou de la branche peut avoir laissé le temps de
+      // restaurer des tickets. Refaire la vérification juste avant l’allocation.
+      const imports = studioImports(origin);
+      const old = imports.resume(uuid);
+      if (old !== null) return old;
+      const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
+      const folder = receipts(origin);
+      mkdirSync(folder, { recursive: true });
+      const id = reserveId();
+      publishReceipt(folder, uuid, doc(id));
+      return imports.resume(uuid)!;
+    },
     async listTickets({ status }) {
       const tickets: Ticket[] = [];
       const problems: Problem[] = [];
