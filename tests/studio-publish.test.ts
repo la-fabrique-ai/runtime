@@ -846,19 +846,23 @@ async function refusedOpenTicket(t: TestContext) {
   return setup;
 }
 
-test("idle quota persists the later of the ticket deadline and Retry-After", async t => {
+test("idle quota uses the 20-second floor or Retry-After and preserves the refusal backoff", async t => {
   const { calls, publish, intercept, settings, db, send } = await refusedOpenTicket(t);
   let retry = "1";
   intercept(() => new Response(null, { status: 429, headers: { "Retry-After": retry } }));
   let pass = await publish(20_000);
-  for (const delay of [40_000, 120_000]) {
+  for (const delay of [20_000, 120_000]) {
     assert.equal(pass.quota, true);
+    assert.equal(pass.retryAfterMs, delay);
+    assert.ok(pass.problems[0].includes(new Date(Date.now() + delay).toISOString()));
     assert.match(pass.problems.join(" "), /rate limit/);
     assert.doesNotMatch(pass.problems.join(" "), /409/);
     const before = calls.length;
     assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, pass.problems);
     assert.deepEqual((await publish(delay - 1)).problems, pass.problems);
-    assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, pass.problems);
+    const almostDue = await createStudioPublish(settings, db, send)();
+    assert.deepEqual(almostDue.problems, pass.problems);
+    assert.equal(almostDue.retryAfterMs, 1);
     assert.equal(calls.length, before);
     retry = "120";
     if (delay === 120_000) intercept(undefined);
@@ -867,6 +871,11 @@ test("idle quota persists the later of the ticket deadline and Retry-After", asy
   }
   assert.match(pass.problems.join(" "), /409/);
   assert.doesNotMatch(pass.problems.join(" "), /rate limit/);
+  const recovered = calls.length;
+  await publish(39_999);
+  assert.equal(calls.length, recovered);
+  await publish(1);
+  assert.equal(calls.length, recovered + 1);
 });
 
 test("an idle authentication error replaces the refused transition for its ticket", async t => {
@@ -882,12 +891,104 @@ test("an idle authentication error replaces the refused transition for its ticke
     assert.deepEqual((await peer()).problems, problems);
 
     intercept(undefined);
-    const due = Date.now() + 40_000;
+    const due = Date.now() + 20_000;
     t.mock.method(Date, "now", () => due);
     const recovered = (await peer()).problems;
     assert.match(recovered.join(" "), /409/);
     assert.deepEqual((await publish(0)).problems, recovered);
   }
+});
+
+test("an idle quota holds a new question across passes and publisher restarts", async t => {
+  for (const seconds of [1, 120]) {
+    const { dir, calls, publish, intercept, settings, db, send, ids: [ticket], items: [item] } = await refusedOpenTicket(t);
+    intercept(() => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } }));
+    const { problems } = await publish(20_000);
+    assert.match(problems.join(" "), /rate limit/);
+    await db.openRequest({ ticket, text: "Après le quota" });
+    const before = calls.length;
+    await publish(1_000);
+    const restart = createStudioPublish(settings, db, send);
+    assert.deepEqual((await restart()).problems, problems);
+    await publish(Math.max(20, seconds) * 1_000 - 1_001);
+    assert.deepEqual((await restart()).problems, problems);
+    assert.equal(calls.length, before);
+    const journal = new DatabaseSync(journals(dir)[0]);
+    try {
+      const event = journal.prepare("SELECT attempts,permanentFailures FROM events WHERE sent=0").get()!;
+      assert.equal(event.attempts, 0);
+      assert.equal(event.permanentFailures, 0);
+    } finally { journal.close(); }
+    intercept(undefined);
+    assert.match((await publish(1)).problems.join(" "), /409/);
+    await restart();
+    assert.deepEqual(calls.slice(before).filter(c => c.startsWith("POST")), ["POST /api/v1/items/PLAN-3/comments"]);
+    assert.equal(item.comments.filter(c => c.body.includes("Après le quota")).length, 1);
+  }
+});
+
+test("a queued question shows only the 401 and sees the recovery recorded by a restarted publisher", async t => {
+  const { calls, publish, intercept, settings, db, send, ids: [ticket] } = await refusedOpenTicket(t);
+  // Le prochain contrôle du refus serait dans une heure.
+  for (const delay of [20, 40, 80, 160, 320, 640, 1280, 2560]) await publish(delay * 1_000);
+  await db.openRequest({ ticket, text: "Après le refus" });
+  intercept(() => new Response(null, { status: 401 }));
+  const { problems } = await publish(0);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /token refused/);
+  assert.doesNotMatch(problems[0], /409/);
+  const before = calls.length;
+  const restart = createStudioPublish(settings, db, send);
+  assert.deepEqual((await publish(19_999)).problems, problems);
+  assert.deepEqual((await restart()).problems, problems);
+  assert.equal(calls.length, before);
+  intercept(undefined);
+  const due = Date.now() + 1;
+  t.mock.method(Date, "now", () => due);
+  const recovered = (await restart()).problems;
+  assert.deepEqual(calls.slice(before), ["GET /api/v1/items/PLAN-3", "POST /api/v1/items/PLAN-3/comments"]);
+  assert.equal(recovered.length, 1);
+  assert.match(recovered[0], /409/);
+  assert.doesNotMatch(recovered[0], /token refused/);
+  assert.deepEqual((await publish(0)).problems, recovered);
+});
+
+test("repeated transient failures at the idle ceiling probe on their own deadline", async t => {
+  const { publish, intercept, calls } = await refusedOpenTicket(t);
+  for (const delay of [20, 40, 80, 160, 320, 640, 1280, 2560]) await publish(delay * 1_000);
+  for (const [status, seconds, cause] of [[429, 1, /rate limit/], [429, 0, /rate limit/], [401, 0, /token refused/],
+    [403, 45, /write scope/]] as const) {
+    intercept(() => Response.json({ type: "/insufficient_scope" }, { status, headers: seconds ? { "Retry-After": String(seconds) } : {} }));
+    assert.match((await publish(3_600_000)).problems.join(" "), cause);
+    const before = calls.length;
+    intercept(undefined);
+    const almostDue = await publish(Math.max(20, seconds) * 1_000 - 1);
+    assert.match(almostDue.problems.join(" "), cause);
+    assert.equal(almostDue.retryAfterMs, 1);
+    assert.equal(calls.length, before);
+    const recovered = (await publish(1)).problems;
+    assert.equal(calls.length, before + 1);
+    assert.match(recovered.join(" "), /409/);
+    assert.doesNotMatch(recovered.join(" "), cause);
+  }
+});
+
+test("an upgraded journal keeps the remaining Studio quota instead of the old idle deadline", async t => {
+  const { dir, calls, settings, db, send, publish, ids: [ticket] } = await refusedOpenTicket(t);
+  const journal = new DatabaseSync(journals(dir)[0]);
+  journal.exec("DROP TABLE IF EXISTS read_pause; PRAGMA user_version=6");
+  const now = Date.now();
+  journal.prepare("UPDATE transition_refusal SET delay=3600000,retryAt=?,issue=?")
+    .run(now + 3_600_000 - 90_000, "rate limit reached. Publication will retry in 120 seconds.");
+  journal.close();
+  await db.openRequest({ ticket, text: "Après la mise à jour" });
+  const before = calls.length;
+  const restart = createStudioPublish(settings, db, send);
+  assert.match((await restart()).problems.join(" "), /rate limit/);
+  await publish(29_999);
+  assert.equal(calls.length, before);
+  assert.match((await publish(1)).problems.join(" "), /409/);
+  assert.deepEqual(calls.slice(before), ["GET /api/v1/items/PLAN-3", "POST /api/v1/items/PLAN-3/comments"]);
 });
 
 test("the task read before a new comment clears the idle read failure", async t => {

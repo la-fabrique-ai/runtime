@@ -48,11 +48,13 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     if (!response.ok) {
       const status = response.status;
+      const raw = response.headers.get("retry-after") ?? "";
+      const seconds = /^[0-9]+$/.test(raw) && Number(raw) > 0 ? Math.min(Number(raw), MAX_RETRY_SECONDS) : 0;
       if (status === 403 && operation === "Publication") {
         // Seul le type public décide de la portée. Le détail distant reste privé.
         const problem = await readJson(response, 4096).catch((): Obj => ({}));
         if (typeof problem.type === "string" && problem.type.endsWith("/insufficient_scope"))
-          throw new StudioError("access refused. Check the token’s write scope.", status, 0, "scope");
+          throw new StudioError("access refused. Check the token’s write scope.", status, seconds * 1000, "scope");
         throw new StudioError("access refused for this task. Check the owner’s backlog permissions.", status);
       }
       await response.body?.cancel();
@@ -60,11 +62,10 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
         throw new StudioError("redirect refused. Set the final HTTPS origin in project.tickets.studio.", status);
       }
       if (status === 429) {
-        const raw = response.headers.get("retry-after") ?? "";
-        const seconds = /^[0-9]+$/.test(raw) && Number(raw) > 0 ? Math.min(Number(raw), MAX_RETRY_SECONDS) : 60;
-        throw new StudioError(`rate limit reached. ${operation} will retry in ${seconds} seconds.`, status, seconds * 1000);
+        const wait = operation === "Publication" ? Math.max(20, seconds) : seconds || 60;
+        throw new StudioError(`rate limit reached. ${operation} will retry in ${wait} seconds.`, status, wait * 1000);
       }
-      if (status === 401) throw new StudioError("token refused or expired. Replace the credential and run forge team up.", status);
+      if (status === 401) throw new StudioError("token refused or expired. Replace the credential and run forge team up.", status, operation === "Publication" ? seconds * 1000 : 0);
       if (status === 403) throw new StudioError("access refused. Check the token owner's backlog permissions.", status);
       if (status === 404) throw new StudioError("not found or inaccessible. Check the backlog and item keys.", status);
       throw new StudioError(`Studio returned HTTP ${status}. ${operation} will retry.`, status);

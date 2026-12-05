@@ -50,6 +50,7 @@ async function publishEvent(ticket: string, event: Publication | undefined, sour
     if (target && !studioId(target.id)) throw new StudioError("cannot verify the destination status.");
   }
   const remote = destination((await request(path)).item, source, settings);
+  box.resumeReads();
   const current = categories.indexOf(String(remote.category));
   const refusal = box.transitionRefusal();
   const wanted = refusal?.category ? categories.indexOf(refusal.category) : undefined;
@@ -92,11 +93,12 @@ async function publishEvent(ticket: string, event: Publication | undefined, sour
 
 export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, send = fetch) {
   let offset = 0, blockedUntil = 0, authFailures = 0;
-  let authIssue: { ticket: string; message: string } | undefined;
+  let authProbe: string | undefined;
   const outstanding = new Map<string, string>();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let retryAfterMs = 20_000, quota = false, busy = false;
     const started = Date.now();
+    let wakeAt = Infinity;
     const notices: string[] = [];
     const confirmations: (() => void)[] = [];
     let targets: ReturnType<MarkdownBase["studioTargets"]>;
@@ -118,35 +120,43 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
         const box = db.studioOutbox(ticket, source, token);
         try {
           let lastReadError: string | undefined;
-          if ((box.next() || box.transitionRefusal()) && Date.now() >= blockedUntil) await box.deliver(async () => {
+          if (Date.now() < blockedUntil && ticket !== authProbe) wakeAt = Math.min(wakeAt, blockedUntil);
+          else if (box.next() || box.transitionRefusal()) await box.deliver(async () => {
             for (let n = 0; n < 12 && !signal?.aborted; n++) {
               const event = box.next();
-              if (!event && (n > 0 || !box.idleStatusDue())) return;
-              if (event && event.retryAt > Date.now()) return;
-              authIssue = undefined;
+              if (!event && n > 0) return;
+              const at = box.nextReadAt(event);
+              if (at === undefined) return;
+              if (at > Date.now()) { wakeAt = Math.min(wakeAt, at); return; }
               try {
                 const request: Request = (path, write) =>
                   studioRequest(new URL("/api/v1/" + path, settings.origin), token!, send, signal, write, "Publication");
                 if (await publishEvent(ticket, event, source, settings, db, box, request, token!)) authFailures = 0;
+                if (ticket === authProbe) { authProbe = undefined; blockedUntil = 0; }
               } catch (error) {
                 if (!(error instanceof StudioError)) throw error;
-                if (error.status === 401 || error.kind === "scope") {
-                  const delay = Math.min(3_600_000, 20_000 * 2 ** Math.min(authFailures++, 8));
-                  blockedUntil = Date.now() + delay;
-                  if (event) {
-                    authIssue = { ticket, message: ticket + ": Studio publication: " + error.message };
-                    if (error.method === "POST") box.rejectedPost(event.seq);
-                  } else box.deferStatusRead(error.message, delay);
+                if (error.status === 429 || error.status === 401 || error.kind === "scope") {
+                  const now = Date.now();
+                  quota = error.status === 429;
+                  // Ce ticket peut revérifier son refus pendant le recul global du jeton.
+                  authProbe = !quota && box.transitionRefusal()?.category ? ticket : undefined;
+                  const delay = quota ? error.retryAfterMs : Math.min(3_600_000, 20_000 * 2 ** Math.min(authFailures++, 8));
+                  blockedUntil = now + delay;
+                  const ticketDelay = authProbe ? Math.max(20_000, error.retryAfterMs) : delay;
+                  box.pauseReads(now + ticketDelay, quota ? null : error.message);
+                  if (event && error.method === "POST") box.rejectedPost(event.seq);
+                  if (quota) retryAfterMs = delay;
+                  else wakeAt = Math.min(wakeAt, now + ticketDelay);
                   return;
                 }
+                box.resumeReads();
                 const permanent = error.method === "POST" && [400, 409, 413, 422].includes(error.status);
-                const delay = error.retryAfterMs || Math.min(3_600_000, (permanent ? 30_000 : 20_000) * 2 ** Math.min(event?.attempts ?? 0, 8));
-                if (error.status === 429) { quota = true; retryAfterMs = delay; blockedUntil = Date.now() + delay; }
+                const delay = Math.min(3_600_000, (permanent ? 30_000 : 20_000) * 2 ** Math.min(event?.attempts ?? 0, 8));
                 if (event) box.failed(event, error.message, delay, permanent ? error.status : 0, error.method === "POST" && error.status >= 400 && error.status < 500);
                 else if (error.status === 404) {
                   box.clearTransitionRefusal();
                   lastReadError = error.message;
-                } else box.deferStatusRead(error.message, error.retryAfterMs);
+                } else box.deferStatusRead(error.message);
                 return;
               }
               if (Date.now() - started >= 10_000) break;
@@ -161,7 +171,7 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
           }
           const messages = box.problems();
           if (lastReadError) messages.push(lastReadError);
-          if (messages.length && authIssue?.ticket !== ticket) outstanding.set(ticket, ticket + ": Studio publication: " + messages.join(" "));
+          if (messages.length) outstanding.set(ticket, ticket + ": Studio publication: " + messages.join(" "));
           else outstanding.delete(ticket);
         } finally { box.db.close(); }
       } catch (error) {
@@ -169,10 +179,11 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
         outstanding.set(ticket, ticket + ": Studio publication: " + reason);
       }
     }
-    const all = [...notices, ...(authIssue ? [authIssue.message] : []), ...outstanding.values()];
+    const all = [...notices, ...outstanding.values()];
     const problems = all.slice(0, 64);
     if (all.length > 64) problems.push("Studio publication: additional tasks also need attention.");
-    return { problems, quota, retryAfterMs: busy && !quota ? 1_000 : retryAfterMs, afterReport() {
+    if (!quota) retryAfterMs = Math.min(busy ? 1_000 : retryAfterMs, Math.max(1, wakeAt - Date.now()));
+    return { problems, quota, retryAfterMs, afterReport() {
       for (const confirm of confirmations) {
         try { confirm(); } catch { /* Un journal indisponible rejouera son avis. */ }
       }

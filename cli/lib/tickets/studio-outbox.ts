@@ -129,10 +129,28 @@ export class StudioOutbox {
 
   migrate(token: string) {
     const version = () => Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version() >= 6) return;
+    if (version() >= 7) return;
     this.transaction(() => {
       const from = version();
-      if (from >= 6) return;
+      if (from >= 7) return;
+      this.db.exec("CREATE TABLE IF NOT EXISTS read_pause (id INTEGER PRIMARY KEY, retryAt INTEGER NOT NULL, issue TEXT NOT NULL)");
+      if (from === 6) {
+        // En v6, une pause de lecture pouvait être enfouie dans le recul du PATCH.
+        const refusal = this.transitionRefusal();
+        if (refusal?.issue) {
+          const quota = /^rate limit reached\. Publication will retry in (\d+) seconds\.$/.exec(refusal.issue);
+          if (quota) {
+            const wait = Number(quota[1]) * 1000;
+            const at = refusal.retryAt - Math.max(refusal.delay, wait);
+            this.pauseReads(at + Math.max(20_000, wait), null);
+          } else if (refusal.issue.startsWith("token refused or expired.") || refusal.issue.includes("token’s write scope")) {
+            this.pauseReads(Math.min(refusal.retryAt, Date.now() + 20_000), refusal.issue);
+          }
+          if (this.readPause()) this.clearStatusReadError();
+        }
+        this.db.exec("PRAGMA user_version=7");
+        return;
+      }
       this.db.exec(`CREATE TABLE IF NOT EXISTS transition_refusal (id INTEGER PRIMARY KEY, status INTEGER NOT NULL,
         category TEXT, delay INTEGER NOT NULL DEFAULT 20000, retryAt INTEGER NOT NULL DEFAULT 0, issue TEXT NOT NULL DEFAULT '');`);
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('transition_refusal') WHERE name='category'").get()) {
@@ -141,7 +159,7 @@ export class StudioOutbox {
           ALTER TABLE transition_refusal ADD COLUMN retryAt INTEGER NOT NULL DEFAULT 0;
           ALTER TABLE transition_refusal ADD COLUMN issue TEXT NOT NULL DEFAULT '';`);
       }
-      if (from === 5) { this.db.exec("PRAGMA user_version=6"); return; }
+      if (from === 5) { this.db.exec("PRAGMA user_version=7"); return; }
       if (from === 4) return;
       if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='events'").get()) {
         this.db.exec(`CREATE TABLE events (
@@ -152,7 +170,7 @@ export class StudioOutbox {
         );
         CREATE INDEX fact_history ON events(fact, seq);
         CREATE INDEX pending ON events(sent, seq);
-        PRAGMA user_version=6;`);
+        PRAGMA user_version=7;`);
         return;
       }
       if (from < 2) {
@@ -171,7 +189,7 @@ export class StudioOutbox {
         PRAGMA user_version=4;`);
     });
     // Après un arrêt, reprendre la réécriture physique avant de livrer le journal.
-    if (version() === 4) this.db.exec("VACUUM; PRAGMA user_version=6");
+    if (version() === 4) this.db.exec("VACUUM; PRAGMA user_version=7");
   }
 
   capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string,
@@ -233,19 +251,35 @@ export class StudioOutbox {
       .run(status, category, Date.now() + 20_000);
   }
   transitionRefusal() {
-    return this.db.prepare("SELECT status,category,retryAt,issue FROM transition_refusal WHERE id=1").get() as
-      { status: number; category: string | null; retryAt: number; issue: string } | undefined;
+    return this.db.prepare("SELECT status,category,delay,retryAt,issue FROM transition_refusal WHERE id=1").get() as
+      { status: number; category: string | null; delay: number; retryAt: number; issue: string } | undefined;
   }
-  idleStatusDue(): boolean {
+  pauseReads(retryAt: number, authError: string | null) {
+    const issue = authError ?? `rate limit reached. Publication can retry at ${new Date(retryAt).toISOString()}.`;
+    this.db.prepare("INSERT OR REPLACE INTO read_pause(id,retryAt,issue) VALUES (1,?,?)").run(retryAt, issue);
+  }
+  readPause() {
+    return this.db.prepare("SELECT retryAt,issue FROM read_pause WHERE id=1").get() as { retryAt: number; issue: string } | undefined;
+  }
+  resumeReads() {
+    this.db.exec("DELETE FROM read_pause");
+  }
+  nextReadAt(event: Publication | undefined): number | undefined {
+    const pause = this.readPause();
+    if (event) return Math.max(event.retryAt, pause?.retryAt ?? 0);
     const refusal = this.transitionRefusal();
-    if (!refusal?.category) return false;
+    if (!refusal?.category) return;
     const phase = this.db.prepare("SELECT version FROM events WHERE fact='status' ORDER BY seq DESC LIMIT 1").get()?.version;
-    if (phase === "done" || phase === "cancelled") { this.clearTransitionRefusal(); return false; }
-    return refusal.retryAt <= Date.now();
+    if (phase === "done" || phase === "cancelled") {
+      this.clearTransitionRefusal();
+      if (pause) this.resumeReads();
+      return;
+    }
+    return pause?.retryAt ?? refusal.retryAt;
   }
-  deferStatusRead(issue = "", minimumDelay = 0) {
+  deferStatusRead(issue = "") {
     this.db.prepare(`UPDATE transition_refusal SET delay=min(2*delay,3600000),
-      retryAt=?+max(min(2*delay,3600000),?),issue=? WHERE id=1`).run(Date.now(), minimumDelay, issue);
+      retryAt=?+min(2*delay,3600000),issue=? WHERE id=1`).run(Date.now(), issue);
   }
   clearStatusReadError() {
     this.db.exec("UPDATE transition_refusal SET issue='' WHERE id=1");
@@ -266,6 +300,8 @@ export class StudioOutbox {
       .run(abandoned ? 2 : 0, attempts, permanentFailures, issue, Date.now() + delay, Number(rejected || abandoned), Number(rejected || abandoned), event.seq);
   }
   problems(): string[] {
+    const pause = this.readPause();
+    if (pause) return [pause.issue];
     const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 AND seq > (SELECT coalesce(max(seq),0) FROM events WHERE sent IN (1,3)) ORDER BY seq DESC LIMIT 1").get();
     const refused = this.transitionRefusal();
     // Un refus antérieur au stockage de la catégorie reste visible une dernière passe.

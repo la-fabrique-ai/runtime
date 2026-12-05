@@ -232,7 +232,7 @@ to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
    conditions a task added under `PLAN-2` appears within a minute. Its branch
    comes from the repository's base on the host. The list also reports
    identity mismatches, unreadable eligible tasks, access failures, an
-   unavailable base or a Studio quota. A quota diagnostic gives the wait in
+   unavailable base or a Studio quota. An import quota diagnostic gives the wait in
    seconds. After at most one hour the import retries the interrupted request.
    A scan stops and reports a pagination problem after 1,000 pages if more remain.
 
@@ -272,8 +272,13 @@ the Studio status in place and publishes the phase comment. On an open ticket,
 passed the requested category. With an empty queue, checks start after 20 seconds
 and the interval doubles up to one hour. A correction in Studio can therefore
 take up to one hour to appear. A read error replaces the refusal until the next
-successful task read. A rate limit also delays the check until `Retry-After`
-has elapsed. A 404 is reported for one publication pass and ends these checks.
+successful task read. After a rate limit, or a token refusal while checking a
+ticket with an outstanding transition refusal, the next task read is due after
+20 seconds or the Studio’s `Retry-After`, whichever is longer (up to one hour).
+The publication quota message gives the UTC retry time. This pause survives a
+publisher restart, applies to queued comments, and leaves the transition’s
+backoff interval unchanged. A 404 is reported for one publication pass and ends
+these checks.
 If Studio refuses the closing transition, `forge tickets` reports it for one
 pass and checks stop once the closed ticket’s queue is empty.
 
@@ -297,9 +302,11 @@ Restore a deleted or moved task to its original key and epic to resume its queue
 Retries for a failing ticket start at 20 seconds and double up to one hour.
 A permission refusal on one task affects that ticket. A 401 or a token with
 insufficient scope pauses all publication for 20 seconds initially. That
-delay doubles up to an hour and resets after a successful delivery. Authentication
-failures leave each event’s attempt and refusal counts intact. A rate
-limit pauses both directions for the reported delay.
+delay doubles up to an hour and resets after a successful delivery. The ticket
+whose transition was refused can recheck its access at its own deadline.
+Authentication failures and rate limits leave each event’s attempt and refusal
+counts intact. A publication rate limit pauses both directions for the reported
+delay, with a minimum of 20 seconds.
 Disabling the bridge stops contact with Studio and journal capture.
 An unreadable credential file also pauses capture because the publisher needs
 the current token to filter the local text. Restore the file and its owner and
