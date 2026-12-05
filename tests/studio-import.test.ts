@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -243,7 +243,6 @@ test("a mixed-origin base stops every import before receipt repair and recovers 
   // Copie d’un autre hôte, arrivée avec ses tickets des deux origines.
   const same = await db.createTicket(draft);
   const path = join(dir, same.id, "ticket.md");
-  const { readFileSync, existsSync } = await import("node:fs");
   writeFileSync(path, readFileSync(path, "utf8").replace("\n\n",
     `\nstudio-origin: ${origin}\nstudio-id: ${randomUUID()}\nstudio-backlog: ${backlog.key}\nstudio-key: PLAN-4\n\n`));
   assert.match((await run()).problems.join(" "), /different Studio origin/i);
@@ -346,5 +345,27 @@ test("tickets restored during a Studio detail request are checked at publication
     if (restoredOrigin === origin) assert.deepEqual(problems, []);
     else assert.match(problems.join(" "), /different Studio origin/);
     assert.deepEqual((await db.listTickets({})).tickets.map(t => [t.id, t.title]), [["T-1", "Local version"]]);
+  }
+});
+
+test("a receipt restored during a request cannot publish over a conflicting base", async t => {
+  for (const restoredOrigin of [origin, "https://different.example"]) {
+    const task = item(3);
+    const { db, run, dir } = fixture(t, url => {
+      if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+      if (!url.pathname.endsWith("/items")) return json({ item: task });
+      const id = db.importStudioTicket({ origin, backlog: backlog.key, key: task.key, id: task.id },
+        { title: "Pending", description: "", repositories: [] });
+      const pending = join(dir, id, "ticket.md");
+      const restored = readFileSync(pending, "utf8").replace("id: " + id, "id: T-2").replace(origin, restoredOrigin);
+      rmSync(pending);
+      mkdirSync(join(dir, "T-2"));
+      writeFileSync(join(dir, "T-2", "ticket.md"), restored);
+      return json({ items: [task], nextCursor: null });
+    });
+    const { problems } = await run();
+    assert.equal(existsSync(join(dir, "T-1", "ticket.md")), false);
+    assert.deepEqual((await db.listTickets({})).tickets.map(x => x.id), ["T-2"]);
+    assert.match(problems.join(" "), restoredOrigin === origin ? /receipt/i : /different Studio origin/);
   }
 });

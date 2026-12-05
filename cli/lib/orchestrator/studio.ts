@@ -101,8 +101,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let recovery: string[] = [];
     try {
-      const imports = db.studioImports(origin);
-      recovery = imports.recover();
+      const imports = db.scanStudioImports(origin);
+      recovery = imports.problems;
       scan ??= { epic: null, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
       let token: string;
       try {
@@ -168,7 +168,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         const key = studioKey(summary.key, backlog) ? summary.key : null;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
-          if (eligible(summary, backlog, state.epic!) && !imports.resume(summary.id)) {
+          if (eligible(summary, backlog, state.epic!) && !imports.hasTicket(summary.id) && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
             if (!eligible(task, backlog, state.epic!)) {

@@ -187,13 +187,8 @@ type Draft = Parameters<Connector["createTicket"]>[0];
 // Only fixed diagnostics and validated local ticket IDs may reach the Studio channel.
 export class StudioBaseError extends ConnectorError {}
 
-interface StudioImports {
-  resume(uuid: string): string | null;
-  recover(): string[];
-}
-
 export interface MarkdownBase extends Connector {
-  studioImports(origin: string): StudioImports;
+  scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; problems: string[] };
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
@@ -477,7 +472,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
   // Vérifie toute la base avant la première écriture. L’index vit le temps d’un
   // tour de lecture, jusqu’à la prochaine pause. Un fichier Markdown restauré suffit.
-  function studioImports(origin: string): StudioImports {
+  function studioImports(origin: string) {
     if (studioOrigin(origin) !== origin) throw new ConnectorError("invalid Studio origin");
     const known = new Map<string, string>();
     for (const name of entries(dir)) {
@@ -522,7 +517,10 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       }
       const { fields, body } = parseDocument(receipt);
       const id = fields.id;
-      if (!isTicketId(id) || (existing !== undefined && existing !== id) || fields["studio-id"] !== uuid ||
+      if (existing !== undefined && existing !== id) {
+        throw new StudioBaseError(`Studio receipt for ${existing} names a different ticket. Reconcile the receipt and ticket.md to resume import.`);
+      }
+      if (!isTicketId(id) || fields["studio-id"] !== uuid ||
           fields["studio-origin"] !== origin || !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) {
         throw new ConnectorError("invalid Studio receipt");
       }
@@ -546,6 +544,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
     return {
       resume,
+      hasTicket: (uuid: string) => known.has(uuid),
       recover() {
         const problems: string[] = [];
         const uuids = new Set(known.keys());
@@ -566,7 +565,10 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
   }
 
   return {
-    studioImports,
+    scanStudioImports(origin) {
+      const imports = studioImports(origin);
+      return { hasTicket: imports.hasTicket, problems: imports.recover() };
+    },
     resumeStudioTicket: (origin, uuid) => studioImports(origin).resume(uuid),
     recoverStudioImports(origin) {
       try {
