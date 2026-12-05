@@ -85,6 +85,28 @@ test("forge ticket shows an open request with the command that answers it, a tit
   assert.deepEqual(spec.out_lines, ["# Spec"]);
 });
 
+// #262 : le titre d'une sous-tâche (lot 3) et le nom d'un geste (lot 4) dans le texte.
+test("forge ticket shows a sub-task's title, else the first line of its text, and the name a screen gave", async () => {
+  const w = JSON.parse(WHOLE);
+  const titled = line({ ...w, subtasks: [{ ...w.subtasks[0], title: "The cart API" }, { ...w.subtasks[0], id: "T-3.2", rank: 2, title: null, text: "The pager\nmore" }],
+    comments: [{ ...w.comments[0], author: "human", gesture: "g-1", by: "Ana" }] });
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", titled)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /T-3\.1 .* The cart API$/m);
+  assert.match(out, /T-3\.2 .* The pager$/m);
+  assert.match(out, /human \(note, by Ana\)/);
+});
+
+// #262 : ce qu'un adaptateur externe peut donner passe par le filtre.
+test("forge ticket filters a request's id and sub-task and a comment's kind", async () => {
+  const w = JSON.parse(WHOLE);
+  const odd = line({ ...w, requests: [{ ...w.requests[0], id: "2\u001b[2J", subtask: "T-3.1\u001b[2J" }], comments: [{ ...w.comments[0], kind: "note\u001b[2J" }] });
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", odd)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  assert.ok(!ctx.out_lines.join("\n").includes("\u001b"), ctx.out_lines.join("\n"));
+});
+
 test("forge briefs show: a file that is not text gets its size and a hint, never its bytes", async () => {
   const ctx = fakeContext({ rules: [hostSays("brief-read", line({ path: "shop/mock.pdf", bytes: 2048, text: null }))] });
   assert.equal(await cmdBriefs(ctx, ["show", "shop/mock.pdf"], { host: "forge-local" }), 0);

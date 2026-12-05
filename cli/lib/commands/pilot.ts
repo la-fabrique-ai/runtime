@@ -103,8 +103,8 @@ export async function cmdPilot(ctx: Context, args: string[], opts: { fresh?: boo
     throw new ForgeError(`ticket ${id}: the control container answered something that is not JSON`);
   }
   if (phase !== null && phase !== "launched") {
-    throw new ForgeError(`${id} is prepared on a screen (phase ${typeof phase === "string" ? phase : "unknown"}): it goes on there, not in the Pilot's terminal; ` +
-      "its terminal stays readable from Herdr App");
+    throw new ForgeError(`${id} is prepared on a screen (phase ${typeof phase === "string" ? phase : "unknown"}): the ticket goes on there; ` +
+      "the Pilot's terminal stays open in Herdr App to talk it over");
   }
   for (const repo of Object.keys(p.repositories)) await refreshOriginMirror(ctx, p, repo);
   await refreshPilotClones(ctx, Object.keys(p.repositories));
