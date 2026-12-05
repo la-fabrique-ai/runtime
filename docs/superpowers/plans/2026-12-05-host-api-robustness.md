@@ -12,7 +12,7 @@ Les cases « API de l'hôte » de #190, relue contre `main` le 5 décembre : les
 
 - `owner` porte, après le pid et le jeton, l'identifiant de démarrage de l'hôte (`/proc/sys/kernel/random/boot_id`) et l'heure de début du processus (champ 22 de `/proc/<pid>/stat`). Un détenteur d'un autre démarrage, ou dont le pid vit sous un autre processus (une autre heure de début), est abandonné. Un `owner` de l'ancienne forme se lit comme avant.
 - Point 7 : un marqueur de reprise plus vieux que dix secondes, dont le verrou a toujours le même détenteur mort, est retiré par l'appelant qui attend : la reprise est relancée.
-- Tests (`tests/api-mission-lock.test.ts`) : un détenteur d'un autre démarrage, un pid réutilisé, un marqueur laissé par un mort.
+- Tests (`tests/mission-lock.test.ts`) : un détenteur d'un autre démarrage, un pid réutilisé, un marqueur laissé par un mort.
 
 ## Task 2 : point 4, un `incus list` en échec n'est jamais « tous libres »
 

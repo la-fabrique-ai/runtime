@@ -185,3 +185,20 @@ test("the executor whose mission changes is read from the lock while a live proc
   writeFileSync(join(lock, "target"), "agent-executor-1");
   assert.equal(missionChangeTarget(lock), null, "a dead holder changes nothing");
 });
+
+test("a takeover marker whose claimer still lives is never removed, however old: the lock is refused after the wait", async () => {
+  const other = spawn("sleep", ["30"]);
+  try {
+    const dead = `${deadPid()} ${randomUUID()}\n`;
+    heldBy(0, dead);
+    const marker = `${lock}.takeover-${dead.split(" ")[1]!.trim()}`;
+    mkdirSync(marker);
+    writeFileSync(join(marker, "owner"), `${other.pid} ${randomUUID()}\n`);
+    utimesSync(marker, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    let t = 0;
+    await assert.rejects(withMissionLock(async () => {}, { path: lock, waitMs: 1_000, now: () => t, sleep: async () => { t += 300; } }), /busy/);
+    assert.ok(existsSync(marker));
+  } finally {
+    other.kill();
+  }
+});

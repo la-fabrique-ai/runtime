@@ -145,6 +145,39 @@ function cleanMarkers(path: string): void {
   }
 }
 
+// Un autre a réclamé ce détenteur-là : il le reprend, on attend. Sauf si ce
+// réclamant est mort pendant sa reprise (ou, pour un marqueur d'avant, sans
+// détenteur, s'il est vieux) : son marqueur part, et on retente. Jamais l'âge
+// seul d'un réclamant vivant, même lent. Le retrait est un renommage, qu'un seul
+// gagne ; s'il a emporté le marqueur frais d'un vivant (un autre attendant l'a
+// remplacé entre-temps), il le remet en place.
+function dropAbandonedMarker(marker: string, token: string): boolean {
+  let claimer: ReturnType<typeof holder>;
+  try {
+    claimer = holder(marker);
+    if (claimer === "held") return false;
+    if (claimer === "unowned" && Date.now() - statSync(marker).mtimeMs <= MARKER_STALE_MS) return false;
+  } catch {
+    return true; // Déjà retiré : on retente.
+  }
+  const gone = `${marker}.gone-${token.split(" ")[1]}`;
+  try {
+    renameSync(marker, gone);
+  } catch {
+    return true;
+  }
+  if (holder(gone) === "held") {
+    try {
+      renameSync(gone, marker);
+    } catch {
+      // Sa place est reprise : il a déjà réclamé, il n'en a plus besoin.
+    }
+    return false;
+  }
+  rmSync(gone, { recursive: true, force: true });
+  return true;
+}
+
 // Une tentative de prise : vrai si le verrou est à ce processus.
 function tryAcquire(path: string, token: string, opts: LockOptions): boolean {
   const tmp = `${path}.new-${randomUUID()}`;
@@ -181,26 +214,10 @@ export async function withMissionLock<T>(fn: () => Promise<T>, opts: LockOptions
     if (typeof h === "object") {
       const dead = h.dead;
       await opts.beforeTakeover?.();
-      let claimed = false;
-      try {
-        mkdirSync(`${path}.takeover-${dead}`, { mode: 0o700 });
-        claimed = true;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-        // Un autre a réclamé ce détenteur-là : il le reprend, on attend. Sauf
-        // si sa réclamation est vieille et le verrou toujours à ce mort : il
-        // est mort pendant sa reprise, son marqueur part et on retente.
-        const marker = `${path}.takeover-${dead}`;
-        try {
-          const again = holder(path);
-          if (Date.now() - statSync(marker).mtimeMs > MARKER_STALE_MS && typeof again === "object" && again.dead === dead) {
-            rmSync(marker, { recursive: true, force: true });
-            continue;
-          }
-        } catch {
-          // Déjà retiré : la prochaine tentative le dira.
-        }
-      }
+      const marker = `${path}.takeover-${dead}`;
+      // La réclamation porte son détenteur, posée d'un coup comme le verrou.
+      const claimed = tryAcquire(marker, token, {});
+      if (!claimed && dropAbandonedMarker(marker, token)) continue;
       if (claimed) {
         try {
           renameSync(path, `${path}.dead-${dead}`);

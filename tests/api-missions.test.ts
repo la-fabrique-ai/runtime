@@ -48,7 +48,8 @@ let d: ApiDeps;
 // L'état que `hc get agent` rend, par container ; `hc ls` échoue pour ceux de `hcDown`.
 let sessions: Record<string, string>;
 let hcDown: Set<string>;
-// Ce que `hc ls` écrit, par container ; rien par défaut.
+// Ce que `hc ls` écrit, par container ; aucun terminal par défaut (la forme de hc).
+const NO_TERMINAL = JSON.stringify({ hidden_finished: 0, terminals: [] });
 let lsOut: Record<string, string>;
 // Les appels qui ne finiraient jamais : sans délai, le test le dit ; avec, le délai les coupe.
 let hangs: string[];
@@ -78,7 +79,7 @@ function setup(rules: ExecRule[] = []): void {
       }
       if (verb === "ls") {
         ctx.calls.push(argv);
-        return hcDown.has(container) ? { code: 1, stdout: "", stderr: "cannot reach the core" } : { code: 0, stdout: lsOut[container] ?? "", stderr: "" };
+        return hcDown.has(container) ? { code: 1, stdout: "", stderr: "cannot reach the core" } : { code: 0, stdout: lsOut[container] ?? NO_TERMINAL, stderr: "" };
       }
       if (verb === "kill") sessions[container] = "exited";
       if (verb === "run") sessions[container] = "idle";
@@ -1249,9 +1250,11 @@ test("point 4 (#190): an incus list or a mission key read that fails is a refusa
 
 test("point 10 (#190): a hc get that fails while hc ls still lists the agent's terminal is unknown, not lost", async () => {
   hold(E1, held());
-  lsOut[E1] = "agent  live  working\n";
+  lsOut[E1] = JSON.stringify({ hidden_finished: 0, terminals: [{ name: "agent", state: "live" }] });
   assert.equal(rows(await call(CONTROL, { op: "status" }))[0]!.session, "unknown");
-  lsOut[E1] = "";
+  lsOut[E1] = "not the form hc answers";
+  assert.equal(rows(await call(CONTROL, { op: "status" }))[0]!.session, "unknown");
+  delete lsOut[E1];
   assert.equal(rows(await call(CONTROL, { op: "status" }))[0]!.session, "lost");
 });
 

@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
-import { clearMessages, hcArgv, sessionState, startSession, stopSession } from "../hc-session.ts";
+import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
@@ -728,6 +728,9 @@ const GIT_MS = 20_000;
 const MIRROR_MS = 120_000;
 const INCUS_MS = 30_000;
 const STATUS_MS = 8_000;
+// La liste des instances de `status` : un hôte chargé la sert lentement, et le
+// reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.
+const LIST_MS = 20_000;
 // Ce qu'un clone a rendu de chaque branche, au dernier rendu qui l'a copiée.
 const PUBLISHED = "refs/forge/published";
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -909,9 +912,19 @@ async function release(ctx: Context, to: string): Promise<void> {
 // reprend. Un exécuteur libre dont un clone a des changements suivis (ou ne
 // répond pas) est `unknown` : il refuserait toute mission, l'orchestrateur ne
 // lui en donne pas, et `forge team status` le dit à l'humain.
-// Le nom du terminal de l'agent (« agent ») comme mot entier dans la sortie de
-// `hc ls`, quelle qu'en soit la forme : ni « agent-executor-1 », ni « myagent ».
-const AGENT_LISTED = /(?<![\w-])agent(?![\w-])/;
+// `hc ls` répond `{"hidden_finished": n, "terminals": [...]}` (vu sur hc, le
+// 5 décembre 2026) : vrai si le terminal de l'agent y est, par son nom ; null
+// pour une réponse d'une autre forme, qu'on ne tranche pas.
+function agentListed(stdout: string): boolean | null {
+  try {
+    const v = JSON.parse(stdout) as { terminals?: unknown };
+    if (!Array.isArray(v.terminals)) return null;
+    return v.terminals.some((t) => typeof t === "object" && t !== null &&
+      ((t as { name?: unknown }).name === SESSION || (t as { id?: unknown }).id === SESSION));
+  } catch {
+    return null;
+  }
+}
 
 async function executorSession(ctx: Context, p: ProjectConfig, name: string, running: boolean, holds: boolean): Promise<SessionState> {
   if (!running) return "unknown";
@@ -921,7 +934,7 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
     if (ls.timedOut || ls.code !== 0) return "unknown";
     // Le terminal de l'agent encore listé : un `hc get` en échec passager,
     // jamais une session perdue (#190, point 10).
-    if (AGENT_LISTED.test(ls.stdout)) return "unknown";
+    if (agentListed(ls.stdout) !== false) return "unknown";
     state = holds ? "lost" : "none";
   }
   if (holds || state === "unknown") return state;
@@ -936,7 +949,7 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
 // `unknown` : sa session est en train d'être remplacée, rien ne doit la
 // reprendre (#190, point 11).
 async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]> {
-  const instances = await listInstancesOrFail(ctx, { timeoutMs: STATUS_MS });
+  const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
   const changing = missionChangeTarget();
   return Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
     const inst = instances.find((i) => i.name === m.name);
