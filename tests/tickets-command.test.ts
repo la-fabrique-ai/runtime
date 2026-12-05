@@ -196,6 +196,10 @@ test("forge ticket --json checks a preparation; forge ticket <id> revision spec 
   const shown = fakeContext({ rules: [hostSays("ticket-read", whole(prep))] });
   assert.equal(await cmdTicket(shown, "T-3", { host: "forge-local" }), 0);
   assert.match(shown.out_lines.join("\n"), /Preparation: spec-review/);
+  // L'id d'une question peut venir d'un adaptateur externe : filtré comme tout texte de la base.
+  const odd = fakeContext({ rules: [hostSays("ticket-read", whole({ ...prep, questions: [{ ...prep.questions[0], id: "1\u001b[2J" }] }))] });
+  assert.equal(await cmdTicket(odd, "T-3", { host: "forge-local" }), 0);
+  assert.ok(!odd.out_lines.join("\n").includes("\u001b"), odd.out_lines.join("\n"));
   const v = { ticket: "T-3", file: "split", revision: 1, text: null, items: [{ repository: "web", title: "The pager", text: "Add it.", covers: ["20 rows"] }],
     note: "Two steps.", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null };
   const r = fakeContext({ rules: [hostSays("revision-read", line(v))] });

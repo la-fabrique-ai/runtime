@@ -149,7 +149,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
       const who = prep.pilot.state === "working" ? `the Pilot works on the ${prep.pilot.on ?? "ticket"}` : "waits for you";
       ctx.out(`Preparation: ${p(prep.phase)} (${prep.phase === "launched" ? "launched" : who})`);
       for (const q of prep.questions) {
-        ctx.out(`  question ${q.id} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
+        ctx.out(`  question ${p(q.id)} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
         ctx.out(q.answer === null
           ? `    proposed: ${p(q.recommended ?? "")}  (forge answer ${t.id} ${q.id} --accept --revision ${q.revision})`
           : `    answer: ${p(q.answer.split("\n", 1)[0] ?? "")}`);

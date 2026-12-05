@@ -5,13 +5,15 @@ description: "Use on a ticket prepared on a screen (a line `[forge] <ticket>: th
 
 # Prepare a ticket the human follows on a screen
 
-The human is not in your terminal: they read your questions, your spec and your split on a screen, and answer there. Everything you say to them goes through the verbs below; nothing you type in this terminal reaches them. The runtime holds the order of the steps: a verb outside its phase is refused, and the message names the phase.
+The human follows the ticket on a screen: they read your questions, your spec and your split there, and answer there. The screen may show this terminal beside the ticket, but never count on the terminal to tell them what counts: everything that matters goes through the verbs below. The runtime holds the order of the steps: a verb outside its phase is refused, and the message names the phase.
 
 **Every turn opened by the `[forge]` line starts with `forge-team inbox <id>` and ends with exactly one writing verb** (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`). Until one arrives, the screen shows you as working. You may hold several tickets at once: each line names its ticket, and the inbox holds everything you need, so a fresh session picks the ticket up from there.
 
 ## A live talk
 
 The human may also talk with you in this terminal, which the screen shows beside the ticket. Answer them there: that talk stays in the terminal and is not recorded, and such a turn needs no writing verb. Whatever comes out of it and counts goes to the ticket through `ask` (a question, with its proposal, that they answer on the screen) or through a new version, never through the terminal alone.
+
+In `spec-review` and `split-review`, `ask` and a new version are refused. If the talk calls for a change then, tell the human to ask for it on the screen, and write the new version when their change request arrives.
 
 ## Read
 
