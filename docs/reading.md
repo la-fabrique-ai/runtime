@@ -19,6 +19,7 @@ on it over the SSH connection `forge install` set up.
 | `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed |
 | `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself |
 | `forge ticket <id> revision <spec\|split> <n> [--json] [--host <name>]` | one version of a prepared ticket's spec or split, whole |
+| `forge ticket <id> prs [--json] [--host <name>]` | the state of each pull request of a ticket, read with `gh` on this machine ([below](#forge-ticket-id-prs---json)) |
 | `forge prepare`, `forge ticket note`, `forge answer --revision`, `forge tell`, `forge spec request`, `forge request-change`, `forge approve` | the gestures of a screen on a ticket it prepares ([below](#the-gestures-of-a-screen)) |
 
 `<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
@@ -260,6 +261,75 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   was held, and as `reportId` the last `qa-report` written since the verdict
   before it. Absent from an older host's answer, as is `reportId` alone.
 
+### `forge ticket <id> prs --json`
+
+The state of a ticket's pull requests, read at the moment it is asked, kept
+nowhere. The command reads the ticket on the host, as `forge ticket <id>`
+does, then asks `gh` on this machine, once per pull request. Nothing it reads
+of GitHub goes to the host or into a ticket: the Pilot and the executors never
+see it.
+
+```json
+{"version": 1, "ticket": "T-12", "pullRequests": [
+  {"subtask": "T-12.1", "url": "https://github.com/o/web/pull/40", "state": "merged", "draft": false,
+   "ci": "passing", "checks": [{"name": "cli", "state": "passing", "required": true}],
+   "review": "approved", "merge": null, "error": null},
+  {"subtask": "T-12.2", "url": "https://github.com/o/web/pull/41", "state": "open", "draft": false,
+   "ci": "failing",
+   "checks": [{"name": "cli", "state": "failing", "required": true},
+              {"name": "CodeQL", "state": "pending", "required": false}],
+   "review": "required", "merge": "blocked", "error": null}]}
+```
+
+- One entry per implementation sub-task that is not cancelled and has a pull
+  request, in the order of the stack. A ticket with none answers an empty
+  list.
+- `state`: `open`, `merged` or `closed`; `draft` says an open one is a draft.
+- `checks`: those of the pull request's last commit, its `name` and its
+  `state` only, never a log or a message. The name is a text anyone can
+  influence: forge removes its control characters and cuts it at 100
+  characters; show it as data. `required`: whether the branch's rules ask for
+  it, `null` when GitHub does not say. The first 100 checks are read.
+- `ci`: `failing` when one check fails, else `pending` when one has not
+  ended, else `passing`; `none` without a check. A skipped check neither fails
+  nor waits: checks that are all skipped give `passing`.
+- `review`: `approved`, `changes-requested`, `required` (a review is asked
+  for and not given yet) or `none` (the repository asks for none).
+- `merge`, for an open pull request: `ready`, `blocked`, `conflicts`,
+  `behind` or `unknown` (GitHub has not computed it yet); `null` for a merged
+  or closed one.
+- `error`: why the pull request could not be read, one line (forge's own
+  sentence, or `gh`'s first line), the other fields of its state `null`. The
+  other pull requests are still read, and the exit code is 0. A URL that is not
+  `https://github.com/<owner>/<name>/pull/<number>` of the ticket's repository
+  is never given to `gh`: its entry says `not a pull request of <owner>/<name>`.
+- `gh` missing or logged out: the command fails before any call, with the
+  sentence `forge sync` says, and the code `failed`.
+
+Without `--json`, a table (the sub-task, the state, the checks in one word,
+the review, the merge, the URL), and under a pull request one line per check
+that fails or has not ended.
+
+#### From GitHub's states to these words
+
+| Field | GitHub | Here |
+|---|---|---|
+| `state` | `OPEN`, `MERGED`, `CLOSED` | `open`, `merged`, `closed` |
+| a check run's `state` | not `COMPLETED` (queued, in progress, waiting, requested, pending) | `pending` |
+| | `COMPLETED` with `SUCCESS` or `NEUTRAL` | `passing` |
+| | `COMPLETED` with `SKIPPED` | `skipped` |
+| | `COMPLETED` with `FAILURE`, `TIMED_OUT`, `CANCELLED`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`, or a value forge does not know | `failing` |
+| a commit status's `state` | `SUCCESS` | `passing` |
+| | `PENDING`, `EXPECTED` | `pending` |
+| | `FAILURE`, `ERROR`, or a value forge does not know | `failing` |
+| `required` | the check's `isRequired` for this pull request | `true` or `false`; `null` when absent |
+| `review` | `reviewDecision`: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, none | `approved`, `changes-requested`, `required`, `none` |
+| `merge` | `mergeable` `CONFLICTING`, or `mergeStateStatus` `DIRTY` | `conflicts` |
+| | `mergeStateStatus` `CLEAN`, `HAS_HOOKS`, `UNSTABLE` (only checks that are not required fail) | `ready` |
+| | `BLOCKED`, `DRAFT` | `blocked` |
+| | `BEHIND` | `behind` |
+| | `UNKNOWN`, or a value forge does not know | `unknown` |
+
 ### The preparation
 
 `preparation` in `forge ticket <id> --json`: `null` for a ticket prepared in
@@ -497,7 +567,8 @@ by hand, or shipped before forge wrote the note.
 ## Freshness and cost
 
 Nothing is cached: each call reads the ticket base, the host and the brief
-store as they are. Each call opens one command on the host over the shared SSH
+store as they are. `forge ticket <id> prs` also calls GitHub, once per pull
+request: it counts against the human's API quota. Each call opens one command on the host over the shared SSH
 connection, and reads several files of the ticket base: a screen that polls
 should not ask more often than every few seconds.
 
