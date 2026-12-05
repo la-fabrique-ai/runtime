@@ -80,3 +80,12 @@ test("forge ticket new sends its title, its text and its gesture, and prints the
   assert.deepEqual(sent(c), { op: "cancel", id: "T-1" });
   assert.deepEqual(JSON.parse(c.out_lines.at(-1)!), cancelled);
 });
+
+test("a refusal forge team gesture raises itself reaches the diagnostic without the host's Error: prefix", async () => {
+  const file = join(tmp, "new.md");
+  writeFileSync(file, "A CSV of the cart.\n");
+  const ctx = fakeContext({ rules: [hostSays("", 1, "Error: the project has several repositories: say which one with --repository (api, web)\n")] });
+  const code = await runWithDiagnostic(ctx, true, (c) => cmdGesture(c, "new", [], { host: "forge-local", json: true, title: "Export", bodyFile: file, gesture: "g-1" }));
+  assert.equal(code, 1);
+  assert.equal(JSON.parse(ctx.err_lines.at(-1)!).error.message, "the project has several repositories: say which one with --repository (api, web)");
+});
