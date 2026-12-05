@@ -157,9 +157,18 @@ async function releaseRun(tickets: Connector, host: HostApi, report: TickReport,
 }
 
 // `forge retry <ticket>` : oublie les attentes du ticket (ses sous-tâches et sa
-// QA) ; le tour suivant les retente. Rend le nombre d'attentes oubliées.
-export function clearWaits(refusals: Map<string, number>, why: Map<string, Problem>, ticket: string): number {
+// QA) et ses reprises comptées ; le tour suivant les retente. Rend le nombre
+// d'attentes oubliées.
+export function clearWaits(
+  refusals: Map<string, number>, why: Map<string, Problem>, ticket: string, restarts: Map<string, number> = new Map(),
+): number {
   let n = 0;
+  for (const key of [...restarts.keys()]) {
+    if (key.startsWith(`${ticket}.`)) {
+      restarts.delete(key);
+      n += 1;
+    }
+  }
   for (const key of [...refusals.keys()]) {
     if (key === `${ticket} qa` || key.startsWith(`${ticket}.`)) {
       refusals.delete(key);
@@ -179,11 +188,20 @@ const REFUSALS_PER_EXECUTOR = 2;
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
+// Un agent qui plante (#190, point 12) : une sous-tâche dont la session est
+// perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
+// reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
+// tour. `restarts` compte, d'un tour à l'autre, les reprises de chaque
+// sous-tâche tant qu'un exécuteur la tient ; `forge retry` remet le compte à
+// zéro. En mémoire, comme `refusals` : un redémarrage l'oublie.
+export const MAX_RESTARTS = 3;
+
 // `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
 // mission n'en porte.
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
+  restarts?: Map<string, number>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
 };
@@ -205,6 +223,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const refusals = d.refusals ?? new Map<string, number>();
   const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
+  const restarts = d.restarts ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -336,8 +355,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       ex.mission = null;
       continue;
     }
-    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null);
+    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null, restarts);
   }
+  // Une sous-tâche que plus personne ne tient (un done, un ask, une libération)
+  // n'a plus de reprises comptées : « de suite » s'arrête avec sa mission.
+  const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
+  for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
   watchSessions(executors, silent, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
@@ -692,8 +715,12 @@ async function onQaAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: 
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
 }
 
-// Une mission dont la session est perdue : libérée, puis relancée sur le même
-// exécuteur en reprise. Si sa sous-tâche n'est plus à faire, seulement libérée.
+// Une mission dont la session est perdue : relancée sur le même exécuteur en
+// reprise. L'hôte accepte l'assign de la sous-tâche que l'exécuteur tient : elle
+// n'est libérée d'abord que si la reprise change de forme (un rebase demandé
+// entre-temps, une autre base) ; refusée, la mission reste tenue et le tour
+// suivant la retrouve (#190, point 5). Si sa sous-tâche n'est plus à faire,
+// seulement libérée. Au-delà de MAX_RESTARTS reprises de suite, plus rien.
 async function recover(
   tickets: Connector,
   host: HostApi,
@@ -704,6 +731,7 @@ async function recover(
   failed: Set<string>,
   report: TickReport,
   store: string | null,
+  restarts: Map<string, number>,
 ): Promise<void> {
   // Ticket illisible : déjà signalé, on ne touche à rien.
   if (unreadable.has(held.ticket)) return;
@@ -734,10 +762,22 @@ async function recover(
     say(report, "ticket-invalid", `${held.ticket}: ${e.message}`);
     return;
   }
-  await releaseRun(tickets, host, report, ex.name, held.ticket);
-  ex.mission = null;
-  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind: held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev", branch }, true, failed, report, store)) {
-    ex.mission = held;
+  const count = restarts.get(s.id) ?? 0;
+  if (count >= MAX_RESTARTS) {
+    report.problems.push({
+      ticket: held.ticket, subtask: s.id, code: "agent-crashing", retryAt: null,
+      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then forge retry ${held.ticket}`,
+    });
+    return;
+  }
+  restarts.set(s.id, count + 1);
+  const kind = held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev";
+  if (held.kind !== kind || held.repository !== s.repository || held.base !== base || held.branch !== branch) {
+    await releaseRun(tickets, host, report, ex.name, held.ticket);
+    ex.mission = null;
+  }
+  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, true, failed, report, store)) {
+    ex.mission = { ...held, kind, base, branch };
     report.recovered.push(s.id);
   }
 }

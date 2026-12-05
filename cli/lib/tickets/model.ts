@@ -110,7 +110,10 @@ export type Problem = { id: string; message: string };
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
 const SEQ = /^[1-9][0-9]{0,8}$/;
 const COMMENT_ID = /^[0-9]{6}$/;
-const REPO_NAME = /^[A-Za-z0-9._-]+$/;
+// Le nom d'un dépôt, celui que l'hôte accepte dans la config du projet (#190) :
+// un ticket ne nomme jamais un dépôt que l'hôte refuserait toujours.
+// project-config.ts le reprend d'ici.
+export const REPO_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 // Le nom d'un exécuteur, tel que l'hôte le donne (agent-executor-<n>), borné.
 const EXECUTOR_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 // Une date et heure ISO 8601.
@@ -126,8 +129,7 @@ export const isSubtaskId = (s: unknown): s is string => {
   return dot > 0 && isTicketId(s.slice(0, dot)) && isSeq(s.slice(dot + 1));
 };
 export const isCommentId = (s: unknown): s is string => typeof s === "string" && COMMENT_ID.test(s);
-export const isRepoName = (s: unknown): s is string =>
-  typeof s === "string" && REPO_NAME.test(s) && !s.startsWith("-");
+export const isRepoName = (s: unknown): s is string => typeof s === "string" && REPO_NAME.test(s);
 // Une base contient au plus un « : », et seulement dans la forme `stack:`.
 export const isBranchBase = (s: unknown): s is string => {
   if (typeof s !== "string") return false;
