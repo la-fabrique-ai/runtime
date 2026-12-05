@@ -19,6 +19,7 @@ import { recordBase } from "../cli/lib/repo-base.ts";
 import { socketHost, type HeldMission, type MissionSpec } from "../cli/lib/orchestrator/host.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../cli/lib/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../cli/lib/project-provision.ts";
+import { withMissionLock } from "../cli/lib/api/mission-lock.ts";
 
 const cfg = parseConfig("/c.json", {
   project: {
@@ -47,6 +48,8 @@ let d: ApiDeps;
 // L'état que `hc get agent` rend, par container ; `hc ls` échoue pour ceux de `hcDown`.
 let sessions: Record<string, string>;
 let hcDown: Set<string>;
+// Ce que `hc ls` écrit, par container ; rien par défaut.
+let lsOut: Record<string, string>;
 // Les appels qui ne finiraient jamais : sans délai, le test le dit ; avec, le délai les coupe.
 let hangs: string[];
 
@@ -75,7 +78,7 @@ function setup(rules: ExecRule[] = []): void {
       }
       if (verb === "ls") {
         ctx.calls.push(argv);
-        return hcDown.has(container) ? { code: 1, stdout: "", stderr: "cannot reach the core" } : { code: 0, stdout: "", stderr: "" };
+        return hcDown.has(container) ? { code: 1, stdout: "", stderr: "cannot reach the core" } : { code: 0, stdout: lsOut[container] ?? "", stderr: "" };
       }
       if (verb === "kill") sessions[container] = "exited";
       if (verb === "run") sessions[container] = "idle";
@@ -95,6 +98,7 @@ beforeEach(() => {
   for (const name of [CONTROL, E1, E2]) fake.addInstance("agent-forge", name, { status: "Running" });
   sessions = {};
   hcDown = new Set();
+  lsOut = {};
   hangs = [];
   setup();
 });
@@ -1228,4 +1232,56 @@ test("assign on a base missing from the executor's origin says so, with the comm
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
   assert.equal(r.ok, false);
   assert.match((r as { error: string }).error, /web has no branch main: push it, then run forge sync from your machine/);
+});
+
+// #190, l'API de l'hôte.
+const rows = (r: unknown) => (r as { executors: { name: string; session: string }[] }).executors;
+
+test("point 4 (#190): an incus list or a mission key read that fails is a refusal, never every executor free nor a release done", async () => {
+  hold(E1, held());
+  setup([{ match: "list -f json", code: 1, stderr: "cannot reach incus" }]);
+  assert.equal((await call(CONTROL, { op: "status" })).ok, false);
+  assert.equal((await call(CONTROL, { op: "assign", to: E2, mission: spec({ subtask: "T-1.2", branch: "agent/T-1.2" }) })).ok, false);
+  setup([{ match: `config get ${E1} ${MISSION_KEY}`, code: 1, stderr: "cannot reach incus" }]);
+  assert.equal((await call(CONTROL, { op: "release", to: E1 })).ok, false);
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+});
+
+test("point 10 (#190): a hc get that fails while hc ls still lists the agent's terminal is unknown, not lost", async () => {
+  hold(E1, held());
+  lsOut[E1] = "agent  live  working\n";
+  assert.equal(rows(await call(CONTROL, { op: "status" }))[0]!.session, "unknown");
+  lsOut[E1] = "";
+  assert.equal(rows(await call(CONTROL, { op: "status" }))[0]!.session, "lost");
+});
+
+test("point 11 (#190): while a mission change on an executor holds the lock, status says its session is unknown", async () => {
+  hold(E1, held());
+  sessions[E1] = "exited";
+  const during = await withMissionLock(async () => rows(await call(CONTROL, { op: "status" })), { target: E1 });
+  assert.equal(during[0]!.session, "unknown");
+  assert.equal(rows(await call(CONTROL, { op: "status" }))[0]!.session, "exited");
+});
+
+test("a damaged mission key on another executor refuses any assign: its sub-task is unknown, and could be handed out twice", async () => {
+  keys(E2)[MISSION_KEY] = "{not json";
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, new RegExp(`${E2} has an unreadable mission key`));
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+test("every incus and hc call of assign, release and done has a timeout: none can hold the queue", async () => {
+  const seen: { argv: string[]; timed: boolean }[] = [];
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  const inner = ctx.exec;
+  ctx.exec = async (argv, opts) => {
+    seen.push({ argv, timed: opts?.timeoutMs !== undefined });
+    return inner(argv, opts);
+  };
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  const untimed = seen.filter((c) => c.argv[0] === "incus" && !c.timed).map((c) => c.argv.join(" "));
+  assert.deepEqual(untimed, []);
 });
