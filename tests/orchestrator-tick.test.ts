@@ -1462,3 +1462,29 @@ test("an assign whose reply never came may have been accepted: its executor is n
   assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign a T-2.1"]);
   assert.deepEqual(r.assigned, []);
 });
+
+test("a QA assign whose reply never came: its executor is not offered the next dev candidate in the same turn (#190)", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.executors[0].mission = null;
+  host.executors[0].session = "idle";
+  host.loseReply = (m) => m.kind === "qa";
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign a T-2.2"]);
+});
+
+test("a resumed assign whose reply never came, after a release: the executor is not offered anything else in the same turn (#190)", async () => {
+  const { tickets } = await setup();
+  const t3 = await tickets.createTicket({ title: "t3", description: "d", priority: 3, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t3.id, status: "dev" });
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  // b tient T-1.1 sur une autre base : la reprise libère d'abord.
+  host.executors[1].mission = { ...host.executors[1].mission!, base: "origin/other" };
+  host.executors[1].session = "lost";
+  host.loseReply = (m) => m.subtask === "T-1.1";
+  host.calls = [];
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign b T-1.1"]);
+});

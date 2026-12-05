@@ -82,8 +82,10 @@ export function fileCursor(path: string): Cursor {
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-// La marque, dans `failed`, d'un assign resté sans réponse (HostTimeout).
-const unanswered = (id: string): string => `${id} unanswered`;
+// La marque, dans `failed`, d'un exécuteur dont un assign est resté sans
+// réponse (HostTimeout) : l'hôte a pu l'accepter, il n'est proposé à personne
+// d'autre dans ce tour ; le suivant le trouve tenant sa mission (#190).
+const unansweredBy = (to: string): string => `to ${to}`;
 // Une erreur qui ne concerne qu'un ticket : le tour continue avec les autres.
 const local = (e: unknown): boolean => e instanceof ConnectorError || e instanceof RuleError;
 // Une erreur hors du domaine (ni hôte, ni base, ni règle) est un bug : `internal: `
@@ -421,7 +423,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // 4. Distribution : la QA d'abord (§2.5 : finir avant de commencer).
   // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre.
-  const free = executors.filter((e) => e.mission === null && e.session !== "unknown").map((e) => e.name).sort();
+  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && !failed.has(unansweredBy(e.name))).map((e) => e.name).sort();
   const t = now();
   for (const [id, until] of refusals) {
     if (until <= t) {
@@ -480,11 +482,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const to = free.shift();
     if (to === undefined) continue;
     const ex = executors.find((e) => e.name === to)!;
-    if (await launchQa(tickets, host, to, q, report, d.briefs ?? null)) {
+    if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed)) {
       ex.mission = heldOf(q);
       report.qa.push({ ticket: q.ticket.id, verdict: "started" });
     } else {
-      refused(key, to);
+      refused(key, to, !failed.has(unansweredBy(to)));
     }
   }
 
@@ -500,12 +502,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       continue;
     }
     // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
-    // Sans réponse, l'hôte a pu l'accepter : l'exécuteur n'est proposé à
-    // personne d'autre dans ce tour ; le suivant le trouve tenant la sous-tâche (#190).
-    if (failed.has(unanswered(id))) {
-      refused(id, to, false);
-    } else if (failed.has(id)) {
-      refused(id, to);
+    if (failed.has(id)) {
+      refused(id, to, !failed.has(unansweredBy(to)));
     } else {
       free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
     }
@@ -819,7 +817,7 @@ async function launch(
     await host.assign(to, mission);
   } catch (e) {
     failed.add(s.id);
-    if (e instanceof HostTimeout) failed.add(unanswered(s.id));
+    if (e instanceof HostTimeout) failed.add(unansweredBy(to));
     say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     try {
       await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
@@ -925,7 +923,9 @@ function briefsOf(store: string | null, ticket: string): string[] {
   }
 }
 
-async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null): Promise<boolean> {
+async function launchQa(
+  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Set<string>,
+): Promise<boolean> {
   let mission: MissionSpec;
   try {
     const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
@@ -941,6 +941,7 @@ async function launchQa(tickets: Connector, host: HostApi, to: string, q: QaCand
   try {
     await host.assign(to, mission);
   } catch (e) {
+    if (e instanceof HostTimeout) failed.add(unansweredBy(to));
     say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }
