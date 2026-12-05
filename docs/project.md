@@ -258,44 +258,55 @@ the recorded forge branches and GitHub pull requests that can be shared.
 | `spec`, `dev`, `qa`, `human-review`, `pr-review` | `in_progress` |
 | `done`, `cancelled` | `done` |
 
-The first observation records the current phase in a comment and preserves
-the task's Studio status. On later transitions, Runtime can advance it from
+On first observation an open ticket gets a comment with its current phase.
+Runtime preserves the Studio status, even if forge has already moved past
+`todo`. A ticket already `done` or `cancelled` is recorded silently, including
+its questions and answers. This also applies when the journal has been lost.
+On later transitions, Runtime can advance the Studio category from
 `todo` to `in_progress` or `done`, and from `in_progress` to `done`.
 It selects the first status in the destination category in backlog order.
 An equal, earlier or missing category leaves the exact phase in the comment.
+A task-level refusal of a transition (403 forbidden, 409 or 422) also leaves
+the Studio status in place and publishes the phase comment.
 
 The comment heading and final receipt marker protect leading and trailing
 whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
 with an excerpt notice. The full text remains in Markdown. Write questions
-and answers for readers of the backlog. Runtime withholds text containing a
-recognizable credential, host path or log signature. Ordinary repository
-paths can be shared. A secret written as ordinary prose can reach the Studio.
-Mission files, general comments, raw logs and execution reports stay on the host.
+and answers for readers of the backlog. Before journaling, Runtime withholds
+text containing the Studio token, recognizable credential formats, private
+keys, authentication headers or secret-looking assignments. Paths and log
+lines included in questions or answers are shared. A secret written as
+ordinary prose can reach the Studio. The bridge reads no execution logs,
+mission files, general comments or reports for publication.
 Answer in forge or the console. Editing a Studio comment has no effect on a mission.
 
 Publication runs in the background. `forge tickets` reports pending failures
 with code `studio-import`. Check the token's scope and permissions after a 403.
 Restore a deleted or moved task to its original key and epic to resume its queue.
 Retries for a failing ticket start at 20 seconds and double up to one hour.
-A write refusal (403) pauses outgoing requests for at least a minute while
-imports continue. A rate limit pauses both directions for the reported delay.
+A permission refusal on one task affects that ticket. A 401 or a token with
+insufficient scope pauses all publication for 20 seconds initially. That
+delay doubles up to an hour and resets after a successful delivery. A rate
+limit pauses both directions for the reported delay.
 Disabling the bridge stops contact with Studio and journal capture.
 
 Before posting, Runtime saves the comment body and its unique marker locally.
-After an uncertain send, it looks for that exact body on the task. If absent,
-it leaves the event at the head of the queue for a confirmation pass and reads
-again before retrying. Later events wait for confirmation or abandonment.
-Three consecutive identical permanent errors (HTTP 400, 409, 413, 422, or a
-response over 1 MiB) abandon that event. The diagnostic remains visible in
-`forge tickets` and the next event can proceed. Check the local ticket for
-any work the Studio could not display.
+Before every POST it checks for a forge comment with the event's marker.
+After an uncertain send it gives a missing receipt another pass to appear.
+A failed read, including a task detail over 1 MiB, keeps the event pending.
+Three consecutive identical permanent refusals of the comment POST (HTTP
+400, 409, 413 or 422) spanning more than one minute abandon the event. The
+warning in `forge tickets` clears when the next event for that ticket is
+delivered. The Markdown ticket retains the full record.
 
 The Studio v1 comment endpoint has no idempotency key. A first POST that
 commits after the recovery reads can still duplicate a comment, even after a
 later event. Editing or deleting a posted comment before confirmation can
 also cause a repeat. Studio checks permissions when writing, but a task
 moved between the identity check and the POST may receive the comment under
-its new parent. Concurrent edits to its status can likewise race with a PATCH.
+its new parent. Runtime reads the backlog statuses first and the current task
+category immediately before the PATCH. Studio offers no conditional status
+update. A human closure in that remaining interval can be overwritten.
 
 Only imported tickets have a destination. Publishing a ticket created in
 Markdown or by the Pilot would require creating its Studio item with

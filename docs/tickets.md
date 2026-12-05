@@ -86,17 +86,27 @@ An interrupted or competing allocation can leave a gap in the ticket numbers.
 Keep the hidden `.studio-outbox/` directory in the same backup as the ticket
 files and import receipts. Stop the orchestrator or take a consistent filesystem
 snapshot. The journal groups receipts by local ticket, Studio origin and task UUID.
-Its directories inherit the ticket base's shared group access. Restoring only
-the visible files discards delivery history and can repeat comments. The
-publisher reads Markdown independently. A locked or damaged publication journal
-is reported in `forge tickets` while local operations continue.
+Its directories inherit the ticket base's shared group access. Restoring newer
+Markdown with an older journal can replay intermediate history or create new
+markers for comments already delivered. Newer journal entries with older
+Markdown can publish stale decisions or a stale closure. Reusing a request
+number after restoration can suppress a new question under the old receipt.
 
-On first activation, Runtime publishes the current phase and the requests and
-answers still present on disk. Each later pass compares the current files with
-the previous observation. A status or answer overwritten between two passes
-has no recoverable history, including changes made through the Pilot or CLI.
-For manual answers without revision metadata, publication uses the answer
-file's modification time to order the answers.
+If a journal is corrupt, stop the orchestrator and save a copy of the affected journal and ticket files.
+Restore a consistent backup, restart the orchestrator, and check `forge tickets` and the Studio task for gaps or repeats.
+
+Runtime records an initially closed ticket silently. For an open ticket it can
+publish only the phase and exchanges still on disk. A phase or answer
+overwritten between passes can be missed. The publisher orders a phase change
+by the ticket file's modification time and a manual answer without metadata
+by its answer file's modification time. An observation between the answer text
+write and its metadata write can see the new answer under the prior revision
+and then publish it again under the new one.
+
+Publication reads Markdown independently of forge writes. The initial
+scan of the base and the reads for a single ticket are synchronous. A large
+base or slow mount can delay missions and `forge tickets` beyond the time
+budget checked between tickets.
 
 [Configure the Studio bridge](project.md#import-tasks-from-le-studio)
 

@@ -10,7 +10,7 @@ import { test, type TestContext } from "node:test";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import { createStudioPublish } from "../cli/lib/orchestrator/studio-publish.ts";
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, size = 2) {
   const dir = mkdtempSync(join(tmpdir(), "forge-publish-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   const credential = join(dir, ".token");
@@ -22,7 +22,7 @@ function fixture(t: TestContext) {
   const statuses = ["todo", "in_progress", "done"].map((category, order) => ({ category, order, id: randomUUID() }));
   const task = (n: number) => ({ id: randomUUID(), key: "PLAN-" + n, type: "tache", parentId: epic.id, parent: epic,
     backlog, status: statuses[0], activities: [] as string[], comments: [] as { id: string; body: string; deletedAt: null }[] });
-  const items = [task(3), task(4)];
+  const items = Array.from({ length: size }, (_, i) => task(3 + i));
   const db = openMarkdownBase(dir);
   const draft = { title: "Task", description: "", repositories: [{ name: "demo", base: "trunk" }] };
   const ids = items.map(it => db.importStudioTicket({ ...settings, key: it.key, id: it.id }, draft));
@@ -30,6 +30,7 @@ function fixture(t: TestContext) {
   t.mock.method(Date, "now", () => now);
   const calls: string[] = [];
   const fake = { failure: 0, lost: "", moved: false, large: false, writeFailure: 0, delayed: "" };
+  let intercept: ((req: Request, url: URL) => Response | undefined) | undefined;
   const send: typeof fetch = async (input, init) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
@@ -38,6 +39,8 @@ function fixture(t: TestContext) {
     assert.equal(req.headers.get("authorization"), "Bearer " + secret);
     assert.ok(!url.href.includes(secret));
     calls.push(req.method + " " + url.pathname);
+    const custom = intercept?.(req, url);
+    if (custom) return custom;
     if (fake.failure === -1) throw Error(secret);
     if (fake.failure === 302) return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } });
     if (fake.failure) return new Response(secret, { status: fake.failure, headers: { "Retry-After": "3600" } });
@@ -47,7 +50,7 @@ function fixture(t: TestContext) {
     if (!it) return Response.json({}, { status: 404 });
     if (req.method === "GET") return Response.json({ item: { ...it, parentId: fake.moved && it === items[0] ? randomUUID() : it.parentId,
       description: fake.large ? "x".repeat(1_100_000) : "" } });
-    if (fake.writeFailure) return new Response(null, { status: fake.writeFailure });
+    if (fake.writeFailure) return Response.json({ type: "https://studio.example/problems/insufficient_scope" }, { status: fake.writeFailure });
     const data = await req.json() as Record<string, string>;
     if (req.method === "PATCH") {
       const target = statuses.find(s => s.id === data.statusId);
@@ -68,8 +71,8 @@ function fixture(t: TestContext) {
     return Response.json({ comment }, { status: 201 });
   };
   const run = createStudioPublish(settings, db, send);
-  const publish = (advance = 3_600_001) => { now += advance; return run(); };
-  return { dir, db, ids, items, statuses, calls, fake, draft, publish, secret, settings, send };
+  const publish = (advance = 20_000) => { now += advance; return run(); };
+  return { dir, db, ids, items, statuses, calls, fake, draft, publish, secret, settings, send, intercept: (rule: typeof intercept) => { intercept = rule; } };
 }
 
 test("all observed transitions and Pilot answers reach Studio in order, once after restarts and racing publishers", async t => {
@@ -77,9 +80,12 @@ test("all observed transitions and Pilot answers reach Studio in order, once aft
   const local = await db.createTicket(draft);
   await db.setTicketStatus({ id: local.id, status: "dev" });
   await publish();
-  fake.writeFailure = 403;
+  fake.failure = 503;
   await db.setTicketStatus({ id, status: "dev" });
   const q = await db.openRequest({ ticket: id, text: "  Quel fichier ?\n", context: "Choix du format", recommended: "docs/spec.md" });
+  // Fixer les dates de ce scénario : dev précède la question, même sur un FS à la milliseconde.
+  const devAt = new Date(Date.parse(q.at) - 1000);
+  utimesSync(join(dir, id, "ticket.md"), devAt, devAt);
   for (const text of ["  Premier choix.\n", "  Second choix.\n"]) {
     await db.answerRequest({ ticket: id, id: q.id, text });
     await publish();
@@ -89,13 +95,13 @@ test("all observed transitions and Pilot answers reach Studio in order, once aft
   const sub = await db.createSubtask({ ticket: id, repository: "demo", position: 1, rank: 1, kind: "implementation", title: "Work", text: "" });
   await db.setSubtaskLinks({ id: sub.id, branch: "agent/" + sub.id, pr: "https://github.com/example/demo/pull/42" });
   await db.setTicketStatus({ id, status: "done" });
-  assert.match((await publish()).problems.join(" "), /access|permission|write/i);
-  fake.writeFailure = 0;
+  assert.match((await publish()).problems.join(" "), /503/i);
+  fake.failure = 0;
   fake.lost = "comment";
-  assert.ok((await publish()).problems.length);
+  assert.ok((await publish(160_000)).problems.length);
   fake.lost = "patch";
   await Promise.all([publish(), publish()]);
-  for (let i = 0; i < 4; i++) await publish();
+  for (let i = 0; i < 10; i++) await publish(80_000);
   const history = item.comments.map(c => c.body);
   assert.equal(history.length, 7);
   assert.ok(history[2].includes("  Quel fichier ?\n") && history[2].includes("Choix du format") && history[2].includes("docs/spec.md"));
@@ -112,29 +118,31 @@ test("outages, rate limits and unreadable receipts keep work pending without dis
   await db.openRequest({ ticket: id, text: long });
   await db.openRequest({ ticket: id, text: "Authorization: Bearer " + secret });
   await db.openRequest({ ticket: id, text: "Voir /private/example/on-host.txt" });
-  for (const failure of [-1, 401, 403, 429, 502, 302]) {
+  for (const [failure, wait] of [[-1, 0], [401, 20_000], [403, 40_000], [429, 80_000], [502, 3_600_000], [302, 320_000]]) {
     fake.failure = failure;
-    const result = await publish();
+    const result = await publish(wait);
     assert.ok(result.problems.length && !JSON.stringify(result).includes(secret));
     if (failure === 429) assert.equal(result.retryAfterMs, 3_600_000);
   }
   fake.failure = 0;
   fake.large = true;
-  assert.ok((await publish()).problems.length);
+  assert.ok((await publish(640_000)).problems.length);
   assert.equal(it.comments.length, 0);
   fake.large = false;
-  await publish();
+  await publish(1_280_000);
   assert.equal(it.comments.length, 4);
   assert.ok(it.comments[1].body.includes("😀") && !it.comments[1].body.includes("�"));
   assert.match(it.comments[1].body, /extrait|tronqu|suite|abrégé/i);
-  assert.doesNotMatch(JSON.stringify(it.comments), /private\/example|Authorization/);
+  assert.doesNotMatch(JSON.stringify(it.comments), /Authorization/);
+  assert.match(it.comments[3].body, /\/private\/example\/on-host.txt/);
   assert.equal((await db.listRequests({ ticket: id }))[0].text, long);
 });
 
 test("one moved, deleted or replaced task does not prevent cancellation reaching another task", async t => {
   const { db, ids, items, publish, fake } = fixture(t);
-  await db.setTicketStatus({ id: ids[1], status: "cancelled" });
   fake.moved = true;
+  await publish();
+  await db.setTicketStatus({ id: ids[1], status: "cancelled" });
   let issues = (await publish()).problems.join(" ");
   assert.ok(issues.includes(ids[0]));
   assert.equal(items[0].comments.length, 0);
@@ -195,6 +203,7 @@ test("missing status category preserves the exact phase and a stand-alone answer
   statuses.splice(1, 1);
   await publish();
   await db.setTicketStatus({ id: ticket, status: "spec" });
+  await publish();
   await db.openRequest({ ticket, text: "Faut-il conserver docs/spec.md ?" });
   await db.answerRequest({ ticket, id: "1", text: "Oui." });
   await publish();
@@ -227,7 +236,7 @@ test("the orchestrator tries to publish a legacy ticket and reports missing writ
     if (url.searchParams.get("type") === "epic") return Response.json({ items: [], nextCursor: null });
     if (url.pathname.endsWith("/statuses")) return Response.json({ statuses: [] });
     if (url.pathname.split("/").includes(item.key) && init?.method !== "POST") return Response.json({ item });
-    return new Response(null, { status: 403 });
+    return Response.json({ type: "https://studio.example/problems/insufficient_scope" }, { status: 403 });
   });
   const result = await handleChannel({ tickets: db, problems: () => issues.map(line => asProblem(line, "studio-import")), log: () => {} },
     '{"op":"tickets"}');
@@ -262,7 +271,8 @@ test("private question fields are withheld as a whole before truncation, while r
     "Consulter les fichiers src/parser.ts et ./test/demo.ts.",
   ]) await db.openRequest({ ticket, text });
   await publish();
-  for (const c of item.comments.slice(1, 6)) assert.match(c.body, /données privées/);
+  for (const c of item.comments.slice(1, 3)) assert.match(c.body, /données privées/);
+  for (const c of item.comments.slice(3, 6)) assert.doesNotMatch(c.body, /données privées/);
   assert.match(item.comments[6].body, /src\/parser.ts et .\/test\/demo.ts/);
 });
 
@@ -353,22 +363,38 @@ test("write access denial stops the pass and a missing ticket backs off independ
   assert.ok(items[0].comments.length);
 });
 
-test("a permanently rejected event or oversized detail is abandoned with a visible durable diagnostic", async t => {
-  for (const kind of ["oversize", "rejected"]) {
-    const { fake, items, db, settings, send, publish } = fixture(t);
-    fake.large = kind === "oversize";
-    fake.writeFailure = kind === "rejected" ? 400 : 0;
-    let issues: string[] = [];
-    for (let i = 0; i < 4; i++) issues = (await publish()).problems;
-    assert.match(issues.join(" "), /abandon|skipped/i);
+test("read failures never abandon the head, including a persistently oversized detail", async t => {
+  for (const failure of [400, 409, 413, 422, 503, 0]) {
+    const { fake, items, publish } = fixture(t);
+    fake.failure = failure;
+    fake.large = !failure;
+    for (const wait of [0, 20_000, 40_000, 80_000]) {
+      const { problems } = await publish(wait);
+      assert.ok(problems.length && !problems.join(" ").includes("abandoned"), String(failure));
+    }
+    fake.failure = 0;
     fake.large = false;
-    fake.writeFailure = 0;
-    assert.match((await createStudioPublish(settings, db, send)()).problems.join(" "), /abandon|skipped/i);
-    assert.equal(items[0].comments.length, 0);
-    await db.openRequest({ ticket: "T-1", text: "Événement suivant" });
-    await publish();
-    assert.match(items[0].comments[0].body, /Événement suivant/);
+    await publish(160_000);
+    assert.equal(items[0].comments.length, 1);
   }
+});
+
+test("three identical POST rejections span more than a minute and the next successful event clears the warning", async t => {
+  const { db, fake, items, publish, settings, send } = fixture(t);
+  fake.writeFailure = 400;
+  let abandonedAt = 0;
+  const start = Date.now();
+  for (let i = 0; i < 12; i++) {
+    const result = await publish(i ? 10_000 : 0);
+    if (result.problems.join(" ").includes("abandoned")) { abandonedAt = Date.now(); break; }
+  }
+  assert.ok(abandonedAt - start > 60_000);
+  assert.match((await createStudioPublish(settings, db, send)()).problems.join(" "), /abandoned/);
+  fake.writeFailure = 0;
+  await db.openRequest({ ticket: "T-1", text: "Suivant" });
+  const { problems } = await publish();
+  assert.ok(!problems.some(p => p.startsWith("T-1:") && p.includes("abandoned")));
+  assert.match(items[0].comments.at(-1)!.body, /Suivant/);
 });
 
 test("manual answer files are published in modification-time order", async t => {
@@ -391,11 +417,17 @@ test("privacy examples from review distinguish private values from team design q
     ["AWS_SECRET_ACCESS_KEY=private-value", true], ["STRIPE_SECRET_KEY=sk_live_abcdefgh12345", true],
     ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZW1vIn0.abcdefgh12345", true], ["glpat-abcdefgh12345", true],
     ["private_key: example-value", true], ["pwd=example-value", true], ["Cookie: session=example-value", true],
-    ["dossier:/home/demo/x", true], ["[/tmp/demo]", true], ["</etc/demo>", true], ["«/Users/demo/.config»", true],
-    ["npm ERR! build failed", true], ["fatal: repository missing", true],
+    ["dossier:/home/demo/x", false], ["[/tmp/demo]", false], ["</etc/demo>", false], ["«/Users/demo/.config»", false],
+    ["npm ERR! build failed", false], ["fatal: repository missing", false],
     ["garder la route /login ?", false], ["/api/v1/items", false], ["Error handling in the client", false],
     ["Info sur la version", false], ["Quel token: JWT ou opaque ?", false], ["Mot de passe : 8 ou 12 caractères ?", false],
-    ["basic auth pour l'instant", false], ["2026-01-01T10:00:00Z date prévue", false],
+    ["/users/42", false], ["/workspace/demo/src/a.ts", false], ["INFO ou DEBUG ?", false], ["token: string", false],
+    ["Bearer ou Basic authentification ?", false], ["Error: vérifier la route /login", false],
+    ["//registry.example/:_authToken=abcdefghijklmnop12345", true], ["passphrase: abcdefghijklmnop", true],
+    ["mdp=abcdefghijklmnop", true], ["SECRET_KEY_BASE=abcdefghijklmnop", true], ["npm_abcdefgh123456789", true],
+    ["Configuration: SECRET_KEY_BASE=abcdefghijklmnop", true],
+    ["AIza" + "z".repeat(35), true], ["-----BEGIN PRIVATE KEY-----", true], ["sk-example123456", true],
+    ["Authorization: Bearer example", true], ["basic auth pour l'instant", false], ["2026-01-01T10:00:00Z date prévue", false],
   ] as const;
   for (const [text] of cases) await db.openRequest({ ticket: id, text });
   for (let i = 0; i < 4; i++) await publish();
@@ -413,10 +445,11 @@ test("empty queues share the time budget and the next pass resumes at another ti
   t.mock.method(Date, "now", () => ms);
   const seen: string[] = [];
   const original = db.studioOutbox.bind(db);
-  t.mock.method(db, "studioOutbox", (...[ticket, source]: Parameters<typeof db.studioOutbox>) => {
+  t.mock.method(db, "studioOutbox", (...args: Parameters<typeof db.studioOutbox>) => {
+    const [ticket] = args;
     seen.push(ticket);
     ms += 11_000;
-    return original(ticket, source);
+    return original(...args);
   });
   const run = createStudioPublish(settings, db, send);
   await run();
@@ -452,4 +485,138 @@ test("two writes between observations expose only the last phase and answer", as
   assert.match(text, /Dernier/);
   assert.match(text, /\(qa\)/);
   assert.doesNotMatch(text, /Premier|\(dev\)/);
+});
+
+test("per-task PATCH and POST denials do not pause other tasks, and refused transitions still post the phase", async t => {
+  for (const status of [403, 409, 422]) {
+    const { items, ids, db, publish, intercept, calls } = fixture(t, 3);
+    await publish(0);
+    await db.setTicketStatus({ id: ids[0], status: "dev" });
+    for (const ticket of ids.slice(1)) await db.openRequest({ ticket, text: "Décision ?" });
+    intercept(req => req.method === "PATCH"
+      ? Response.json({ type: "https://studio.example/problems/forbidden" }, { status }) : undefined);
+    await publish(20_000);
+    assert.match(items[0].comments.at(-1)!.body, /\(dev\)/);
+    assert.equal(items[0].status.category, "todo");
+    for (const item of items.slice(1)) assert.match(item.comments.at(-1)!.body, /Décision/);
+    for (const ticket of ids) await db.openRequest({ ticket, text: "Demande suivante" });
+    intercept((req, url) => req.method === "POST" && url.pathname.includes("/PLAN-3/")
+      ? Response.json({ type: "https://studio.example/problems/forbidden" }, { status: 403 }) : undefined);
+    await publish(20_000);
+    assert.doesNotMatch(items[0].comments.at(-1)!.body, /Demande suivante/);
+    for (const item of items.slice(1)) assert.match(item.comments.at(-1)!.body, /Demande suivante/);
+    assert.equal(calls.filter(c => c.startsWith("PATCH")).length, 1);
+  }
+});
+
+test("network failures on a repeatedly missing ticket do not borrow its backoff for healthy tickets", async t => {
+  const { items, ids, db, publish, intercept } = fixture(t);
+  const [missing] = items.splice(0, 1);
+  for (const wait of [0, 20_000, 40_000]) await publish(wait);
+  intercept((_req, url) => { if (url.pathname.endsWith(missing.key)) throw Error("offline"); return undefined; });
+  await publish(80_000);
+  await db.openRequest({ ticket: ids[1], text: "La tâche saine avance" });
+  await publish(20_000);
+  assert.match(items[0].comments.at(-1)!.body, /saine avance/);
+});
+
+test("token scope backoff starts at twenty seconds, doubles, and resets on successful delivery", async t => {
+  const { fake, calls, db, ids, publish } = fixture(t, 3);
+  const writes = () => calls.filter(c => c.startsWith("POST")).length;
+  fake.writeFailure = 403;
+  await publish(0);
+  assert.equal(writes(), 1);
+  await publish(19_999);
+  assert.equal(writes(), 1);
+  await publish(1);
+  assert.equal(writes(), 2);
+  await publish(39_999);
+  assert.equal(writes(), 2);
+  fake.writeFailure = 0;
+  await publish(1);
+  for (const ticket of ids) await db.openRequest({ ticket, text: "Un choix" });
+  fake.writeFailure = 403;
+  await publish(0);
+  const before = writes();
+  fake.writeFailure = 0;
+  await publish(20_000);
+  assert.ok(writes() > before);
+});
+
+test("a backup from before the first send recognizes a marked comment with no attemptedBody", async t => {
+  const { dir, items, publish } = fixture(t);
+  await publish();
+  const sql = new DatabaseSync(journals(dir)[0]);
+  sql.prepare("UPDATE events SET sent=0,attemptedBody=NULL,confirming=0,issue=''").run();
+  sql.close();
+  await publish();
+  assert.equal(items[0].comments.length, 1);
+});
+
+test("filtered text never enters pending or abandoned SQLite rows", async t => {
+  const { dir, db, ids: [ticket], secret, fake, publish } = fixture(t);
+  await publish(0);
+  const privateValue = "npm_" + randomUUID().replaceAll("-", "");
+  await db.openRequest({ ticket, text: "Question " + secret });
+  await db.answerRequest({ ticket, id: "1", text: privateValue });
+  await db.openRequest({ ticket, text: privateValue });
+  fake.writeFailure = 400;
+  for (const wait of [0, 40_000, 80_000]) {
+    await publish(wait);
+    const sql = new DatabaseSync(journals(dir)[0]);
+    const rows = sql.prepare("SELECT * FROM events WHERE fact != 'status'").all();
+    sql.close();
+    assert.equal(rows.length, 3);
+    assert.ok(!JSON.stringify(rows).includes(secret) && !JSON.stringify(rows).includes(privateValue));
+  }
+});
+
+test("question, answer and phase observed in the same pass follow source timestamps", async t => {
+  const { dir, db, ids: [id], items: [item], publish } = fixture(t);
+  await publish();
+  await db.openRequest({ ticket: id, text: "Décision ?" });
+  await db.answerRequest({ ticket: id, id: "1", text: "Oui" });
+  await db.setTicketStatus({ id, status: "dev" });
+  const when = new Date(Date.now() + 60_000);
+  utimesSync(join(dir, id, "ticket.md"), when, when);
+  await publish();
+  assert.deepEqual(item.comments.slice(1).map(c => c.body.split("\n")[0].split(" · ")[2]), ["Demande 1", "Réponse à la demande 1", "En développement (dev)"]);
+});
+
+test("a closure during status lookup is visible before any PATCH", async t => {
+  const { ids: [id], items: [item], db, statuses, calls, publish, intercept } = fixture(t);
+  await publish();
+  await db.setTicketStatus({ id, status: "dev" });
+  intercept((_req, url) => { if (url.pathname.endsWith("/statuses")) item.status = statuses[2]; return undefined; });
+  await publish();
+  assert.equal(item.status.category, "done");
+  assert.ok(!calls.some(c => c.startsWith("PATCH")));
+});
+
+test("first observation or journal loss on a closed ticket does not publish its history", async t => {
+  const { dir, db, ids, items, publish, calls } = fixture(t);
+  for (const [i, status] of (["done", "cancelled"] as const).entries()) {
+    await db.openRequest({ ticket: ids[i], text: "Historique" });
+    await db.answerRequest({ ticket: ids[i], id: "1", text: "Ancienne réponse" });
+    await db.setTicketStatus({ id: ids[i], status });
+  }
+  await publish();
+  await publish();
+  rmSync(join(dir, ".studio-outbox"), { recursive: true });
+  await publish();
+  assert.equal(calls.length, 0);
+  await db.setTicketStatus({ id: ids[1], status: "dev" });
+  await publish();
+  assert.equal(items[1].comments.length, 1);
+  assert.match(items[1].comments[0].body, /dev/);
+});
+
+test("a later comment clears the previous abandonment for the same ticket", async t => {
+  const { db, ids: [ticket], fake, publish } = fixture(t);
+  fake.writeFailure = 400;
+  for (const wait of [0, 40_000, 80_000]) await publish(wait);
+  fake.writeFailure = 0;
+  await db.openRequest({ ticket, text: "Suite" });
+  const { problems } = await publish(20_000);
+  assert.ok(!problems.some(p => p.startsWith(ticket + ":") && p.includes("abandoned")));
 });

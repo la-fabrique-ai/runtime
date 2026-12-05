@@ -4,7 +4,7 @@ const MAX_RETRY_SECONDS = 3_600;
 export class StudioError extends Error {
   status: number;
   retryAfterMs: number;
-  kind: "other" | "network" | "oversize";
+  kind: "other" | "network" | "oversize" | "scope";
   method?: "POST" | "PATCH";
   constructor(message: string, status = 0, retryAfterMs = 0, kind: StudioError["kind"] = "other") {
     super(message);
@@ -17,6 +17,28 @@ export class StudioError extends Error {
 export type Obj = Record<string, unknown>;
 export const object = (v: unknown): Obj => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Obj : {};
 
+async function readJson(response: Response, limit: number): Promise<Obj> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new StudioError("empty Studio response.");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.length;
+    if (bytes > limit) {
+      await reader.cancel();
+      throw new StudioError("Studio response exceeds 1 MiB.", 0, 0, "oversize");
+    }
+    chunks.push(value);
+  }
+  try {
+    return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))));
+  } catch {
+    throw new StudioError("unreadable Studio response.");
+  }
+}
+
 export async function studioRequest(url: URL, token: string, send: typeof fetch, signal?: AbortSignal,
   write?: { method: "POST" | "PATCH"; data: Record<string, string> }, operation = "Import"): Promise<Obj> {
   const timeout = AbortSignal.timeout(6_000);
@@ -25,8 +47,15 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
       ...(write && { method: write.method, body: JSON.stringify(write.data) }),
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     if (!response.ok) {
-      await response.body?.cancel();
       const status = response.status;
+      if (status === 403 && operation === "Publication") {
+        // Seul le type public décide de la portée. Le détail distant reste privé.
+        const problem = await readJson(response, 4096).catch((): Obj => ({}));
+        if (typeof problem.type === "string" && problem.type.endsWith("/insufficient_scope"))
+          throw new StudioError("access refused. Check the token’s write scope.", status, 0, "scope");
+        throw new StudioError("access refused for this task. Check the owner’s backlog permissions.", status);
+      }
+      await response.body?.cancel();
       if ([301, 302, 303, 307, 308].includes(status)) {
         throw new StudioError("redirect refused. Set the final HTTPS origin in project.tickets.studio.", status);
       }
@@ -36,31 +65,11 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
         throw new StudioError(`rate limit reached. ${operation} will retry in ${seconds} seconds.`, status, seconds * 1000);
       }
       if (status === 401) throw new StudioError("token refused or expired. Replace the credential and run forge team up.", status);
-      if (status === 403) throw new StudioError(operation === "Publication"
-        ? "access refused. Check the token’s write scope and the owner’s backlog permissions."
-        : "access refused. Check the token owner's backlog permissions.", status);
+      if (status === 403) throw new StudioError("access refused. Check the token owner's backlog permissions.", status);
       if (status === 404) throw new StudioError("not found or inaccessible. Check the backlog and item keys.", status);
       throw new StudioError(`Studio returned HTTP ${status}. ${operation} will retry.`, status);
     }
-    const reader = response.body?.getReader();
-    if (!reader) throw new StudioError("empty Studio response.");
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.length;
-      if (bytes > MAX_RESPONSE) {
-        await reader.cancel();
-        throw new StudioError("Studio response exceeds 1 MiB.", 0, 0, "oversize");
-      }
-      chunks.push(value);
-    }
-    try {
-      return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))));
-    } catch {
-      throw new StudioError("unreadable Studio response.");
-    }
+    return await readJson(response, MAX_RESPONSE);
   } catch (error) {
     const issue = error instanceof StudioError ? error
       : new StudioError("could not reach the Studio. Check the HTTPS origin and network access.", 0, 0, "network");

@@ -190,7 +190,7 @@ export class StudioBaseError extends ConnectorError {}
 
 export interface MarkdownBase extends Connector {
   studioTargets(origin: string): { ticket: string; source: StudioSource }[];
-  studioOutbox(ticket: string, source: StudioSource): StudioOutbox;
+  studioOutbox(ticket: string, source: StudioSource, token: string): StudioOutbox;
   assertStudioTarget(ticket: string, source: StudioSource): void;
   scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; problems: string[] };
   importStudioTicket(source: StudioSource, draft: Draft): string;
@@ -597,14 +597,14 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         throw new StudioBaseError("Studio publication: check the import receipt.");
       checkSource(ticket, source);
     },
-    studioOutbox(ticket, source) {
+    studioOutbox(ticket, source, token) {
       checkSource(ticket, source);
       const box = new StudioOutbox(outboxFolder(dir, ticket, source));
       try {
         box.transaction(() => {
           const requests = loadRequests(ticket);
           box.capture(loadTicket(ticket), requests, () => loadSubtasks(ticket), id =>
-            mtimeOf(join(ticketDir(ticket), "requests", id + ".answer.md")));
+            mtimeOf(join(ticketDir(ticket), "requests", id + ".answer.md")), mtimeOf(join(ticketDir(ticket), "ticket.md")), token);
         });
         return box;
       } catch (error) { box.db.close(); throw error; }

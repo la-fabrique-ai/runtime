@@ -14,6 +14,19 @@ export type Publication = {
 const require = createRequire(import.meta.url);
 const openDatabase = (file: string): DatabaseSync => new (require("node:sqlite") as typeof import("node:sqlite")).DatabaseSync(file);
 
+const withheld = "Texte conservé dans forge pour protéger des données privées.";
+const credentials = [
+  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----/,
+  /\b(?:npm_|AIza|gh[pousr]_|[a-z][a-z0-9]{0,24}_pat_|glpat-|sk_live_|sk_test_|sk-|AKIA|xox[baprs]-)[\w-]{8,}/i,
+  /\beyJ[\w-]+\.[\w-]+\.[\w-]+/,
+  /(?:^|[\s{"'])(?:authorization|(?:set-)?cookie)["']?[ \t]*:[ \t]*\S/im,
+  /(?:^|[^a-z0-9])(?:auth[_-]?token|token|password|passwd|passphrase|pwd|mdp|mot de passe|(?:api|access|private)[_-]?key|secret(?:[_-]key(?:[_-]base)?)?)["']?[ \t]*[:=][ \t]*["']?[^\s"'{};,]{12,}/i,
+];
+
+export function studioText(text: string, token: string): string {
+  return text.includes(token) || credentials.some(pattern => pattern.test(text)) ? withheld : text;
+}
+
 const labels: Record<TicketStatus, string> = {
   todo: "À faire", spec: "En préparation", dev: "En développement", qa: "En test", "human-review": "À valider",
   "pr-review": "En revue de pull request", done: "Travail livré", cancelled: "Travail abandonné",
@@ -67,18 +80,30 @@ export class StudioOutbox {
     }
   }
 
-  capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string): void {
+  capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string,
+    phaseAt: string, token: string): void {
+    // Les journaux du prototype contiennent parfois les textes avant filtrage.
+    if (this.db.prepare("PRAGMA user_version").get()?.user_version === 0) {
+      for (const row of this.db.prepare("SELECT seq,text,attemptedBody FROM events WHERE text<>'' OR attemptedBody IS NOT NULL").all()) {
+        const text = studioText(String(row.text), token);
+        const body = typeof row.attemptedBody === "string" && studioText(row.attemptedBody, token) !== row.attemptedBody ? null : row.attemptedBody;
+        if (text !== row.text || body !== row.attemptedBody)
+          this.db.prepare("UPDATE events SET text=?,attemptedBody=? WHERE seq=?").run(text, body, row.seq);
+      }
+      this.db.exec("PRAGMA user_version=1");
+    }
+    const first = !this.db.prepare("SELECT 1 FROM events WHERE fact='status' LIMIT 1").get();
+    const closed = ticket.status === "done" || ticket.status === "cancelled";
+    const skipHistory = first && closed;
     const append = (fact: string, version: string, heading: string, text: () => string, status: TicketStatus | null = null) => {
       const last = this.db.prepare("SELECT version FROM events WHERE fact=? ORDER BY seq DESC LIMIT 1").get(fact);
       if (last?.version === version) return;
-      this.db.prepare("INSERT INTO events(fact,version,marker,heading,text,status) VALUES (?,?,?,?,?,?)")
-        .run(fact, version, randomUUID(), heading, text(), last ? status : null);
+      this.db.prepare("INSERT INTO events(fact,version,marker,heading,text,status,sent) VALUES (?,?,?,?,?,?,?)")
+        .run(fact, version, randomUUID(), heading, skipHistory ? "" : studioText(text(), token), last ? status : null, Number(skipHistory));
     };
     const trackStatus = () => append("status", ticket.status, labels[ticket.status] + " (" + ticket.status + ")", () =>
-      ticket.status === "done" || ticket.status === "cancelled" ? references(subtasks()) : "", ticket.status);
-    // Pour les tickets anciens, les dates connues départagent les faits encore présents.
-    // L'état terminal constaté à l'installation suit les demandes auxquelles il met fin.
-    if (ticket.status !== "done" && ticket.status !== "cancelled") trackStatus();
+      closed ? references(subtasks()) : "", ticket.status);
+    if (first) trackStatus();
     const facts: { at: string; record: () => void }[] = [];
     for (const q of requests) {
       const about = q.subtask ? " · " + q.subtask : "";
@@ -91,8 +116,9 @@ export class StudioOutbox {
           "Réponse à la demande " + q.id + " · version " + q.revision + about, () => answer + "\n\nQuestion · " + q.text) });
       }
     }
-    for (const fact of facts.sort((a, b) => a.at.localeCompare(b.at))) fact.record();
-    if (ticket.status === "done" || ticket.status === "cancelled") trackStatus();
+    // À la même milliseconde, conserver demande, réponse, puis phase.
+    if (!first) facts.push({ at: phaseAt, record: trackStatus });
+    for (const fact of facts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) fact.record();
   }
 
   next(): Publication | undefined {
@@ -114,11 +140,11 @@ export class StudioOutbox {
     const abandoned = permanentFailures >= 3;
     const issue = abandoned ? "Event " + event.seq + " abandoned after three attempts: " + reason : reason;
     this.db.prepare(`UPDATE events SET sent=?,attempts=?,permanentFailures=?,issue=?,retryAt=?,
-      attemptedBody=CASE WHEN ? THEN NULL ELSE attemptedBody END WHERE seq=?`)
-      .run(abandoned ? 2 : 0, attempts, permanentFailures, issue, Date.now() + delay, Number(rejected || abandoned), event.seq);
+      attemptedBody=CASE WHEN ? THEN NULL ELSE attemptedBody END, confirming=CASE WHEN ? THEN 0 ELSE confirming END WHERE seq=?`)
+      .run(abandoned ? 2 : 0, attempts, permanentFailures, issue, Date.now() + delay, Number(rejected || abandoned), Number(rejected || abandoned), event.seq);
   }
   problems(): string[] {
-    const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 ORDER BY seq DESC LIMIT 1").get();
+    const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 AND seq > (SELECT coalesce(max(seq),0) FROM events WHERE sent=1) ORDER BY seq DESC LIMIT 1").get();
     return [abandoned?.issue, this.next()?.issue].filter((s): s is string => typeof s === "string" && !!s);
   }
   async deliver(action: () => Promise<void>): Promise<void> {
