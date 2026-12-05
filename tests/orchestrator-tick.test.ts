@@ -1497,3 +1497,21 @@ test("point 13 (#190): a sub-task whose rank comes before the one below it in th
   const p = r.problems.find((x) => x.code === "ticket-invalid");
   assert.match(p?.text ?? "", /T-1: T-1\.2 .*T-1\.1.* not done/, JSON.stringify(r.problems));
 });
+
+test("a resume the host keeps refusing stays a refusal: it opens no run, never counts as a crash (#190, points 5 and 12)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const restarts = new Map<string, number>();
+  await turn({ tickets, host, cursor, restarts });
+  const before = (await runsOf(tickets, "T-1")).length;
+  host.failAssign = (m) => (m.subtask === "T-1.1" ? new HostError("the clone diverged") : null);
+  for (let i = 0; i < 5; i++) {
+    host.executors[1].session = "lost";
+    const r = await turn({ tickets, host, cursor, restarts });
+    assert.deepEqual(r.problems.map((p) => p.code).filter((c) => c !== "notice"), ["mission-refused"], `turn ${i + 1}`);
+  }
+  assert.equal((await runsOf(tickets, "T-1")).length, before);
+  assert.equal(await status(tickets, "T-1.1"), "in-dev");
+  assert.equal(restarts.get("T-1.1"), undefined);
+});

@@ -766,17 +766,21 @@ async function recover(
   if (count >= MAX_RESTARTS) {
     report.problems.push({
       ticket: held.ticket, subtask: s.id, code: "agent-crashing", retryAt: null,
-      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then forge retry ${held.ticket}`,
+      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count + 1} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then forge retry ${held.ticket}`,
     });
     return;
   }
-  restarts.set(s.id, count + 1);
   const kind = held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev";
-  if (held.kind !== kind || held.repository !== s.repository || held.base !== base || held.branch !== branch) {
+  const same = held.kind === kind && held.repository === s.repository && held.base === base && held.branch === branch;
+  if (!same) {
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
   }
-  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, true, failed, report, store)) {
+  // Une reprise ne compte que si elle a lieu : un refus de l'hôte reste un
+  // refus (mission-refused), jamais un plantage de l'agent ; la mission tenue
+  // garde sa sous-tâche `in-dev`.
+  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, true, failed, report, store, same)) {
+    restarts.set(s.id, count + 1);
     ex.mission = { ...held, kind, base, branch };
     report.recovered.push(s.id);
   }
@@ -784,6 +788,8 @@ async function recover(
 
 // Met la sous-tâche `in-dev` puis l'assigne ; si l'hôte refuse, elle revient
 // à `ready` et le refus devient un problème. Renvoie vrai si assignée.
+// `stillHeld` : une reprise sur l'exécuteur qui la tient encore ; refusée, elle
+// reste `in-dev`, à lui.
 async function launch(
   tickets: Connector,
   host: HostApi,
@@ -793,6 +799,7 @@ async function launch(
   failed: Set<string>,
   report: TickReport,
   store: string | null,
+  stillHeld = false,
 ): Promise<boolean> {
   const s = c.subtask;
   let mission: MissionSpec;
@@ -854,6 +861,7 @@ async function launch(
   } catch (e) {
     failed.add(s.id);
     say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
+    if (stillHeld) return false;
     try {
       await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
       s.status = "ready";
