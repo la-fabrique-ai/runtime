@@ -151,7 +151,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
       for (const q of prep.questions) {
         ctx.out(`  question ${p(q.id)} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
         ctx.out(q.answer === null
-          ? `    proposed: ${p(q.recommended ?? "")}  (forge answer ${t.id} ${q.id} --accept --revision ${q.revision})`
+          ? `    proposed: ${p(q.recommended ?? "")}  (forge answer ${t.id} ${p(q.id)} --accept --revision ${q.revision})`
           : `    answer: ${p(q.answer.split("\n", 1)[0] ?? "")}`);
       }
       for (const file of ["spec", "split"] as const) {
