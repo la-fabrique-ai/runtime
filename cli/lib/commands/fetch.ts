@@ -97,8 +97,9 @@ export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: str
   if (legacy !== null) ctx.out(`Remote ${legacy} is a single-agent remote, no longer fetched: left in place.`);
   // A change to the developer's clone is said.
   const ensured = await ensureForgeRemote(ctx, root, team, host.name);
-  if (ensured === "added") ctx.out(`Added remote ${remote} (${host.name}:team-${team}) to this clone.`);
-  if (ensured === "fixed") ctx.out(`Fixed remote ${remote} (${host.name}:team-${team}) in this clone.`);
+  // Ce qu'est le remote, pas son URL technique (#191).
+  if (ensured === "added") ctx.out(`Added remote ${remote} (the agents' mirror of ${team} on ${host.name}) to this clone.`);
+  if (ensured === "fixed") ctx.out(`Fixed remote ${remote} (the agents' mirror of ${team} on ${host.name}) in this clone.`);
 
   // git's output is captured: an SSH key's touch prompt would go unseen, so a
   // line says which fetch is waiting.

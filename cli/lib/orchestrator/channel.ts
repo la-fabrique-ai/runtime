@@ -48,6 +48,9 @@ import {
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
 // `retry` : oublie les attentes d'un ticket (forge retry), rend leur nombre ;
 // seul le canal réservé le sert.
+// Un fichier de texte finit par un saut de ligne (#197).
+const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}\n`);
+
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number;
@@ -540,7 +543,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       const file = req.file;
       if (file !== "spec" && file !== "answers" && file !== "split") throw new ChannelError("write-mission: file must be spec, answers or split");
-      const body = text(req.text, "write-mission: text", CHANNEL_FILE_MAX);
+      const body = endLine(text(req.text, "write-mission: text", CHANNEL_FILE_MAX));
       await notOnScreen(tickets, id, "write-mission");
       // En revue aussi : un correctif qui change la spec la met d'abord à jour
       // (skill review), pour que la QA d'après teste contre la bonne.
@@ -563,7 +566,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && r.subtask === null)) {
         throw new ChannelError(`answer-request: request ${req.request} is a question of the Pilot: the human answers it on a screen`);
       }
-      await tickets.answerRequest({ ticket: id, id: req.request, text: text(req.text, "answer-request: text") });
+      await tickets.answerRequest({ ticket: id, id: req.request, text: endLine(text(req.text, "answer-request: text")) });
       d.log(`answer-request ${id}: request ${req.request}`);
       return { ok: true };
     }

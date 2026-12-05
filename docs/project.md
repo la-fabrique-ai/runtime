@@ -126,8 +126,9 @@ container as a machine of Herdr App, named `<host>-<container without agent->`
 (for example `forge-local-executor-1`). Open Herdr App: every container is a
 machine, and an executor's terminal shows its current mission. A machine of a
 container that left the configuration is removed at the next `forge team up`;
-machines you added yourself are never touched. `forge team up` is also what
-starts the host's containers again after the VM was stopped. `forge team
+machines you added yourself are never touched. After the VM was stopped,
+the containers start again with it by themselves, the orchestrator and a
+running mission included. `forge team
 converge` never deletes a container: lowering `count` leaves the extra
 executors, reported, for you to delete once their work is fetched.
 
