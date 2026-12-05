@@ -319,7 +319,7 @@ async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 // interruption, elle ne crée que ce qui manque : un ticket du même titre et des
 // mêmes liens est repris ; un ticket `todo` du même titre, du même texte et du
 // même dépôt, sans fichier de liens (créé, ses liens pas encore écrits), reçoit
-// ses liens.
+// ses liens ; jamais un ticket créé par un écran (`gesture`, décision 96).
 // La base d'un ticket, vérifiée par l'hôte avant toute création : la donnée,
 // ou la branche par défaut du dépôt ; refusée quand le miroir d'origine ne l'a
 // pas (un dépôt vide, une branche jamais poussée), avec la phrase qui dit quoi faire.
@@ -343,7 +343,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
   for (const [i, it] of items.entries()) {
     const sameTitle = all.filter((t) => t.title === it.title && !ids.includes(t.id));
     const linked = sameTitle.find((t) => samePaths(readLinks(dir, t.id), it.links));
-    const orphan = linked ?? sameTitle.find((t) => readLinks(dir, t.id).length === 0 && t.status === "todo" &&
+    const orphan = linked ?? sameTitle.find((t) => t.gesture === null && readLinks(dir, t.id).length === 0 && t.status === "todo" &&
       t.description === it.text && t.repositories.length === 1 && t.repositories[0]!.name === it.repository);
     if (orphan !== undefined) {
       if (linked === undefined) await writeLinksBy(host, orphan.id, it.links);
@@ -686,9 +686,12 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       label(req.by, "cancel");
       const t = await tickets.getTicket({ id });
       if (t.status === "done") throw new ChannelError(`${id} is done`, "phase");
+      // La phase lue avant le statut : une lecture qui échoue n'annonce jamais
+      // l'échec d'une annulation déjà appliquée.
+      const phase = await phaseOf(tickets, id);
       if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
       d.log(`cancel ${id}`);
-      return { ok: true, already: t.status === "cancelled", phase: await phaseOf(tickets, id), wake: false };
+      return { ok: true, already: t.status === "cancelled", phase, wake: false };
     }
     case "new":
       return newTicket(d, req);

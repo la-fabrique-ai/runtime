@@ -485,6 +485,20 @@ test("create-tickets: todo tickets from brief files, their links hashed; the sam
   assert.deepEqual(readLinks(store, ids[1]!).map((l) => l.path), ["shop/stories/s2.md"]);
 });
 
+// Relecture de #265 : une importation ne reprend jamais un ticket créé par un écran.
+test("create-tickets does not take over a todo ticket a screen created with the same title, text and repository", async () => {
+  const { d, tickets } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  const made = await handleChannel(d, JSON.stringify({ op: "new", title: "Cart", text: "The cart, stories/s1.md.", gesture: "new-1", repository: "web" }), "human");
+  const screen = (made as unknown as { ticket: string }).ticket;
+  const r = await ask(d, { op: "create-tickets", tickets: [TWO[0]] });
+  const [imported] = (r as unknown as { tickets: string[] }).tickets;
+  assert.notEqual(imported, screen);
+  assert.deepEqual(readLinks(store, screen), []);
+  assert.equal((await tickets.getTicket({ id: imported! })).gesture, null);
+});
+
 test("create-tickets: a list whose second item names a folder is refused and no ticket exists; no store: no brief store", async () => {
   const { d, tickets } = await setup();
   const before = (await tickets.listTickets({})).tickets.length;
