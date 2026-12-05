@@ -35,31 +35,36 @@ function destination(value: unknown, source: StudioSource, settings: StudioSetti
 type Request = (path: string, write?: Parameters<typeof studioRequest>[4]) => Promise<Record<string, unknown>>;
 
 const categories = ["todo", "in_progress", "done"];
-async function publishEvent(ticket: string, event: Publication, source: StudioSource, settings: StudioSettings,
+function studioCategory(status: Publication["status"]) {
+  return status === "todo" ? "todo" : status === "done" || status === "cancelled" ? "done" : "in_progress";
+}
+async function publishEvent(ticket: string, event: Publication | undefined, source: StudioSource, settings: StudioSettings,
   db: MarkdownBase, box: StudioOutbox, request: Request, token: string) {
   const path = "items/" + source.key;
-  const category = event.status === "todo" ? "todo" : event.status === "done" || event.status === "cancelled" ? "done" : "in_progress";
+  const category = studioCategory(event?.status ?? null);
   let target: Record<string, unknown> | undefined;
-  if (event.status) {
+  if (event?.status) {
     const { statuses } = await request("backlogs/" + settings.backlog + "/statuses");
     if (!Array.isArray(statuses)) throw new StudioError("cannot read the backlog’s status categories.");
     target = statuses.map(object).find(s => s.category === category);
     if (target && !studioId(target.id)) throw new StudioError("cannot verify the destination status.");
   }
   const remote = destination((await request(path)).item, source, settings);
+  const current = categories.indexOf(String(remote.category));
+  const refusal = box.transitionRefusal();
+  const wanted = refusal && categories.indexOf(studioCategory(refusal.phase));
+  if (wanted !== undefined && current >= wanted) box.clearTransitionRefusal();
+  if (!event) return false;
   const tail = "\n\n[forge " + ticket + " · " + event.seq + " · " + event.marker + "]";
   const head = "Forge · " + ticket + " · " + event.heading + "\n\n";
-  const body = comment(ticket, event, token, tail);
-  const expected = event.attemptedHash ?? commentHash(body);
   const signed = remote.comments.filter(text => text.startsWith(head) && text.endsWith(tail));
-  if (signed.some(text => commentHash(text) === expected)) {
-    box.acknowledge(event.seq);
+  if (signed.length) {
+    const edited = event.attemptedHash !== null && !signed.some(text => commentHash(text) === event.attemptedHash);
+    box.acknowledge(event.seq, edited);
     return true;
   }
-  if (signed.length || event.confirming === 2) { box.modified(event.seq); return false; }
   if (event.confirming) { box.waitForReceipt(event.seq); return false; }
   if (target) {
-    const current = categories.indexOf(String(remote.category));
     if (current < 0) throw new StudioError("cannot verify the current status category.");
     if (categories.indexOf(category) > current) {
       db.assertStudioTarget(ticket, source);
@@ -67,6 +72,7 @@ async function publishEvent(ticket: string, event: Publication, source: StudioSo
         const changed = object((await request(path, { method: "PATCH", data: { statusId: target.id as string } })).item);
         if (changed.id !== source.id || object(changed.status).category !== category)
           throw new StudioError("cannot confirm the status change. Publication will retry.");
+        if (wanted !== undefined && categories.indexOf(category) >= wanted) box.clearTransitionRefusal();
       } catch (error) {
         if (!(error instanceof StudioError && error.kind !== "scope" && [403, 409, 422].includes(error.status))) throw error;
         box.transitionRefused(error.status);
@@ -74,6 +80,7 @@ async function publishEvent(ticket: string, event: Publication, source: StudioSo
     }
   }
   db.assertStudioTarget(ticket, source);
+  const body = comment(ticket, event, token, tail);
   box.sending(event.seq, body);
   const saved = object((await request(path + "/comments", { method: "POST", data: { body } })).comment);
   if (!studioId(saved.id) || saved.body !== body) throw new StudioError("cannot confirm the comment. Publication will retry.");
@@ -85,6 +92,7 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
   let offset = 0, blockedUntil = 0, authFailures = 0;
   let authIssue = "";
   const outstanding = new Map<string, string>();
+  const nextStatusRead = new Map<string, number>();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let retryAfterMs = 20_000, quota = false, busy = false;
     const started = Date.now();
@@ -94,7 +102,7 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
       return { problems: ["Studio publication: cannot verify local provenance. Check the Markdown base."], retryAfterMs };
     }
     const ids = new Set(targets.map(t => t.ticket));
-    for (const id of outstanding.keys()) if (!ids.has(id)) outstanding.delete(id);
+    for (const id of outstanding.keys()) if (!ids.has(id)) { outstanding.delete(id); nextStatusRead.delete(id); }
     let token: string | undefined;
     for (let count = 0; count < targets.length && !signal?.aborted; count++) {
       if (count && Date.now() - started >= 10_000) { busy = true; break; }
@@ -107,10 +115,14 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
         }
         const box = db.studioOutbox(ticket, source, token);
         try {
-          if (box.next() && Date.now() >= blockedUntil) await box.deliver(async () => {
+          const pending = box.next();
+          const checkStatus = !pending && Date.now() >= (nextStatusRead.get(ticket) ?? 0) && !!box.transitionRefusal();
+          if ((pending || checkStatus) && Date.now() >= blockedUntil) await box.deliver(async () => {
             for (let n = 0; n < 12 && !signal?.aborted; n++) {
               const event = box.next();
-              if (!event || event.retryAt > Date.now()) return;
+              if (!event && (n > 0 || !checkStatus)) return;
+              if (event && event.retryAt > Date.now()) return;
+              if (!event) nextStatusRead.set(ticket, Date.now() + 20_000);
               authIssue = "";
               try {
                 const request: Request = (path, write) =>
@@ -121,26 +133,25 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
                 if (error.status === 401 || error.kind === "scope") {
                   blockedUntil = Date.now() + Math.min(3_600_000, 20_000 * 2 ** Math.min(authFailures++, 8));
                   authIssue = ticket + ": Studio publication: " + error.message;
-                  if (error.method === "POST") box.rejectedPost(event.seq);
+                  if (event && error.method === "POST") box.rejectedPost(event.seq);
                   return;
                 }
                 const permanent = error.method === "POST" && [400, 409, 413, 422].includes(error.status);
-                const delay = error.retryAfterMs || Math.min(3_600_000, (permanent ? 30_000 : 20_000) * 2 ** Math.min(event.attempts, 8));
+                const delay = error.retryAfterMs || Math.min(3_600_000, (permanent ? 30_000 : 20_000) * 2 ** Math.min(event?.attempts ?? 0, 8));
                 if (error.status === 429) { quota = true; retryAfterMs = delay; blockedUntil = Date.now() + delay; }
-                box.failed(event, error.message, delay, permanent ? error.status : 0, error.method === "POST" && error.status >= 400 && error.status < 500);
+                if (event) box.failed(event, error.message, delay, permanent ? error.status : 0, error.method === "POST" && error.status >= 400 && error.status < 500);
                 return;
               }
               if (Date.now() - started >= 10_000) break;
             }
             if (box.next()) busy = true;
           });
-          if (notices.length < 63) {
-            const status = box.takeTransitionRefusal();
-            if (status) notices.push(ticket + ": Studio publication: status transition refused (HTTP " + status + "). Check the task’s workflow and permissions.");
+          for (const { seq } of box.takeEdited(64 - notices.length)) {
+            notices.push(ticket + ": Studio publication: The comment for event " + seq + " was edited in Studio. Publication continues.");
           }
           const messages = box.problems();
           if (messages.length) outstanding.set(ticket, ticket + ": Studio publication: " + messages.join(" "));
-          else outstanding.delete(ticket);
+          else { outstanding.delete(ticket); nextStatusRead.delete(ticket); }
         } finally { box.db.close(); }
       } catch (error) {
         const reason = error instanceof StudioError ? error.message : "cannot verify the publication journal or ticket provenance. Check the Markdown base.";

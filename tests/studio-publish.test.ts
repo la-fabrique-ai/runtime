@@ -414,7 +414,7 @@ test("manual answer files are published in modification-time order", async t => 
 });
 
 test("privacy examples from review distinguish private values from team design questions", async t => {
-  const { db, ids: [id], items: [item], publish } = fixture(t);
+  const { dir, db, ids: [id], items: [item], fake, publish } = fixture(t, 1);
   const cases = [
     ["AWS_SECRET_ACCESS_KEY=private-value", true], ["STRIPE_SECRET_KEY=sk_live_abcdefgh12345", true],
     ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZW1vIn0.abcdefgh12345", true], ["glpat-abcdefgh12345", true],
@@ -429,18 +429,40 @@ test("privacy examples from review distinguish private values from team design q
     ["mdp=abcdefghijklmnop", true], ["SECRET_KEY_BASE=abcdefghijklmnop", true], ["npm_abcdefgh123456789", true],
     ["Configuration: SECRET_KEY_BASE=abcdefghijklmnop", true],
     ["clientSecret=some-long-example-value", true], ["refreshToken=another-long-example", true],
-    ["password=s3cret", true], ["mdp: court", true], ["postgres://user:pass@database.example/db", true],
+    ["password=s3cret", false], ["mdp: court", false], ["postgres://user:pass@database.example/db", true],
     ["Bearer a1b2c3d4e5f6", true], ["rk_live_abcdefghijklmnop", true],
     ["Pour le cookie : Lax ou Strict ?", false], ["En-tête Authorization : obligatoire ou non ?", false],
+    ["Authorization : champ obligatoire ?", false],
     ["Authorization: abcdef0123456789", true], ["Authorization: ApiKey abcdef0123456789", true],
+    ["Exemple : Authorization: ApiKey fictif0123456789 dans la requête", true],
+    ["Authorization: Custom-Scheme abcd1234 dans la requête", true],
+    ["Envoyer Authorization: ApiKey alphaBeta dans la requête ?", true],
+    ["accessToken=opaque123", true], ["apiToken=opaque123", true], ["idToken=opaque123", true],
+    ["secretKey=abcdefgh", true], ["dbPassword=opaque123", true], ["db_passwd='opaque123'", true],
+    ['{"service_pwd":"opaque123"}', true], ["mdpLocal=opaque123", true], ["SERVICE_APIKEY=opaque123", true],
+    ["signingKey=opaque123", true], ["monkey=opaque123", false], ["idToken=1234567", false],
+    ["redis://:x@cache.example", true], ["https://x@demo.example", true],
+    ["https://demo.example/path@abc", false], ["rk_test_abcdefgh", true], ["whsec_abcdefgh", true],
+    ["Faut-il un Bearer token ou un cookie ?", false], ["password: obligatoire ?", false], ["password: obligatoire?", false],
+    ["Mdp : oublié, que faire ?", false], ["password: string", false], ["password=${DB_PASSWORD}", false],
+    ['password: z.string().min(8, "trop court")', false], ["const token: Promise<string | null>", false],
+    ["secret: process.env.X!", false], ["dbPassword: undefined", false],
+    ["dbPassword = 'with spaces here'", false], ["password: obligatoire ? apiToken=opaque123", true],
     ["Où déclarer npm_config_registry ?", false], ["password: z.string().min(12)", false],
     ["token: Promise<string>", false], ["secret: process.env.X", false],
     ["AIza" + "z".repeat(35), true], ["-----BEGIN PRIVATE KEY-----", true], ["sk-example123456", true],
     ["Authorization: Bearer example", true], ["basic auth pour l'instant", false], ["2026-01-01T10:00:00Z date prévue", false],
   ] as const;
   for (const [text] of cases) await db.openRequest({ ticket: id, text });
+  fake.failure = 503;
+  await publish(0);
+  const journal = new DatabaseSync(journals(dir)[0]);
+  const rows = journal.prepare("SELECT text FROM events WHERE fact LIKE 'request-%' ORDER BY seq").all();
+  journal.close();
+  fake.failure = 0;
   for (let n = 0; n < cases.length + 1; n += 12) await publish();
   for (const [index, [text, hide]] of cases.entries()) {
+    assert.equal(rows[index].text, hide ? "Texte conservé dans forge pour protéger des données privées." : text, text);
     const body = item.comments[index + 1].body;
     assert.equal(body.includes(text), !hide, text);
     assert.equal(body.includes("données privées"), hide, text);
@@ -552,14 +574,20 @@ test("token scope backoff starts at twenty seconds, doubles, and resets on succe
   assert.ok(writes() > before);
 });
 
-test("a backup from before the first send recognizes the exact comment without a saved hash", async t => {
-  const { dir, items, publish } = fixture(t);
+test("a restored journal without a sent hash accepts the signature despite a changed filter", async t => {
+  const { dir, db, ids: [ticket], items: [item], publish } = fixture(t, 1);
+  await db.openRequest({ ticket, text: "Demande historique" });
   await publish();
+  const original = "clientSecret=synthetic123";
+  item.comments[1].body = item.comments[1].body.replace("Demande historique", original);
   const sql = new DatabaseSync(journals(dir)[0]);
-  sql.prepare("UPDATE events SET sent=0,attemptedHash=NULL,confirming=0,issue=''").run();
+  sql.exec("ALTER TABLE events RENAME COLUMN attemptedHash TO attemptedBody; PRAGMA user_version=1");
+  sql.prepare("UPDATE events SET text=?,sent=0,confirming=0 WHERE seq=2").run(original);
   sql.close();
-  await publish();
-  assert.equal(items[0].comments.length, 1);
+  await db.openRequest({ ticket, text: "Suite" });
+  assert.deepEqual((await publish()).problems, []);
+  assert.equal(item.comments.length, 3);
+  assert.match(item.comments[2].body, /Suite/);
 });
 
 test("filtered text never enters pending or abandoned SQLite rows", async t => {
@@ -683,40 +711,104 @@ test("migrating an old journal discards legacy read failures and scrubs the back
   }
 });
 
-test("a signed comment edited in Studio blocks only its ticket until the exact body is restored", async t => {
-  const { db, ids, items, fake, publish, calls, settings, send } = fixture(t);
+test("a signed edit is diagnosed once, acknowledged, and deletion never reopens it", async t => {
+  const { db, ids: [ticket], items: [item], fake, publish, settings, send } = fixture(t, 1);
   await publish();
-  await db.openRequest({ ticket: ids[0], text: "Question originale" });
+  await db.openRequest({ ticket, text: "Question originale" });
   fake.lost = "comment";
   await publish();
-  const comment = items[0].comments.at(-1)!;
-  const original = comment.body;
-  comment.body = original.replace("Question originale", "Texte révisé");
-  await db.openRequest({ ticket: ids[0], text: "Question suivante" });
-  await db.openRequest({ ticket: ids[1], text: "Autre ticket" });
-  const posts = () => calls.filter(line => line === "POST /api/v1/items/PLAN-3/comments").length;
-  const before = posts();
-  assert.match((await publish()).problems.join(" "), /commentaire modifié dans le Studio/);
-  assert.match(items[1].comments.at(-1)!.body, /Autre ticket/);
-  comment.body = "Signature retirée après le diagnostic";
-  await publish();
-  assert.match((await createStudioPublish(settings, db, send)()).problems.join(" "), /commentaire modifié dans le Studio/);
-  assert.equal(posts(), before);
-  comment.body = original;
-  assert.deepEqual((await publish()).problems, []);
-  assert.equal(posts(), before + 1);
-  assert.match(items[0].comments.at(-1)!.body, /Question suivante/);
+  item.comments[1].body = item.comments[1].body.replace("Question originale", "Texte révisé");
+  await db.openRequest({ ticket, text: "Question suivante" });
+  const { problems } = await publish();
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /T-1:.*event 2.*edited in (?:the )?studio/i);
+  assert.equal(item.comments.length, 3);
+  assert.match(item.comments[2].body, /Question suivante/);
+  item.comments.splice(1, 1);
+  await db.openRequest({ ticket, text: "Après suppression" });
+  assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, []);
+  assert.equal(item.comments.length, 3);
+  assert.match(item.comments[2].body, /Après suppression/);
 });
 
-test("a refused status transition is reported once per ticket across restarts", async t => {
-  const { db, ids, items, publish, intercept, settings, send } = fixture(t);
+test("a transition refusal survives idle passes and restarts, clears on success and can recur", async t => {
+  const { db, ids: [ticket], items: [item], statuses, calls, publish, intercept, settings, send } = fixture(t, 1);
   await publish();
-  intercept(req => req.method === "PATCH" ? Response.json({}, { status: 409 }) : undefined);
-  for (const ticket of ids) await db.setTicketStatus({ id: ticket, status: "dev" });
-  const refusal = /transition.*refused/i;
+  const refuse = (status: number) => intercept(req => req.method === "PATCH" ? Response.json({}, { status }) : undefined);
+  refuse(409);
+  await db.setTicketStatus({ id: ticket, status: "dev" });
   const first = (await publish()).problems;
-  for (const ticket of ids) assert.equal(first.filter(p => p.startsWith(ticket + ":") && refusal.test(p)).length, 1);
-  for (const ticket of ids) await db.setTicketStatus({ id: ticket, status: "qa" });
-  assert.ok(!(await createStudioPublish(settings, db, send)()).problems.some(p => refusal.test(p)));
-  for (const item of items) assert.match(item.comments.at(-1)!.body, /\(qa\)/);
+  assert.match(first.join(" "), /T-1:.*transition.*refused.*409/i);
+  assert.deepEqual((await publish()).problems, first);
+  assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, first);
+  assert.match(item.comments.at(-1)!.body, /\(dev\)/);
+  intercept(undefined);
+  await db.setTicketStatus({ id: ticket, status: "qa" });
+  assert.deepEqual((await publish()).problems, []);
+  assert.equal(item.status.category, "in_progress");
+  refuse(403);
+  await db.setTicketStatus({ id: ticket, status: "done" });
+  assert.match((await publish()).problems.join(" "), /T-1:.*transition.*refused.*403/i);
+  assert.match(item.comments.at(-1)!.body, /\(done\)/);
+  const writes = calls.filter(c => c.startsWith("PATCH") || c.startsWith("POST"));
+  item.status = statuses[2];
+  assert.deepEqual((await publish()).problems, []);
+  assert.deepEqual(calls.filter(c => c.startsWith("PATCH") || c.startsWith("POST")), writes);
+});
+
+test("new journals start with the current schema and never need a vacuum", async t => {
+  const { publish } = fixture(t, 1);
+  const sql = t.mock.method(DatabaseSync.prototype, "exec");
+  assert.deepEqual((await publish()).problems, []);
+  const statements = sql.mock.calls.map(c => c.arguments[0]).join("\n");
+  assert.match(statements, /CREATE TABLE[^;]+attemptedHash/is);
+  assert.doesNotMatch(statements, /attemptedBody|VACUUM/i);
+});
+
+test("a version 2 journal resumes the physical cleanup and preserves the pending receipt", async t => {
+  const { dir, items: [item], fake, secret, publish } = fixture(t, 1);
+  fake.lost = "comment";
+  await publish();
+  const file = journals(dir)[0];
+  const sql = new DatabaseSync(file);
+  const receipt = sql.prepare("SELECT attemptedHash,marker FROM events").get()!;
+  assert.match(String(receipt.attemptedHash), /^[a-f0-9]{64}$/);
+  sql.exec("PRAGMA secure_delete=OFF; PRAGMA user_version=2");
+  sql.prepare("UPDATE events SET text=?").run((secret + " ").repeat(600));
+  sql.exec("UPDATE events SET text=''");
+  sql.close();
+  assert.ok(readFileSync(file).includes(secret));
+  await publish(0);
+  const pending = new DatabaseSync(file);
+  assert.deepEqual(pending.prepare("SELECT attemptedHash,marker FROM events WHERE sent=0").get(), receipt);
+  pending.close();
+  assert.deepEqual((await publish()).problems, []);
+  const migrated = new DatabaseSync(file);
+  const row = migrated.prepare("SELECT marker,sent FROM events").get()!;
+  assert.ok(Number(migrated.prepare("PRAGMA user_version").get()?.user_version) > 2);
+  migrated.close();
+  assert.equal(row.marker, receipt.marker);
+  assert.equal(row.sent, 1);
+  assert.equal(item.comments.length, 1);
+  assert.ok(!readFileSync(file).includes(secret));
+});
+
+test("upgrading an already diagnosed edit releases its ticket even if the comment was deleted", async t => {
+  for (const hasHash of [true, false]) {
+    const { dir, db, ids: [ticket], items: [item], fake, publish } = fixture(t, 1);
+    fake.lost = "comment";
+    await publish();
+    item.comments.length = 0;
+    const sql = new DatabaseSync(journals(dir)[0]);
+    sql.exec("UPDATE events SET confirming=2; PRAGMA user_version=3");
+    if (!hasHash) sql.exec("UPDATE events SET attemptedHash=NULL");
+    sql.close();
+    await db.openRequest({ ticket, text: "Après mise à jour" });
+    const { problems } = await publish();
+    if (hasHash) assert.match(problems.join(" "), /event 1.*edited in (?:the )?studio/i);
+    else assert.deepEqual(problems, []);
+    assert.equal(item.comments.length, 1);
+    assert.match(item.comments[0].body, /Après mise à jour/);
+    assert.deepEqual((await publish()).problems, []);
+  }
 });

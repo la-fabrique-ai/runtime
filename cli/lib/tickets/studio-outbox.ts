@@ -17,23 +17,42 @@ const openDatabase = (file: string): DatabaseSync => new (require("node:sqlite")
 const withheld = "Texte conservé dans forge pour protéger des données privées.";
 const credentials = [
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----/,
-  /\b(?:AIza|gh[pousr]_|[a-z][a-z0-9]{0,24}_pat_|glpat-|[sr]k_live_|sk_test_|sk-|AKIA|xox[baprs]-)[\w-]{8,}/i,
+  /\b(?:AIza|gh[pousr]_|[a-z][a-z0-9]{0,24}_pat_|glpat-|[sr]k_(?:live|test)_|whsec_|sk-|AKIA|xox[baprs]-)[\w-]{8,}/i,
   /\bnpm_[a-z0-9]{8,}\b/i,
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/,
-  /\b[a-z][\w+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i,
-  /\bBearer[ \t]+[a-z0-9._~+/-]{3,}=*/i,
-  /\bauthorization["']?[ \t]*:[ \t]*["']?(?:Bearer|Basic|Digest|Negotiate|Token)[ \t]+\S/i,
-  /\bauthorization["']?[ \t]*:[ \t]*["']?(?:[\w.-]+[ \t]+)?[a-z\d._~+/-]{12,}=*(?=["'\r\n]|[ \t]*$)/im,
+  /\b[a-z][\w+.-]*:\/\/[^\s/?#@"'<>]+@/i,
   /\b(?:set-)?cookie["']?[ \t]*:[ \t]*["']?[\w.-]+=\S+/i,
 ];
-const assignment = /(?:^|[^a-z0-9])((?:auth|refresh)[_-]?token|client[_-]?secret|token|password|passwd|passphrase|pwd|mdp|mot de passe|(?:api|access|private)[_-]?key|secret(?:[_-]key(?:[_-]base)?)?)["']?[ \t]*[:=][ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'{};,]+))/gi;
+const authValue = /\b(?:authorization["']?[ \t]*:[ \t]*["']?(?:([\w!#$%&'*+.^|~-]+)[ \t]+)?|Bearer[ \t]+)([\w.~+/-]+=*)/gi;
+const assignment = /\b(mot de passe|[a-z_][\w-]*)["']?[ \t]*([:=])[ \t]*/gi;
+const sensitiveWord = /(?:^|[_-])(?:token|secret|password|passwd|passphrase|pwd|mdp|apikey|key|mot de passe)(?:$|[_-])/i;
+const typeName = /^(?:string|number|boolean|bigint|symbol|unknown|never|void|object|any|undefined|null)$/i;
+
+function questionWord(value: string, rest: string): boolean {
+  return /^\p{L}+\?$/u.test(value) || (/^\p{L}+$/u.test(value) && /^[^;\n]*\?/.test(rest));
+}
 
 export function studioText(text: string, token: string): string {
   if (text.includes(token) || credentials.some(pattern => pattern.test(text))) return withheld;
-  for (const [, key, doubleQuoted, singleQuoted, bare] of text.matchAll(assignment)) {
-    if (bare && /^(?:z\.\w+\(.*\)|Promise<[^>]+>|process\.env\.\w+)$/.test(bare)) continue;
-    if (/^(?:password|mdp|client[_-]?secret|refresh[_-]?token)$/i.test(key) ||
-        (doubleQuoted ?? singleQuoted ?? bare).length >= 12) return withheld;
+  for (const match of text.matchAll(authValue)) {
+    const rest = text.slice(match.index + match[0].length);
+    const [, scheme, value] = match;
+    if (scheme && !rest.trim()) return withheld;
+    const prose = scheme ? /^\p{Lu}?\p{Ll}+$/u.test(value) && /^[ \t]*\?/.test(rest) : questionWord(value, rest);
+    if (value.length >= 8 && !prose) return withheld;
+  }
+  for (const match of text.matchAll(assignment)) {
+    const words = match[1].replace(/([A-Z])([A-Z][a-z])/g, "$1_$2").replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+    if (!sensitiveWord.test(words)) continue;
+    const rest = text.slice(match.index + match[0].length);
+    const literal = /^(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"',;}]+))/.exec(rest);
+    if (!literal) continue;
+    const [, doubleQuoted, singleQuoted, bare] = literal;
+    const value = doubleQuoted ?? singleQuoted ?? bare;
+    if (value.length < 8 || /[\s()<>]|\$\{/.test(value)) continue;
+    if (bare && (typeName.test(bare) || /^(?:[a-z_$][\w$]*\??\.)+[a-z_$][\w$]*!?$/i.test(bare) ||
+        (match[2] === ":" && questionWord(bare, rest.slice(bare.length))))) continue;
+    return withheld;
   }
   return text;
 }
@@ -70,18 +89,6 @@ export class StudioOutbox {
     // Le groupe partagé de la base peut traverser le journal pour les sauvegardes.
     mkdirSync(folder, { recursive: true, mode: 0o770 });
     this.db = openDatabase(join(folder, "events.sqlite"));
-    try {
-      this.db.exec(`PRAGMA busy_timeout=0;
-        CREATE TABLE IF NOT EXISTS events (
-          seq INTEGER PRIMARY KEY, fact TEXT NOT NULL, version TEXT NOT NULL,
-          marker TEXT NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL, status TEXT, sent INTEGER NOT NULL DEFAULT 0,
-          permanentFailures INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, retryAt INTEGER NOT NULL DEFAULT 0, attemptedBody TEXT,
-          confirming INTEGER NOT NULL DEFAULT 0, issue TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX IF NOT EXISTS fact_history ON events(fact, seq);
-        CREATE INDEX IF NOT EXISTS pending ON events(sent, seq);
-        CREATE TABLE IF NOT EXISTS transition_refusal (id INTEGER PRIMARY KEY, status INTEGER NOT NULL, shown INTEGER DEFAULT 0);`);
-    } catch (error) { this.db.close(); throw error; }
   }
 
   transaction<T>(action: () => T): T {
@@ -98,22 +105,40 @@ export class StudioOutbox {
 
   migrate(token: string) {
     const version = () => Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version() >= 3) return;
+    if (version() >= 5) return;
     this.transaction(() => {
-      if (version() >= 2) return;
-      this.db.exec("ALTER TABLE events RENAME COLUMN attemptedBody TO attemptedHash");
+      const from = version();
+      if (from >= 4) return;
+      this.db.exec("CREATE TABLE IF NOT EXISTS transition_refusal (id INTEGER PRIMARY KEY, status INTEGER NOT NULL)");
+      if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='events'").get()) {
+        this.db.exec(`CREATE TABLE events (
+          seq INTEGER PRIMARY KEY, fact TEXT NOT NULL, version TEXT NOT NULL,
+          marker TEXT NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL, status TEXT, sent INTEGER NOT NULL DEFAULT 0,
+          permanentFailures INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, retryAt INTEGER NOT NULL DEFAULT 0, attemptedHash TEXT,
+          confirming INTEGER NOT NULL DEFAULT 0, issue TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX fact_history ON events(fact, seq);
+        CREATE INDEX pending ON events(sent, seq);
+        PRAGMA user_version=5;`);
+        return;
+      }
+      if (from < 2) {
+        // Ces compteurs mélangeaient lectures, authentification et refus de POST.
+        this.db.exec(`ALTER TABLE events RENAME COLUMN attemptedBody TO attemptedHash;
+          UPDATE events SET attempts=0,permanentFailures=0,retryAt=0,issue='' WHERE sent=0;
+          UPDATE events SET issue=replace(issue,' Publication will retry.','') WHERE sent=2;`);
+      }
       for (const row of this.db.prepare("SELECT seq,text,attemptedHash FROM events WHERE text<>'' OR attemptedHash IS NOT NULL").all()) {
-        const hash = typeof row.attemptedHash === "string" ? commentHash(row.attemptedHash) : null;
+        const hash = from < 2 && typeof row.attemptedHash === "string" ? commentHash(row.attemptedHash) : row.attemptedHash;
         this.db.prepare("UPDATE events SET text=?,attemptedHash=? WHERE seq=?").run(studioText(String(row.text), token), hash, row.seq);
       }
-      // Les anciens compteurs mélangeaient lectures, authentification et refus de POST.
-      this.db.exec(`UPDATE events SET attempts=0,permanentFailures=0,retryAt=0,issue='' WHERE sent=0;
-        UPDATE events SET issue=replace(issue,' Publication will retry.','') WHERE sent=2;
-        PRAGMA user_version=2;`);
+      // confirming=2 atteste de la signature. Seule une empreinte conservée prouve l’édition.
+      this.db.exec(`UPDATE events SET sent=CASE WHEN attemptedHash IS NULL THEN 1 ELSE 3 END,
+        text='',attemptedHash=NULL,issue='',confirming=0 WHERE sent=0 AND confirming=2;
+        PRAGMA user_version=4;`);
     });
-    // La version 2 reprend ici après un arrêt, même si les lignes sont déjà filtrées.
-    this.db.exec("VACUUM");
-    this.db.exec("PRAGMA user_version=3");
+    // Après un arrêt, reprendre la réécriture physique avant de livrer le journal.
+    if (version() === 4) this.db.exec("VACUUM; PRAGMA user_version=5");
   }
 
   capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string,
@@ -150,8 +175,13 @@ export class StudioOutbox {
   next(): Publication | undefined {
     return this.db.prepare("SELECT * FROM events WHERE sent=0 ORDER BY seq LIMIT 1").get() as Publication | undefined;
   }
-  acknowledge(seq: number) {
-    this.db.prepare("UPDATE events SET sent=1,text='',attemptedHash=NULL,issue='' WHERE seq=?").run(seq);
+  acknowledge(seq: number, edited = false) {
+    this.db.prepare("UPDATE events SET sent=?,text='',attemptedHash=NULL,confirming=0,issue='' WHERE seq=?").run(edited ? 3 : 1, seq);
+  }
+  takeEdited(limit: number) {
+    // L'acquittement et le diagnostic survivent ensemble à un redémarrage.
+    return this.db.prepare("UPDATE events SET sent=1 WHERE seq IN (SELECT seq FROM events WHERE sent=3 ORDER BY seq LIMIT ?) RETURNING seq")
+      .all(limit);
   }
   sending(seq: number, body: string) {
     this.db.prepare("UPDATE events SET attemptedHash=?,confirming=1 WHERE seq=?").run(commentHash(body), seq);
@@ -160,15 +190,15 @@ export class StudioOutbox {
     this.db.prepare("UPDATE events SET confirming=0,retryAt=?,issue=? WHERE seq=?")
       .run(Date.now() + 20_000, "waiting one pass to confirm the comment before retrying.", seq);
   }
-  modified(seq: number) {
-    this.db.prepare("UPDATE events SET confirming=2,retryAt=?,issue=? WHERE seq=?")
-      .run(Date.now() + 20_000, "commentaire modifié dans le Studio. Restaurez le texte envoyé pour reprendre la publication de ce ticket.", seq);
-  }
   transitionRefused(status: number) {
-    this.db.prepare("INSERT OR IGNORE INTO transition_refusal(id,status) VALUES (1,?)").run(status);
+    this.db.prepare("INSERT OR REPLACE INTO transition_refusal(id,status) VALUES (1,?)").run(status);
   }
-  takeTransitionRefusal() {
-    return this.db.prepare("UPDATE transition_refusal SET shown=1 WHERE shown=0 RETURNING status").get()?.status;
+  transitionRefusal() {
+    return this.db.prepare(`SELECT status, (SELECT version FROM events WHERE fact='status' ORDER BY seq DESC LIMIT 1) AS phase
+      FROM transition_refusal WHERE id=1`).get() as { status: number; phase: TicketStatus } | undefined;
+  }
+  clearTransitionRefusal() {
+    this.db.exec("DELETE FROM transition_refusal");
   }
   rejectedPost(seq: number) {
     this.db.prepare("UPDATE events SET confirming=0 WHERE seq=?").run(seq);
@@ -183,8 +213,10 @@ export class StudioOutbox {
       .run(abandoned ? 2 : 0, attempts, permanentFailures, issue, Date.now() + delay, Number(rejected || abandoned), Number(rejected || abandoned), event.seq);
   }
   problems(): string[] {
-    const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 AND seq > (SELECT coalesce(max(seq),0) FROM events WHERE sent=1) ORDER BY seq DESC LIMIT 1").get();
-    return [abandoned?.issue, this.next()?.issue].filter((s): s is string => typeof s === "string" && !!s);
+    const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 AND seq > (SELECT coalesce(max(seq),0) FROM events WHERE sent IN (1,3)) ORDER BY seq DESC LIMIT 1").get();
+    const refused = this.transitionRefusal();
+    const warning = refused && "status transition refused (HTTP " + refused.status + "). Check the task’s workflow and permissions.";
+    return [warning, abandoned?.issue, this.next()?.issue].filter((s): s is string => typeof s === "string" && !!s);
   }
   async deliver(action: () => Promise<void>): Promise<void> {
     const lock = openDatabase(join(this.folder, "delivery.sqlite"));

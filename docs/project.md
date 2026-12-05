@@ -268,7 +268,10 @@ It selects the first status in the destination category in backlog order.
 An equal, earlier or missing category leaves the exact phase in the comment.
 A task-level refusal of a transition (403 forbidden, 409 or 422) also leaves
 the Studio status in place and publishes the phase comment. `forge tickets`
-reports the first refused transition for each ticket, including the HTTP status.
+shows the refusal and its HTTP status until the publisher observes that Studio
+has reached or passed the category forge requested. An idle ticket with a
+refusal is checked again after 20 seconds. A confirmed transition clears the
+warning when it reaches that category. A later refusal appears again.
 
 The comment heading and final receipt marker protect leading and trailing
 whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
@@ -297,10 +300,11 @@ permissions, then run `forge team up`. The next pass sees the current Markdown.
 A phase or answer overwritten during the interruption can be lost.
 
 Before posting, Runtime records the SHA-256 hash of the exact comment body.
-On every attempt it reads the task and checks the forge heading, marker and
-full body. A matching signature with different text raises `commentaire modifié
-dans le Studio` and holds that ticket's queue. Restore the exact comment to
-release it. Other tickets continue publishing.
+A comment with the matching forge heading and final marker acknowledges the
+event. When its body differs from the saved hash, `forge tickets` reports the
+event number and the edit once. The queue continues and a later deletion
+leaves the event acknowledged. For a restored journal with no saved hash,
+the heading and marker alone establish the receipt.
 After an uncertain send it gives a missing receipt another pass to appear.
 A failed read, including a task detail over 1 MiB, keeps the event pending.
 Three consecutive identical permanent refusals of the comment POST (HTTP
