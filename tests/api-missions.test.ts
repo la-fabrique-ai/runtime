@@ -486,6 +486,15 @@ test("done without a mission is refused", async () => {
   assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: `${E1} holds no mission: there is nothing to report done` });
 });
 
+test("done in an executor that has no clone of a repository added to the config says so, not that git did not answer (#190)", async () => {
+  hold(E1, held());
+  setup([{ match: "/workspace/api -c core.fsmonitor=false", code: 128, stderr: "fatal: cannot change to '/workspace/api'" },
+    { match: "-- test -d /workspace/api/.git", code: 1 }, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  const r = await call(E1, { op: "done" });
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, /\/workspace\/api.*forge team converge/);
+});
+
 test("done fetches the branch into repo-web.agents.git, and events(0) returns it with last", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
@@ -1228,13 +1237,4 @@ test("assign on a base missing from the executor's origin says so, with the comm
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
   assert.equal(r.ok, false);
   assert.match((r as { error: string }).error, /web has no branch main: push it, then run forge sync from your machine/);
-});
-
-test("done in an executor that has no clone of a repository added to the config says so, not that git did not answer (#190)", async () => {
-  hold(E1, held());
-  setup([{ match: "/workspace/api -c core.fsmonitor=false", code: 128, stderr: "fatal: cannot change to '/workspace/api'" },
-    { match: "-- test -d /workspace/api/.git", code: 1 }, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  const r = await call(E1, { op: "done" });
-  assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /\/workspace\/api.*forge team converge/);
 });

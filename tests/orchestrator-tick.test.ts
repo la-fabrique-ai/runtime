@@ -1441,19 +1441,6 @@ test("an assign whose reply was lost gets its run when the next turn finds the s
   assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", null]]);
 });
 
-// Relecture de la #245, point 1 : une sous-tâche n'a qu'une mission à la fois.
-test("a QA released by the human and taken again by another executor: the first run closes released", async () => {
-  const { tickets } = await setup();
-  for (const id of ["T-2.1", "T-2.2"]) await tickets.setSubtaskStatus({ id, status: "done" });
-  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
-  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
-  const cursor = memCursor();
-  await turn({ tickets, host: new FakeHost(["a"]), cursor });
-  // forge team release a, without the orchestrator; the QA goes to b.
-  await turn({ tickets, host: new FakeHost(["b"]), cursor });
-  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "released"], ["T-2.2", "b", "qa", null]]);
-});
-
 test("an assign whose reply never came may have been accepted: its executor is not offered to the next candidate in the same turn (#190)", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);
@@ -1487,4 +1474,17 @@ test("a resumed assign whose reply never came, after a release: the executor is 
   host.calls = [];
   await turn({ tickets, host, cursor });
   assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign b T-1.1"]);
+});
+
+// Relecture de la #245, point 1 : une sous-tâche n'a qu'une mission à la fois.
+test("a QA released by the human and taken again by another executor: the first run closes released", async () => {
+  const { tickets } = await setup();
+  for (const id of ["T-2.1", "T-2.2"]) await tickets.setSubtaskStatus({ id, status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const cursor = memCursor();
+  await turn({ tickets, host: new FakeHost(["a"]), cursor });
+  // forge team release a, without the orchestrator; the QA goes to b.
+  await turn({ tickets, host: new FakeHost(["b"]), cursor });
+  assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "released"], ["T-2.2", "b", "qa", null]]);
 });
