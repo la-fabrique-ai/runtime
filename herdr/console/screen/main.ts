@@ -1,0 +1,5541 @@
+// The Console window: issues, the page of one mission (the request,
+// then Pilot's questions) and the list of missions. Drawn after
+// docs/mockups/prepare-flow (states 01, 02, 08 to 13, 23 and 24), then after the
+// runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
+// terminal, and the orchestrator hands each sub-task to an executor.
+import { View, div, type Context, type NativeElement } from "gpui-kit";
+import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
+import { closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
+import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+
+type Page = "issues" | "request" | "development";
+type Spawner = Pick<Context, "spawn">;
+type Field = "request" | "answer" | "again" | "reply" | "pilot";
+/** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
+type Tab = "request" | "questions" | "spec" | "plan" | "develop" | "test" | "validate";
+const TABS: Tab[] = ["request", "questions", "spec", "plan", "develop"];
+
+/** "45 min", "3 h", "3 h 10". */
+function duration(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours === 0 ? `${rest} min` : rest === 0 ? `${hours} h` : `${hours} h ${String(rest).padStart(2, "0")}`;
+}
+
+/**
+ * The address of Pilot's terminal in Herdr's `terminals()`: the one with that name on that machine.
+ * Remote addresses are "machine/terminal". None while the engine or Herdr does not know it yet.
+ */
+export function pilotAddress(list: readonly Record<string, unknown>[], where: MissionDetail["pilotTerminal"]): string | undefined {
+  if (!where) return undefined;
+  const found = list.filter((terminal) => typeof terminal.address === "string" && terminal.address.startsWith(`${where.machine}/`) && terminal.name === where.name);
+  // A restarted session leaves several (t1, t2, t3): the live one, else the last.
+  return (found.findLast((terminal) => terminal.state === "live") ?? found.at(-1))?.address as string | undefined;
+}
+
+/**
+ * Where Pilot's terminal of a host is, with no mission needed: the control container `agent-control` of host `h` is the
+ * machine `h-control` (machine names are `<host>-<container without "agent-">`), and the terminal is named `agent`.
+ */
+export function pilotOfHost(host: string | undefined): MissionDetail["pilotTerminal"] {
+  return host ? { machine: `${host}-control`, name: "agent" } : undefined;
+}
+
+/** The executors holding a running sub-task, each once, in the order of the sub-tasks. */
+export function executorsAtWork(runs: readonly TicketRun[]): { executor: string; ticketId: string }[] {
+  const seen = new Set<string>();
+  const out: { executor: string; ticketId: string }[] = [];
+  for (const run of runs) {
+    if (!run.executor || run.steps.at(-1)?.endedAt || seen.has(run.executor)) continue;
+    seen.add(run.executor);
+    out.push({ executor: run.executor, ticketId: run.id });
+  }
+  return out;
+}
+
+/** Where the runtime's QA stands: `pass` counts the passes, the one running included. */
+export interface QaStatus {
+  state: "none" | "running" | "waiting" | "ok" | "ko";
+  pass: number;
+}
+
+/**
+ * Each QA pass is one `QaRun`. While the ticket is in test, a pass is running: the last one when its verdict is not
+ * recorded yet, else a new one; `waiting` while a request waits for the operator (the QA asked and stopped).
+ * Out of test, the last verdict says where the QA stands.
+ */
+export function qaStatus(stage: Stage, runs: readonly QaRun[], waiting = false): QaStatus {
+  const last = runs.at(-1);
+  if (stage === "test") return { state: waiting ? "waiting" : "running", pass: last && last.verdict === undefined ? runs.length : runs.length + 1 };
+  if (!last) return { state: "none", pass: 0 };
+  return { state: last.verdict ?? "running", pass: runs.length };
+}
+
+/** "1er", "2e". */
+function ordinal(n: number): string {
+  return n === 1 ? "1er" : `${n}e`;
+}
+
+/** The fixed script of a delivery terminal: it runs the argv it is given, then leaves a login shell open on what forge said. */
+const DELIVERY_SCRIPT = '"$@"; exec "${SHELL:-/bin/sh}" -l';
+
+/**
+ * The `hc` arguments that start one delivery command (an argv the engine gives, with its forge and `--host`) in a
+ * terminal of this machine, from `cwd`. The argv is passed as arguments, never joined into a shell line.
+ */
+export function deliveryStart(argv: readonly string[], cwd: string): string[] {
+  return ["run", "--json", "--bg", "--no-parent", "--cwd", cwd, "--", "/bin/sh", "-c", DELIVERY_SCRIPT, "sh", ...argv];
+}
+
+/**
+ * Livrer is offered only for a ticket waiting for the operator's review (`human-review`), when the freshest stage
+ * known (the list's when it is newer than the detail) is still Valider and the page is current: `forge ship` asks for
+ * confirmation in its terminal before signing. Not on a held ticket (Pilot decides), nor once delivered.
+ */
+export function canShip(detail: Pick<MissionDetail, "delivery" | "deliveryCommands" | "stale">, refreshFailed: boolean, stage: Stage | undefined): boolean {
+  return detail.delivery === "human-review" && detail.deliveryCommands !== undefined && !detail.stale && !refreshFailed && stage === "validate";
+}
+
+/** Relire: for a ticket waiting for review or already delivered, while the freshest stage known is still Valider. */
+export function canRead(detail: Pick<MissionDetail, "delivery" | "deliveryCommands">, stage: Stage | undefined): boolean {
+  return (detail.delivery === "human-review" || detail.delivery === "pr-review") && detail.deliveryCommands !== undefined && stage === "validate";
+}
+
+/** A delivery terminal opens its window only over the ticket that launched it; otherwise its button reopens it there. */
+export function windowOpens(page: string, here: string, launched: string): boolean {
+  return page === "request" && here === launched;
+}
+
+/** An argv shown to copy, each argument quoted for a POSIX shell. Shown only, never run. */
+export function shownCommand(argv: readonly string[]): string {
+  return argv.map((arg) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`)).join(" ");
+}
+
+/** The mission the engine answered is the ticket on screen: same key, same host. */
+export function isOnScreen(detail: Pick<MissionDetail, "issueKey" | "host">, key: string, host: string | undefined): boolean {
+  return detail.issueKey === key && (detail.host ?? "") === (host ?? "");
+}
+
+/**
+ * The window that shows a live terminal over the console: the bar mod (its title, "Revenir à la console") above a
+ * terminal block. The layout of Console has no place for a terminal, and a window keeps the console behind it.
+ */
+export function terminalWindow(address: string, title: string) {
+  return {
+    kind: "window" as const, key: "console-terminal", width: 0.8, height: 0.8,
+    layout: { id: "mc-terminal", type: "column", children: [
+      { id: "mc-terminal-bar", type: "block", size: { px: 44 }, content: { mod: "console-bar", props: { title } } },
+      { id: "mc-terminal-body", type: "block", content: { terminal: address } },
+    ] },
+  };
+}
+
+/**
+ * What a mission without sub-tasks shows (no `plan`: none yet, or all cancelled): its problems when the runtime gives
+ * some, Pilot splitting while the ticket is in preparation, else only that there is no sub-task.
+ */
+export function withoutPlan(detail: Pick<MissionDetail, "stage" | "problems">): "blocked" | "splitting" | "none" {
+  if (detail.problems?.length) return "blocked";
+  return detail.stage === "prepare" ? "splitting" : "none";
+}
+
+/**
+ * Whether a stage of the header opens its page: a stage the mission has reached (the development once the plan is
+ * launched), and the Test page as soon as a QA pass exists, even when a failed pass sent the ticket back to `dev`.
+ */
+export function stageOpens(stage: Stage, current: Stage, detail: Pick<MissionDetail, "qaRuns" | "plan"> | null): boolean {
+  const order: Stage[] = ["prepare", "develop", "test", "validate"];
+  if (stage === "test" && (detail?.qaRuns?.length ?? 0) > 0) return true;
+  if (order.indexOf(stage) > order.indexOf(current)) return false;
+  return stage !== "develop" || detail?.plan?.launched === true;
+}
+
+/** The sub-tasks that each get a branch and a PR: every one but the fixes, which live on their target's branch. */
+export function implementationsOf<T extends Pick<PlanTicket, "kind">>(tickets: readonly T[]): T[] {
+  return tickets.filter((ticket) => ticket.kind !== "fix");
+}
+
+/** The sub-tasks that are fixes, as the runtime says (`kind`), started or not. */
+export function fixesOf<T extends Pick<PlanTicket, "kind">>(tickets: readonly T[]): T[] {
+  return tickets.filter((ticket) => ticket.kind === "fix");
+}
+
+/** The problems forge gave with its lists, each once. */
+export function listProblems(problems: readonly string[]): string[] {
+  return [...new Set(problems.map((problem) => problem.trim()).filter(Boolean))];
+}
+
+/** A ticket everywhere the screen keeps state: its host and its key (the same key can exist on two hosts). */
+export function ticketId(host: string | undefined, key: string): string {
+  return `${host ?? ""}/${key}`;
+}
+
+/** The small line under a project in the side menu (mockups: "3 missions · ai-dev"). */
+export function projectLine(project: Pick<Project, "host" | "reachable">, missions: number | null): string {
+  if (!project.reachable) return `injoignable · ${project.host}`;
+  if (missions === null) return `missions illisibles · ${project.host}`; // never "Aucune mission" for a list that failed
+  return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}`;
+}
+
+/**
+ * The hosts whose lists are read: every project's, reachable or not, so a host that comes back appears by itself;
+ * none while the projects are not known; the only host of an older engine when `projects.list` failed.
+ */
+export function hostsToRead(projects: readonly Project[] | null, failed: boolean): (string | undefined)[] {
+  if (projects === null) return failed ? [undefined] : [];
+  return projects.length ? projects.map((project) => project.host) : [undefined];
+}
+
+/** What the page says when no executor is seen at work: nobody, or that the team could not be read at all. */
+export function nobodyAtWork(team: MissionDetail["team"]): string {
+  return team === "unavailable" ? "L’équipe n’a pas pu être lue" : "Aucun exécuteur au travail";
+}
+
+/** What one host's lists said: its rows, or why they could not be read, and forge's problems with them. */
+export interface HostLists {
+  issues: IssueSummary[] | null;
+  issuesError: string;
+  issuesProblems: string[];
+  missions: Mission[] | null;
+  missionsError: string;
+  missionsProblems: string[];
+  /** Its last reading answered; absent before the first one. */
+  up?: boolean;
+}
+
+/**
+ * The request on screen, on every page: the one the operator chose, while it is open or was chosen on purpose
+ * (`explicit`: a click, or the answer just sent), else the first still open. A stale choice never hides the next one.
+ */
+export function requestOnScreen(requests: readonly Request[], asked: string, explicit: boolean): Request | undefined {
+  const chosen = requests.find((request) => request.id === asked);
+  if (chosen && (explicit || chosen.answer === undefined)) return chosen;
+  return requests.find((request) => request.answer === undefined);
+}
+
+/** The banner's buttons: a blocking problem and an open request each keep theirs ("Réessayer", "Répondre"). */
+export function bannerActions(input: { problem: boolean; open: boolean; conversation: boolean; retrying: boolean }): ("retry" | "see-request")[] {
+  return [...(input.problem && !input.retrying ? ["retry" as const] : []), ...(input.open && !input.conversation ? ["see-request" as const] : [])];
+}
+
+/** What a draft was typed for: one request or one question of one ticket (host and key). Its addressee never changes. */
+export interface DraftTarget {
+  ticket: string;
+  kind: "request" | "question";
+  id: string;
+}
+
+export function draftOwner(target: DraftTarget): string {
+  return `${target.ticket}#${target.kind}:${target.id}`;
+}
+
+/**
+ * Where a draft goes: to the request or question it was typed for, while that one is still open on its ticket;
+ * otherwise nowhere (it was answered elsewhere). Never to the request now on screen in its place.
+ */
+export function draftDestination(draft: DraftTarget | undefined, detail: Pick<MissionDetail, "issueKey" | "host" | "development" | "questions">): DraftTarget | null {
+  if (!draft || draft.ticket !== ticketId(detail.host, detail.issueKey)) return null;
+  const open = draft.kind === "request"
+    ? detail.development?.requests.some((request) => request.id === draft.id && request.answer === undefined)
+    : detail.questions.some((question) => question.id === draft.id && question.answer === undefined);
+  return open ? draft : null;
+}
+
+/** After an answer: the next open request comes next; with none left, the answered one stays readable. */
+export function askedAfterAnswer(requests: readonly Request[], answered: string): string {
+  return requests.some((request) => request.id !== answered && request.answer === undefined) ? "" : answered;
+}
+
+/**
+ * What the development, test and validation pages show: a picked card's detail first, then the conversation of a
+ * request unless the operator stepped away from it to see the board (and the report), else the board.
+ */
+export function pageView(input: { chosen: boolean; request: boolean; away: boolean }): "card" | "conversation" | "board" {
+  if (input.chosen) return "card";
+  return input.request && !input.away ? "conversation" : "board";
+}
+
+/**
+ * The page a mission opens on: Test or Validation once there; in development, the board once the plan is launched,
+ * the problems when there is neither plan nor sub-task and the runtime says why (never Pilot's questions then);
+ * else the step the preparation has reached.
+ */
+export function defaultTab(stage: Stage | undefined, reached: number, detail: Pick<MissionDetail, "stage" | "problems" | "plan"> | null): Tab {
+  if (stage === "test" || stage === "validate") return stage;
+  if (stage === "develop" && detail && !detail.plan?.tickets.length && withoutPlan(detail) === "blocked") return "plan";
+  return TABS[reached]!;
+}
+
+/** What the launch says of branches: one per implementation, a fix on its target's. */
+export function branchesLine(tickets: readonly Pick<PlanTicket, "kind">[]): string {
+  const implementations = implementationsOf(tickets).length;
+  const fixes = tickets.length - implementations;
+  const branches = implementations === 1 ? "une branche" : `${implementations} branches, une par implémentation`;
+  return fixes === 0 ? branches : `${branches} · ${fixes === 1 ? "le correctif part" : "les correctifs partent"} sur la branche de sa cible`;
+}
+
+/**
+ * One project's list as a page shows it: its rows, why it could not be read, and forge's problems with it, all of
+ * that project only. An unreachable host or a failed reading never reads as an empty list.
+ */
+export function projectList<K extends "issues" | "missions">(lists: HostLists | undefined, kind: K, reachable: boolean):
+  { rows: HostLists[K] | undefined; error: string; problems: string[] } {
+  const error = lists ? lists[kind === "issues" ? "issuesError" : "missionsError"] : "";
+  const problems = lists ? [...(kind === "issues" ? lists.issuesProblems : []), ...lists.missionsProblems] : [];
+  if (error) return { rows: undefined, error, problems };
+  if (!lists?.[kind] && !reachable) return { rows: undefined, error: "Hôte injoignable : nouvel essai à chaque tour.", problems };
+  return { rows: lists?.[kind] ?? undefined, error: "", problems };
+}
+
+/**
+ * Whether the open ticket's mission is read: listed, read once already, or known from its issue's stage (a mission
+ * can leave the list, a done ticket for one, before its first reading).
+ */
+export function followsMission(input: { listed: boolean; read: boolean; issue: Pick<IssueSummary, "missionStage"> | null }): boolean {
+  return input.listed || input.read || input.issue?.missionStage !== undefined;
+}
+
+/** The projects after a new inventory: what it says, plus every project known before that it left out. */
+export function mergeProjects(known: readonly Project[] | null, fresh: readonly Project[]): Project[] {
+  return [...fresh, ...(known ?? []).filter((project) => !fresh.some((one) => one.host === project.host))];
+}
+
+/** A header's count; never "0" for a list that could not be read, nor while it is being read. */
+export function countLine(rows: readonly unknown[] | null | undefined, error: string, one: string, many: string): string {
+  if (error) return `${many} illisibles`;
+  if (!rows) return `${many} : lecture en cours`;
+  return `${rows.length} ${rows.length === 1 ? one : many}`;
+}
+
+/**
+ * Whether `projects.list` failed because the engine has no such action (an older engine with a single host): only
+ * then is the list read without a host. A timeout or an unreachable host is a failed inventory, tried again later.
+ */
+export function withoutInventory(error: string): boolean {
+  return error === "Action inconnue.";
+}
+
+/**
+ * What the side menu shows under PROJETS: the projects known, the inventory being read, its failure (never drawn as
+ * a project without missions), or the single host read without an alias (an older engine, or a fresh empty inventory).
+ */
+export function projectsState(projects: readonly Pick<Project, "host">[] | null, error: string): "list" | "loading" | "error" | "single" {
+  if (projects?.length) return "list";
+  if (error && !withoutInventory(error)) return "error";
+  return projects === null && !error ? "loading" : "single";
+}
+
+/** Which part of the window a copy of the console draws: the side menu, the tab strip, or the page (all three, alone). */
+export type Part = "nav" | "tabs" | "page" | "pilot-head" | "pilot-composer" | "pilot-menu" | "pilot-chat" | undefined;
+
+/**
+ * The console's layout: the side menu, then the tab strip above the page area. The page area is a stack: the console's
+ * page, and Pilot's live terminal once known (a layout terminal block: a mod cannot draw a terminal in its own view).
+ * Each copy keeps its mod and props across a change of the tree, so the page keeps its state (same ticket, same drafts).
+ */
+export function consoleLayout(engine: string, pilot: string | undefined, active: "console" | "pilot", mode: PilotMode = "terminal", fallback = false, host?: string): Record<string, unknown> {
+  const block = (id: string, part: Exclude<Part, undefined>, size?: number, more: Record<string, unknown> = {}) =>
+    ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part, ...more } } });
+  // Chat is a conversation drawn by the console, without the terminal; when the conversation cannot be read
+  // (`fallback`), the terminal comes back with the prompt under it. Terminal: the terminal alone.
+  const drawing = chatDrawing(mode, !fallback);
+  const chat = drawing === "conversation";
+  return {
+    id: "root", type: "row", background: "#12151D", resizable: false, terminal_padding: [8, 8], children: [
+      block("console-nav", "nav", 248),
+      { id: "console-main", type: "column", resizable: false, children: [
+        block("console-tabs", "tabs", 44),
+        { id: "console-page", type: "stack", active: pilot && active === "pilot" ? "console-pilot" : "console-content", children: [
+          block("console-content", "page"),
+          // Pilot's page, drawn like the others (as V4's Pilot page): a head block (the page header, "Pilote"), then the
+          // terminal in a card. A terminal block has no pane frame (that is for tab blocks): the layout's own paint
+          // (background, border, radius, padding) draws the card around it, at the page's margins.
+          ...(pilot ? [{ id: "console-pilot", type: "column", background: "#12151D", resizable: false, children: [
+            block("console-pilot-head", "pilot-head", 72),
+            { id: "console-pilot-frame", type: "column", padding: [10, 24], resizable: false, children: [
+              { id: "console-pilot-card", type: "column", background: "#1B1F2B", border: { width: 1, color: "#2A2F40" }, radius: 12, padding: 8, resizable: false, children: [
+                // One copy per host (`host` in its props): a draft, its sending and its error never cross projects.
+                chat ? block("console-pilot-chat", "pilot-chat", undefined, { terminal: pilot, host: host ?? "" }) : { id: "console-pilot-term", type: "block", min: 180, content: { terminal: pilot } },
+              ] },
+            ] },
+            // Chat without its conversation: the console's prompt under the terminal; what is sent is typed into Pilot's terminal.
+            ...(drawing === "terminal-and-prompt" ? [block("console-pilot-composer", "pilot-composer", 150, { host: host ?? "" })] : []),
+          ] }] : []),
+        ] },
+      ] },
+    ],
+  };
+}
+
+function holds(tree: unknown, id: string): boolean {
+  const one = tree as { id?: unknown; children?: unknown[] } | null;
+  return !!one && typeof one === "object" && (one.id === id || (one.children ?? []).some((child) => holds(child, id)));
+}
+
+/** The mode the shown layout's Pilot page is drawn for: Chat when it holds the conversation or the composer. */
+export function modeInLayout(tree: unknown): PilotMode {
+  return holds(tree, "console-pilot-chat") || holds(tree, "console-pilot-composer") ? "chat" : "terminal";
+}
+
+/** The host the shown layout's Chat copy belongs to ("" for none). */
+export function hostInLayout(tree: unknown): string {
+  const find = (node: unknown): string | undefined => {
+    const one = node as { id?: unknown; content?: { props?: { host?: unknown } }; children?: unknown[] } | null;
+    if (!one || typeof one !== "object") return undefined;
+    if ((one.id === "console-pilot-chat" || one.id === "console-pilot-composer") && typeof one.content?.props?.host === "string") return one.content.props.host;
+    for (const child of one.children ?? []) {
+      const found = find(child);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return find(tree) ?? "";
+}
+
+/** The shown layout's Chat is the fallback (terminal and prompt) because the conversation cannot be read. */
+export function fallbackInLayout(tree: unknown): boolean {
+  return holds(tree, "console-pilot-composer");
+}
+
+/**
+ * How many 3 s ticks until the next reading of Pilot's conversation: at once while it changes or Pilot works, then
+ * twice as long each quiet reading, up to 24 s.
+ */
+export function nextPollTicks(current: number, changed: boolean, session: string): number {
+  return changed || session === "working" ? 1 : Math.min(8, current * 2);
+}
+
+/** The state of Pilot's session in words, above the prompt; `terminal`: a link to Terminal mode goes with it. */
+export function sessionLine(session: string | undefined): { text: string; terminal: boolean } {
+  if (session === "working") return { text: "Pilote réfléchit…", terminal: false };
+  if (session === "blocked") return { text: "Le Pilote attend une réponse dans son terminal. Répondez-y avant d’envoyer le message.", terminal: true };
+  if (session === "none" || session === "exited" || session === "lost") {
+    return { text: "Pilote n’est pas démarré : ouvrez un ticket avec lui (« + », Un ticket à ouvrir).", terminal: false };
+  }
+  return { text: "", terminal: false };
+}
+
+/**
+ * How Pilot's page draws a mode: Chat is the conversation while it can be read (any failed reading, the host's forge
+ * without the command included, brings back the terminal with the prompt under it); Terminal is the terminal alone.
+ */
+export function chatDrawing(mode: PilotMode, readable: boolean): "conversation" | "terminal-and-prompt" | "terminal" {
+  return mode === "terminal" ? "terminal" : readable ? "conversation" : "terminal-and-prompt";
+}
+
+/** The line above the messages when forge left older history out of its reading (`truncated`). */
+export function historyNote(truncated: boolean | undefined): string {
+  return truncated ? "L’historique plus ancien n’est pas affiché." : "";
+}
+
+/**
+ * What the chat's card shows: the messages (with the history note: a cut reading may hold none), a quiet empty state
+ * once read and empty, the wait for an answer in Pilot's terminal (`blocked` without a verified history: no invitation
+ * to write), or the reading under way.
+ */
+export function chatState(read: boolean, count: number, truncated = false, session?: string): "messages" | "empty" | "blocked" | "loading" {
+  if (count > 0 || (read && truncated)) return "messages";
+  return !read ? "loading" : session === "blocked" ? "blocked" : "empty";
+}
+
+/**
+ * The refusals of `pilot.send` that speak of the session, not of the text: the conversation is read again after them
+ * (another conversation verified by forge, or a condition forge could not take: the reading names the current one).
+ */
+export function isSessionRefusal(code: string): boolean {
+  return code === "pilot_session_absent" || code === "pilot_session_blocked" || code === "pilot_session_unavailable"
+    || code === "pilot_conversation_changed" || code === "pilot_conversation_invalid";
+}
+
+/** The line over the terminal when Chat falls back to it: a session forge cannot verify, else a conversation that does not read. */
+export function fallbackLine(code: string | undefined): string {
+  return code === "pilot_session_unverified"
+    ? "La session du Pilote ne peut pas être vérifiée : rien n’est envoyé d’ici. Voici son terminal."
+    : "La conversation de Pilote ne se lit pas encore sur cet hôte : voici son terminal.";
+}
+
+/** One message of Pilot's conversation, as the engine gives it; `pending`: sent from here, not read back yet. */
+export interface ChatMessage {
+  who: "human" | "pilot" | "forge";
+  at: string;
+  text: string;
+  pending?: true;
+}
+
+/**
+ * A message sent from here, not read back yet: its text, and the conversation's last message when it was sent (the
+ * tail marker; null for an empty conversation). No clock and no count: the reading holds at most 100 messages, so the
+ * count stops growing; the host's clock and this machine's differ.
+ */
+export interface PendingSend {
+  text: string;
+  marker: { who: string; at: string; text: string } | null;
+  /** When it was sent, by this machine's clock: only to give up after a generous delay. */
+  sentAt: number;
+  /** The host and the conversation it was sent to: shown pending only in that conversation. */
+  host?: string;
+  conversation?: string | null;
+}
+
+/**
+ * Whether a text read back is the text the screen sent: exactly, `print("a b")` and `print("a  b")` are two texts.
+ * The screen sends a field without its leading and trailing blanks (`sentText`), and nothing on the way changes it:
+ * forge refuses a Pilot message with a control character such as \r (cli/lib/commands/pilot.ts, `printableText`),
+ * hands it to hc as one argument (cli/lib/hc-session.ts, `typeNotice`), and reads the transcript's text as written
+ * (cli/lib/pilot-transcript.ts, `visible`, cut only past 4096 characters, which forge refuses to send); an answer loses
+ * only its final line endings (cli/lib/commands/team.ts, `answer`), which a trimmed text does not have.
+ */
+export function sameText(sent: string, read: string): boolean {
+  return sent === read;
+}
+
+/** What a field sends: its value without leading and trailing blanks, as every prompt of the screen sends it. */
+export function sentText(value: string): string {
+  return value.trim();
+}
+
+/** A text shown verbatim in a markdown view, to read and select (copy): a code block whose fence the text cannot close. */
+export function fenced(text: string): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}\n${text}\n${fence}`;
+}
+
+/** How long a sent message may stay pending before the screen says it could not be confirmed. */
+const PENDING_LIMIT = 3 * 60_000;
+
+/**
+ * The conversation with what the operator sent from here. A pending message is resolved by an operator message with
+ * its text after the tail marker it was sent behind (anywhere once that marker has left the window); it is dropped,
+ * said unconfirmed, once Pilot has answered after the marker without the text coming back, or after a generous delay.
+ * Never shown twice.
+ */
+export function resolvePending(messages: readonly ChatMessage[], pending: readonly PendingSend[], now: number):
+  { shown: ChatMessage[]; pending: PendingSend[]; unconfirmed: string[] } {
+  const used = new Set<number>();
+  const left: PendingSend[] = [];
+  const unconfirmed: string[] = [];
+  for (const one of pending) {
+    const at = one.marker ? messages.findLastIndex((message) => message.who === one.marker!.who && message.at === one.marker!.at && message.text === one.marker!.text) : -1;
+    const from = at; // -1: an empty conversation at the send, or the marker has left the window: any message counts
+    const found = messages.findIndex((message, index) => index > from && !used.has(index) && message.who === "human" && sameText(message.text, one.text));
+    if (found >= 0) used.add(found);
+    else if ((at >= 0 || !one.marker) && messages.some((message, index) => index > from && message.who === "pilot")) unconfirmed.push(one.text);
+    else if (now - one.sentAt > PENDING_LIMIT) unconfirmed.push(one.text);
+    else left.push(one);
+  }
+  return { shown: [...messages, ...left.map((one) => ({ who: "human" as const, at: "", text: one.text, pending: true as const }))], pending: left, unconfirmed };
+}
+
+/** "à l'instant", "il y a 2 min", else the hour. */
+export function relativeTime(at: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(at)) / 60_000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return "à l’instant";
+  if (minutes < 60) return `il y a ${minutes} min`;
+  return hour(at);
+}
+
+/**
+ * What the "+" menu of Pilot's composer offers today: the tickets to hand to Pilot (those not handed yet), each one
+ * through the engine's `missions.create`. A brief and a new conversation have no engine action yet: not offered.
+ */
+export function pilotMenu(issues: readonly Pick<IssueSummary, "key" | "title" | "missionStage">[], opened: ReadonlySet<string> = new Set()): { key: string; title: string }[] {
+  // `opened`: keys a reading showed handed to Pilot since the list was read.
+  return issues.filter((issue) => issue.missionStage === undefined && !opened.has(issue.key)).map(({ key, title }) => ({ key, title }));
+}
+
+/** The tickets a new conversation can start on: every ticket of the project, handed to Pilot already or not. */
+export function freshTickets(issues: readonly Pick<IssueSummary, "key" | "title">[]): { key: string; title: string }[] {
+  return issues.map(({ key, title }) => ({ key, title }));
+}
+
+/** Whether the mission an answer action returned holds that answer: the request or question is no longer open. */
+export function answerRecorded(detail: Pick<MissionDetail, "development" | "questions">, action: string, payload: unknown): boolean {
+  const asked = payload as { requestId?: string; questionId?: string };
+  if (action === "requests.answer") return detail.development?.requests.find((request) => request.id === asked.requestId)?.answer !== undefined;
+  if (action === "questions.reply" || action === "questions.validate") return detail.questions.find((question) => question.id === asked.questionId)?.answer !== undefined;
+  return true;
+}
+
+/** A brief set name, as forge documents it: lower-case words and dashes, such as checkout-v2. */
+export function isSetName(name: string): boolean {
+  return /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(name);
+}
+
+/** A valid set name derived from a folder's name: lower case, other characters to dashes ("Design notes" → "design-notes"). */
+export function setNameFrom(folder: string): string {
+  const name = folder.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return isSetName(name) ? name : `brief-${name}`.replace(/-+$/, "") || "brief";
+}
+
+/**
+ * What the screen says after a write forge did not confirm (`outcome_unknown`, or the screen stopped waiting): never a
+ * refusal. The state is read again before another attempt is offered.
+ */
+export function unconfirmedLine(subject: "answer" | "opening" | "brief" | "message" | "retry"): string {
+  if (subject === "message") return "Forge n’a pas confirmé l’envoi : la console relit la conversation avant tout nouvel envoi. Votre texte reste dans le champ.";
+  if (subject === "retry") return "Forge n’a pas confirmé le nouvel essai : relisez le ticket avant d’en demander un autre.";
+  if (subject === "brief") return "Forge n’a pas confirmé le dépôt. Vérifiez le jeu de briefs avant de réessayer.";
+  if (subject === "opening") return "Forge n’a pas confirmé l’ouverture du ticket avec Pilote. Regardez sa conversation avant de le lui proposer de nouveau.";
+  return "Forge n’a pas confirmé votre réponse : la console relit le ticket avant tout nouvel envoi. Votre texte reste dans le champ.";
+}
+
+/**
+ * What a brief deposit's reply means: the set, not confirmed (`outcome_unknown`), a set name to give (the engine's
+ * `invalid_brief_set_name`), or a refusal. A deposit whose notice to Pilot forge could not confirm (`pilotNotified:
+ * false`) is still a deposit, with a line asking the operator to tell Pilot.
+ */
+export function briefOutcome(reply: Reply<"briefs.push">): { kind: "done" | "unknown" | "naming" | "refused"; text: string; notice?: string } {
+  if ("data" in reply) {
+    const text = `Jeu de briefs « ${reply.data.set} » déposé sur ${reply.data.host}.`;
+    return reply.data.pilotNotified === false ? { kind: "done", text, notice: "Prévenez le Pilote du changement dans son terminal." } : { kind: "done", text };
+  }
+  if (gestureOutcome(reply) === "unknown") return { kind: "unknown", text: unconfirmedLine("brief") };
+  if (reply.error.code === "invalid_brief_set_name") return { kind: "naming", text: reply.error.message };
+  return { kind: "refused", text: `Refusé : ${reply.error.message}` };
+}
+
+/**
+ * Whether a message may go to the engine's `pilot.send`, from a reading of `pilot.messages` of the selected host made
+ * right before: only on forge's fresh `accepts: true`. Forge decides from the session's status (Pilot at rest after a
+ * turn, `done`, takes one too); a plain shell after a restart (`lost`) or a dialog (`blocked`) has `accepts: false`.
+ */
+export function sendDecision(reply: Reply<"pilot.messages">, host?: string): { send: boolean; why: string } {
+  if ("error" in reply && reply.error.code === "pilot_session_unverified") return { send: false, why: "La session du Pilote ne peut pas être vérifiée : rien n’est envoyé. Regardez son terminal en mode Terminal." };
+  if ("error" in reply) return { send: false, why: "La conversation de Pilote ne se lit pas : rien n’est envoyé. Écrivez-lui en mode Terminal, où vous voyez ce que vous tapez." };
+  const session = reply.data.session;
+  const fresh = host === undefined || reply.data.host === host;
+  if (fresh && reply.data.accepts === true) return { send: true, why: "" };
+  if (session === "blocked") return { send: false, why: "Pilote attend une réponse dans son terminal (une question ou une confirmation) : répondez-y en mode Terminal, puis renvoyez." };
+  if (!fresh || session === "idle" || session === "working" || session === "done") return { send: false, why: "Forge ne confirme pas que Pilote peut recevoir ce message : rien n’est envoyé. Réessayez, ou écrivez-lui en mode Terminal." };
+  return { send: false, why: `Pilote n’est pas en ligne dans son terminal (session ${session}) : rien n’est envoyé. Ouvrez un ticket avec lui pour le démarrer.` };
+}
+
+/**
+ * What a `pilot.send` reply means: sent; refused, in the engine's words (the text stays in the field); or not known
+ * (`outcome_unknown`, or the screen stopped waiting): neither sent nor refused, the conversation is read again.
+ */
+export function pilotSendOutcome(reply: Reply<"pilot.send">): { kind: "sent" | "refused" | "unknown"; text: string; session?: true } {
+  const outcome = gestureOutcome(reply);
+  if (outcome === "done") return { kind: "sent", text: "" };
+  if (outcome === "unknown") return { kind: "unknown", text: unconfirmedLine("message") };
+  if (!("error" in reply)) return { kind: "refused", text: "" };
+  return isSessionRefusal(reply.error.code) ? { kind: "refused", text: reply.error.message, session: true } : { kind: "refused", text: reply.error.message };
+}
+
+/** Whether a conversation read after an unconfirmed send holds the operator's text after the tail marker it was sent behind. */
+export function deliveredIn(messages: readonly ChatMessage[], text: string, marker: PendingSend["marker"]): boolean {
+  const resolved = resolvePending(messages, [{ text, marker, sentAt: Number.MAX_SAFE_INTEGER }], Number.MAX_SAFE_INTEGER);
+  return resolved.pending.length === 0 && resolved.unconfirmed.length === 0;
+}
+
+// ---- the ledger of the screen's writes ---------------------------------------------------------------------------
+//
+// One mechanism for every write of the screen (`pilot.send`, `requests.answer` and the questions' answers,
+// `missions.create`, `briefs.push`), kept in the shared store (`console.writes`): every copy of the view reads it, a
+// menu closed and opened again, a copy created again, the app started again while the store survives.
+// - A write targets (resolved host, kind, object): there is no key without a host. An answer's object is its request
+//   or question (`answerObject`), a message's the conversation, an opening's the ticket, a deposit's the set.
+// - While an entry exists for a target (on its way, or its result unknown), no copy writes to that target.
+// - Each entry belongs to one attempt: only that attempt's conclusion lifts it; a late answer of an older one is ignored,
+//   and every continuation of an attempt (a reading it starts, a button drawn for it) carries its id.
+// - The text lives in the entry: a copy that takes it up finds the draft and its reason; a text that arrived empties
+//   the field bound to that same addressee in every copy.
+// - A reading concludes alone only "arrived", on positive proof. It never concludes "not arrived": the way out of an
+//   unknown result is the operator's own distinct gesture (`abandonWrite`), beside a reading they ask for.
+// - Readings are ordered per channel (one per resolved host): one older than the last applied is ignored.
+
+/** What the screen writes: a message to Pilot, an answer to a request or question, a ticket opened with Pilot, a brief set, a ticket retried. */
+export type WriteKind = "message" | "answer" | "opening" | "brief" | "retry";
+export interface WriteTarget { host: string; kind: WriteKind; object: string }
+/** The conversation's last message in the reading right before a send: the text counts only after it. */
+export type Marker = { who: string; at: string; text: string };
+/** A message an earlier attempt may have delivered: its text, behind the marker it was sent after, and that attempt (absent in earlier versions). */
+export interface Earlier { text: string; marker: Marker | null; attempt?: string }
+/** What an attempt needs to be concluded by any copy: the gesture and payload of an answer, its field and addressee. */
+export interface WriteDetail {
+  action?: "questions.validate" | "questions.reply" | "requests.answer";
+  payload?: unknown;
+  field?: Field;
+  draft?: DraftTarget;
+  /** A validation: the proposal validated, the only answer that says it succeeded. */
+  expect?: string;
+  fresh?: boolean;
+}
+/** A write on its way (`sending`) or whose result is unknown. `since`: a reading must start then or later to conclude it. */
+export interface WriteEntry extends WriteTarget {
+  attempt: string;
+  phase: "sending" | "unknown";
+  text: string;
+  why: string;
+  started: number;
+  since: number;
+  /** A message: the marker the reading before the send gave (null: an empty, whole conversation); absent before it. */
+  marker?: Marker | null;
+  /** A message an earlier attempt on this target may have delivered (it was given up without proof). */
+  earlier?: Earlier;
+  /** The text was typed again after the earlier one came back: a new text, never that delivery's, whatever its words. */
+  retyped?: true;
+  detail?: WriteDetail;
+}
+/** A text back from an attempt (refused, given up), with the reason. */
+export interface DraftEntry extends WriteTarget { attempt: string; text: string; why: string; earlier?: Earlier; retyped?: true; detail?: WriteDetail }
+/** An attempt that arrived: every copy whose field, bound to that addressee, still holds its text empties it. */
+export interface ArrivedEntry extends WriteTarget { attempt: string; text: string; why: string; detail?: WriteDetail }
+/** `unplaced`: texts of a form this version does not know, whose target cannot be told: shown until the operator drops them. */
+export interface Ledger { seq: number; writes: Record<string, WriteEntry>; drafts: Record<string, DraftEntry>; arrived: Record<string, ArrivedEntry>; reads: Record<string, number>; unplaced?: Record<string, { text: string }> }
+export const NO_WRITES: Ledger = { seq: 0, writes: {}, drafts: {}, arrived: {}, reads: {} };
+
+/** The ledger's key of a target; none without a host: nothing is written without an explicit host. */
+export function writeKey(target: WriteTarget): string | null {
+  return target.host ? JSON.stringify([target.host, target.kind, target.object]) : null;
+}
+
+/** The object of an answer: one request or one question of one ticket, never the ticket as a whole. */
+export function answerObject(issueKey: string, to: Pick<DraftTarget, "kind" | "id">): string {
+  return `${issueKey}#${to.kind}:${to.id}`;
+}
+
+/** The ledger's key of the addressee a draft was typed for (`DraftTarget.ticket` is "host/key"). */
+export function draftKey(draft: DraftTarget): string | null {
+  const at = draft.ticket.indexOf("/");
+  return writeKey({ host: draft.ticket.slice(0, at), kind: "answer", object: answerObject(draft.ticket.slice(at + 1), draft) });
+}
+
+/** Whether a ledger item is an answer to a request or question of that ticket on that host. */
+export function answersTicket(one: WriteTarget, host: string, issueKey: string): boolean {
+  return one.kind === "answer" && one.host === host && one.object.startsWith(`${issueKey}#`);
+}
+
+/** The addressee of an answer item, back from its object. */
+export function answerAddressee(one: WriteTarget): DraftTarget | null {
+  const match = /^(.*)#(request|question):(.*)$/.exec(one.object);
+  return one.kind === "answer" && match ? { ticket: ticketId(one.host, match[1]!), kind: match[2] as DraftTarget["kind"], id: match[3]! } : null;
+}
+
+/** The longest an attempt can legitimately take from the click (a reading first, for a message), with its alias. */
+export function writeSpan(kind: WriteKind): number {
+  if (kind === "message") return engineTimeout("pilot.messages") + engineTimeout("pilot.send");
+  if (kind === "answer") return engineTimeout("requests.answer");
+  if (kind === "opening") return engineTimeout("missions.create") + engineTimeout("issues.show");
+  if (kind === "retry") return engineTimeout("tickets.retry");
+  return engineTimeout("briefs.push") + engineTimeout("briefs.list");
+}
+
+/** An entry as it stands now: an attempt whose copy never answered within its span is unknown from the span's end. */
+function standing(entry: WriteEntry, now: number): { phase: "sending" | "unknown"; since: number } {
+  const end = entry.started + writeSpan(entry.kind);
+  return entry.phase === "sending" && now > end ? { phase: "unknown", since: end } : { phase: entry.phase, since: entry.since };
+}
+
+export function writeState(ledger: Ledger, key: string | null, now: number): "free" | "sending" | "unsettled" {
+  const entry = key ? ledger.writes[key] : undefined;
+  if (!entry) return "free";
+  return standing(entry, now).phase === "sending" ? "sending" : "unsettled";
+}
+
+/** A new attempt on a free target; none while an entry holds it, or without a host. */
+export function claimWrite(ledger: Ledger, target: WriteTarget, init: { text: string; why?: string; detail?: WriteDetail; retyped?: boolean }, now: number): { ledger: Ledger; attempt: string | null } {
+  const key = writeKey(target);
+  if (!key || ledger.writes[key]) return { ledger, attempt: null };
+  const seq = ledger.seq + 1;
+  const attempt = `w${seq}.${now.toString(36)}`;
+  // A new attempt takes the place of the text that came back, and keeps what an earlier one may have delivered.
+  // A deposit's notice to tell Pilot stays until the operator says it is done, whatever a new attempt does.
+  const { [key]: draft, ...drafts } = ledger.drafts;
+  const arrived = ledger.arrived[key] && target.kind !== "brief" ? { ...ledger.arrived, [key]: { ...ledger.arrived[key]!, why: "" } } : ledger.arrived;
+  const entry: WriteEntry = { ...target, attempt, phase: "sending", text: init.text, why: init.why ?? "", started: now, since: now,
+    ...(draft?.earlier ? { earlier: draft.earlier, ...(init.retyped || draft.retyped ? { retyped: true as const } : {}) } : {}), ...(init.detail ? { detail: init.detail } : {}) };
+  return { ledger: { ...ledger, seq, drafts, arrived, writes: { ...ledger.writes, [key]: entry } }, attempt };
+}
+
+/** Changes an entry, only for the attempt that holds it. */
+export function patchWrite(ledger: Ledger, key: string | null, attempt: string, patch: Partial<Pick<WriteEntry, "phase" | "why" | "since" | "marker">>): Ledger {
+  const entry = key ? ledger.writes[key] : undefined;
+  if (!key || !entry || entry.attempt !== attempt) return ledger;
+  return { ...ledger, writes: { ...ledger.writes, [key]: { ...entry, ...patch } } };
+}
+
+/** `uncertain`: the operator gives up an unknown result: what the attempt may have delivered is kept to recognise it. */
+export type Conclusion = { kind: "arrived"; why?: string } | { kind: "returned"; why: string; uncertain?: true } | { kind: "released" };
+
+/** Lifts an entry, only for the attempt that holds it: arrived, its text back with a reason, or simply released. */
+export function concludeWrite(ledger: Ledger, key: string | null, attempt: string, conclusion: Conclusion): Ledger {
+  const entry = key ? ledger.writes[key] : undefined;
+  if (!key || !entry || entry.attempt !== attempt) return ledger;
+  const { [key]: _done, ...writes } = ledger.writes;
+  const { host, kind, object, text, detail } = entry;
+  const kept = { host, kind, object, attempt, text, ...(detail ? { detail } : {}) };
+  // A deposit without notice never erases the notice of an earlier one the operator has not marked done.
+  const why = conclusion.kind === "arrived" ? (conclusion.why || (kind === "brief" ? ledger.arrived[key]?.why : "") || "") : "";
+  if (conclusion.kind === "arrived") return { ...ledger, writes, arrived: { ...ledger.arrived, [key]: { ...kept, why } } };
+  if (conclusion.kind === "released") return { ...ledger, writes };
+  // Past the reading before it, a message given up without proof may have left: kept to recognise it if it shows.
+  // The attempt's own text then: no longer one typed after an earlier one.
+  const own = conclusion.uncertain && entry.marker !== undefined;
+  const earlier = own ? { text: entry.text, marker: entry.marker!, attempt: entry.attempt } : entry.earlier;
+  const retyped = !own && earlier && entry.retyped ? { retyped: true as const } : {};
+  return { ...ledger, writes, drafts: { ...ledger.drafts, [key]: { ...kept, why: conclusion.why, ...(earlier ? { earlier } : {}), ...retyped } } };
+}
+
+/**
+ * A text given up that a later reading shows arrived after all: every copy whose field still holds that text empties it.
+ * Only that text: a newer text kept for the same addressee (typed after it, refused or not sent) stays, without the
+ * earlier one it no longer needs to recognise.
+ */
+export function draftArrived(ledger: Ledger, key: string, attempt: string, why: string): Ledger {
+  const draft = ledger.drafts[key];
+  if (!draft || draft.attempt !== attempt) return ledger;
+  const { host, kind, object, detail } = draft;
+  const text = draft.earlier?.text ?? draft.text;
+  const { [key]: _back, ...others } = ledger.drafts;
+  const { earlier: _known, retyped: _again, ...newer } = draft;
+  const drafts = holdsEarlier(draft) ? others : { ...others, [key]: newer };
+  return { ...ledger, drafts, arrived: { ...ledger.arrived, [key]: { host, kind, object, attempt: earlierSender(draft), text, why, ...(detail ? { detail } : {}) } } };
+}
+
+/** A draft that still holds its earlier text untouched (never typed again since): that delivery takes it too. */
+export function holdsEarlier(draft: Pick<DraftEntry, "text" | "earlier" | "retyped">): boolean {
+  return !draft.earlier || (!draft.retyped && sameText(draft.text, draft.earlier.text));
+}
+
+/**
+ * The attempt a delivery of a draft's earlier text is attributed to: the one that called pilot.send, never a newer one
+ * (refused before any send, or not sent because the text had arrived). An earlier version's entry, which does not name
+ * it, gives the draft's own attempt only when the draft holds that text untouched.
+ */
+export function earlierSender(draft: Pick<DraftEntry, "attempt" | "text" | "earlier" | "retyped">): string {
+  if (draft.earlier?.attempt) return draft.earlier.attempt;
+  return holdsEarlier(draft) ? draft.attempt : `${draft.attempt}.avant`;
+}
+
+/** The operator throws away a text that came back (only that one: a newer attempt's is never touched). */
+export function dropDraft(ledger: Ledger, key: string, attempt: string): Ledger {
+  if (ledger.drafts[key]?.attempt !== attempt) return ledger;
+  const { [key]: _gone, ...drafts } = ledger.drafts;
+  return { ...ledger, drafts };
+}
+
+/** The operator told Pilot about a deposit: its notice leaves every copy. */
+export function noticeDone(ledger: Ledger, key: string, attempt: string): Ledger {
+  const one = ledger.arrived[key];
+  if (!one || one.attempt !== attempt) return ledger;
+  return { ...ledger, arrived: { ...ledger.arrived, [key]: { ...one, why: "" } } };
+}
+
+/** The operator read a text the ledger could not place (`Ledger.unplaced`) and throws it away. */
+export function dropUnplaced(ledger: Ledger, id: string): Ledger {
+  if (!ledger.unplaced?.[id]) return ledger;
+  const { [id]: _gone, ...unplaced } = ledger.unplaced;
+  return { ...ledger, unplaced };
+}
+
+const KINDS: readonly WriteKind[] = ["message", "answer", "opening", "brief", "retry"];
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** Each string a value holds, whatever its name, in the order written; never fails, a value that refers to itself included. */
+function stringsIn(value: unknown): string[] {
+  const found: string[] = [];
+  const seen = new Set<unknown>();
+  const walk = (one: unknown) => {
+    if (typeof one === "string") return void (one.trim() && found.push(one));
+    if (!one || typeof one !== "object" || seen.has(one)) return;
+    seen.add(one);
+    for (const inner of Array.isArray(one) ? one : Object.values(one)) walk(inner);
+  };
+  walk(value);
+  return found;
+}
+
+/** Every text a value holds, for a form the screen does not know: each string in it, none left out; else the value as written. */
+export function textsOf(value: unknown): string {
+  const found = stringsIn(value);
+  if (found.length) return found.join("\n");
+  try {
+    return JSON.stringify(value) ?? Object.prototype.toString.call(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+/** The fields of a ledger item this version reads; any other string in an item is a text it would otherwise lose. */
+const ITEM_FIELDS = new Set(["host", "kind", "object", "text", "attempt", "phase", "why", "started", "since"]);
+const ANSWER_ACTIONS = ["questions.validate", "questions.reply", "requests.answer"];
+
+/**
+ * The ledger as the shared store holds it, read the most prudent way. A form this version wrote passes as it is: every
+ * item well formed, under the key of its own target. Anything else is never ignored nor read as something it may not be:
+ * an item that still names a target this version can place (host, kind, object) and a text becomes a write whose result
+ * is unknown on that target, its text kept (never a text back in a field with the arrow on); any other content, and any
+ * text of an item beyond what the screen reads, is kept, its texts visible, as unplaced (`unplaced`) until the operator
+ * throws it away. No form makes it fail.
+ */
+export function readLedger(raw: unknown, now: number): Ledger {
+  if (raw === undefined || raw === null) return NO_WRITES;
+  try {
+    return ledgerOf(raw, now);
+  } catch {
+    return { ...NO_WRITES, unplaced: { u1: { text: textsOf(raw) } } };
+  }
+}
+
+function ledgerOf(raw: unknown, now: number): Ledger {
+  // Its three parts of writes are enough to read it: a counter or readings of another form never hide an attempt.
+  // A part of another form (`drafts: []`) is kept as texts; the other parts are read as usual.
+  const known = isRecord(raw) && ["writes", "drafts", "arrived"].some((part) => isRecord(raw[part]));
+  const whole = known && ["writes", "drafts", "arrived"].every((part) => isRecord(raw[part]));
+  const strings = (one: Record<string, unknown>, names: string[]) => names.every((name) => typeof one[name] === "string");
+  const marker = (one: unknown) => one === null || (isRecord(one) && strings(one, ["who", "at", "text"]));
+  const draft = (one: unknown) => isRecord(one) && strings(one, ["ticket", "id"]) && (one.kind === "request" || one.kind === "question");
+  const detail = (one: unknown) => one === undefined || (isRecord(one)
+    && (one.action === undefined || (ANSWER_ACTIONS.includes(one.action as string) && isRecord(one.payload)))
+    && (one.payload === undefined || isRecord(one.payload))
+    && (one.field === undefined || (typeof one.field === "string" && one.field in FIELDS))
+    && (one.draft === undefined || draft(one.draft))
+    && (one.expect === undefined || typeof one.expect === "string")
+    && (one.fresh === undefined || typeof one.fresh === "boolean"));
+  const earlier = (one: unknown) => one === undefined || (isRecord(one) && typeof one.text === "string" && marker(one.marker) && (one.attempt === undefined || typeof one.attempt === "string"));
+  // An object this version places: a conversation of Pilot (`isPilotObject`), a request or question of a ticket.
+  const placed = (one: Record<string, unknown>) => one.kind === "message" ? isPilotObject(one.object as string)
+    : one.kind === "answer" ? answerAddressee(one as unknown as WriteTarget) !== null : (one.object as string) !== "";
+  const target = (one: unknown): one is Record<string, unknown> & WriteTarget & { text: string } =>
+    isRecord(one) && strings(one, ["host", "object", "text"]) && KINDS.includes(one.kind as WriteKind) && one.host !== "" && placed(one);
+  const common = (one: unknown): one is Record<string, unknown> => target(one) && strings(one, ["attempt", "why"]) && detail(one.detail) && earlier(one.earlier) && (one.retyped === undefined || one.retyped === true);
+  const wellFormed = {
+    writes: (one: unknown) => common(one) && (one.phase === "sending" || one.phase === "unknown") && typeof one.started === "number"
+      && typeof one.since === "number" && (one.marker === undefined || marker(one.marker)),
+    drafts: common,
+    arrived: common,
+  };
+  const textOnly = (one: unknown) => isRecord(one) && Object.keys(one).every((name) => name === "text") && typeof one.text === "string";
+  if (whole && typeof raw.seq === "number" && isRecord(raw.reads) && (raw.unplaced === undefined || isRecord(raw.unplaced))
+    && Object.values(raw.reads as object).every((seq) => typeof seq === "number")
+    && (["writes", "drafts", "arrived"] as const).every((part) => Object.entries(raw[part] as object).every(([key, one]) => wellFormed[part](one) && writeKey(one as WriteTarget) === key))
+    && Object.values((raw.unplaced ?? {}) as object).every(textOnly)) return raw as unknown as Ledger;
+  let ledger: Ledger = known ? { seq: typeof raw.seq === "number" ? raw.seq : 0, writes: {}, drafts: {}, arrived: {}, reads: {}, unplaced: {} } : { ...NO_WRITES, unplaced: {} };
+  if (known && isRecord(raw.reads)) for (const [channel, seq] of Object.entries(raw.reads)) if (typeof seq === "number") ledger.reads[channel] = seq;
+  const odd: unknown[] = [];
+  // Kept texts first, under their own ids; any other form of them is a text to keep too.
+  if (known && isRecord(raw.unplaced)) for (const [id, one] of Object.entries(raw.unplaced)) (textOnly(one) ? (ledger.unplaced![id] = one as { text: string }) : odd.push(one));
+  else if (known && raw.unplaced !== undefined) odd.push(raw.unplaced);
+  const unknownEntry = (one: Record<string, unknown> & WriteTarget & { text: string }) => {
+    const key = writeKey(one)!;
+    if (ledger.writes[key]) return odd.push(one);
+    const seq = ledger.seq + 1;
+    ledger = { ...ledger, seq, writes: { ...ledger.writes, [key]: { host: one.host, kind: one.kind, object: one.object, attempt: `w${seq}.kept`, phase: "unknown",
+      text: one.text, why: UNREAD_FORM, started: now, since: now } } };
+    // A text of the item this version does not keep in the entry (another name than `text`, its detail): kept visible.
+    if (Object.entries(one).some(([name, inner]) => !ITEM_FIELDS.has(name) && name !== "marker" && stringsIn(inner).length)) odd.push(one);
+  };
+  if (known) {
+    for (const part of ["writes", "drafts", "arrived"] as const) {
+      if (!isRecord(raw[part])) {
+        if (raw[part] !== undefined && raw[part] !== null && stringsIn(raw[part]).length) odd.push(raw[part]);
+        continue;
+      }
+      for (const [key, one] of Object.entries(raw[part] as object)) {
+        if (wellFormed[part](one) && writeKey(one as WriteTarget) === key) (ledger[part] as Record<string, unknown>)[key] = one;
+        else if (target(one) && part !== "arrived") unknownEntry(one); // its result is not known: unknown, never arrived nor refused
+        else odd.push(one);
+      }
+    }
+  } else odd.push(raw);
+  for (const one of odd) {
+    let seq = ledger.seq + 1;
+    while (ledger.unplaced?.[`u${seq}`]) seq++; // an id already taken keeps its own text
+    ledger = { ...ledger, seq, unplaced: { ...ledger.unplaced, [`u${seq}`]: { text: textsOf(one) } } };
+  }
+  return ledger;
+}
+
+/** A reading's place in its channel, taken when it starts. */
+export function startRead(ledger: Ledger, _channel: string): { ledger: Ledger; seq: number } {
+  const seq = ledger.seq + 1;
+  return { ledger: { ...ledger, seq }, seq };
+}
+
+/** Whether a reading that answers is the latest of its channel; an older one than the last applied is ignored. */
+export function takeRead(ledger: Ledger, channel: string, seq: number): { ledger: Ledger; fresh: boolean } {
+  if (seq <= (ledger.reads[channel] ?? 0)) return { ledger, fresh: false };
+  return { ledger: { ...ledger, reads: { ...ledger.reads, [channel]: seq } }, fresh: true };
+}
+
+/** What the screen shows for a target: why its result is unknown, else why its text came back, else what arrived. */
+export function writeNotice(ledger: Ledger, key: string | null, now: number): string {
+  if (!key) return "";
+  const entry = ledger.writes[key];
+  const subject = { message: "message", answer: "answer", opening: "opening", brief: "brief", retry: "retry" } as const;
+  if (entry) return standing(entry, now).phase === "unknown" ? entry.why || unconfirmedLine(subject[entry.kind]) : "";
+  return ledger.drafts[key]?.why || ledger.arrived[key]?.why || "";
+}
+
+/**
+ * What a successful reading of the conversation proves of a message: arrived (its own text after the marker it was
+ * sent behind, anywhere for a conversation that was empty), or nothing. Never "not arrived": another host, a reading
+ * cut before the marker, a conversation read again without the text, `session: "none"`, all leave the result unknown.
+ */
+export function messageVerdict(entry: { host: string; text?: string; marker?: Marker | null }, reading: { host: string; messages: readonly { who: string; at: string; text: string }[] }): "arrived" | "none" {
+  if (reading.host !== entry.host || entry.marker === undefined || entry.text === undefined) return "none";
+  const messages = reading.messages;
+  let from = -1;
+  if (entry.marker !== null) {
+    const marker = entry.marker;
+    from = messages.findLastIndex((message) => message.who === marker.who && message.at === marker.at && message.text === marker.text);
+    if (from < 0) return "none";
+  }
+  return messages.some((message, index) => index > from && message.who === "human" && sameText(message.text, entry.text!)) ? "arrived" : "none";
+}
+
+/**
+ * What a reading of the ticket says after an opening forge did not confirm: opened when it shows a mission stage (never
+ * for a new conversation, whose ticket had one before); otherwise the result stays unknown: Pilot may have the ticket
+ * before the engine wrote its own marker.
+ */
+export function openingVerdict(reply: Reply<"issues.show">, fresh: boolean): "opened" | "unknown" | "unreadable" {
+  if ("error" in reply) return "unreadable";
+  return !fresh && reply.data.missionStage !== undefined ? "opened" : "unknown";
+}
+
+/** What an opening forge did not confirm says until it is settled: never that the ticket was not handed to Pilot. */
+export function openingUnknownLine(key: string): string {
+  return `Forge n’a pas confirmé l’ouverture de ${key} : Pilote a pu le recevoir. Regardez sa conversation avant de le lui proposer de nouveau.`;
+}
+
+/** Under an answered request: the closed footer, or the draft still in its field, shown so it is never lost. */
+export function replyBottom(answered: boolean, draft: string): "prompt" | "draft" | "closed" {
+  return !answered ? "prompt" : draft.trim() ? "draft" : "closed";
+}
+
+/** The operator's own way out of an unknown result: the reason that comes with it. */
+const ABANDONED: Record<WriteKind, string> = {
+  message: "Vous reprenez la main : vérifiez dans le terminal du Pilote que ce message n’y est pas avant de le renvoyer.",
+  answer: "Vous reprenez la main : vérifiez le ticket avant de renvoyer votre réponse.",
+  opening: "Vous reprenez la main : regardez la conversation du Pilote avant de lui proposer de nouveau ce ticket.",
+  brief: "Vous reprenez la main : vérifiez le jeu de briefs avant de le déposer de nouveau.",
+  retry: "Vous reprenez la main : relisez le ticket avant de demander un nouvel essai.",
+};
+
+/** The labels of the operator's distinct gesture, apart from the write's own button. */
+const ABANDON_LABEL: Record<WriteKind, string> = {
+  message: "J’ai vérifié le terminal : reprendre la main",
+  answer: "J’ai vérifié le ticket : reprendre la main",
+  opening: "Rien chez le Pilote : reprendre la main",
+  brief: "J’ai vérifié le jeu : reprendre la main",
+  retry: "J’ai vérifié le ticket : reprendre la main",
+};
+
+const ARRIVED_LATE = "Votre message est finalement arrivé.";
+const ALREADY_ARRIVED = "Ce message était déjà arrivé : il n’est pas renvoyé.";
+const ARRIVED_BEFORE = "Ce message est déjà arrivé une fois : cliquez de nouveau sur la flèche pour l’envoyer une seconde fois.";
+const STALE_READING = "Une lecture plus récente de la conversation est arrivée entre-temps : rien n’est envoyé. Renvoyez.";
+const UNREAD_FORM = "La console ne sait pas lire ce qu’une autre version a gardé de cet envoi : son sort est inconnu. Vérifiez avant de renvoyer.";
+const TARGET_MOVED = "Le projet affiché a changé depuis votre choix : rien n’est envoyé. Choisissez de nouveau.";
+const CONVERSATION_CHANGED = "Une nouvelle conversation du Pilote a démarré : ce texte, écrit pour la précédente, n’est pas envoyé.";
+const NO_IDENTITY = "Forge ne nomme pas cette conversation du Pilote : rien n’est envoyé d’ici. Écrivez-lui en mode Terminal.";
+const ANSWER_OTHER = "Une autre réponse a été enregistrée entre-temps. Votre texte reste dans le champ.";
+const ANSWER_PENDING = "Le ticket relu ne montre pas encore votre réponse : son sort reste inconnu. Votre texte reste dans le champ.";
+const ANSWER_GONE = "La demande n’est plus dans le ticket : le sort de votre réponse reste inconnu. Votre texte reste dans le champ.";
+const ANSWER_UNCHECKED = "Une réponse est enregistrée, mais la console ne peut pas dire si c’est la vôtre : vérifiez le ticket.";
+
+/** The shared ledger, and its changes: read and written in one go, never across an await. */
+function writes(): Ledger {
+  const raw = shared("console.writes");
+  const ledger = readLedger(raw, Date.now());
+  // A form this version did not write is stored back as read: once, the most prudent way (`readLedger`).
+  if (ledger !== raw && raw !== undefined && raw !== null) setShared("console.writes", ledger);
+  return ledger;
+}
+
+function editWrites(change: (ledger: Ledger) => Ledger) {
+  const before = writes();
+  const after = change(before);
+  if (after !== before) setShared("console.writes", after);
+}
+
+function claim(target: WriteTarget, init: { text: string; why?: string; detail?: WriteDetail; retyped?: boolean }): string | null {
+  const claimed = claimWrite(writes(), target, init, Date.now());
+  if (claimed.attempt) setShared("console.writes", claimed.ledger);
+  return claimed.attempt;
+}
+
+/** The channel of a reading of Pilot's conversation: one per resolved host, whichever copy asked, with or without alias. */
+function pilotChannel(host: string | undefined): string {
+  return `pilot|${host ?? ""}`;
+}
+
+// ---- which conversation of Pilot ------------------------------------------------------------------------------------
+//
+// Forge names the conversation it reads: `pilot.messages.data.conversation`, the UUID of the Claude session. A message,
+// its draft and its marker belong to the conversation whose messages were shown when the text was typed: its ledger
+// object (`conversationObject`), never only its host; `pilot.send` carries that UUID, and forge refuses it for another
+// session (`pilot_conversation_changed`). A reading without a well-formed UUID (an older forge, a session forge cannot
+// verify) names no conversation: nothing goes through the chat then, the operator writes in the terminal.
+
+const CONVERSATION_ID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+/** The conversation a reading names: its UUID (lower case, as forge compares it), or null without a well-formed one. */
+export function readConversation(data: { conversation?: unknown }): string | null {
+  return typeof data.conversation === "string" && CONVERSATION_ID.test(data.conversation) ? data.conversation.toLowerCase() : null;
+}
+
+/** The ledger's object of one conversation of Pilot: "pilot:<uuid>", or "pilot:none" for a reading that names none. */
+export function conversationObject(conversation: string | null): string {
+  return `pilot:${conversation ?? "none"}`;
+}
+
+/** The conversation a message's object names; null for none, and for the objects of earlier versions ("pilot", "pilot#<n>"). */
+export function conversationOf(object: string): string | null {
+  const match = /^pilot:(.*)$/.exec(object);
+  return match && CONVERSATION_ID.test(match[1]!) ? match[1]! : null;
+}
+
+/** An object of a conversation of Pilot: this version's ("pilot:<uuid>", "pilot:none"), or an earlier one's ("pilot", "pilot#<n>"). */
+export function isPilotObject(object: string): boolean {
+  return /^pilot(#\d+)?$/.test(object) || object === "pilot:none" || conversationOf(object) !== null;
+}
+
+/** The conversation the last reading applied on a host named, whichever copy made it; undefined before any reading. */
+function lastConversation(host: string): string | null | undefined {
+  const all = shared("console.pilotConversations");
+  if (!isRecord(all) || !Object.hasOwn(all, host)) return undefined;
+  return typeof all[host] === "string" ? all[host] : null;
+}
+
+function noteConversation(host: string, conversation: string | null) {
+  const all = shared("console.pilotConversations");
+  if (isRecord(all) && Object.hasOwn(all, host) && all[host] === conversation) return;
+  setShared("console.pilotConversations", { ...(isRecord(all) ? all : {}), [host]: conversation });
+}
+
+// ---- what the operator typed and has not sent -----------------------------------------------------------------------
+//
+// Every text typed in a field is kept, at each keystroke, in the shared store (`console.typed`), by target (`owner`):
+// a request or question (`draftOwner`), a ticket's précision (`precisionOwner`), a conversation of Pilot
+// (`pilotOwner`). It leaves only when it arrived (the attempt that sent it, `from`, concluded so) or when the operator
+// erases it (empties the field, or throws the draft away). Changing ticket, request, mode, view or app never takes it.
+
+/** A kept text, and the attempt that sent it as it stands (none once the operator typed after it). */
+export interface Typed { text: string; from?: string }
+
+/** The kept texts by owner, read the prudent way: a value of another form keeps its texts, never fails. */
+function typedDrafts(): Record<string, Typed> {
+  const raw = shared("console.typed");
+  if (!isRecord(raw)) return {};
+  const kept: Record<string, Typed> = {};
+  for (const [owner, value] of Object.entries(raw)) {
+    if (typeof value === "string") kept[owner] = { text: value };
+    else if (isRecord(value) && typeof value.text === "string") kept[owner] = { text: value.text, ...(typeof value.from === "string" ? { from: value.from } : {}) };
+    else if (value !== undefined && value !== null) kept[owner] = { text: textsOf(value) };
+  }
+  return kept;
+}
+
+/** Keeps the text typed for an owner (an empty text: the operator erased it); `from`: the attempt sending it now. */
+function keepTyped(owner: string, text: string, from?: string) {
+  const { [owner]: _old, ...others } = typedDrafts();
+  setShared("console.typed", text.trim() ? { ...others, [owner]: { text, ...(from ? { from } : {}) } } : others);
+}
+
+/** Keeps a text the screen moves out of a field, unless the store holds that very text already (and what sent it). */
+function holdTyped(owner: string, text: string) {
+  if (typedDrafts()[owner]?.text !== text) keepTyped(owner, text);
+}
+
+/** The text kept for an owner; reading it never takes it out of the store. */
+function typedText(owner: string): string | undefined {
+  return typedDrafts()[owner]?.text;
+}
+
+/** The text an attempt sent arrived: it leaves the store, unless the operator typed after that attempt. */
+function forgetTyped(owner: string, from: string) {
+  if (typedDrafts()[owner]?.from === from) keepTyped(owner, "");
+}
+
+/** The operator throws away the text drawn for an owner: only that text, never one typed since. */
+function dropTyped(owner: string, text: string) {
+  const kept = typedDrafts()[owner]?.text;
+  if (kept !== undefined && sentText(kept) === sentText(text)) keepTyped(owner, "");
+}
+
+/**
+ * Retries acknowledged and not read back yet, shared by every copy: `acks[ticket]` is the turn of the acknowledgement,
+ * `turn` the shared clock; a reading of the ticket started at a later turn lifts it.
+ */
+interface Retried { turn: number; acks: Record<string, number> }
+function retriedNow(): Retried {
+  const raw = shared("console.retried");
+  const acks: Record<string, number> = {};
+  if (isRecord(raw) && isRecord(raw.acks)) for (const [id, turn] of Object.entries(raw.acks)) if (typeof turn === "number") acks[id] = turn;
+  return { turn: isRecord(raw) && typeof raw.turn === "number" ? raw.turn : 0, acks };
+}
+/** A new turn of the shared clock: taken at each reading of a ticket, and at each acknowledged retry. */
+function retryTurn(ack?: string): number {
+  const now = retriedNow();
+  const turn = now.turn + 1;
+  setShared("console.retried", { turn, acks: ack ? { ...now.acks, [ack]: turn } : now.acks });
+  return turn;
+}
+/**
+ * A reading of the ticket, started at `asked`, came back. Still blocked: the acknowledged retry before it is read back,
+ * another may go. Unblocked: the acknowledgement stays, so that no copy still drawing the old problem retries; the
+ * next reading that shows a problem again lifts it.
+ */
+function retryReadBack(id: string, asked: number, blocked: boolean) {
+  const now = retriedNow();
+  if (!blocked || (now.acks[id] ?? Infinity) >= asked) return;
+  const { [id]: _done, ...acks } = now.acks;
+  setShared("console.retried", { turn: now.turn, acks });
+}
+
+/** The tickets of a host as the page last published them (for the "+" menu). */
+function issuesOf(host: string): Pick<IssueSummary, "key" | "title" | "missionStage">[] {
+  const state = shared("console.state") as ConsoleState | undefined;
+  return state?.issuesByHost?.[host] ?? (state?.pilotHost === host ? state.pilotIssues : undefined) ?? [];
+}
+
+/** The owner of the set name typed for a folder deposited on a host. */
+export function briefOwner(host: string, folder: string): string {
+  return `brief:${host}#${folder}`;
+}
+
+/** Two texts for one conversation of Pilot: one typed before the reading, one kept for it since. */
+const TWO_DRAFTS = "Un autre texte attend déjà pour cette conversation : effacez l’un des deux avant d’envoyer.";
+
+/** The object of a Pilot text typed before any reading named a conversation. */
+export const PILOT_PENDING = "pending";
+
+/** The owner of the précision typed on a ticket's Demande page. */
+export function precisionOwner(ticket: string): string {
+  return `${ticket}#precision`;
+}
+
+/** The owner of a text typed for one conversation of Pilot on a host. */
+export function pilotOwner(host: string, object: string): string {
+  return `pilot:${host}#${object}`;
+}
+
+/** The précisions added to a ticket's request and not handed to Pilot yet, by ticket (`console.details`). */
+function detailsOf(ticket: string): string[] {
+  const all = shared("console.details");
+  const list = isRecord(all) ? all[ticket] : undefined;
+  return Array.isArray(list) ? list.map((one) => (typeof one === "string" ? one : textsOf(one))) : [];
+}
+
+function setDetails(ticket: string, list: string[]) {
+  const all = shared("console.details");
+  const { [ticket]: _old, ...others } = isRecord(all) ? all : {};
+  setShared("console.details", list.length ? { ...others, [ticket]: list } : others);
+}
+
+/** The channel of a reading of one ticket (`issues.show`): a reading older than the last applied never shows. */
+function issueChannel(host: string | undefined, key: string): string {
+  return `issue|${host ?? ""}|${key}`;
+}
+
+function readTicket(channel: string): number {
+  const started = startRead(writes(), channel);
+  setShared("console.writes", started.ledger);
+  return started.seq;
+}
+
+function readIsFresh(channel: string, seq: number): boolean {
+  const taken = takeRead(writes(), channel, seq);
+  if (taken.fresh) setShared("console.writes", taken.ledger);
+  return taken.fresh;
+}
+
+/** The entries on their way or unknown of one kind on a host. */
+function writesOn(host: string | undefined, kind: WriteKind): [string, WriteEntry][] {
+  return Object.entries(writes().writes).filter(([, entry]) => entry.kind === kind && entry.host === (host ?? ""));
+}
+
+/**
+ * The prompt's button: the arrow while a text can go (only once the last reading applied says `accepts: true`), a
+ * wait while a send is on its way, Relire while an unconfirmed send is unsettled (never the arrow again until a
+ * reading settles it).
+ */
+export function promptAction(input: { text: string; phase: "free" | "sending" | "unsettled"; accepts: boolean | undefined; rechecking: boolean }): "send" | "off" | "wait" | "recheck" {
+  if (input.phase === "sending" || input.rechecking) return "wait";
+  if (input.phase === "unsettled") return "recheck";
+  return input.text && input.accepts === true ? "send" : "off"; // never before a reading says forge accepts a message
+}
+
+/**
+ * What a reading says of an answer forge did not confirm: the answer recorded is this one (`mine`), someone else's
+ * (`other`), none yet (`open`: its result stays unknown, it may still be recorded), an answer recorded that cannot be
+ * compared (`unchecked`: a validation without the proposal it validated), or the request or question is no longer in
+ * the ticket (`unknown`). `expect`: what a validation sent, the proposal on screen at the click.
+ */
+export function settleAnswer(detail: Pick<MissionDetail, "development" | "questions">, action: string, payload: unknown, expect?: string): "mine" | "other" | "open" | "unchecked" | "unknown" {
+  const asked = payload as { requestId?: string; questionId?: string; text?: string };
+  const wanted = asked.text ?? expect;
+  const compared = (answer: string) => wanted === undefined ? "unchecked" as const : sameText(answer, wanted) ? "mine" as const : "other" as const;
+  if (action === "requests.answer") {
+    const request = detail.development?.requests.find((one) => one.id === asked.requestId);
+    if (!request) return "unknown";
+    return request.answer === undefined ? "open" : compared(request.answer);
+  }
+  const question = detail.questions.find((one) => one.id === asked.questionId);
+  if (!question) return "unknown";
+  if (question.answer !== undefined) return compared(question.answer);
+  return action === "questions.reply" && asked.text !== undefined && question.replies.some((reply) => sameText(reply, asked.text!)) ? "mine" : "open";
+}
+
+/** The "+" menu offers a brief deposit except while one is under way or its unconfirmed result is not read yet. */
+export function briefDepositOffered(state: string): boolean {
+  return !["picking", "naming", "sending", "checking", "unsettled"].includes(state);
+}
+
+/** "Le jeu est vide." only for a set whose files were read and are none. */
+export function briefEmptyShown(brief: { state: string; files: readonly unknown[]; listed?: boolean }): boolean {
+  return brief.state === "done" && brief.listed === true && brief.files.length === 0;
+}
+
+/** The terminal the shown layout's Pilot tab holds, if any. */
+export function pilotInLayout(tree: unknown): string | undefined {
+  const node = tree as { id?: unknown; content?: { terminal?: unknown }; children?: unknown[] } | null;
+  if (!node || typeof node !== "object") return undefined;
+  if (node.id === "console-pilot-term" && typeof node.content?.terminal === "string") return node.content.terminal;
+  const chat = (node.content as { props?: { terminal?: unknown } } | undefined)?.props?.terminal;
+  if (node.id === "console-pilot-chat" && typeof chat === "string") return chat; // Chat: the terminal its prompt types into
+  for (const child of node.children ?? []) {
+    const found = pilotInLayout(child);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** A click on PILOT: back to the console's page when it is selected, else Pilot's page when its terminal is known. */
+export function pilotTabClick(tab: "console" | "pilot", known: boolean): "console" | "pilot" | "none" {
+  return tab === "pilot" ? "console" : known ? "pilot" : "none";
+}
+
+/** Pilot's page in Chat (the terminal, then a composer) or Terminal (the terminal alone), remembered per project. */
+export type PilotMode = "chat" | "terminal";
+export type PilotModes = Record<string, PilotMode>;
+
+export function pilotMode(modes: PilotModes | undefined, host: string | undefined): PilotMode {
+  return modes?.[host ?? ""] === "terminal" ? "terminal" : "chat";
+}
+
+export function withPilotMode(modes: PilotModes | undefined, host: string | undefined, mode: PilotMode): PilotModes {
+  return { ...(modes ?? {}), [host ?? ""]: mode };
+}
+
+/** The small line under "Pilote": the project, then its control machine. */
+export function pilotLine(name: string, host: string | undefined): string {
+  return [name && name !== host ? name : "", host ? `machine de contrôle · ${host}` : "machine de contrôle"].filter(Boolean).join(" · ");
+}
+
+/** What the page copy tells the side menu and the tab strip (`shared`): enough to draw them, nothing to compute. */
+export interface ConsoleState {
+  projects: Project[] | null;
+  projectsStale: boolean;
+  /** Why the last inventory failed: the side menu says it (an error, or the last projects known). */
+  projectsError: string;
+  project: string | undefined;
+  page: string;
+  requested: string;
+  requestedHost: string | undefined;
+  missions: Mission[] | null;
+  hosts: [string, { up?: boolean; missionsError: string }][];
+  pilotHost: string | undefined;
+  pilotName: string;
+  /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
+  pilotIssues: Pick<IssueSummary, "key" | "title" | "missionStage">[];
+  /** The tickets of every host read, for a "+" menu opened from a conversation of another host than the page's. */
+  issuesByHost?: Record<string, Pick<IssueSummary, "key" | "title" | "missionStage">[]>;
+}
+
+/** A gesture of the side menu, carried out by the page copy. */
+export type NavGesture = { kind: "show"; page: "issues" | "development" } | { kind: "project"; host: string } | { kind: "open"; key: string; host: string | undefined };
+export type NavCommand = NavGesture & { seq: number };
+
+/** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
+export function pageLine(project: string, counts: readonly string[]): string {
+  return [project, ...counts].filter(Boolean).join(" · ");
+}
+
+/** Whether a project's Chat shows the terminal and the prompt because its conversation cannot be read (shared). */
+function pilotFallback(host: string | undefined): boolean {
+  return (shared("console.pilotFallback") as Record<string, boolean> | undefined)?.[host ?? ""] === true;
+}
+
+/** Why a project's conversation last failed to read (the engine's code, `shared`): the fallback's line depends on it. */
+function unreadCode(host: string | undefined): string | undefined {
+  return (shared("console.pilotUnread") as Record<string, string> | undefined)?.[host ?? ""];
+}
+
+function setUnreadCode(host: string | undefined, code: string | undefined) {
+  const { [host ?? ""]: _old, ...others } = (shared("console.pilotUnread") as Record<string, string> | undefined) ?? {};
+  if (_old === code) return;
+  setShared("console.pilotUnread", code ? { ...others, [host ?? ""]: code } : others);
+}
+
+/** "1 sous-tâche", "3 sous-tâches". */
+function subtasks(count: number): string {
+  return count === 1 ? "1 sous-tâche" : `${count} sous-tâches`;
+}
+type Tone = "todo" | "done" | "fixed" | "pending";
+
+/** Where a sub-task stands: the runtime's own status, and whether a request of it waits for the operator. */
+export type SubtaskState = "todo" | "running" | "waiting" | "done";
+
+export function subtaskState(ticket: Pick<PlanTicket, "id" | "status">, run: TicketRun | undefined, requests: readonly Request[]): SubtaskState {
+  if (ticket.status === "done") return "done";
+  if (requests.some((request) => request.ticketId === ticket.id && request.answer === undefined)) return "waiting";
+  if (ticket.status === "in-dev") return "running";
+  if (ticket.status === "ready") return "todo";
+  // No status (an older engine): what this machine observed.
+  return !run ? "todo" : run.steps.at(-1)?.endedAt ? "done" : "running";
+}
+
+/** What a fix fixes: its target's key, or none for an implementation. */
+export function fixTarget(ticket: Pick<PlanTicket, "kind" | "fixes">, tickets: readonly Pick<PlanTicket, "id" | "key">[]): string | undefined {
+  if (ticket.kind !== "fix" || !ticket.fixes) return undefined;
+  return tickets.find((candidate) => candidate.id === ticket.fixes)?.key ?? ticket.fixes;
+}
+
+/** "0 sous-tâche terminée sur 3", "3 sous-tâches terminées sur 3". */
+export function doneCount(states: readonly SubtaskState[]): string {
+  const done = states.filter((state) => state === "done").length;
+  return `${done} ${done > 1 ? "sous-tâches terminées" : "sous-tâche terminée"} sur ${states.length}`;
+}
+
+/** Whole minutes a step has taken; up to now while it runs. */
+function spent(step: TicketStep): number {
+  return Math.max(0, Math.round(((step.endedAt ? Date.parse(step.endedAt) : Date.now()) - Date.parse(step.startedAt)) / 60000));
+}
+
+/** "14:05". */
+function hour(date: string): string {
+  const at = new Date(date);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+/** A proposed answer in a conversation: muted once the operator wrote back, open while it waits, validated once kept. */
+export interface Proposal {
+  label: string;
+  text: string;
+  state: "old" | "open" | "validated";
+}
+
+/** A message of the agent: the question and its context, a proposal, or the line saying it is updating its proposal. */
+export interface AgentSaid {
+  from: "agent";
+  title?: string;
+  context?: string;
+  proposal?: Proposal;
+  waiting?: true;
+}
+
+/** What the operator wrote; `sent`: the answer the agent received, after which nothing more can be sent. */
+export interface MeSaid {
+  from: "me";
+  text: string;
+  sent?: true;
+}
+
+/** One message of a conversation (mockups etats/05, 05b, 08): the agent's on the left, the operator's on the right. */
+export type Said = AgentSaid | MeSaid;
+
+/**
+ * A question of Pilot as a conversation: its first proposal, then each reply of the operator followed by the
+ * proposal it brought back. Only the last proposal can still be validated; a validated question shows the answer kept.
+ */
+export function questionThread(question: Question): Said[] {
+  const first: AgentSaid = { from: "agent", title: question.text, ...(question.context ? { context: question.context } : {}) };
+  const said: Said[] = [first];
+  const label = (index: number) => (index === 0 ? "Réponse proposée" : "Réponse mise à jour");
+  let kept = false;
+  for (let index = 0; index < Math.max(question.proposals.length, question.replies.length); index++) {
+    const text = question.proposals[index];
+    if (text !== undefined) {
+      const last = index === question.proposals.length - 1 && question.replies.length <= index;
+      // Kept only when the answer is that proposal: the runtime records the operator's own text as the answer.
+      const validated = last && question.answer === text;
+      kept ||= validated;
+      const proposal: Proposal = { label: label(index), text, state: !last || question.answer !== undefined ? (validated ? "validated" : "old") : "open" };
+      if (index === 0) first.proposal = proposal;
+      else said.push({ from: "agent", proposal });
+    }
+    const reply = question.replies[index];
+    if (reply !== undefined) said.push({ from: "me", text: reply });
+  }
+  if (question.answer !== undefined && !kept) {
+    // An answer the proposals do not end on is the operator's own text: its bubble, never a proposal of Pilot.
+    const mine = said.at(-1);
+    if (mine?.from === "me" && mine.text === question.answer) mine.sent = true;
+    else said.push({ from: "me", text: question.answer, sent: true });
+  } else if (question.answer === undefined && question.replies.length > 0 && question.proposals.length <= question.replies.length) {
+    said.push({ from: "agent", waiting: true }); // Pilot has the operator's reply and is updating its proposal
+  }
+  return said;
+}
+
+/**
+ * An agent's request as a conversation (mockup etats/08): its question, the answer it recommends, then once answered
+ * the operator's bubble. The recommendation can be kept only while the request is open.
+ */
+export function requestThread(request: Request): Said[] {
+  const recommended = request.choices[0];
+  const asked: AgentSaid = { from: "agent", title: request.text, ...(request.context ? { context: request.context } : {}),
+    ...(recommended !== undefined ? { proposal: { label: "Réponse recommandée", text: recommended, state: request.answer === undefined ? "open" as const : "old" as const } } : {}) };
+  return request.answer === undefined ? [asked] : [asked, { from: "me", text: request.answer, sent: true }];
+}
+
+// A field keeps the placeholder it was created with: one field per placeholder.
+const FIELDS: Record<Field, string> = {
+  request: "Ajoutez une précision…",
+  answer: "Répondez à Pilot…",
+  again: "Écrivez encore, Pilot ajuste sa réponse…",
+  reply: "Répondez à l’exécuteur…",
+  pilot: "Écrivez à Pilote…",
+};
+
+const STAGES: [Stage, string][] = [["prepare", "Préparer"], ["develop", "Développer"], ["test", "Tester"], ["validate", "Valider"]];
+const STEPS = ["Demande", "Questions", "Spec", "Plan", "Développement"];
+// The runtime's requests all come from executors; the contract still names other agents.
+const ASKERS: Record<Request["from"], string> = { lead: "d’un agent", dev: "de l’exécuteur", reviewer: "du relecteur" };
+/** The name an agent signs its messages with. */
+const NAMES: Record<Request["from"], string> = { lead: "Agent", dev: "Exécuteur", reviewer: "Relecteur" };
+const CLEAR = "#00000000";
+
+function stageName(stage: Stage): string {
+  return STAGES.find(([key]) => key === stage)?.[1] ?? stage;
+}
+
+// What the engine may take (its report 6g, herdr/console/engine/forge.ts and cli.ts). Change them with the engine.
+/** One forge command: `run()` caps each at 30 s. */
+const FORGE_COMMAND = 30_000;
+/** The inventory of hosts (`forge team summary`): 60 s; the engine also runs it to pick the host when none is named. */
+const FORGE_INVENTORY = 60_000;
+/** Handing a ticket to Pilot (`forge pilot`): 180 s. */
+const FORGE_PILOT = 180_000;
+/** A message to Pilot (`forge pilot send`): 300 s, with hc's draft wait, startup retries and identity checks. */
+const FORGE_PILOT_SEND = 300_000;
+/** Reading a mission (`show()`): the ticket, then the team: two forge commands, 60 s. */
+const MISSION_READ = 2 * FORGE_COMMAND;
+/** An answer: the mission, forge answer, the mission again: 150 s (after a timed-out answer, one re-read instead). */
+const ANSWER = MISSION_READ + FORGE_COMMAND + MISSION_READ;
+/** Depositing a folder as a brief set (`forge briefs push`): 180 s (engine report 9). */
+const BRIEF_PUSH = 180_000;
+/** What the screen adds on top: starting the engine's process, parsing, a slow machine. */
+const MARGIN = 15_000;
+
+/**
+ * How long the screen waits for the engine, by action: beyond what the engine may legitimately take for it, so a
+ * timeout never cuts an action in its normal time. Without a host alias the engine first runs the inventory.
+ */
+export function engineTimeout(action: Action, withAlias = true): number {
+  const pick = withAlias || action === "projects.list" ? 0 : FORGE_INVENTORY;
+  if (action === "missions.create") return pick + FORGE_PILOT + MISSION_READ + MARGIN; // 240 s with an alias
+  if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 180 s with an alias
+  if (action === "pilot.send") return pick + FORGE_PILOT_SEND + MARGIN; // 300 s with an alias
+  if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 150 s
+  if (action === "projects.list") return FORGE_INVENTORY + MARGIN; // 60 s
+  if (action === "missions.show") return pick + MISSION_READ + MARGIN; // 60 s
+  return pick + FORGE_COMMAND + MARGIN; // a list, an issue, a retry: one forge command, 30 s
+}
+
+/**
+ * What a gesture's reply means: done, refused (a draft may come back), or not known yet: the engine says so
+ * (`outcome_unknown`, a write whose acknowledgement timed out) or the screen stopped waiting. Then the mission is read again.
+ */
+export function gestureOutcome(reply: Reply<Action>): "done" | "refused" | "unknown" {
+  if ("data" in reply) return "done";
+  return reply.error.code === "outcome_unknown" || timedOut(reply) ? "unknown" : "refused";
+}
+
+/** The discreet line under the projects when `projects.list` served the last aliases it saved. */
+export function projectsNote(stale: boolean): string {
+  return stale ? "liste des projets : la dernière connue" : "";
+}
+
+/** What the screen says when the engine did not answer in time: the action may still have happened. */
+export const TIMED_OUT = "Le moteur n’a pas répondu à temps : le résultat n’est pas encore connu.";
+
+/** A reply that is the screen's own timeout, not the engine's refusal. */
+export function timedOut(reply: Reply<Action>): boolean {
+  return "error" in reply && reply.error.message === TIMED_OUT;
+}
+
+/** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry"];
+
+/** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
+export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
+
+/** What the screen says when the engine's `data` for a write is not the success its contract writes. */
+export const ODD_SUCCESS = "Le moteur a rendu un succès d’une forme inattendue : le résultat n’est pas connu.";
+
+const STAGE_NAMES = ["prepare", "develop", "test", "validate"];
+
+/**
+ * Whether a write's `data` is the success its contract writes (herdr/console/engine/contract.ts, `Results`), for the
+ * target it was asked for: `null` for `pilot.send` and `tickets.retry`; the mission of the ticket asked, with its stage,
+ * for an answer and an opening; the set on the host asked, with `pilotNotified` absent or false, for a deposit. Any other
+ * form (`{"data": false}`, a field missing, another ticket) is no success: its result is unknown.
+ */
+export function contractSuccess(action: Action, payload: unknown, data: unknown): boolean {
+  const asked = (isRecord(payload) ? payload : {}) as { host?: unknown; issueKey?: unknown; questionId?: unknown; requestId?: unknown; folder?: unknown; name?: unknown };
+  const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
+  const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
+    && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
+  if (action === "pilot.send" || action === "tickets.retry") return data === null;
+  if (action === "missions.create") return mission(data);
+  if (action === "requests.answer") {
+    // The mission as the contract writes it (`MissionDetail`), and the request asked as a whole `Request`.
+    const request = (one: unknown) => isRecord(one) && one.id === asked.requestId && ["lead", "dev", "reviewer"].includes(one.from as string)
+      && typeof one.text === "string" && typeof one.context === "string" && Array.isArray(one.choices) && one.choices.every((choice) => typeof choice === "string");
+    return mission(data) && Array.isArray(data.questions) && Array.isArray(data.details) && isRecord(data.development)
+      && Array.isArray(data.development.tickets) && Array.isArray(data.development.requests) && data.development.requests.some(request);
+  }
+  if (action === "questions.reply" || action === "questions.validate") {
+    return mission(data) && Array.isArray(data.questions) && data.questions.some((one) => isRecord(one) && one.id === asked.questionId);
+  }
+  if (action === "briefs.push") {
+    // The set asked: the name given, else the folder's in lower case, as forge derives it (`depositBrief`).
+    const set = typeof asked.name === "string" && asked.name ? asked.name : typeof asked.folder === "string" ? setOfFolder(asked.folder) : undefined;
+    return isRecord(data) && typeof data.host === "string" && typeof data.set === "string" && data.set !== "" && sameHost(data)
+      && (set === undefined || data.set === set) && (data.pilotNotified === undefined || data.pilotNotified === false);
+  }
+  return true;
+}
+
+/** The set forge makes of a folder without a name: its last part in lower case. */
+export function setOfFolder(folder: string): string {
+  return (folder.replace(/\/+$/, "").split("/").at(-1) ?? "").toLowerCase();
+}
+
+/**
+ * A write's success envelope exactly as the contract writes it (`Reply`): `data` alone for `pilot.send`, else `data` with
+ * at most `problems` (strings) and `stale: true`; never beside an `error`, nor with any other member.
+ */
+export function successEnvelope(action: Action, reply: Record<string, unknown>): boolean {
+  const allowed = action === "pilot.send" ? ["data"] : ["data", "problems", "stale"];
+  return "data" in reply && Object.keys(reply).every((name) => allowed.includes(name))
+    && (reply.problems === undefined || (Array.isArray(reply.problems) && reply.problems.every((one) => typeof one === "string")))
+    && (reply.stale === undefined || reply.stale === true);
+}
+
+/** A reply as the contract writes it: data, or an error with its code and message. */
+function isReply(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if ("data" in value) return true;
+  return isRecord(value.error) && typeof value.error.code === "string" && typeof value.error.message === "string";
+}
+
+async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
+  const started = Date.now();
+  const timeout = engineTimeout(action, typeof (payload as { host?: unknown }).host === "string");
+  const write = WRITES.includes(action);
+  let stdout: string;
+  try {
+    const { engine } = props() as { engine: string };
+    ({ stdout } = await exec("sh", [engine, action, JSON.stringify(payload)], { timeout }));
+  } catch {
+    // exec rejects on its timeout as on any failure to run: the time spent tells them apart.
+    if (Date.now() - started >= timeout - 1000) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };
+    // A write whose process could not be run or was killed may still have happened: its result is not known.
+    return { error: write ? { code: "outcome_unknown", message: UNREADABLE_WRITE } : { code: "failed", message: "Console n’a pas pu lire la réponse de son moteur." } };
+  }
+  let reply: unknown;
+  try {
+    reply = JSON.parse(stdout);
+  } catch {
+    reply = undefined;
+  }
+  // A write's success only in the exact form its contract writes: any other `data` leaves its result unknown.
+  if (isReply(reply) && write && "data" in (reply as object)
+    && (!successEnvelope(action, reply as Record<string, unknown>) || !contractSuccess(action, payload, (reply as { data: unknown }).data))) {
+    return { error: { code: "outcome_unknown", message: ODD_SUCCESS } };
+  }
+  if (isReply(reply)) return reply as Reply<A>;
+  // Empty output, unreadable JSON, a shape that is no reply: a refusal only when the engine says so, never by default.
+  return { error: write ? { code: "outcome_unknown", message: UNREADABLE_WRITE } : { code: "failed", message: "Console n’a pas pu lire la réponse de son moteur." } };
+}
+
+export default class Console extends View {
+  page: Page = "issues";
+  issues: IssueSummary[] | null = null;
+  issuesError = "";
+  missions: Mission[] | null = null;
+  missionsError = "";
+  /**
+   * What each host's lists said, by host ("" for the only host of an older engine): each host is read on its own,
+   * shown as soon as it answers, and read again on the timer, so a host that comes back appears by itself.
+   */
+  hostLists = new Map<string, HostLists>();
+  /** The readings on their way ("issues:host", "missions:host", "projects"): one at a time each. */
+  inflight = new Set<string>();
+  ticks = 0;
+  /** One project per host (`projects.list`); null until read. */
+  projects: Project[] | null = null;
+  projectsError = "";
+  /** The projects are the last aliases the engine saved: its discovery failed this time. */
+  projectsStale = false;
+  /** The project whose issues and missions the Issues and Development pages show; none: the first reachable. */
+  project: string | undefined = undefined;
+  /** What forge said about its lists as a whole (`problems` beside `data`), shown even when a list is empty. */
+  issuesProblems: string[] = [];
+  missionsProblems: string[] = [];
+  opens = 0;
+  requested = "";
+  issue: IssueDetail | null = null;
+  /** Why the issue could not be read. */
+  issueError = "";
+  /** Why the operator's last gesture failed; shown in the composer. */
+  requestError = "";
+  /** The open mission as the engine knows it: Pilot's questions and the answers. */
+  detail: MissionDetail | null = null;
+  /** The step the operator chose to look at; none: the one the preparation has reached. */
+  tab: Tab | "" = "";
+  /** Orders the engine's answers about a mission's stage; see `staged`. */
+  clock = 0;
+  stamps = new Map<string, number>();
+  /** The sub-task the operator is looking at; none: the overview of the step. */
+  ticket = "";
+  /** How many times the operator chose a step: a gesture's answer never undoes a choice made meanwhile. */
+  choices = 0;
+  /**
+   * The delivery of each ticket (host and key): the gesture starting, its error, its terminals, the reading under way
+   * (its stack state and mark file) and the stack state whose reading ended well. Nothing of it leaks to another ticket.
+   */
+  deliveries = new Map<string, { starting?: "fetch" | "ship"; error?: string; terminals: { fetch?: string; ship?: string } }>();
+  /** The host of the ticket on screen, as its list gave it; none with a single host. */
+  requestedHost: string | undefined = undefined;
+  /** The agent's request the operator chose to look at; none: the first one still open. */
+  asked = "";
+  /** `asked` was chosen on purpose (a click, the answer just sent): shown even once answered, until a new request comes. */
+  askedExplicit = false;
+  /** The operator stepped away from a request's conversation to see the board and the report; back with "Répondre". */
+  away = false;
+  /** The question the operator chose to look at; none: the first one still open. */
+  viewing = "";
+  inputs: Partial<Record<Field, InputState>> = {};
+  /** The request or question each answer field shows now, as last drawn: what a text typed in it is for. */
+  shown: Partial<Record<Field, DraftTarget>> = {};
+  /** The ticket whose Demande page last drew the précision field, and the ticket the field's text was typed for. */
+  shownRequest = "";
+  requestFor: string | undefined = undefined;
+  /** The attempt whose text a field holds untouched since it was sent or taken up: only that attempt's arrival empties it. */
+  fieldFrom: Partial<Record<Field, string>> = {};
+  /** The text the store kept for a field's addressee when this field was last in step with it (written or taken back here). */
+  keptSeen: Partial<Record<Field, string>> = {};
+  /** The tickets whose retry forge acknowledged, with the clock of that answer: no other retry before a reading asked after it. */
+  /** Counts the brief deposits of this copy: a late answer of an earlier one never writes over a later one's lines. */
+  briefTurn = 0;
+  /** The "+" menu: the brief deposit under way or its result (a set's files), told plainly. */
+  brief: {
+    state: "idle" | "picking" | "naming" | "sending" | "checking" | "unsettled" | "done" | "unknown" | "refused"; text: string; files: { path: string; bytes: number; text: boolean }[];
+    folder?: string; notice?: string;
+    /** The set's files were read (an empty list then means an empty set). */
+    listed?: boolean;
+    /** `unsettled`: the set to read again before another deposit, on its host. */
+    set?: string; host?: string;
+  } = { state: "idle", text: "", files: [] };
+  /** The set name of a brief whose folder name is not one: proposed, editable before the deposit. */
+  briefName: InputState | null = null;
+  /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
+  confirmFresh = "";
+  /** What the Pilot field last held as this copy knows it (typed, or put back by the screen); undefined: not known. */
+  pilotSeen = "";
+  /** Herdr removed this copy (another one replaces it): its late answers still land, its fields write nothing. */
+  closed = false;
+  /** The owner the Pilot field's text was last kept under by this copy. */
+  pilotHeld: string | undefined = undefined;
+  confirmHost = "";
+  /**
+   * The conversation this copy last drew (its host and UUID, null: none named): what the operator sees, as distinct from
+   * the last one a poll read. A keystroke binds the text to it; a reading that names another waits for the next drawing.
+   */
+  drawnTalk: { host: string; conversation: string | null } | undefined = undefined;
+  /** Pilot's conversation as the engine last gave it, or why it could not be read. */
+  pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[] } | null = null;
+  conversationError = "";
+  chatScroll: ScrollHandle | null = null;
+  /** What the operator sent from here and no reading has given back yet. */
+  pendingSends: PendingSend[] = [];
+  /** Ticks between two readings of the conversation, and ticks left before the next one. */
+  pollEvery = 1;
+  pollWait = 0;
+  /** Which part of the window this copy draws (`props().part`). */
+  part: Part = undefined;
+  /** The last side-menu gesture carried out, and the last state told to the other copies. */
+  handled = 0;
+  told = "";
+  /** The request or question each field's text was typed for: what Envoyer sends to, whatever is on screen meanwhile. */
+  drafts: Partial<Record<Field, DraftTarget>> = {};
+  /** Why the mission could not be read. */
+  detailError = "";
+  sends = 0;
+  /** The opening whose mission is being read: one reading at a time, so a slow one is never overtaken. */
+  reading = 0;
+  /** The conversation is being read again for an unconfirmed send (Relire): only what the prompt shows meanwhile. */
+  rechecking = false;
+  /** This copy's readings of Pilot's conversation on their way: at most one, but for one asked by a write's answer. */
+  pilotReads = 0;
+  /** The host a Pilot draft was typed for, without an alias of the copy's own: the conversation shown then. */
+  draftHost = "";
+  /**
+   * The conversation of Pilot a draft was typed for: the UUID of the conversation shown at the keystroke, null when the
+   * reading shown named none; undefined while the field is empty, or while nothing was read yet.
+   */
+  draftConversation: string | null | undefined = undefined;
+  /**
+   * The text this copy put in its field before its own first reading (taken back from the store or the ledger): if that
+   * reading shows another conversation, the text leaves the field for the panel of earlier conversations.
+   */
+  provisional: string | undefined = undefined;
+  /** A text typed before any reading: the reading that names its conversation is on its way (no second one). */
+  binding = false;
+  /** The hosts whose forge refused a conditional send (`pilot_conversation_unavailable`), with its words: no chat send there. */
+  unconditional = new Map<string, string>();
+  /** The ledger's texts this copy already took up into a field, and the arrivals whose field it already emptied. */
+  adopted = new Set<string>();
+  cleared = new Set<string>();
+  /** The ledger was looked at once: arrivals older than this copy never empty what is typed in it. */
+  synced = false;
+  /** The fields whose text this copy took back from the store and the operator has not touched since. */
+  untouched: Partial<Record<Field, true>> = {};
+
+  init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
+    if (checking()) return;
+    this.part = (props() as { part?: Part }).part;
+    // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
+    if (this.part === "pilot-composer" || this.part === "pilot-chat") {
+      const input = InputState.new({ placeholder: FIELDS.pilot });
+      this.watch("pilot", input); // a draft belongs to the conversation shown as it is typed
+      this.inputs.pilot = input;
+      if (this.part === "pilot-composer") {
+        // The fallback of Chat: the conversation is tried again every 30 s while Pilot's page is on screen.
+        cx.timer.every(30_000, (cx) => { if (shared("console.tab") === "pilot") this.probePilot(cx); });
+      }
+      if (this.part === "pilot-chat") {
+        this.chatScroll = ScrollHandle.new();
+        // Read while Pilot's page is on screen; its copy stays alive (and its timer runs) while hidden.
+        cx.timer.every(3000, (cx) => {
+          if (shared("console.tab") !== "pilot") return;
+          if (--this.pollWait <= 0) this.readPilot(cx);
+        });
+        this.readPilot(cx);
+      }
+      return;
+    }
+    if (this.part === "pilot-menu") {
+      this.briefName = InputState.new({ placeholder: "design-notes" });
+      this.watch("brief", this.briefName);
+      return;
+    }
+    if (this.part === "nav" || this.part === "tabs" || this.part === "pilot-head") return;
+    this.handled = (shared("console.command") as NavCommand | undefined)?.seq ?? 0; // never replay an older gesture
+    cx.spawn(async (cx) => {
+      for (;;) {
+        if ((await nextCommand()) === "sync") this.takeCommand(cx);
+      }
+    });
+    for (const field of Object.keys(FIELDS) as Field[]) {
+      const input = InputState.new({ placeholder: FIELDS[field] });
+      this.watch(field, input); // the button changes role with the field
+      this.inputs[field] = input;
+    }
+    // Pilot answers in its own time, and the missions move on by themselves: the window reads both again
+    // at each tick, so whatever the order of the engine's answers, what is shown is at most one tick late.
+    cx.timer.every(3000, (cx) => {
+      this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden
+      if (this.page === "request" && this.detail?.development) cx.notify(); // the time spent goes on
+      this.follow(cx);
+      this.ticks++;
+      // The missions at each tick; the issues and the projects less often, a host that failed at each tick.
+      if (this.ticks % 10 === 0 || this.projectsError) this.loadProjects(cx);
+      this.relist(cx);
+      for (const host of this.hosts()) if (this.ticks % 5 === 0 || this.hostLists.get(host ?? "")?.up === false) this.readIssues(host, cx);
+    });
+    this.refresh(cx);
+  }
+
+  /** Each keystroke in a field: its text is bound to what the field shows now, and kept (`typed`); then drawn again. */
+  watch(field: Field | "brief", input: Pick<InputState, "on">) {
+    if (field === "brief") {
+      // The set name typed for a folder: kept in the shared store at once, under its host and folder, until deposited or cancelled.
+      input.on("change", (_event, cx) => {
+        const folder = this.brief.folder;
+        if (this.brief.state === "naming" && folder && this.briefName) keepTyped(briefOwner(this.brief.host ?? "", folder), this.briefName.value());
+        cx.notify();
+      });
+      return;
+    }
+    input.on("change", (_event, cx) => {
+      this.typed(field);
+      cx.notify();
+    });
+  }
+
+  /**
+   * A keystroke in a field. The text belongs to the target the field showed when it was typed (a request or question, a
+   * ticket's précision, a conversation of Pilot), never to one a reading or a click puts there before the next drawing;
+   * it is kept in the shared store at once. An emptied field is the operator's own erasing of that text.
+   */
+  typed(field: Field) {
+    const input = this.inputs[field];
+    if (!input) return;
+    let value = input.value();
+    /**
+     * Typed into a field this copy shows empty while the store keeps a text for that owner (written in another copy, not
+     * drawn here yet): the kept text is never overwritten; it comes first in the field, the new keystrokes after it.
+     */
+    const behind = (owner: string | undefined) => {
+      const kept = owner ? typedDrafts()[owner] : undefined;
+      if (!kept || !value.trim() || sentText(kept.text) === "" || sentText(value).startsWith(sentText(kept.text))) return;
+      value = `${kept.text}\n${value}`;
+      input.set_value(value);
+    };
+    if (field === "pilot" && this.pilotSeen === "") behind(this.pilotOwnerNow());
+    else if (field === "request" && !this.requestFor) behind(this.shownRequest ? precisionOwner(this.shownRequest) : undefined);
+    else if (field !== "pilot" && field !== "request" && !this.drafts[field]) behind(this.shown[field] ? draftOwner(this.shown[field]!) : undefined);
+    const from = this.fieldFrom[field];
+    delete this.fieldFrom[field]; // typed after any attempt: no arrival of it empties this text
+    delete this.untouched[field];
+    // The operator erased the text this field held from an attempt that came back: it never comes back in another copy.
+    if (!value.trim()) {
+      const key = field === "pilot" ? this.pilotKey() : this.drafts[field] ? draftKey(this.drafts[field]!) : null;
+      const draft = key ? writes().drafts[key] : undefined;
+      if (key && draft && (draft.attempt === from || this.adopted.has(`d:${draft.attempt}`))) editWrites((ledger) => dropDraft(ledger, key, draft.attempt));
+    }
+    if (field === "pilot") {
+      this.provisional = undefined; // the operator's own text now
+      // Emptied: the operator erases the text this field held; a field already empty erases nobody's text.
+      // The owner this field's text was kept under, as long as the store still keeps that very text there: an edit or an
+      // erasing goes to it, whatever host or conversation the page shows since.
+      const prior = this.pilotSeen;
+      // A field empty until this keystroke is for the conversation drawn: no longer bound to the host of an earlier
+      // send still unsettled (that send keeps its own way out, on its host).
+      if (!prior.trim() && !(props() as { host?: string }).host && this.draftHost && this.shownHost() && this.draftHost !== this.shownHost()) {
+        this.draftHost = "";
+        this.draftConversation = undefined;
+      }
+      // A text typed before any host was known may have moved under its host since (`settlePending`, in any copy).
+      const known = this.pilotHeld === pilotOwner("", PILOT_PENDING) && !typedDrafts()[this.pilotHeld] ? pilotOwner(this.shownHost() || "", PILOT_PENDING) : this.pilotHeld;
+      const kept = known ? typedDrafts()[known] : undefined;
+      const held = prior.trim() && kept && sentText(kept.text) === sentText(prior) ? known : undefined;
+      // Another text kept for the owner of the moment, never shown in this field (its own text was erased from the panel
+      // of other texts): neither overwritten nor erased from here; this field's text waits apart, as a second draft.
+      const now = this.pilotOwnerNow();
+      const other = typedDrafts()[now];
+      const foreign = !held && prior.trim() !== "" && other !== undefined && !sameText(sentText(other.text), sentText(prior));
+      const owner = held ?? (foreign ? pilotOwner(/^pilot:([^#]*)#/.exec(now)?.[1] ?? "", PILOT_PENDING) : now);
+      // Emptied: the operator erases the text this field held; a field already empty erases nobody's text.
+      if (!value.trim() && prior !== "" && !foreign) keepTyped(owner, "");
+      this.pilotSeen = value;
+      this.pilotBound(); // binds the conversation shown (or lets it go once empty)
+      if (value.trim()) keepTyped(this.pilotHeld = owner, value);
+      else this.pilotHeld = undefined;
+      return;
+    }
+    if (field === "request") {
+      if (!value.trim()) {
+        if (this.requestFor) keepTyped(precisionOwner(this.requestFor), "");
+        this.requestFor = undefined;
+        return;
+      }
+      this.requestFor ??= this.shownRequest || undefined;
+      if (this.requestFor) keepTyped(precisionOwner(this.requestFor), value);
+      return;
+    }
+    // The store keeps a newer text for this addressee than the one this field was last in step with (typed in another
+    // window since): this field's keystrokes never write over it; that text comes first, in sight, the keystrokes after it.
+    const newer = (owner: string) => {
+      const kept = typedDrafts()[owner];
+      const seen = this.keptSeen[field];
+      return kept && seen !== undefined && kept.text !== seen ? kept.text : undefined;
+    };
+    if (!value.trim()) {
+      const bound = this.drafts[field];
+      if (bound && newer(draftOwner(bound)) === undefined) keepTyped(draftOwner(bound), "");
+      delete this.drafts[field];
+      delete this.keptSeen[field];
+      return;
+    }
+    if (!this.drafts[field] && this.shown[field]) this.drafts[field] = this.shown[field];
+    const bound = this.drafts[field];
+    if (!bound) return;
+    const other = newer(draftOwner(bound));
+    if (other !== undefined && !sentText(value).includes(sentText(other))) {
+      value = `${other}\n${value}`;
+      input.set_value(value);
+    }
+    keepTyped(draftOwner(bound), value);
+    this.keptSeen[field] = value;
+  }
+
+  /**
+   * The conversation this copy shows on a host, from its own drawing or its own last reading (drawn at once); undefined
+   * when it has shown none there: a conversation another copy read is never one the operator saw here.
+   */
+  seenConversation(host: string): string | null | undefined {
+    if (this.drawnTalk && this.drawnTalk.host === host) return this.drawnTalk.conversation;
+    if (this.pilotTalk && this.pilotTalk.host === host) return this.pilotTalk.conversation ?? null;
+    return undefined;
+  }
+
+  /** The host of the conversation this copy has drawn (what the operator sees), else of the one it last read. */
+  shownHost(): string {
+    return this.drawnTalk?.host || this.pilotTalk?.host || "";
+  }
+
+  /** The owner of the Pilot field's text as it is bound now, without binding anything. */
+  pilotOwnerNow(): string {
+    const host = (props() as { host?: string }).host || this.draftHost || this.shownHost() || this.pilotHostOf() || "";
+    // The conversation this copy has drawn on that host: a copy that has drawn none keeps the text pending (never bound to
+    // a conversation the operator has not seen here).
+    const conversation = host ? (this.draftConversation !== undefined ? this.draftConversation : this.seenConversation(host)) : undefined;
+    // Typed before any reading: kept at once all the same, for the host (or none yet), until a reading names the conversation.
+    return conversation === undefined ? pilotOwner(host, PILOT_PENDING) : pilotOwner(host, conversationObject(conversation));
+  }
+
+  /**
+   * A text typed before any reading named the conversation (`PILOT_PENDING`) belongs to the first conversation this
+   * copy shows on its host: moved there in the store, unless a text is kept for that conversation already.
+   */
+  settlePending() {
+    const own = (props() as { host?: string }).host;
+    const host = own || this.draftHost || this.shownHost() || "";
+    const conversation = host ? this.seenConversation(host) : undefined;
+    if (conversation === undefined) return;
+    const owner = pilotOwner(host, conversationObject(conversation));
+    // A text typed before any host was known waits under this host (shown in the panel of other texts if it cannot move).
+    const homeless = typedDrafts()[pilotOwner("", PILOT_PENDING)];
+    if (homeless && !typedDrafts()[pilotOwner(host, PILOT_PENDING)]) {
+      keepTyped(pilotOwner("", PILOT_PENDING), "");
+      keepTyped(pilotOwner(host, PILOT_PENDING), homeless.text, homeless.from);
+      if (this.pilotHeld === pilotOwner("", PILOT_PENDING)) this.pilotHeld = pilotOwner(host, PILOT_PENDING); // the field still holds it
+    }
+    const arrived = writes().arrived[writeKey({ host, kind: "message", object: conversationObject(conversation) }) ?? ""];
+    for (const pending of [pilotOwner(host, PILOT_PENDING), pilotOwner("", PILOT_PENDING)]) {
+      const one = typedDrafts()[pending];
+      if (!one) continue;
+      // The very text that arrived in that conversation, from the attempt that sent it (another copy's): delivered, it does
+      // not come back. The same words typed after it are a new text: never erased by their likeness.
+      if (arrived && one.from === arrived.attempt && sameText(arrived.text, sentText(one.text))) {
+        keepTyped(pending, "");
+        continue;
+      }
+      const kept = typedDrafts()[owner];
+      if (kept && !sameText(sentText(kept.text), sentText(one.text))) continue; // two texts: the pending one waits, never overwrites
+      keepTyped(pending, "");
+      if (!kept) keepTyped(owner, one.text, one.from);
+      if (this.pilotHeld === pending) this.pilotHeld = owner;
+    }
+  }
+
+  /**
+   * The pending owner this field's text is still kept under (typed before any reading, and unable to take its
+   * conversation's place because another text is kept there); undefined once it moved, or for any other text.
+   */
+  heldPending(): string | undefined {
+    const held = this.pilotHeld;
+    return held?.endsWith(`#${PILOT_PENDING}`) && typedDrafts()[held] !== undefined && sameText(sentText(typedDrafts()[held]!.text), sentText(this.inputs.pilot?.value() ?? "")) ? held : undefined;
+  }
+
+  /**
+   * A copy without alias that now shows another host's conversation than the one its text was typed for: the text stays
+   * kept for that host (the store), the field takes the shown host's own draft; nothing goes to a host not on screen.
+   */
+  parkOtherHost() {
+    if ((props() as { host?: string }).host) return;
+    const showing = this.shownHost();
+    if (!showing || !this.draftHost || showing === this.draftHost) return;
+    const input = this.inputs.pilot;
+    if (writeState(writes(), this.pilotKey(), Date.now()) !== "free") return; // its send settles first, on its own host
+    const value = input?.value() ?? "";
+    // Kept already under the owner it was typed for (a text typed before any reading, placed since): never a second copy.
+    const kept = this.pilotHeld ? typedDrafts()[this.pilotHeld] : undefined;
+    const keptHere = kept !== undefined && sameText(sentText(kept.text), sentText(value));
+    if (value.trim() && !keptHere && !typedDrafts()[this.pilotOwnerNow()]) holdTyped(this.pilotOwnerNow(), value);
+    input?.set_value("");
+    this.pilotSeen = "";
+    this.pilotHeld = undefined;
+    this.draftHost = "";
+    this.draftConversation = undefined;
+    delete this.fieldFrom.pilot;
+    delete this.untouched.pilot;
+  }
+
+  /**
+   * The Pilot field holds the store's latest text for its owner: a text sent from another copy since, or corrected in
+   * another copy, is no longer this field's to send.
+   */
+  pilotFieldLive(): boolean {
+    const value = this.inputs.pilot?.value() ?? "";
+    // A text still pending while another text is kept for the conversation shown: two drafts, the operator chooses.
+    if (this.heldPending() !== undefined) return false;
+    const kept = typedDrafts()[this.pilotOwnerNow()];
+    return kept !== undefined && sentText(kept.text) === sentText(value);
+  }
+
+  refresh(cx: Spawner) {
+    this.loadProjects(cx);
+    for (const host of this.hosts()) this.readIssues(host, cx);
+    this.relist(cx);
+  }
+
+  hosts(): (string | undefined)[] {
+    // The fallback without a host only for an engine that has no projects: any other failure (a timeout, a host that
+    // does not answer) would start the same inventory again.
+    return hostsToRead(this.projects, withoutInventory(this.projectsError));
+  }
+
+  loadProjects(cx: Spawner) {
+    if (this.inflight.has("projects")) return;
+    this.inflight.add("projects");
+    cx.spawn(async (cx) => {
+      const projects = await call("projects.list", {});
+      this.inflight.delete("projects");
+      this.projectsError = "error" in projects ? projects.error.message : "";
+      // Discovery failed and the engine served the aliases it saved: each known host keeps being read by its alias.
+      this.projectsStale = "data" in projects && projects.stale === true;
+      const first = this.projects === null;
+      // A project already known keeps being read by its alias, whatever the inventory says this time.
+      if ("data" in projects) this.projects = mergeProjects(this.projects, projects.data);
+      if (!this.projects?.some((project) => project.host === this.project)) this.project = this.projects?.find((project) => project.reachable)?.host ?? this.projects?.[0]?.host;
+      if (first) { // the hosts are known: read each of them now
+        for (const host of this.hosts()) this.readIssues(host, cx);
+        this.relist(cx);
+      }
+      cx.notify();
+    });
+  }
+
+  listsOf(host: string | undefined): HostLists {
+    let lists = this.hostLists.get(host ?? "");
+    if (!lists) this.hostLists.set(host ?? "", (lists = { issues: null, issuesError: "", issuesProblems: [], missions: null, missionsError: "", missionsProblems: [] }));
+    return lists;
+  }
+
+  /** All hosts' issues and missions together, each with its host: what the menu and the pages filter. */
+  rebuild() {
+    const all = [...this.hostLists.values()];
+    this.issues = all.some((lists) => lists.issues) ? all.flatMap((lists) => lists.issues ?? []) : null;
+    this.missions = all.some((lists) => lists.missions) ? all.flatMap((lists) => lists.missions ?? []) : null;
+    this.issuesError = all.length && all.every((lists) => lists.issuesError) ? all.map((lists) => lists.issuesError).join(" · ") : "";
+    this.missionsError = all.length && all.every((lists) => lists.missionsError) ? all.map((lists) => lists.missionsError).join(" · ") : "";
+    this.issuesProblems = all.flatMap((lists) => lists.issuesProblems);
+    this.missionsProblems = all.flatMap((lists) => lists.missionsProblems);
+  }
+
+  readIssues(host: string | undefined, cx: Spawner) {
+    const name = `issues:${host ?? ""}`;
+    if (this.inflight.has(name)) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const reply = await call("issues.list", host ? { host } : {});
+      this.inflight.delete(name);
+      const lists = this.listsOf(host);
+      lists.up = !("error" in reply);
+      lists.issuesError = "error" in reply ? reply.error.message : "";
+      if ("data" in reply) {
+        lists.issues = reply.data.map((issue) => ({ ...issue, host: issue.host ?? host }));
+        lists.issuesProblems = reply.problems ?? [];
+      }
+      this.rebuild();
+      cx.notify();
+    });
+  }
+
+  /** Reads the missions of every host again, each on its own. */
+  relist(cx: Spawner) {
+    for (const host of this.hosts()) this.readMissions(host, cx);
+  }
+
+  readMissions(host: string | undefined, cx: Spawner) {
+    const name = `missions:${host ?? ""}`;
+    if (this.inflight.has(name)) return;
+    this.inflight.add(name);
+    const asked = ++this.clock;
+    cx.spawn(async (cx) => {
+      const reply = await call("missions.list", host ? { host } : {});
+      this.inflight.delete(name);
+      const lists = this.listsOf(host);
+      lists.up = !("error" in reply);
+      lists.missionsError = "error" in reply ? reply.error.message : "";
+      // A mission whose stage was given by a later answer keeps it: this list was read before.
+      if ("data" in reply) {
+        lists.missionsProblems = reply.problems ?? [];
+        lists.missions = reply.data.map((one) => {
+          const mission = { ...one, host: one.host ?? host };
+          const id = ticketId(mission.host, mission.issueKey);
+          const known = this.mission(mission.issueKey, mission.host);
+          if (known && asked < (this.stamps.get(id) ?? 0)) return { ...mission, stage: known.stage };
+          this.stamps.set(id, asked);
+          return mission;
+        });
+      }
+      this.rebuild();
+      cx.notify();
+    });
+  }
+
+  /** A host is up when its last reading answered; until then, as `projects.list` said. */
+  hostUp(project: Project): boolean {
+    return this.hostLists.get(project.host)?.up ?? project.reachable;
+  }
+
+  mission(key: string, host: string | undefined): Mission | undefined {
+    return this.missions?.find((mission) => mission.issueKey === key && (mission.host ?? "") === (host ?? ""));
+  }
+
+  /** A project's name; with a single host and no project known, nothing. */
+  projectName(host: string | undefined): string {
+    return this.projects?.find((project) => project.host === host)?.name ?? host ?? this.projects?.[0]?.name ?? "";
+  }
+
+  /** The freshest stage known for a mission: the list's when the list read it after the detail, else the detail's. */
+  freshStage(detail: MissionDetail): Stage {
+    return this.mission(detail.issueKey, detail.host)?.stage ?? detail.stage;
+  }
+
+  /** The ticket on screen, as the screen keeps it. */
+  here(): string {
+    return ticketId(this.requestedHost, this.requested);
+  }
+
+  /** The host to send with each action about the ticket on screen. */
+  onHost(): { host?: string } {
+    const host = this.requestedHost ?? this.detail?.host;
+    return host ? { host } : {};
+  }
+
+  show(page: "issues" | "development", cx: Context) {
+    this.page = page;
+    this.refresh(cx);
+    cx.notify();
+  }
+
+  open(key: string, cx: Context, host?: string) {
+    const turn = ++this.opens;
+    this.page = "request";
+    this.requested = key;
+    this.requestedHost = host;
+    this.issue = null;
+    this.issueError = "";
+    this.requestError = "";
+    this.detail = null;
+    this.detailError = "";
+    this.tab = "";
+    this.viewing = "";
+    this.asked = "";
+    this.askedExplicit = false;
+    this.away = false;
+    this.ticket = "";
+    // A text typed for a request, a question or the précision of the ticket left is kept for it (`console.typed`); the
+    // fields start empty, and what the ledger or the store holds for this ticket comes back into them at the next drawing.
+    this.clear();
+    const precision = this.inputs.request?.value() ?? "";
+    if (precision.trim() && this.requestFor) keepTyped(precisionOwner(this.requestFor), precision);
+    for (const field of ["request", "answer", "again", "reply"] as const) this.inputs[field]?.set_value("");
+    // What each field was last drawn for stays (`shown`, `shownRequest`): a keystroke before the next drawing belongs to
+    // the target the operator still has under the eyes, never to the ticket a click just asked for.
+    this.drafts = {};
+    this.requestFor = undefined;
+    this.fieldFrom = {};
+    this.adopted.clear();
+    cx.notify();
+    this.follow(cx);
+    this.readIssue(turn, key, host, cx);
+  }
+
+  /**
+   * Reads the ticket opened. A reading another copy started later and applied first wins; this one is dropped, and
+   * read again, as many times as it takes, while the page still shows nothing: it never stays on « Chargement… » for
+   * readings it threw away, and each new one is newer than every reading applied so far.
+   */
+  readIssue(turn: number, key: string, host: string | undefined, cx: Spawner) {
+    const channel = issueChannel(host, key);
+    const seq = readTicket(channel);
+    cx.spawn(async (cx) => {
+      const reply = await call("issues.show", { key, ...(host ? { host } : {}) });
+      if (turn !== this.opens) return; // the operator opened a page again meanwhile
+      if (!readIsFresh(channel, seq)) { // a newer reading of this ticket was applied
+        if (!this.issue && !this.issueError) this.readIssue(turn, key, host, cx);
+        return void cx.notify();
+      }
+      if ("data" in reply) this.issue = reply.data;
+      else this.issueError = reply.error.message;
+      this.follow(cx); // a mission that already left the list is known from its issue's stage
+      cx.notify();
+    });
+  }
+
+  /** Reads the open mission again. A reply that crossed an action of the operator is dropped. */
+  follow(cx: Spawner) {
+    const key = this.requested;
+    const host = this.requestedHost;
+    // A mission read once is read on, even after it leaves the list (a done ticket is no longer listed).
+    // A ticket the ledger shows handed to Pilot is followed too, whatever an older reading of its issue said.
+    const known = followsMission({ listed: this.mission(key, host) !== undefined || this.openedOn(host ?? this.detail?.host).has(key), read: this.detail !== null && isOnScreen(this.detail, key, host),
+      issue: this.issue !== null && isOnScreen({ issueKey: this.issue.key, host: this.issue.host }, key, host) ? this.issue : null });
+    const ledger = writes();
+    const answering = Object.entries(ledger.writes).some(([one, entry]) => answersTicket(entry, host ?? this.detail?.host ?? "", key) && writeState(ledger, one, Date.now()) === "sending");
+    if (this.page !== "request" || !known || writeState(ledger, this.retryKey(), Date.now()) === "sending" || answering) return;
+    const turn = this.opens;
+    const sends = this.sends;
+    if (this.reading === turn) return;
+    this.reading = turn;
+    const asked = ++this.clock;
+    const retryAsked = retryTurn();
+    const readAt = Date.now();
+    cx.spawn(async (cx) => {
+      const reply = await call("missions.show", { issueKey: key, ...(host ? { host } : {}) });
+      if (this.reading === turn) this.reading = 0;
+      const id = writeKey({ host: host ?? ("data" in reply ? reply.data.host : undefined) ?? "", kind: "retry", object: key });
+      if ("data" in reply && id) retryReadBack(id, retryAsked, (reply.data.problems?.length ?? 0) > 0); // read after the acknowledged retry, whichever copy acknowledged it
+      // Whatever this copy shows now, a reading of the mission settles an answer whose result is unknown.
+      if ("data" in reply && this.settleAnswers(host ?? reply.data.host ?? "", key, reply.data, readAt)) cx.notify();
+      if ("data" in reply) this.settleRetry(host ?? reply.data.host ?? "", key, reply.data, readAt);
+      if (turn !== this.opens || sends !== this.sends) return;
+      const error = "error" in reply ? reply.error.message : "";
+      const moved = "data" in reply && this.staged(reply.data, asked);
+      if (!moved && error === this.detailError && ("error" in reply || JSON.stringify(reply.data) === JSON.stringify(this.detail))) return;
+      this.detailError = error;
+      if ("data" in reply) this.read(reply.data);
+      cx.notify();
+    });
+  }
+
+  /**
+   * A reading of the mission, started at `readAt`, settles each answer of the ticket whose result is unknown
+   * (`settleAnswer`): its own answer recorded, its text leaves the field bound to it; another answer recorded, the text
+   * comes back with the reason; nothing recorded yet, or the request gone, the result stays unknown and the text at hand.
+   */
+  settleAnswers(host: string, issueKey: string, detail: MissionDetail, readAt: number): boolean {
+    let settled = false;
+    // A reading of another ticket, or of another host, settles nothing of this one (an engine outside its contract).
+    if (detail.issueKey !== issueKey || (detail.host !== undefined && host !== "" && detail.host !== host)) return false;
+    for (const [key, entry] of Object.entries(writes().writes)) {
+      if (!answersTicket(entry, host, issueKey) || entry.detail?.action === undefined) continue;
+      const { phase, since } = standing(entry, Date.now());
+      if (phase !== "unknown" || readAt < since) continue;
+      this.concludeAnswer(key, entry, detail);
+      settled = true;
+    }
+    return settled;
+  }
+
+  /**
+   * A retry whose result is unknown: a reading started after it that shows the ticket without any problem leaves nothing
+   * to retry, and lifts it; any other reading leaves it unknown, for Relire and the operator's own gesture.
+   * Lifted, it counts as acknowledged: a copy that still draws the problem from an older reading (this reading may not be
+   * drawn, another gesture went out meanwhile) waits for a later reading showing the ticket still blocked.
+   */
+  settleRetry(host: string, issueKey: string, detail: MissionDetail, readAt: number) {
+    const key = writeKey({ host, kind: "retry", object: issueKey });
+    const entry = key ? writes().writes[key] : undefined;
+    if (!entry || standing(entry, Date.now()).phase !== "unknown" || readAt < entry.since || (detail.problems?.length ?? 0) > 0) return;
+    retryTurn(key ?? undefined);
+    editWrites((ledger) => concludeWrite(ledger, key, entry.attempt, { kind: "released" }));
+  }
+
+  /** The ledger's key of a retry of the ticket on screen. */
+  retryKey(): string | null {
+    return writeKey({ host: this.pageHost(), kind: "retry", object: this.requested });
+  }
+
+  /** What a mission that holds (or not) an answer says of the attempt that sent it; never "not recorded" alone. */
+  concludeAnswer(key: string, entry: Pick<WriteEntry, "attempt" | "text" | "detail">, detail: MissionDetail): ReturnType<typeof settleAnswer> {
+    const verdict = settleAnswer(detail, entry.detail!.action!, entry.detail!.payload, entry.detail!.expect);
+    if (verdict === "mine") {
+      editWrites((ledger) => concludeWrite(ledger, key, entry.attempt, { kind: "arrived" }));
+      const to = entry.detail?.draft;
+      if (to) forgetTyped(draftOwner(to), entry.attempt);
+    } else {
+      // Another answer recorded is no proof that this one was not: the entry stays, the operator's gesture lifts it.
+      const why = verdict === "other" ? ANSWER_OTHER : verdict === "open" ? ANSWER_PENDING : verdict === "unchecked" ? ANSWER_UNCHECKED : ANSWER_GONE;
+      editWrites((ledger) => patchWrite(ledger, key, entry.attempt, { phase: "unknown", since: Date.now(), why }));
+    }
+    this.syncFields();
+    return verdict;
+  }
+
+  /** The mission as the engine just gave it. What is written answers the request on screen: it never lands on the next one, nor does a refusal. */
+  read(detail: MissionDetail) {
+    // A draft keeps its addressee (`drafts`): a refresh never moves it to another request; `prompt` says when it is orphaned.
+    // A request that arrives while its mission is on screen also rings, once: the operator may be looking elsewhere.
+    if (this.page === "request" && this.detail && isOnScreen(this.detail, detail.issueKey, detail.host)) {
+      const known = new Set(this.detail.development?.requests.map((request) => request.id));
+      for (const request of detail.development?.requests ?? []) {
+        if (request.answer === undefined && !known.has(request.id)) {
+          notify({ title: `${detail.issueKey} · une demande vous attend`, body: request.text, level: "warning" });
+          this.askedExplicit = false; // a new request is not hidden behind an answered one
+        }
+      }
+    }
+    this.detail = detail;
+  }
+
+  /**
+   * The menu and the header follow the stage the engine last gave for a mission. Answers arrive in any order:
+   * a reading counts from the moment it was asked, a gesture from the moment it is answered, and the later one wins.
+   */
+  staged(mission: Mission, stamp: number): boolean {
+    const id = ticketId(mission.host, mission.issueKey);
+    if (stamp < (this.stamps.get(id) ?? 0)) return false;
+    this.stamps.set(id, stamp);
+    const moved = this.mission(mission.issueKey, mission.host)?.stage !== mission.stage;
+    const lists = this.listsOf(mission.host);
+    lists.missions = (lists.missions ?? []).map((known) => (ticketId(known.host, known.issueKey) === id ? { ...known, stage: mission.stage } : known));
+    this.rebuild();
+    return moved; // the menu must be drawn again
+  }
+
+  /** The host of the ticket on screen, as the page keeps it ("" without one: nothing is written then). */
+  pageHost(): string {
+    return this.requestedHost ?? this.detail?.host ?? this.issue?.host ?? "";
+  }
+
+  /**
+   * A gesture about the page on screen is on its way: its opening (on its way or unknown), an answer of its ticket on
+   * its way, a retry. An answer whose result is unknown holds only its own request or question (`held`).
+   */
+  busy(): boolean {
+    const ledger = writes();
+    const host = this.pageHost();
+    const now = Date.now();
+    return writeState(ledger, this.retryKey(), now) === "sending" || ledger.writes[this.pageKeys().opening ?? ""] !== undefined
+      || Object.entries(ledger.writes).some(([key, entry]) => answersTicket(entry, host, this.requested) && writeState(ledger, key, now) === "sending");
+  }
+
+  /** The ledger's key of an answer to a request or question of the ticket on screen. */
+  answerKey(to: Pick<DraftTarget, "kind" | "id">): string | null {
+    return writeKey({ host: this.pageHost(), kind: "answer", object: answerObject(this.requested, to) });
+  }
+
+  /** An answer to that request or question is held by the ledger: on its way, or its result unknown. */
+  held(to: Pick<DraftTarget, "kind" | "id">): boolean {
+    const key = this.answerKey(to);
+    return writeState(writes(), key, Date.now()) !== "free" || (key !== null && writes().arrived[key] !== undefined);
+  }
+
+  /** The ledger's key of the page's opening. */
+  pageKeys(): { opening: string | null } {
+    return { opening: writeKey({ host: this.pageHost(), kind: "opening", object: this.requested }) };
+  }
+
+  /** The ledger's keys of the answers of the ticket on screen, held or back. */
+  answerKeys(): string[] {
+    const ledger = writes();
+    const host = this.pageHost();
+    return [...new Set([...Object.entries(ledger.writes), ...Object.entries(ledger.drafts)].filter(([, one]) => answersTicket(one, host, this.requested)).map(([key]) => key))];
+  }
+
+  /** The line of the page on screen: this copy's last word, else what the ledger says of its opening or its answers. */
+  pageNotice(): string {
+    if (this.page !== "request") return this.requestError;
+    const now = Date.now();
+    const ledger = writes();
+    return this.requestError || writeNotice(ledger, this.pageKeys().opening, now) || writeNotice(ledger, this.retryKey(), now)
+      || this.answerKeys().map((key) => writeNotice(ledger, key, now)).find(Boolean) || "";
+  }
+
+  /** The field of this copy a ledger item belongs to: a Pilot copy's messages to its host, the page's answers of its ticket. */
+  fieldOf(one: WriteTarget & { detail?: WriteDetail }): Field | undefined {
+    if (this.part === "pilot-chat" || this.part === "pilot-composer") return this.boundTo("pilot", one) ? "pilot" : undefined;
+    if (this.page !== "request" || !this.requested) return undefined;
+    return answersTicket(one, this.pageHost(), this.requested) ? one.detail?.field : undefined;
+  }
+
+  /** A field is bound to an item's addressee: the conversation of its host, or the request or question it was typed for. */
+  boundTo(field: Field, one: WriteTarget): boolean {
+    if (field === "pilot") {
+      const bound = this.pilotBound();
+      return bound !== undefined && one.kind === "message" && one.host === this.pilotTarget() && one.object === conversationObject(bound);
+    }
+    const draft = this.drafts[field];
+    return draft !== undefined && draftKey(draft) === writeKey(one);
+  }
+
+  /**
+   * What a copy does with the ledger each time it is drawn: a text that arrived leaves the field bound to its addressee
+   * (if the field still holds it), a text on its way or back from an attempt comes into its empty field, with its addressee.
+   * Never by text alone: the same words arriving for another request or host leave a field alone.
+   */
+  syncFields() {
+    if (this.closed) return; // replaced by Herdr: its fields are no longer on screen, the new copy takes the store
+    const ledger = writes();
+    if (!this.synced) {
+      this.synced = true;
+      for (const one of Object.values(ledger.arrived)) this.cleared.add(one.attempt);
+    }
+    // A text kept as an attempt's, untouched since (`from`), leaves the store once that attempt arrived, whichever copy saw it.
+    const arrivedAttempts = new Set(Object.values(ledger.arrived).map((one) => one.attempt));
+    for (const [owner, one] of Object.entries(typedDrafts())) if (one.from && arrivedAttempts.has(one.from)) forgetTyped(owner, one.from);
+    for (const arrived of Object.values(ledger.arrived)) {
+      const field = this.fieldOf(arrived);
+      if (!field || this.cleared.has(arrived.attempt)) continue;
+      this.cleared.add(arrived.attempt);
+      // Only the field that still holds that attempt's text untouched: a text typed since stays, whatever its likeness.
+      const input = this.inputs[field];
+      // A text this copy took back from the store, untouched since, is the same draft another copy sent: it goes too.
+      // So is a Pilot text the store let go with that arrival (sent from another copy): nobody typed after it.
+      const gone = field === "pilot" && typedDrafts()[this.pilotOwnerNow()] === undefined;
+      // A text taken back as another attempt's (`fieldFrom`) is that attempt's: only its own arrival empties it.
+      const taken = this.untouched[field] && this.fieldFrom[field] === undefined;
+      if (input && (this.fieldFrom[field] === arrived.attempt || taken || gone) && this.boundTo(field, arrived) && sameText(arrived.text, sentText(input.value()))) this.emptyField(field);
+    }
+    // A Pilot copy first takes back what the operator typed and did not send, then what the ledger holds for it.
+    if (this.part === "pilot-chat" || this.part === "pilot-composer") {
+      this.parkOtherHost();
+      this.settlePending();
+      this.restorePilotText();
+    }
+    const held: { tag: string; one: WriteEntry | DraftEntry }[] = [
+      ...Object.values(ledger.writes).map((one) => ({ tag: `w:${one.attempt}`, one })),
+      ...Object.values(ledger.drafts).map((one) => ({ tag: `d:${one.attempt}`, one })),
+    ];
+    for (const { tag, one } of held) {
+      const field = this.fieldOf(one);
+      const input = field ? this.inputs[field] : undefined;
+      if (!field || !input || this.adopted.has(tag)) continue;
+      // A text taken back for an addressee the field does not show (« Reprendre la main » in another request's panel):
+      // the field keeps the target drawn; that text comes back once its addressee is drawn, and stays in reach meanwhile.
+      if (field !== "pilot" && one.detail?.draft && this.shown[field] && draftOwner(this.shown[field]!) !== draftOwner(one.detail.draft)) continue;
+      this.adopted.add(tag);
+      // The store keeps what the operator typed for that addressee since (a correction after a refusal): it comes back
+      // through its prompt, never replaced by the older text of the ledger.
+      const owner = one.detail?.draft ? draftOwner(one.detail.draft) : undefined;
+      const kept = owner ? typedDrafts()[owner] : undefined;
+      if (kept && kept.from !== one.attempt && !sameText(sentText(kept.text), one.text)) continue;
+      if (input.value().trim() === "" && one.text) {
+        input.set_value(one.text);
+        // What the field shows is what the store keeps for that addressee (emptied by the operator before « Reprendre la
+        // main », say): the arrow sends what is shown, and the text stays in reach in every copy. Its attempt goes with it.
+        const keeper = field === "pilot" ? pilotOwner(one.host, one.object) : owner;
+        if (keeper && !typedDrafts()[keeper]) keepTyped(keeper, one.text, one.attempt);
+        if (field === "pilot") { this.pilotSeen = one.text; this.pilotHeld = pilotOwner(one.host, one.object); }
+        this.fieldFrom[field] = one.attempt;
+        if (one.detail?.draft) this.drafts[field] = one.detail.draft;
+        if (field === "pilot") {
+          this.draftHost = one.host;
+          this.draftConversation = conversationOf(one.object);
+          if (!this.pilotTalk) this.provisional = one.text;
+        }
+      }
+    }
+  }
+
+  /**
+   * A Pilot copy whose field is empty (drawn again after Terminal mode, created again, the app started again) takes back
+   * the text the store keeps for the conversation the screen last read on its host. A text kept for an earlier
+   * conversation stays in the panel of earlier conversations (`earlierPanel`), sent nowhere without the operator's decision.
+   */
+  restorePilotText() {
+    const input = this.inputs.pilot;
+    if (!input || input.value().trim() !== "") return;
+    const own = (props() as { host?: string }).host;
+    const host = own || this.draftHost || this.shownHost() || this.pilotHostOf() || "";
+    if (!host) return;
+    const conversation = this.shownConversation(host);
+    const one = conversation === undefined ? undefined : typedDrafts()[pilotOwner(host, conversationObject(conversation))];
+    if (!one) {
+      // A text typed before any reading named its conversation: back in the field, still pending (bound at the first drawing).
+      const pending = typedDrafts()[pilotOwner(host, PILOT_PENDING)] ?? typedDrafts()[pilotOwner("", PILOT_PENDING)];
+      if (!pending || this.seenConversation(host) !== undefined) return; // drawn: `settlePending` placed it, or the panel shows it
+      input.set_value(pending.text);
+      this.pilotSeen = pending.text;
+      this.pilotHeld = typedDrafts()[pilotOwner(host, PILOT_PENDING)] ? pilotOwner(host, PILOT_PENDING) : pilotOwner("", PILOT_PENDING);
+      this.draftHost = own ? "" : host;
+      return;
+    }
+    input.set_value(one.text);
+    this.pilotSeen = one.text;
+    this.pilotHeld = pilotOwner(host, conversationObject(conversation!));
+    if (one.from) this.fieldFrom.pilot = one.from;
+    this.untouched.pilot = true;
+    this.draftHost = own ? "" : host;
+    this.draftConversation = conversation;
+    if (!this.pilotTalk) this.provisional = one.text;
+  }
+
+  /** A field emptied because its text arrived. */
+  emptyField(field: Field) {
+    this.inputs[field]?.set_value("");
+    if (field === "pilot") { this.pilotSeen = ""; this.pilotHeld = undefined; }
+    delete this.fieldFrom[field];
+    delete this.untouched[field];
+    if (field === "pilot") {
+      this.draftHost = "";
+      this.draftConversation = undefined;
+    } else delete this.drafts[field];
+  }
+
+  /**
+   * The operator's own way out of a result that stays unknown: distinct from the write's button, and itself never a
+   * write. Only for the attempt it was drawn for: an entry taken meanwhile by a newer attempt is left alone. The entry is
+   * lifted with a reason to check first; a text comes back to its field.
+   */
+  abandonWrite(key: string | null, attempt: string) {
+    const entry = key ? writes().writes[key] : undefined;
+    if (!key || !entry || entry.attempt !== attempt || writeState(writes(), key, Date.now()) !== "unsettled") return;
+    editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: ABANDONED[entry.kind], uncertain: true }));
+    if (entry.kind === "brief") this.brief = { state: "idle", text: ABANDONED.brief, files: [] }; // the menu follows the ledger
+    this.syncFields();
+  }
+
+  /** The operator's distinct gesture, as a link apart from the write's own button, for the attempt drawn. */
+  abandonLink(key: string | null, attempt: string, kind: WriteKind): NativeElement {
+    return div().id(`abandon-${kind}`).px(12).pt(6).text_size(12.5).text_color("#8C93A6").cursor_pointer()
+      .on_click((_event, cx) => { this.abandonWrite(key, attempt); cx.notify(); }).child(ABANDON_LABEL[kind]);
+  }
+
+  /**
+   * What is written belongs to the request or question it was typed for: it never follows the operator to another one,
+   * and is never lost. A field bound to its addressee is kept for it (`console.typed`) and emptied, unless the ledger
+   * holds that text already; it comes back into the field when that addressee is on screen again (`bindField`), or
+   * stays in reach in the panel of kept drafts.
+   */
+  clear() {
+    const ledger = writes();
+    for (const field of ["answer", "again", "reply"] as const) {
+      const input = this.inputs[field];
+      const draft = this.drafts[field];
+      if (!input || !draft || input.value().trim() === "") continue;
+      // A text the ledger holds for its addressee is in reach already (its prompt, or the panel of answers kept).
+      const key = draftKey(draft);
+      const held = key ? ledger.writes[key] ?? ledger.drafts[key] : undefined;
+      if (held && sameText(held.text, sentText(input.value()))) continue;
+      // The store holds this field's own keystrokes already, or a newer text typed in another copy: never overwritten.
+      if (!typedDrafts()[draftOwner(draft)]) holdTyped(draftOwner(draft), input.value());
+      input.set_value("");
+      delete this.drafts[field];
+      delete this.fieldFrom[field];
+      delete this.keptSeen[field];
+    }
+  }
+
+  /**
+   * The field of a prompt, for the request or question it answers now: a text bound to another addressee is kept for
+   * that one, and a text kept for this one comes back. Never a text shown under an addressee it was not typed for.
+   */
+  bindField(field: Field, target: DraftTarget) {
+    const input = this.inputs[field];
+    if (!input) return;
+    this.shown[field] = target; // what a keystroke in this field is for, until it is drawn for another
+    const bound = this.drafts[field];
+    if (input.value().trim() && bound && draftOwner(bound) !== draftOwner(target)) {
+      if (!typedDrafts()[draftOwner(bound)]) holdTyped(draftOwner(bound), input.value());
+      input.set_value("");
+      delete this.drafts[field];
+      delete this.fieldFrom[field];
+    }
+    if (!input.value().trim()) {
+      // Taken back, and still kept: the store lets it go only once it arrived or the operator erased it.
+      const back = typedDrafts()[draftOwner(target)];
+      if (back !== undefined) {
+        input.set_value(back.text);
+        this.keptSeen[field] = back.text;
+        if (back.from) this.fieldFrom[field] = back.from;
+      }
+    }
+    if (input.value().trim() && !this.drafts[field]) this.drafts[field] = target;
+  }
+
+  /**
+   * One gesture of the operator towards Pilot or an agent, through the ledger: one attempt per request or question at
+   * a time, whichever copy. What was written stays in its field until it arrived; it is never sent to another request.
+   * `expect`: for a validation, the proposal on screen, the only answer that says it succeeded.
+   */
+  send<A extends "questions.validate" | "questions.reply" | "requests.answer">(action: A, payload: Payloads[A], cx: Context, field?: Field, draft?: DraftTarget, expect?: string) {
+    const to: Pick<DraftTarget, "kind" | "id"> = "requestId" in payload ? { kind: "request", id: payload.requestId } : { kind: "question", id: (payload as Payloads["questions.reply"]).questionId };
+    const target = { host: payload.host ?? "", kind: "answer" as const, object: answerObject(payload.issueKey, to) };
+    const key = writeKey(target);
+    if (!key) {
+      this.requestError = "L’hôte de ce ticket n’est pas connu : rien n’est envoyé.";
+      cx.notify();
+      return;
+    }
+    const text = "text" in payload ? payload.text : "";
+    const detail: WriteDetail = { action, payload, ...(field ? { field } : {}), ...(draft ? { draft } : {}), ...(expect !== undefined ? { expect } : {}) };
+    // The ledger knows this request or question answered from here: a reply older than that never opens it again.
+    if (writes().arrived[key]) return;
+    // A field behind the store (the text corrected in another copy since): nothing goes; the field takes the newer text.
+    const kept = field && draft ? typedDrafts()[draftOwner(draft)] : undefined;
+    if (field && kept && sentText(kept.text) !== sentText(this.inputs[field]?.value() ?? "")) {
+      this.inputs[field]?.set_value(kept.text);
+      this.keptSeen[field] = kept.text;
+      delete this.fieldFrom[field];
+      return void cx.notify();
+    }
+    const attempt = claim(target, { text, detail });
+    if (!attempt) return;
+    this.adopted.add(`w:${attempt}`);
+    // The field's text is this attempt's from now on: only its arrival empties it, and the store keeps it until then.
+    if (field && draft) {
+      this.fieldFrom[field] = attempt;
+      keepTyped(draftOwner(draft), this.inputs[field]?.value() || text, attempt);
+    }
+    const shown = this.here();
+    this.sends++;
+    this.requestError = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call(action, payload);
+      const here = this.page === "request" && this.here() === shown; // its mission is on screen, even opened again meanwhile
+      if ("data" in reply) {
+        const mission = reply.data as MissionDetail;
+        this.staged(mission, ++this.clock); // also when the operator opened another page meanwhile
+        // A reading asked while the gesture was on its way may have seen more or less than its answer: read once more.
+        this.relist(cx);
+        // The engine may have read the mission back itself after an unconfirmed answer: only its own answer is done.
+        const verdict = this.concludeAnswer(key, { attempt, text, detail }, mission);
+        if (here) {
+          this.read(mission);
+          if (verdict === "mine") {
+            if (field && this.inputs[field] && this.fieldFrom[field] === attempt && this.boundTo(field, target) && sameText(text, sentText(this.inputs[field]!.value()))) this.emptyField(field);
+            // An answered request stays on screen, as a conversation the operator can read again.
+            if (action === "requests.answer") {
+              this.asked = askedAfterAnswer(mission.development?.requests ?? [], (payload as Payloads["requests.answer"]).requestId);
+              this.askedExplicit = this.asked !== ""; // the last answer stays readable
+            }
+            // A reply stays on its question, to see Pilot's new proposal; a validation moves on.
+            this.viewing = action === "questions.reply" ? (payload as Payloads["questions.reply"]).questionId : "";
+          }
+        }
+      } else if (gestureOutcome(reply) === "unknown") {
+        // The gesture may have happened: never said refused. The text stays in its field, Envoyer waits for a reading.
+        editWrites((ledger) => patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: unconfirmedLine("answer") }));
+        if (here) this.follow(cx);
+      } else {
+        editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: reply.error.message }));
+        // A mission opened again while its gesture was on its way has not been read yet: read it now.
+        if (here && !this.detail) this.follow(cx);
+      }
+      this.syncFields();
+      cx.notify();
+    });
+  }
+
+  /**
+   * Asks the orchestrator to try a blocked ticket again, through the ledger like every write: one retry per ticket at a
+   * time, whichever copy; one whose result is unknown (no readable reply, a timeout) holds the ticket until a reading
+   * shows it no longer blocked, or the operator's own gesture. The problem goes when the next reading no longer has it.
+   */
+  retry(issueKey: string, cx: Context, drawn = this.here()) {
+    // The ticket the button was drawn for, still on screen; one acknowledged waits for a reading of it first.
+    // The ticket the button was drawn for, still on screen and still blocked as last read; one acknowledged in any copy
+    // waits for a reading of it first.
+    const acked = this.retryKey();
+    if (!this.stillDrawn(drawn) || this.requested !== issueKey || (acked !== null && retriedNow().acks[acked] !== undefined)
+      || !(this.detail && isOnScreen(this.detail, issueKey, this.requestedHost) && (this.detail.problems?.length ?? 0) > 0)) return void cx.notify();
+    const host = this.pageHost();
+    const target = { host, kind: "retry" as const, object: issueKey };
+    const key = writeKey(target);
+    if (!key) {
+      this.requestError = "L’hôte de ce ticket n’est pas connu : rien n’est envoyé.";
+      cx.notify();
+      return;
+    }
+    const attempt = claim(target, { text: issueKey });
+    if (!attempt) return;
+    const id = ticketId(host, issueKey);
+    this.sends++;
+    this.requestError = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.retry", { issueKey, host });
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") {
+        editWrites((ledger) => patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: unconfirmedLine("retry") }));
+      } else {
+        // Acknowledged: no other retry of this ticket until a reading asked after this answer comes back.
+        if (outcome === "done") retryTurn(key);
+        editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "released" }));
+        if ("error" in reply && this.page === "request" && this.here() === id) this.requestError = reply.error.message;
+      }
+      this.follow(cx);
+      cx.notify();
+    });
+  }
+
+  /** A retry of the ticket on screen is on its way, unknown, or acknowledged and not read back yet: no other one. */
+  retryHeld(): boolean {
+    const key = this.retryKey();
+    return writeState(writes(), key, Date.now()) !== "free" || (key !== null && retriedNow().acks[key] !== undefined);
+  }
+
+  /** The ticket a drawing showed is the one on screen now: its buttons may write for it. */
+  stillDrawn(drawn: string): boolean {
+    return this.page === "request" && this.here() === drawn;
+  }
+
+  /** Under a retry whose result is unknown: Relire (reads the ticket) and, apart, the operator's own gesture; never off. */
+  retryWayOut(): NativeElement[] {
+    const key = this.retryKey();
+    const entry = key ? writes().writes[key] : undefined;
+    if (!entry || writeState(writes(), key, Date.now()) !== "unsettled") return [];
+    return [h_flex().id("retry-way-out").gap(16).items_center()
+      .child(this.recheckLink("recheck-retry", "Relire le ticket", this.reading === this.opens, (cx) => this.follow(cx)))
+      .child(this.abandonLink(key, entry.attempt, "retry"))];
+  }
+
+  validate(cx: Context) {
+    const issue = this.issue;
+    if (!issue) return;
+    const host = issue.host ?? this.requestedHost ?? "";
+    const target = { host, kind: "opening" as const, object: issue.key };
+    const key = writeKey(target);
+    const id = ticketId(host || undefined, issue.key);
+    if (!key) {
+      this.requestError = "L’hôte de ce ticket n’est pas connu : rien n’est envoyé.";
+      cx.notify();
+      return;
+    }
+    if (writes().arrived[key]) return; // the ledger knows the ticket was handed to Pilot: never a second time from here
+    const attempt = claim(target, { text: issue.key, detail: { fresh: false } });
+    if (!attempt) return;
+    const turn = this.opens;
+    // The précisions added to this ticket's request go with it; they leave the store only once the opening arrived.
+    const added = this.here();
+    const details = detailsOf(added);
+    this.requestError = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("missions.create", { issueKey: issue.key, details, host });
+      if ("data" in reply) {
+        editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "arrived" }));
+        const now = detailsOf(added); // only those that went: one added meanwhile stays
+        setDetails(added, details.every((one, index) => now[index] === one) ? now.slice(details.length) : now);
+        const created = { ...reply.data, host: reply.data.host ?? host };
+        const lists = this.listsOf(created.host);
+        lists.missions = [...(lists.missions ?? []).filter((mission) => ticketId(mission.host, mission.issueKey) !== id), created];
+        this.rebuild();
+        this.stamps.set(id, ++this.clock);
+      } else if (gestureOutcome(reply) === "unknown") {
+        // Not confirmed, never said refused: the ticket is read again, and only a mission stage settles it.
+        editWrites((ledger) => patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: openingUnknownLine(issue.key) }));
+        cx.notify();
+        await this.checkOpening(key, attempt);
+      } else {
+        editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "released" }));
+        if (turn === this.opens) this.requestError = reply.error.message;
+      }
+      this.refresh(cx);
+      this.follow(cx);
+      cx.notify();
+    });
+  }
+
+  // ---- frame: left menu, pinned PILOT tab, page header ---------------------
+  sidebar(): NativeElement {
+    const item = (page: "issues" | "development", label: string) => {
+      const on = this.page === page || (page === "development" && this.page === "request");
+      return h_flex().id(`nav-${page}`).h(34).items_center().px(10).rounded(8).border_1()
+        .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
+        .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx)).child(label);
+    };
+    const projects: Project[] = this.projects?.length ? this.projects : [{ host: "", name: "", reachable: true }];
+    const state = projectsState(this.projects, this.projectsError);
+    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host }, cx);
+    return v_flex().w(248).flex_none().h_full().bg("#151821").border_r_1().border_color("#232838").px(14).py(18).gap(4)
+      .text_size(14).text_color("#C9CFDB")
+      .child(div().mx(6).mb(14).text_size(15).font_bold().text_color("#ffffff").child("Console"))
+      .child(item("issues", "☰  Issues"))
+      .child(item("development", "‹/›  Development"))
+      .child(div().mt(16).mx(10).mb(6).text_size(11.5).text_color("#6F7689").child("PROJETS"))
+      // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
+      .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#8C93A6").child(projectsNote(true))))
+      .when(state === "error", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#F2C14E").child(`Projets illisibles : ${this.projectsError}`)))
+      .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#8C93A6").child("Chargement…")))
+      .children((state === "list" || state === "single" ? projects : []).flatMap((project, index) => {
+        const mine = (this.missions ?? []).filter((mission) => (mission.host ?? "") === project.host || (!this.projects?.length));
+        const on = (this.project ?? "") === project.host;
+        const up = this.hostUp(project);
+        return [
+          h_flex().id(`project-${index}`).items_center().gap(10).px(10).py(6).rounded(8).bg(on && projects.length > 1 ? "#1B1F2B" : CLEAR)
+            .when(projects.length > 1, (el) => el.cursor_pointer().on_click((_event, cx) => choose(project.host, cx)))
+            .child(div().w(22).h(22).rounded(6).border_1().border_color(up ? "#8E7CFF" : "#4A5066").bg(up ? "#261F4A" : CLEAR))
+            .child(v_flex().min_w_0().child(div().truncate().text_color(up ? "#C9CFDB" : "#6F7689").child(project.name || "Projet"))
+              .child(div().text_size(11.5).text_color(up ? "#6F7689" : "#F2C14E")
+                .child(project.host ? projectLine({ host: project.host, reachable: up }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`))),
+          // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
+          // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
+          ...mine.map((mission) => {
+            const current = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
+            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).justify_between().pl(42).pr(10).py(4).rounded(6).text_size(13)
+              .text_color(current ? "#ffffff" : "#A3AABB").when(current, (el) => el.font_semibold())
+              .cursor_pointer().hover((style) => style.bg("#1B1F2B").text_color("#ffffff"))
+              .on_click((_event, cx) => { if (!current) this.navigate({ kind: "open", key: mission.issueKey, host: mission.host }, cx); }) // the open one keeps its drafts
+              .child(mission.issueKey).child(stageName(mission.stage));
+          }),
+        ];
+      }))
+  }
+
+  /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
+  navigate(command: NavGesture, cx: Context) {
+    if (this.part !== "nav") return this.carryOut(command, cx);
+    setShared("console.command", { ...command, seq: Date.now() });
+    this.showConsoleTab();
+    run("console.sync");
+  }
+
+  takeCommand(cx: Context) {
+    const command = shared("console.command") as NavCommand | undefined;
+    if (!command || command.seq <= this.handled) return;
+    this.handled = command.seq;
+    this.carryOut(command, cx);
+  }
+
+  carryOut(command: NavGesture, cx: Context) {
+    if (command.kind === "show") this.show(command.page, cx);
+    else if (command.kind === "project") {
+      this.project = command.host || undefined;
+      if (this.page === "request") this.page = "issues";
+      this.refresh(cx);
+      cx.notify();
+    } else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
+  }
+
+  /** What the side menu and the tab strip draw from, told once each time it changes. */
+  tell() {
+    const state: ConsoleState = {
+      projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
+      requestedHost: this.requestedHost, missions: this.missions,
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError }]),
+      pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
+      pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
+      issuesByHost: Object.fromEntries([...this.hostLists].filter(([host, lists]) => host !== "" && lists.issues).map(([host, lists]) =>
+        [host, lists.issues!.map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) }))])),
+    };
+    const text = JSON.stringify(state);
+    if (text === this.told) return;
+    this.told = text;
+    setShared("console.state", state);
+  }
+
+  /** The side menu and the tab strip take what the page copy told. */
+  adopt() {
+    const state = shared("console.state") as ConsoleState | undefined;
+    if (!state) return;
+    this.projects = state.projects;
+    this.projectsStale = state.projectsStale;
+    this.projectsError = state.projectsError ?? "";
+    this.project = state.project;
+    this.page = state.page as Page;
+    this.requested = state.requested;
+    this.requestedHost = state.requestedHost;
+    this.missions = state.missions;
+    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
+  }
+
+  /** Pilot's tab: its live terminal in the page area, beside the side menu, under the tab strip. */
+  openPilot(address: string, title: string) {
+    if (!this.part) return this.showTerminal(address, title); // the console alone in its layout: a window over it
+    const engine = (props() as { engine: string }).engine;
+    const state = shared("console.state") as ConsoleState | undefined;
+    const host = this.part === "page" ? this.hostOnScreen() : state?.pilotHost;
+    const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
+    const fallback = pilotFallback(host);
+    // The layout holds one Pilot terminal: set it again only when the terminal (a restarted session) or the drawing changed.
+    const shown = layout();
+    if (pilotInLayout(shown) !== address || modeInLayout(shown) !== mode || (mode === "chat" && fallbackInLayout(shown) !== fallback) || hostInLayout(shown) !== (host ?? "")) {
+      run("layout.set", { layout: consoleLayout(engine, address, "pilot", mode, fallback, host) });
+    }
+    else run("layout.select", { stack: "console-page", child: "console-pilot" });
+    setShared("console.tab", "pilot");
+  }
+
+  showConsoleTab() {
+    if (!this.part) return;
+    run("layout.select", { stack: "console-page", child: "console-content" });
+    setShared("console.tab", "console");
+  }
+
+  /**
+   * The tab strip (`.ftabs`), as in the mockups: PILOT, then "+" drawn inert. PILOT shows Pilot's page and, clicked again
+   * while selected, the console's page; the side menu also brings the console's page back.
+   */
+  tabStrip(): NativeElement {
+    const tab = shared("console.tab") === "pilot" && this.part ? "pilot" : "console";
+    const state = shared("console.state") as ConsoleState | undefined;
+    const host = this.part ? state?.pilotHost : this.hostOnScreen();
+    const name = this.part ? state?.pilotName ?? "" : this.projectName(host);
+    const address = pilotAddress(terminals(), pilotOfHost(host));
+    const several = ((this.part ? state?.projects : this.projects)?.length ?? 0) > 1;
+    const on = tab === "pilot";
+    const live = address !== undefined || on;
+    // A real tab: the whole rectangle (the strip's full height, padding included) takes the click, with the pointer,
+    // a hover state, and the selected look (the page's background and an accent line at the bottom). It is never
+    // window-drag chrome: the press stops here.
+    const pilot = v_flex().id("pilot-tab").h_full().flex_none().border_r_1().border_color("#2A2F40").bg(on ? "#12151D" : CLEAR)
+      .text_size(12.5).text_color(on ? "#ffffff" : "#C9CFDB")
+      .child(h_flex().flex_1().items_center().gap(8).px(18)
+        .child(div().w(7).h(7).rounded_full().bg(address ? "#3DD6B0" : "#4A5066"))
+        .child(div().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child(several && name ? `PILOT · ${name}` : "PILOT"))
+        .when(!address, (el) => el.child(div().text_size(11.5).text_color("#8C93A6").child("terminal de Pilot non connecté"))))
+      // The selected tab's accent line, at the bottom.
+      .child(div().flex_none().h(2).w_full().bg(on ? "#7B8CFF" : CLEAR));
+    // No "+": it had no function, and a dead control is left out.
+    return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0F1218").border_b_1().border_color("#2A2F40")
+      .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => {
+          if (pilotTabClick(tab, address !== undefined) === "console") return this.showConsoleTab();
+          // The tab drawn for one project, clicked once the page published another: its terminal is not the project's
+          // now. Nothing opens (never one project's header over another's terminal); the tab is drawn again.
+          const now = this.part ? (shared("console.state") as ConsoleState | undefined)?.pilotHost : this.hostOnScreen();
+          if (now !== host || pilotAddress(terminals(), pilotOfHost(now)) !== address) return void cx.notify();
+          this.openPilot(address!, `Pilot · ${name || host || ""}`);
+        })
+        : pilot.opacity(0.55));
+  }
+
+  /** Pilot's terminal for a mission: the one the engine names, else the one of its host. */
+  pilotTerminalOf(detail: Pick<MissionDetail, "pilotTerminal" | "host">): string | undefined {
+    return pilotAddress(terminals(), detail.pilotTerminal ?? pilotOfHost(detail.host ?? this.requestedHost));
+  }
+
+  /** The host a Pilot copy belongs to: its own (`props().host`), else the project on screen as told. */
+  pilotHostOf(): string | undefined {
+    const own = (props() as { host?: string }).host;
+    return own || (shared("console.state") as ConsoleState | undefined)?.pilotHost;
+  }
+
+  /** The project on screen: the open ticket's, else the one chosen in the menu, else the only one. */
+  hostOnScreen(): string | undefined {
+    return (this.page === "request" ? this.requestedHost : undefined) ?? this.project ?? this.projects?.[0]?.host;
+  }
+
+  header(title: string, sub: NativeElement, right?: NativeElement): NativeElement {
+    return h_flex().h(52).flex_none().items_center().gap(14)
+      .child(h_flex().w(44).h(44).flex_none().rounded(10).border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center().text_color("#C9D0FF").child("⚑"))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().text_size(22).font_semibold().truncate().child(title))
+        .child(sub.mt(3).text_size(13).text_color("#8C93A6")))
+      .when(right !== undefined, (el) => el.child(right!));
+  }
+
+  /** The "Chat | Terminal" switch of Pilot's page (mockups etats/11 and 12): the selected side in the accent colour. */
+  pilotSwitch(host: string | undefined): NativeElement {
+    const modes = shared("console.pilotModes") as PilotModes | undefined;
+    const mode = pilotMode(modes, host);
+    const side = (id: PilotMode, label: string) => {
+      const on = mode === id;
+      const el = h_flex().id(`pilot-mode-${id}`).px(16).py(8).items_center().bg(on ? "#3A4AB8" : "#161923").text_color(on ? "#ffffff" : "#8C93A6").child(label);
+      return on ? el : el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click(() => this.setPilotMode(host, id));
+    };
+    return h_flex().flex_none().rounded(10).border_1().border_color("#2A2F40").overflow_hidden().text_size(13.5).font_semibold()
+      .child(side("chat", "Chat")).child(side("terminal", "Terminal"));
+  }
+
+  /** Remembers the mode of a project's Pilot page. */
+  setPilotMode(host: string | undefined, mode: PilotMode) {
+    setShared("console.pilotModes", withPilotMode(shared("console.pilotModes") as PilotModes | undefined, host, mode));
+    // Pilot's page on screen: drawn again for that mode, on Pilot's live terminal (a new conversation may have replaced it).
+    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
+    if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host) });
+  }
+
+  /**
+   * The fallback Chat: the console's prompt under Pilot's terminal, while the conversation does not read. The text
+   * goes through the engine's `pilot.send` like the Chat's; the field clears only once forge confirmed it.
+   */
+  pilotComposer(): NativeElement {
+    const state = shared("console.state") as ConsoleState | undefined;
+    const host = this.pilotHostOf();
+    const input = this.inputs.pilot;
+    const text = input?.value().trim() ?? "";
+    const fallback = pilotFallback(host);
+    return v_flex().id("console-pilot-composer").size_full().px(24).pt(4).pb(20).bg("#12151D").text_color("#E6E9F0")
+      .when(fallback, (el) => el.child(div().mb(6).text_size(12.5).text_color("#8C93A6").truncate()
+        .child(this.composerNote())))
+      .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F2C14E").child(this.pilotLine())))
+      // A message whose result is unknown: Relire and the operator's own gesture, in the fallback too.
+      .when(fallback, (el) => el.children(this.pilotWayOut()))
+      // The text kept for it (unknown, or back): shown and selectable, to check it in the terminal or type it there.
+      .when(fallback && this.keptPilotText() !== "", (el) => el.child(v_flex().id("pilot-kept-text").mb(8).px(12).py(8).rounded(10).border_1().border_color("#3A4052").bg("#0F1219")
+        .child(div().mb(4).text_size(12).text_color("#8C93A6").child("Votre texte, à vérifier ou à reprendre dans le terminal :"))
+        .child(TextView.markdown("pilot-kept-text-body", fenced(this.keptPilotText())).selectable(true))))
+      .children([...this.unplacedPanel(), ...this.earlierPanel()])
+      // Without a reading, forge cannot say the terminal is Pilot's: nothing is typed from here.
+      .child(fallback ? h_flex().gap(12).items_center().px(18).py(14).rounded(18).border_1().border_color("#3A4052").bg("#0F1219")
+        .child(this.pilotPlus())
+        .child(div().flex_1().min_w_0().text_size(14).text_color("#8C93A6").child("Écrivez à Pilote en mode Terminal, où vous voyez ce que vous tapez."))
+        .child(div().id("fallback-to-terminal").flex_none().text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+          .on_click(() => this.setPilotMode(host, "terminal")).child("Passer en mode Terminal"))
+        : this.pilotPrompt(input, text));
+  }
+
+  /** The texts the fallback shows: what the ledger keeps for this copy's message (unknown or back), and the field's if another. */
+  keptPilotText(): string {
+    const key = this.pilotKey();
+    const ledger = writes();
+    const kept = key ? (ledger.writes[key] ?? ledger.drafts[key])?.text ?? "" : "";
+    const typed = this.inputs.pilot?.value() ?? "";
+    return [kept, typed.trim() && sentText(typed) !== kept ? typed : ""].filter(Boolean).join("\n\n");
+  }
+
+  /** The fallback's line over the terminal, from why the project's conversation last failed to read. */
+  composerNote(): string {
+    return fallbackLine(unreadCode(this.pilotHostOf()));
+  }
+
+  /**
+   * The plain prompt (`.pc`): the field, "+" on the left, the round "↑" on the right. While a message is on its way
+   * (up to the engine's 300 s) or an unconfirmed one is being checked, the field is replaced by that state: no second send.
+   */
+  /** Under a message whose result is unknown: Relire (reads only) and, apart, the operator's own gesture; neither is ever off. */
+  pilotWayOut(): NativeElement[] {
+    const key = this.pilotKey();
+    const entry = key ? writes().writes[key] : undefined;
+    if (!entry || writeState(writes(), key, Date.now()) !== "unsettled") return [];
+    return [h_flex().gap(16).items_center()
+      .child(this.recheckLink("pilot-recheck-link", "Relire la conversation", this.rechecking, (cx) => this.recheckPilot(cx)))
+      .child(this.abandonLink(key, entry.attempt, "message"))];
+  }
+
+  pilotPrompt(input: InputState | undefined, text: string): NativeElement {
+    const phase = writeState(writes(), this.pilotKey(), Date.now());
+    // A text typed for an earlier conversation never goes to the current one without the operator's decision.
+    const stale = phase === "free" && this.staleDraft();
+    // No conversation named, or no conditional send on that host: nothing goes from here, the terminal is the way.
+    const closed = this.chatClosed();
+    const action = promptAction({ text, phase, accepts: stale || closed ? false : this.pilotTalk?.accepts, rechecking: this.rechecking });
+    const button = h_flex().id("pilot-send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#E6E9F0")
+      .text_size(19).font_bold().text_color("#12151D").opacity(action === "send" ? 1 : 0.4).child("↑");
+    // Unsettled: the text stays readable, and Relire replaces the arrow until a reading says whether it arrived.
+    // What this drawing shows: the host and the conversation the arrow is drawn for.
+    const drawnHost = this.pilotTarget();
+    const drawnConversation = this.latestConversation(drawnHost);
+    const recheck = h_flex().id("pilot-recheck").flex_none().h(38).px(16).rounded_full().items_center().border_1().border_color("#4A52A8")
+      .text_size(14).font_semibold().text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => this.recheckPilot(cx)).child("Relire");
+    return v_flex()
+      .when(closed !== "", (el) => el.child(h_flex().mb(8).gap(12).items_center().text_size(13.5).text_color("#F2C14E")
+        .child(div().flex_1().min_w_0().child(closed === this.pilotLine() ? "" : closed))
+        .child(div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
+          .on_click(() => this.setPilotMode(this.pilotHostOf(), "terminal")).child("Passer en mode Terminal"))))
+      .when(stale, (el) => el.child(h_flex().mb(8).gap(12).items_center().text_size(13.5).text_color("#F2C14E")
+        .child(div().flex_1().min_w_0().child("Ce texte a été écrit pour la conversation précédente du Pilote : il ne part pas dans la nouvelle sans votre accord."))
+        .child(div().id("pilot-rebind").flex_none().text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { if (!this.rebindDraft()) this.readPilot(cx, true); cx.notify(); }).child("L’adresser à la conversation actuelle"))))
+      .child(v_flex().rounded(18).border_1().border_color(text ? "#4A52A8" : "#3A4052").bg("#0F1219").pt(14).pr(16).pb(12).pl(20)
+      .child(div().min_h(40).text_size(15.5).text_color("#E6E9F0")
+        .child(input !== undefined && action !== "wait" ? Input.new(input) : div().text_color("#6F7689").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
+      .child(h_flex().items_center()
+        .child(this.pilotPlus())
+        .child(div().flex_1())
+        .child(action === "recheck" ? recheck : action === "send" ? button.cursor_pointer().on_click((_event, cx) => {
+          // The field as it is now, for the host and conversation drawn: a reading since that names another one, or a
+          // text erased, sends nothing; the text stays, and the next drawing says why.
+          const live = this.inputs.pilot?.value() ?? "";
+          if (!live.trim() || this.pilotTarget() !== drawnHost || this.latestConversation(drawnHost) !== drawnConversation) return void cx.notify();
+          // A copy without alias that has read another host since this drawing: its next drawing shows that one, nothing goes.
+          if (!(props() as { host?: string }).host && this.pilotTalk && (this.pilotTalk.host ?? "") !== drawnHost) return void cx.notify();
+          // Sent or corrected from another copy since: this field is behind the store, nothing goes; the drawing catches up.
+          if (!this.pilotFieldLive()) {
+            if (this.heldPending() !== undefined) this.requestError = TWO_DRAFTS;
+            this.syncFields();
+            return void cx.notify();
+          }
+          this.sendToPilot(live, cx);
+        }) : button)))
+      // The operator's own gesture, apart from the prompt's button, while the result stays unknown.
+      .children(phase === "unsettled" ? (() => {
+        const key = this.pilotKey();
+        const entry = key ? writes().writes[key] : undefined;
+        return entry ? [this.abandonLink(key, entry.attempt, "message")] : [];
+      })() : []);
+  }
+
+  /**
+   * Chat (mockup etats/11): Pilot's conversation as messages, oldest first (the operator's bubbles on the right,
+   * Pilot's on the left, forge's own lines as small centred notes), then the prompt at the bottom of the card.
+   */
+  pilotChat(): NativeElement {
+    const host = this.pilotHostOf();
+    const input = this.inputs.pilot;
+    const now = Date.now();
+    // Only the bubbles sent to the conversation drawn: one sent to an earlier conversation never shows in this one.
+    const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown;
+    const line = sessionLine(this.pilotTalk?.session);
+    const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
+      .on_click(() => this.setPilotMode(host, "terminal")).child(label);
+    const items = messages.map((message, index) => message.pending
+      ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
+      : message.who === "human" ? this.myMessage(message.text)
+      : message.who === "forge" ? h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(message.text))
+      : this.pilotMessage(relativeTime(message.at, now), TextView.markdown(`pilot-message-${index}`, message.text)));
+    const state = chatState(this.pilotTalk !== null, items.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
+    return v_flex().id("console-pilot-chat").size_full().bg("#1B1F2B").text_color("#E6E9F0").text_size(14)
+      .child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
+        .children(state === "messages"
+          ? [...(historyNote(this.pilotTalk?.truncated) ? [h_flex().justify_center().child(div().text_size(12.5).text_color("#6F7689").child(historyNote(true)))] : []), ...items]
+          // Pilot waits for an answer in its terminal and no history could be verified: said in the card, no invitation to write.
+          : state === "blocked"
+            ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
+              .child(div().max_w(460).text_size(15).text_color("#E6E9F0").child(line.text))
+              .child(toTerminal("Répondre dans le terminal").text_size(14))]
+          : state === "empty"
+            // A quiet invitation to write, not a blank card.
+            ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
+              .child(h_flex().w(44).h(44).rounded_full().border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
+                .text_size(16).font_semibold().text_color("#C9D0FF").child("P"))
+              .child(div().text_size(17).font_semibold().text_color("#ffffff").child("Écrivez à Pilote pour commencer"))
+              .child(div().max_w(460).text_size(14).text_color("#8C93A6").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
+            : [div().text_size(14).text_color("#8C93A6").child(this.conversationError || "Lecture de la conversation…")]))
+      .child(v_flex().px(12).pb(10)
+        .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
+          .child(div().flex_1().min_w_0().child(line.text))
+          .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
+        // Forge's reason for a refusal can run long (a markup refusal says how to write it): wrapped, never cut.
+        .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F2C14E").child(this.pilotLine())))
+        .children([...this.unplacedPanel(), ...this.earlierPanel()])
+        .child(this.pilotPrompt(input, input?.value().trim() ?? "")));
+  }
+
+  /**
+   * The host a Pilot draft belongs to: the copy's own alias, else the host of the conversation shown when the draft
+   * was typed (bound then, kept while the text stays). Without either, nothing is written from this copy.
+   */
+  pilotTarget(): string {
+    const own = (props() as { host?: string }).host;
+    if (own) return own;
+    const typed = (this.inputs.pilot?.value().trim() ?? "") !== "";
+    if (typed && !this.draftHost) this.draftHost = this.shownHost();
+    if (!typed && !Object.values(writes().writes).some((entry) => entry.kind === "message" && entry.host === this.draftHost)) this.draftHost = "";
+    return this.draftHost || (this.shownHost());
+  }
+
+  /**
+   * The conversation this copy shows on a host: the one it last drew (null: none named), else the one its own last
+   * reading named, else the one the last reading of any copy named; undefined before any reading of that host.
+   */
+  shownConversation(host: string): string | null | undefined {
+    if (!host) return undefined;
+    if (this.drawnTalk && this.drawnTalk.host === host) return this.drawnTalk.conversation;
+    if (this.pilotTalk && this.pilotTalk.host === host) return this.pilotTalk.conversation ?? null;
+    return lastConversation(host);
+  }
+
+  /**
+   * The conversation the screen knows on a host now: the last reading applied by any copy (readings are ordered per
+   * host), else this copy's. A draft bound to another one waits for the operator's decision, even in a copy whose own
+   * drawing is a reading behind.
+   */
+  latestConversation(host: string): string | null | undefined {
+    const last = host ? lastConversation(host) : undefined;
+    return last !== undefined ? last : this.shownConversation(host);
+  }
+
+  /**
+   * The conversation this copy's draft belongs to: the one shown when the text was typed (bound at the keystroke, kept
+   * while the text stays or an attempt of it is on its way), else the one shown now. A text typed before any reading is
+   * bound to the first conversation shown after it.
+   */
+  pilotBound(): string | null | undefined {
+    const host = this.pilotTarget();
+    const typed = (this.inputs.pilot?.value().trim() ?? "") !== "";
+    if (typed && this.draftConversation === undefined && host) {
+      // Bound to the conversation this copy has drawn: never to one the operator has not seen here.
+      const shown = this.seenConversation(host);
+      if (shown !== undefined) this.draftConversation = shown;
+    }
+    if (!typed && this.draftConversation !== undefined && !Object.values(writes().writes).some((entry) => entry.kind === "message" && entry.host === host
+      && entry.object === conversationObject(this.draftConversation!) && entry.phase === "sending")) this.draftConversation = undefined;
+    return this.draftConversation !== undefined ? this.draftConversation : this.shownConversation(host);
+  }
+
+  /** The field holds a text typed for another conversation of Pilot than the one shown now. */
+  staleDraft(): boolean {
+    if ((this.inputs.pilot?.value().trim() ?? "") === "") return false;
+    const bound = this.pilotBound();
+    const shown = this.latestConversation(this.pilotTarget());
+    return bound !== undefined && shown !== undefined && bound !== shown;
+  }
+
+  /**
+   * Why nothing goes through the chat to this copy's host, whatever the text: the reading shown names no conversation,
+   * or forge refused a conditional send there. Empty when the chat can send.
+   */
+  chatClosed(): string {
+    const host = this.pilotTarget();
+    if (!host) return "";
+    return this.unconditional.get(host) ?? (this.latestConversation(host) === null ? NO_IDENTITY : "");
+  }
+
+  /** The operator's decision: the text typed for an earlier conversation is addressed to the one shown now. */
+  rebindDraft(): boolean {
+    const host = this.pilotTarget();
+    // This copy's own drawing or reading: a conversation only another copy (one Herdr replaced) read is not on screen here.
+    const shown = host ? this.seenConversation(host) : undefined;
+    // Only to the conversation this copy shows, and only when it is the one the screen knows now; else read first.
+    // A reading that names no conversation (null) has none to address it to: nothing moves.
+    if (shown === undefined || shown === null || shown !== this.latestConversation(host)) return false;
+    const object = conversationObject(this.pilotBound() ?? null);
+    const old = writeKey({ host, kind: "message", object });
+    const draft = old ? writes().drafts[old] : undefined;
+    const value = this.inputs.pilot?.value() ?? "";
+    if (old && draft && sameText(draft.text, sentText(value))) editWrites((ledger) => dropDraft(ledger, old, draft.attempt));
+    this.draftConversation = shown;
+    // The text kept for the earlier conversation now belongs to the current one, in the store too.
+    if (host) {
+      keepTyped(pilotOwner(host, object), "");
+      if (value.trim()) keepTyped(this.pilotHeld = pilotOwner(host, conversationObject(shown)), value);
+    }
+    delete this.fieldFrom.pilot;
+    return true;
+  }
+
+  /** The ledger's key of this copy's messages: its host, and the conversation its draft was typed for. */
+  pilotKey(): string | null {
+    return writeKey({ host: this.pilotTarget(), kind: "message", object: conversationObject(this.pilotBound() ?? null) });
+  }
+
+  /**
+   * What the ledger keeps for the host's earlier conversations of Pilot (an attempt unknown, a text back), apart from
+   * the field's own: shown with their texts, never proposed as messages of the current conversation without a gesture.
+   */
+  earlierConversation(): { key: string; one: Pick<DraftEntry, "host" | "object" | "text" | "attempt">; held: boolean; typed?: true }[] {
+    const host = this.pilotTarget();
+    if (!host) return [];
+    const ledger = writes();
+    const mine = conversationObject(this.pilotBound() ?? null);
+    const now = conversationObject(this.latestConversation(host) ?? null);
+    // Where each item comes from (an attempt held, or a text back), told by its place in the ledger, never by the
+    // identity of the objects the store returns (a store may give a copy at each reading).
+    const kept = [...Object.entries(ledger.writes).map(([key, one]) => ({ key, one, held: true })), ...Object.entries(ledger.drafts).map(([key, one]) => ({ key, one, held: false }))]
+      .filter(({ one }) => one.kind === "message" && one.host === host && one.object !== mine && one.object !== now);
+    // A text typed for an earlier conversation and never sent: in sight too, unless the ledger shows that very text.
+    const prefix = pilotOwner(host, "");
+    const typed = Object.entries(typedDrafts()).filter(([owner]) => owner.startsWith(prefix)).map(([owner, one]) => ({ object: owner.slice(prefix.length), text: one.text }))
+      // A text typed before the reading that could not take its conversation's place (another text was kept there): in sight too.
+      .filter(({ object, text }) => (isPilotObject(object) || (object === PILOT_PENDING && this.seenConversation(host) !== undefined)) && object !== mine && object !== now
+        && !kept.some(({ one }) => one.object === object && sameText(one.text, sentText(text))))
+      .map(({ object, text }) => ({ key: writeKey({ host, kind: "message", object })!, one: { host, object, text, attempt: "" }, held: false, typed: true as const }));
+    return [...kept, ...typed];
+  }
+
+  /** The texts of the host's earlier conversations, each with its notice and the operator's gestures. */
+  earlierPanel(): NativeElement[] {
+    const ledger = writes();
+    return this.earlierConversation().map(({ key, one, held, typed }, index) => {
+      return v_flex().id(`pilot-old-${index}`).mb(8).px(12).py(10).gap(6).rounded(10).border_1().border_color("#8F6B1E").bg("#2A220F")
+        .child(div().text_size(12).font_semibold().text_color("#F2C14E").child("ÉCRIT POUR UNE CONVERSATION PRÉCÉDENTE DU PILOTE"))
+        .child(TextView.markdown(`pilot-old-text-${index}`, fenced(one.text)).selectable(true))
+        .when(writeNotice(ledger, key, Date.now()) !== "", (el) => el.child(div().text_size(13).text_color("#D9C9A3").child(writeNotice(ledger, key, Date.now()))))
+        .when(held && writeState(ledger, key, Date.now()) === "unsettled", (el) => el.child(div().id(`pilot-old-abandon-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { this.abandonWrite(key, (one as WriteEntry).attempt); cx.notify(); }).child(ABANDON_LABEL.message)))
+        .when(!held, (el) => el.child(h_flex().gap(16)
+          .child(div().id(`pilot-old-take-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => {
+            // The operator decides: the text comes into the empty field, for the current conversation; never sent by this gesture.
+            const input = this.inputs.pilot;
+            // The conversation this copy has drawn, never one it only read since (not on screen yet) nor one only another
+            // copy read: while this chat still reads (« Lecture de la conversation… »), nothing moves; it reads first.
+            const shown = this.drawnTalk && this.drawnTalk.host === one.host ? this.drawnTalk.conversation : undefined;
+            if (!input || input.value().trim() !== "" || shown === undefined || shown === null || shown !== this.latestConversation(one.host)) return void this.readPilot(cx, true);
+            if (!typed) editWrites((next) => dropDraft(next, key, one.attempt));
+            dropTyped(pilotOwner(one.host, one.object), one.text);
+            input.set_value(one.text);
+            this.pilotSeen = one.text;
+            this.pilotHeld = pilotOwner(one.host, conversationObject(shown));
+            this.draftHost = (props() as { host?: string }).host ? "" : one.host;
+            this.draftConversation = shown;
+            delete this.fieldFrom.pilot;
+            keepTyped(pilotOwner(one.host, conversationObject(shown)), one.text);
+            cx.notify();
+          }).child("Le reprendre pour la conversation actuelle"))
+          .child(div().id(`pilot-old-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+            .on_click((_event, cx) => {
+              if (!typed) editWrites((next) => dropDraft(next, key, one.attempt));
+              dropTyped(pilotOwner(one.host, one.object), one.text);
+              cx.notify();
+            }).child("Effacer"))));
+    });
+  }
+
+  /** The texts the ledger could not place (a form of another version): shown, with the operator's gesture to drop them. */
+  unplacedPanel(): NativeElement[] {
+    return Object.entries(writes().unplaced ?? {}).map(([id, one], index) => v_flex().id(`unplaced-${index}`).mb(8).px(12).py(10).gap(6).rounded(10)
+      .border_1().border_color("#8F6B1E").bg("#2A220F")
+      .child(div().text_size(12).font_semibold().text_color("#F2C14E").child("GARDÉ PAR UNE AUTRE VERSION DE LA CONSOLE · SORT INCONNU"))
+      .child(TextView.markdown(`unplaced-text-${index}`, fenced(one.text)).selectable(true))
+      .child(div().id(`unplaced-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+        .on_click((_event, cx) => { editWrites((ledger) => dropUnplaced(ledger, id)); cx.notify(); }).child("J’ai vérifié : effacer")));
+  }
+
+  /**
+   * A reading of the conversation, applied only when it is the latest of its channel (`takeRead`): what is shown, the
+   * diagnostic of a failed reading, and what it settles in the ledger. An older reading that answers late is ignored.
+   */
+  applyPilotReading(asked: string | undefined, seq: number, reply: Reply<"pilot.messages">, readAt: number): boolean {
+    // One queue per resolved host: a reading asked without alias counts on the host it read, as one asked with it.
+    const host = "data" in reply ? reply.data.host : asked || this.pilotTalk?.host;
+    if (!readIsFresh(pilotChannel(host), seq)) return false;
+    if ("data" in reply) {
+      this.pilotBound(); // a draft typed under the conversation shown keeps that host and conversation, whatever this reading shows
+      const conversation = readConversation(reply.data);
+      noteConversation(reply.data.host, conversation);
+      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages };
+      this.yieldProvisional(reply.data.host, conversation);
+      // A text typed before this copy's first reading is kept already (`PILOT_PENDING`, at the keystroke); the next
+      // drawing places it (`settlePending`). Nothing is written from the field here: a copy Herdr replaced meanwhile
+      // still gets its late readings, and its field is no longer the operator's.
+      this.conversationError = "";
+      setUnreadCode(asked, undefined);
+      this.settlePilot(reply.data, readAt, conversation);
+    } else {
+      this.conversationError = reply.error.message;
+      setUnreadCode(asked, reply.error.code);
+      // A reading that failed is no ground to send: the arrow waits for the next one that says forge accepts.
+      if (this.pilotTalk) this.pilotTalk = { ...this.pilotTalk, accepts: false };
+    }
+    return true;
+  }
+
+  /**
+   * This copy's first reading: a text it took back before it, for another conversation than the one now shown, leaves
+   * the field untouched since; it stays in the store and the ledger, in the panel of earlier conversations.
+   */
+  yieldProvisional(host: string, conversation: string | null) {
+    const kept = this.provisional;
+    this.provisional = undefined;
+    const input = this.inputs.pilot;
+    if (kept === undefined || !input || input.value() !== kept || this.pilotTarget() !== host) return;
+    if (this.draftConversation === undefined || this.draftConversation === conversation) return;
+    input.set_value("");
+    // The field is empty now: an erasing typed next erases nobody's text (the one taken back stays in the panel).
+    this.pilotSeen = "";
+    this.pilotHeld = undefined;
+    delete this.fieldFrom.pilot;
+    this.draftConversation = undefined;
+    this.draftHost = "";
+  }
+
+  /** Reads Pilot's conversation for the project on screen; a new message brings the view to the last one. */
+  readPilot(cx: Spawner, force = false) {
+    if (this.pilotReads > 0 && !force) return;
+    const host = this.pilotHostOf();
+    this.pilotReads++;
+    const readAt = Date.now();
+    const seq = readTicket(pilotChannel(host)); // its place among all readings: the seq is shared by every channel
+    cx.spawn(async (cx) => {
+      const reply = await call("pilot.messages", host ? { host } : {});
+      this.pilotReads--;
+      if (this.readingOutOfDate(host)) return void cx.notify();
+      const before = this.pilotTalk?.messages.length ?? 0;
+      const changed = "data" in reply && JSON.stringify(reply.data.messages) !== JSON.stringify(this.pilotTalk?.messages ?? []);
+      this.pollEvery = nextPollTicks(this.pollEvery, changed, "data" in reply ? reply.data.session : "");
+      this.pollWait = this.pollEvery;
+      if (!this.applyPilotReading(host, seq, reply, readAt)) return void cx.notify();
+      if ("data" in reply) {
+        this.followPilotTerminal(host);
+        // Read back: no longer pending. Those sent to another conversation can no longer show in this one: they go.
+        const resolved = resolvePending(reply.data.messages, this.pendingOf(this.pilotTalk), Date.now());
+        this.pendingSends = resolved.pending;
+        if (resolved.unconfirmed.length) this.requestError = `Votre message « ${resolved.unconfirmed[0]!.slice(0, 60)} » n’a pas pu être confirmé dans la conversation : vérifiez en mode Terminal.`;
+        if (reply.data.messages.length > before) this.chatScroll?.scroll_to_item(reply.data.messages.length - 1);
+      } else if (this.part === "pilot-chat") this.setFallback(host, true); // never an empty page: the terminal and the prompt
+      this.syncFields();
+      cx.notify();
+    });
+  }
+
+  /** The messages sent from here to that reading's host and conversation, and not read back yet. */
+  pendingOf(talk: { host?: string; conversation?: string | null } | null): PendingSend[] {
+    return this.pendingSends.filter((one) => one.host === talk?.host && one.conversation === (talk?.conversation ?? null));
+  }
+
+  /** When Pilot's live terminal is no longer the one the shown layout holds (a new conversation), the layout follows it. */
+  followPilotTerminal(host: string | undefined) {
+    if (this.layoutOutOfDate(host)) return; // a late return of a host left, or of a copy replaced: the layout is another's now
+    const shown = layout();
+    const held = pilotInLayout(shown);
+    const live = pilotAddress(terminals(), pilotOfHost(host));
+    if (!held || !live || live === held || !this.part) return;
+    const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
+    const active = shared("console.tab") === "pilot" ? "pilot" : "console";
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, live, active, mode, pilotFallback(host), host) });
+  }
+
+  /** A project's Chat without (or back with) its conversation: the layout is drawn again when Pilot's page holds it. */
+  setFallback(host: string | undefined, on: boolean) {
+    // Whoever calls it (a poll, a probe, the reading before a send): a late return of a host left, or of a copy Herdr
+    // replaced or only hid, neither puts that host's terminal back in the layout nor changes its fallback.
+    if (this.layoutOutOfDate(host)) return;
+    const fallbacks = (shared("console.pilotFallback") as Record<string, boolean> | undefined) ?? {};
+    if ((fallbacks[host ?? ""] === true) === on) return;
+    setShared("console.pilotFallback", { ...fallbacks, [host ?? ""]: on });
+    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
+    const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
+    if (!address || !this.part || mode !== "chat") return;
+    const active = shared("console.tab") === "pilot" ? "pilot" : "console";
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, active, mode, on, host) });
+  }
+
+  /** In the fallback: try the conversation again now and then; once it reads, Chat is the conversation again. */
+  probePilot(cx: Spawner, force = false) {
+    if (this.pilotReads > 0 && !force) return;
+    const host = this.pilotHostOf();
+    this.pilotReads++;
+    const readAt = Date.now();
+    const seq = readTicket(pilotChannel(host));
+    cx.spawn(async () => {
+      const reply = await call("pilot.messages", host ? { host } : {});
+      this.pilotReads--;
+      if (this.readingOutOfDate(host)) return;
+      if (this.applyPilotReading(host, seq, reply, readAt) && "data" in reply) this.setFallback(host, false);
+    });
+  }
+
+  /**
+   * A reading of Pilot that comes back to a copy Herdr replaced, or to a chat without alias whose project changed since
+   * it was asked (the page moved to another project): it neither draws that host's conversation under the other project
+   * nor puts its chat back in the layout. The next reading, of the project on screen, follows.
+   */
+  /**
+   * The layout and the fallbacks are the project's the page publishes: a copy Herdr replaced, or one still mounted for
+   * a project the page left (its alias kept, hidden by the side menu), touches neither. Before any project is
+   * published (the start), the host a copy read is the one on screen.
+   */
+  layoutOutOfDate(host: string | undefined): boolean {
+    if (this.closed) return true;
+    const published = (shared("console.state") as ConsoleState | undefined)?.pilotHost;
+    return !!published && published !== (host ?? "");
+  }
+
+  readingOutOfDate(host: string | undefined): boolean {
+    if (this.closed) return true;
+    return !(props() as { host?: string }).host && (host ?? "") !== (this.pilotHostOf() ?? "");
+  }
+
+  /** The "+" on the left of the composer. */
+  pilotPlus(): NativeElement {
+    // The host this view shows: its own alias, else its conversation's; the menu acts on it whatever another page publishes.
+    const opener = (props() as { host?: string }).host || this.pilotTalk?.host || this.pilotHostOf() || "";
+    const issues = issuesOf(opener);
+    const count = pilotMenu(issues).length;
+    const all = freshTickets(issues).length;
+    return h_flex().id("pilot-plus").flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#8C93A6")
+      .cursor_pointer().hover((style) => style.bg("#1F2440").text_color("#ffffff"))
+      // A menu over the composer, at the pointer (mockup etats/11), drawn by a copy of the console.
+      .on_click(() => openOverlay({ mod: "console", props: { engine: (props() as { engine: string }).engine, part: "pilot-menu", ...(opener ? { host: opener } : {}) }, kind: "popup",
+        width: 360, height: Math.min(640, 300 + 38 * Math.max(1, count) + 38 * Math.max(1, all)) }))
+      .child("+");
+  }
+
+  /** The tickets the ledger shows handed to Pilot on a host: out of the "+" menu at once, in every copy. */
+  openedOn(host: string | undefined): Set<string> {
+    return new Set(Object.values(writes().arrived).filter((one) => one.kind === "opening" && one.host === (host ?? "")).map((one) => one.object));
+  }
+
+  /**
+   * The host a "+" menu acts on: the one the view that opened it showed (its props), for the whole life of the menu;
+   * else (a menu opened without it) the project the page shows.
+   */
+  menuHost(): string | undefined {
+    return (props() as { host?: string }).host || (shared("console.state") as ConsoleState | undefined)?.pilotHost;
+  }
+
+  /** The "+" menu's controls may still act: its host is fixed by its opener, else the page has not moved to another project. */
+  menuStill(host: string | undefined): boolean {
+    return (this.menuHost() ?? "") === (host ?? "");
+  }
+
+  /** The "+" menu's line: this copy's last word, else what the ledger says of the host's openings. */
+  menuNotice(): string {
+    const host = this.menuHost();
+    const ledger = writes();
+    const now = Date.now();
+    const keys = [...Object.entries(ledger.writes), ...Object.entries(ledger.drafts)].filter(([, one]) => one.kind === "opening" && (host === undefined || one.host === host)).map(([key]) => key);
+    return this.requestError || [...new Set(keys)].map((key) => writeNotice(ledger, key, now)).filter(Boolean).join(" ");
+  }
+
+  /** The "+" menu: "Un ticket à ouvrir", then the project's tickets not handed to Pilot yet. */
+  pilotMenuView(): NativeElement {
+    const host = this.menuHost();
+    const issues = issuesOf(host ?? "");
+    const tickets = pilotMenu(issues, this.openedOn(host));
+    const openings = writesOn(host, "opening");
+    const unsettledOpenings = openings.filter(([key]) => writeState(writes(), key, Date.now()) === "unsettled");
+    const briefs = writesOn(host, "brief");
+    const unsettledBriefs = briefs.filter(([key]) => writeState(writes(), key, Date.now()) === "unsettled");
+    // An opening on its way, or unknown and not settled: no other one on this host, whichever copy started it.
+    const idle = openings.length === 0;
+    const offered = this.depositOffered(host);
+    const entry = (key: string, title: string) => h_flex().id(`pilot-menu-${key}`).items_center().gap(10).px(12).py(8).rounded(8).text_size(14.5).text_color("#E6E9F0")
+      .when(idle, (el) => el.cursor_pointer().hover((style) => style.bg("#1F2440")).on_click((_event, cx) => {
+        // The ticket drawn, on the host shown now: a project changed since this drawing sends nothing.
+        if (!this.menuStill(host)) {
+          this.requestError = TARGET_MOVED;
+          return void cx.notify();
+        }
+        this.handToPilot(key, host, cx);
+      }))
+      .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#8C93A6").child(key))
+      .child(div().flex_1().min_w_0().truncate().child(title));
+    const briefLine = this.brief.text || (briefs[0] ? writeNotice(writes(), briefs[0][0], Date.now()) : "");
+    const notice = this.menuNotice();
+    return v_flex().id("console-pilot-menu").size_full().px(6).py(10).bg("#161923").text_color("#E6E9F0")
+      .child(div().px(12).pb(8).text_size(12).text_color("#6F7689").child("Ajouter"))
+      // A brief: a folder of this machine, picked with the system's folder picker, deposited on the project's host.
+      .child(v_flex().id("pilot-menu-brief").px(12).py(6).rounded(8)
+        .when(offered, (el) => el.cursor_pointer().hover((style) => style.bg("#1F2440")).on_click((_event, cx) => this.pushBrief(host, cx)))
+        .child(div().text_size(14.5).text_color("#E6E9F0").child(this.brief.state === "sending" ? "📎  Dépôt du brief…" : "📎  Un brief (un dossier)"))
+        .child(div().text_size(12.5).text_color("#6F7689").child("Un dossier de votre machine, déposé sur l’hôte du projet. Pas d’image collée ni de fichier seul : forge ne prend qu’un dossier.")))
+      .when(this.brief.state === "naming" && this.briefName !== null, (el) => {
+        const name = this.briefName!.value().trim();
+        const valid = isSetName(name);
+        return el.child(v_flex().px(12).py(4).gap(6)
+          .child(div().text_size(12.5).text_color("#8C93A6").child("Le nom de ce dossier n’est pas un nom de jeu : en voici un, à modifier si besoin (minuscules, chiffres et tirets)."))
+          .child(h_flex().gap(8).items_center()
+            .child(div().flex_1().min_w_0().px(10).py(6).rounded(8).border_1().border_color(valid ? "#3A4052" : "#8F6B1E").bg("#0F1219").text_size(14).child(Input.new(this.briefName!)))
+            .child(div().id("brief-deposit").flex_none().px(12).py(6).rounded(8).text_size(13.5).font_semibold()
+              .bg(valid ? "#1F7A5C" : "#1B1F2B").text_color(valid ? "#ffffff" : "#8C93A6")
+              .when(valid, (el) => el.cursor_pointer().on_click((_event, cx) => {
+                const folder = this.brief.folder!;
+                // The folder goes to the host it was picked for, the one shown now: a project changed meanwhile refuses the deposit.
+                if (this.brief.state !== "naming" || this.brief.folder !== folder || (this.brief.host ?? "") !== (host ?? "") || !this.menuStill(host)) {
+                  this.brief = { state: "refused", text: TARGET_MOVED, files: [] };
+                  return void cx.notify();
+                }
+                // The name as the field holds it now, whatever this drawing showed.
+                const typed = this.briefName?.value().trim() ?? "";
+                if (!isSetName(typed)) return void cx.notify();
+                cx.spawn(async (cx) => { await this.depositBrief(folder, typed, host, cx); });
+              })).child("Déposer"))
+            .child(div().id("brief-cancel").flex_none().text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+              .on_click((_event, cx) => {
+                // The operator's own erasing of the name typed for this folder.
+                if (this.brief.folder) keepTyped(briefOwner(this.brief.host ?? "", this.brief.folder), "");
+                this.brief = { state: "idle", text: "", files: [] };
+                cx.notify();
+              }).child("Annuler")))
+          .when(!valid && name !== "", (el) => el.child(div().text_size(12.5).text_color("#F2C14E").child("Nom invalide : une lettre minuscule d’abord, puis minuscules, chiffres et tirets (ex. design-notes)."))));
+      })
+      .when(briefLine !== "", (el) => el.child(v_flex().px(12).py(4).gap(2)
+        .child(div().text_size(13).text_color(this.brief.state === "done" ? "#5DE3B8" : "#F2C14E").child(briefLine))
+        .children(this.brief.files.map((file) => div().text_size(12.5).font_family("JetBrains Mono").text_color("#A3AABB").truncate()
+          .child(`${file.path} · ${file.bytes} o${file.text ? "" : " · binaire"}`)))
+        .when(briefEmptyShown(this.brief), (el) => el.child(div().text_size(12.5).text_color("#8C93A6").child("Le jeu est vide.")))))
+      // A deposit forge made without its notice to Pilot: said in every copy, until the operator says it is done.
+      .children(this.briefNotices(host).map(([key, one], index) => v_flex().id(`pilot-menu-notice-${index}`).px(12).py(4).gap(2)
+        .child(div().text_size(13).text_color("#F2C14E").child(`Jeu « ${one.object} » déposé. ${one.why}`))
+        .child(div().id(`pilot-menu-notice-done-${index}`).text_size(12.5).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { editWrites((ledger) => noticeDone(ledger, key, one.attempt)); cx.notify(); }).child("C’est fait"))))
+      // An unknown deposit on this host: Relire (this view's host only) and, apart, the operator's own gesture.
+      .when(unsettledBriefs.length > 0, (el) => el
+        .child(this.recheckLink("pilot-menu-recheck-brief", "Relire le jeu", this.inflight.has("brief"), (cx) => this.recheckBrief(unsettledBriefs.map(([key, one]) => [key, one.attempt]), cx)))
+        .child(this.abandonLink(unsettledBriefs[0]![0], unsettledBriefs[0]![1].attempt, "brief")))
+      .child(div().px(12).pt(8).pb(4).text_size(14.5).text_color("#E6E9F0").child("⚑  Un ticket à ouvrir"))
+      .child(v_flex().id("pilot-menu-tickets").flex_1().min_h_0().overflow_y_scrollbar().pl(14).children(tickets.length
+        ? tickets.map((ticket) => entry(ticket.key, ticket.title))
+        : [div().px(12).py(8).text_size(13.5).text_color("#8C93A6").child("Aucun ticket à ouvrir dans ce projet.")]))
+      // A new conversation: on a ticket of the project, handed to Pilot or not, after one confirmation.
+      .child(div().px(12).pt(8).text_size(14.5).text_color("#E6E9F0").child("↺  Nouvelle conversation"))
+      .child(div().px(12).pb(4).text_size(12.5).text_color("#6F7689").child("Pilote repart de zéro sur le ticket choisi ; la conversation en cours s’arrête."))
+      .child(v_flex().id("pilot-menu-fresh").flex_1().min_h_0().overflow_y_scrollbar().pl(14).children(openings.some(([, one]) => one.detail?.fresh)
+        ? [div().px(12).py(8).text_size(13.5).text_color("#F2C14E").child("Une nouvelle conversation démarre : attendez que son résultat soit connu avant d’en lancer une autre.")]
+        : freshTickets(issues).map((ticket) =>
+        this.confirmFresh === ticket.key
+          ? v_flex().px(12).py(6).gap(6).rounded(8).bg("#2A220F")
+            .child(div().text_size(13.5).text_color("#F2C14E").child(`Nouvelle conversation sur ${ticket.key} ? La conversation en cours s’arrête.`))
+            .child(h_flex().gap(10)
+              .child(div().id(`pilot-fresh-yes-${ticket.key}`).px(12).py(4).rounded(8).bg("#3A2E12").text_size(13.5).font_semibold().text_color("#F2C14E").cursor_pointer()
+                .on_click((_event, cx) => {
+                  // The ticket confirmed is the one chosen, on the host it was chosen on: a project changed meanwhile refuses it.
+                  // Confirmed as drawn: still the ticket chosen (another chosen since sends nothing), on this host.
+                  if (this.confirmFresh !== ticket.key) return void cx.notify();
+                  if (this.confirmHost !== (host ?? "") || !this.menuStill(host)) {
+                    this.confirmFresh = "";
+                    this.confirmHost = "";
+                    this.requestError = TARGET_MOVED;
+                    return void cx.notify();
+                  }
+                  this.handToPilot(ticket.key, host, cx, true);
+                }).child("Confirmer"))
+              .child(div().id(`pilot-fresh-no-${ticket.key}`).px(12).py(4).text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+                .on_click((_event, cx) => { this.confirmFresh = ""; this.confirmHost = ""; cx.notify(); }).child("Annuler")))
+          : h_flex().id(`pilot-fresh-${ticket.key}`).items_center().gap(10).px(12).py(8).rounded(8).text_size(14.5).text_color("#E6E9F0")
+            .when(idle, (el) => el.cursor_pointer().hover((style) => style.bg("#1F2440")).on_click((_event, cx) => { this.confirmFresh = ticket.key; this.confirmHost = host ?? ""; this.requestError = ""; cx.notify(); }))
+            .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#8C93A6").child(ticket.key))
+            .child(div().flex_1().min_w_0().truncate().child(ticket.title)))))
+      .when(notice !== "", (el) => el.child(div().px(12).pt(6).text_size(13).text_color("#F2C14E").child(notice)))
+      // An unknown opening: Relire, and apart from it the operator's own gesture once the conversation was checked.
+      .when(unsettledOpenings.length > 0, (el) => el
+        .child(this.recheckLink("pilot-menu-recheck-opening", "Relire le ticket", this.inflight.has("opening"), (cx) => this.recheckOpening(unsettledOpenings.map(([key, one]) => [key, one.attempt]), cx)))
+        .child(this.abandonLink(unsettledOpenings[0]![0], unsettledOpenings[0]![1].attempt, "opening")));
+  }
+
+  /** "Relire": the way out of an unconfirmed write whose reading failed; never the write itself. */
+  recheckLink(id: string, label: string, busy: boolean, recheck: (cx: Context) => void): NativeElement {
+    return div().id(id).px(12).pt(6).text_size(13.5).text_color(busy ? "#6F7689" : "#A9B4FF")
+      .when(!busy, (el) => el.cursor_pointer().on_click((_event, cx) => recheck(cx))).child(busy ? "Relecture…" : label);
+  }
+
+  /**
+   * The "+" menu offers a deposit while no deposit on its host is on its way or unknown, whichever copy started it: the
+   * ledger decides, this copy's own state only for the steps before the ledger (the folder picker, the name).
+   */
+  depositOffered(host: string | undefined): boolean {
+    return !["picking", "naming", "sending"].includes(this.brief.state) && writesOn(host, "brief").length === 0;
+  }
+
+  /** The deposits on a host whose notice to Pilot forge could not confirm (`pilotNotified: false`), from the ledger. */
+  briefNotices(host: string | undefined): [string, ArrivedEntry][] {
+    return Object.entries(writes().arrived).filter(([, one]) => one.kind === "brief" && one.host === (host ?? "") && one.why !== "");
+  }
+
+  /**
+   * "Un brief": the system's folder picker (`pickFolder`), then `briefs.push` with the folder as given (no shell), then
+   * the set's files (`briefs.list`). A timeout is "not known yet", a refusal is a refusal.
+   */
+  pushBrief(host: string | undefined, cx: Context) {
+    if (!this.depositOffered(host)) return;
+    this.brief = { state: "picking", text: "", files: [] };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const folder = await pickFolder({ prompt: "Déposer comme brief" }).catch(() => null);
+      if (!folder) {
+        this.brief = { state: "idle", text: "", files: [] };
+        cx.notify();
+        return;
+      }
+      // The project shown changed while the folder was being picked: nothing goes, to either host.
+      if (!this.menuStill(host)) {
+        this.brief = { state: "refused", text: TARGET_MOVED, files: [] };
+        cx.notify();
+        return;
+      }
+      // The engine says whether the folder's name is a set name (`invalid_brief_set_name`); then a name is proposed.
+      await this.depositBrief(folder, undefined, host, cx);
+    });
+  }
+
+  /**
+   * Deposits a folder as a brief set (`briefs.push`, the path as given, `name` once the engine refused the folder's),
+   * through the ledger: one deposit per set at a time. Not confirmed: the set is read again before another is offered.
+   */
+  async depositBrief(folder: string, name: string | undefined, host: string | undefined, cx: Context) {
+    // The set forge writes: the name given, else the folder's in lower case, as the engine derives it.
+    const set = name ?? setOfFolder(folder);
+    const target = { host: host ?? "", kind: "brief" as const, object: set };
+    const key = writeKey(target);
+    if (!key) {
+      this.brief = { state: "refused", text: "L’hôte du projet n’est pas connu : rien n’est déposé.", files: [] };
+      cx.notify();
+      return;
+    }
+    const attempt = claim(target, { text: folder });
+    if (!attempt) {
+      this.brief = { state: "unsettled", text: writeNotice(writes(), key, Date.now()) || unconfirmedLine("brief"), files: [] };
+      cx.notify();
+      return;
+    }
+    this.brief = { state: "sending", text: `Dépôt de ${folder}…`, files: [] };
+    const turn = ++this.briefTurn;
+    cx.notify();
+    const reply = await call("briefs.push", { folder, ...(name ? { name } : {}), host: target.host });
+    const outcome = briefOutcome(reply);
+    // A later deposit of this copy took the menu's lines meanwhile: this one's result goes to the ledger only.
+    const shown = () => turn === this.briefTurn;
+    if (outcome.kind === "naming") {
+      if (!shown()) return void editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "released" }));
+      // Nothing was deposited: a folder whose name is not a set name ("Design notes") gets a valid one proposed.
+      editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "released" }));
+      const base = folder.replace(/\/+$/, "").split("/").at(-1) ?? "";
+      // A name typed earlier for this folder on this host, in any copy of the menu, comes back first.
+      this.briefName?.set_value(typedText(briefOwner(target.host, folder)) ?? name ?? setNameFrom(base));
+      this.brief = { state: "naming", text: name ? outcome.text : "", files: [], folder, host: target.host };
+      cx.notify();
+      return;
+    }
+    if (outcome.kind === "unknown") {
+      if (writes().writes[key]?.attempt !== attempt) return; // given up meanwhile, maybe taken by a newer attempt: not this one's to say
+      editWrites((ledger) => patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: outcome.text }));
+      if (!shown()) return;
+      this.brief = { state: "checking", text: outcome.text, files: [] };
+      cx.notify();
+      await this.readUnsettledBrief(key, attempt, turn);
+      cx.notify();
+      return;
+    }
+    // The notice to give Pilot lives in the ledger: the copy on screen says it, whichever copy deposited.
+    editWrites((ledger) => concludeWrite(ledger, key, attempt, outcome.kind === "done" ? { kind: "arrived", why: outcome.notice ?? "" } : { kind: "released" }));
+    // Deposited under that name: the name typed for this folder has arrived, unless typed again since.
+    if (outcome.kind === "done" && name && sentText(typedText(briefOwner(target.host, folder)) ?? "") === name) keepTyped(briefOwner(target.host, folder), "");
+    if (!shown()) return void cx.notify();
+    // A name the operator gave, refused with its folder: it stays in its field, with forge's reason, to deposit again.
+    if (outcome.kind === "refused" && name) {
+      this.briefName?.set_value(typedText(briefOwner(target.host, folder)) ?? name);
+      this.brief = { state: "naming", text: outcome.text, files: [], folder, host: target.host };
+      return void cx.notify();
+    }
+    this.brief = { state: outcome.kind, text: outcome.text, files: [], ...("data" in reply ? { set: reply.data.set, host: reply.data.host } : {}) };
+    if ("data" in reply) {
+      const listed = await call("briefs.list", { set: reply.data.set, host: reply.data.host });
+      // The list of this set, under this set's line only: a later deposit shown meanwhile keeps its own.
+      if (shown()) {
+        if ("data" in listed) Object.assign(this.brief, { files: listed.data.files, listed: true });
+        else this.brief.text += ` Ses fichiers n’ont pas pu être lus : ${listed.error.message}`;
+      }
+    }
+    cx.notify();
+  }
+
+  /**
+   * Reads the set of an unconfirmed deposit, for that attempt only: no reading of the set is enough to conclude (a set
+   * that existed before gives the same list), so it shows the set as it is today and the result stays unknown. The
+   * operator decides, with the distinct gesture.
+   */
+  async readUnsettledBrief(key: string, attempt: string, turn = this.briefTurn) {
+    const entry = writes().writes[key];
+    if (!entry || entry.kind !== "brief" || entry.attempt !== attempt) return;
+    const set = entry.object;
+    const listed = await call("briefs.list", { set, host: entry.host });
+    if (writes().writes[key]?.attempt !== attempt) return; // lifted or taken by a newer attempt meanwhile: nothing to say
+    if (turn !== this.briefTurn) return; // a later deposit holds the menu's lines: they are its own
+    if ("error" in listed) {
+      const why = `${unconfirmedLine("brief")} Le jeu « ${set} » n’a pas pu être relu : ${listed.error.message}`;
+      editWrites((ledger) => patchWrite(ledger, key, attempt, { why }));
+      this.brief = { state: "unsettled", text: why, files: [] };
+      return;
+    }
+    const why = `${unconfirmedLine("brief")}${listed.data.files.length ? ` Le jeu « ${set} » contient aujourd’hui :` : ` Le jeu « ${set} » est vide aujourd’hui.`}`;
+    editWrites((ledger) => patchWrite(ledger, key, attempt, { why }));
+    this.brief = { state: "unsettled", text: why, files: listed.data.files, listed: true };
+  }
+
+  /** Relire, after an unconfirmed deposit: the deposits of this view's host drawn unknown, each for its own attempt. */
+  recheckBrief(items: [string, string][], cx: Spawner & Pick<Context, "notify">) {
+    if (this.inflight.has("brief")) return;
+    this.inflight.add("brief");
+    cx.notify();
+    cx.spawn(async (cx) => {
+      for (const [key, attempt] of items) await this.readUnsettledBrief(key, attempt);
+      this.inflight.delete("brief");
+      cx.notify();
+    });
+  }
+
+  /** Hands a ticket to Pilot (the engine's `missions.create`) through the ledger, then closes the menu. */
+  /** `fresh`: Pilot stops its current conversation and starts again from scratch on this ticket. */
+  handToPilot(key: string, host: string | undefined, cx: Context, fresh = false) {
+    const target = { host: host ?? "", kind: "opening" as const, object: key };
+    const write = writeKey(target);
+    if (!write) {
+      this.requestError = "Choisissez un projet : son hôte n’est pas connu, rien n’est envoyé.";
+      cx.notify();
+      return;
+    }
+    if (writesOn(host, "opening").length) return; // one opening at a time per host
+    if (!fresh && writes().arrived[write]) return; // handed to Pilot already, as the ledger knows
+    const attempt = claim(target, { text: key, detail: { fresh } });
+    if (!attempt) return;
+    // A new conversation asked: the next reading names it (forge's UUID); a text typed for the current one stays bound to it.
+    this.requestError = "";
+    this.confirmFresh = "";
+    this.confirmHost = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("missions.create", { issueKey: key, host: target.host, ...(fresh ? { fresh: true } : {}) });
+      if ("data" in reply) {
+        editWrites((ledger) => concludeWrite(ledger, write, attempt, { kind: "arrived" }));
+        notify({ title: fresh ? `${key} · nouvelle conversation avec Pilote` : `${key} · confié à Pilote`, body: reply.data.title, level: "success" });
+        closeOverlay((props() as { overlay: string }).overlay);
+      } else if (gestureOutcome(reply) === "unknown") {
+        // Not confirmed, never said refused: the ticket is read again; only a mission stage settles it.
+        editWrites((ledger) => patchWrite(ledger, write, attempt, { phase: "unknown", since: Date.now(), why: openingUnknownLine(key) }));
+        cx.notify();
+        await this.checkOpening(write, attempt);
+      } else {
+        editWrites((ledger) => concludeWrite(ledger, write, attempt, { kind: "released" }));
+        this.requestError = `Refusé : ${reply.error.message}`;
+      }
+      cx.notify();
+    });
+  }
+
+  /**
+   * Reads a ticket whose opening forge did not confirm, for that attempt only: a mission stage settles it (opened, out of
+   * the menu); anything else leaves it unknown, with the reason in the ledger (never on the page of another ticket). The
+   * page shows the ticket read only when no newer reading of it was applied.
+   */
+  async checkOpening(key: string, attempt: string) {
+    const entry = writes().writes[key];
+    if (!entry || entry.kind !== "opening" || entry.attempt !== attempt) return;
+    const channel = issueChannel(entry.host, entry.object);
+    const seq = readTicket(channel);
+    const again = await call("issues.show", { key: entry.object, host: entry.host });
+    const fresh = readIsFresh(channel, seq);
+    const verdict = openingVerdict(again, entry.detail?.fresh === true);
+    if (verdict === "opened") editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "arrived" }));
+    else {
+      const why = verdict === "unreadable" ? `${openingUnknownLine(entry.object)} Le ticket n’a pas pu être relu : ${"error" in again ? again.error.message : ""}` : openingUnknownLine(entry.object);
+      editWrites((ledger) => patchWrite(ledger, key, attempt, { why }));
+    }
+    if (fresh && "data" in again && this.page === "request" && this.here() === ticketId(entry.host, entry.object)) this.issue = again.data;
+  }
+
+  /** Relire, after an unconfirmed opening: the openings drawn unknown, each for its own attempt. */
+  recheckOpening(items: [string, string][], cx: Spawner & Pick<Context, "notify">) {
+    if (this.inflight.has("opening")) return;
+    this.inflight.add("opening");
+    cx.notify();
+    cx.spawn(async (cx) => {
+      for (const [key, attempt] of items) await this.checkOpening(key, attempt);
+      this.inflight.delete("opening");
+      cx.notify();
+    });
+  }
+
+  /**
+   * Sends the prompt's text through the engine's `pilot.send`, through the ledger, to the host the draft belongs to
+   * (`pilotTarget`), after a reading of that host, the latest applied, that gives forge's fresh `accepts: true`. Refused:
+   * the text comes back with the engine's words, in every copy. Not confirmed: no other send to that host until a
+   * reading proves it arrived, or the operator's own gesture gives it up.
+   */
+  sendToPilot(typed: string, cx: Context, prior?: { reading: Reply<"pilot.messages">; fresh: boolean }) {
+    // Normalized once: the text sent, the text the ledger keeps and the text compared to the readings are this one.
+    const text = sentText(typed);
+    if (!text) return;
+    const host = this.pilotTarget();
+    if (!host) {
+      this.requestError = "La conversation du Pilote n’est pas encore lue : rien n’est envoyé.";
+      cx.notify();
+      return;
+    }
+    if (this.unconditional.has(host)) return; // forge cannot take a conditional send there: the line says so
+    // The conversation the text was typed for: a text of another one waits for the operator's decision.
+    const conversation = this.pilotBound();
+    if (conversation === undefined) {
+      // Nothing was read when the text was typed: the reading before the send names the conversation it goes to.
+      if (prior || this.binding) return;
+      this.binding = true;
+      cx.notify();
+      cx.spawn(async (cx) => {
+        try {
+          const readAt = Date.now();
+          const seq = readTicket(pilotChannel(host));
+          const reading = await call("pilot.messages", { host });
+          const fresh = this.applyPilotReading(host, seq, reading, readAt);
+          this.binding = false;
+          // The field changed while the conversation was being named: the operator's newer text is not sent by the older click.
+          if (fresh && "data" in reading && sentText(this.inputs.pilot?.value() ?? "") !== text) return void (cx as Context).notify();
+          if (fresh && "data" in reading) return this.sendToPilot(text, cx as Context, { reading, fresh });
+          if ("error" in reading && fresh && this.part === "pilot-chat") this.setFallback(host, true);
+          this.requestError = fresh ? sendDecision(reading, host).why : STALE_READING;
+        } catch {
+          this.binding = false;
+          this.requestError = "La console n’a pas pu préparer l’envoi : rien n’est parti.";
+        }
+        cx.notify();
+      });
+      return;
+    }
+    if (conversation === null || this.staleDraft()) return; // no conversation named, or another one: never sent from here
+    const target = { host, kind: "message" as const, object: conversationObject(conversation) };
+    const key = writeKey(target)!;
+    const state = writeState(writes(), key, Date.now());
+    if (state === "sending") return;
+    if (state === "unsettled") return this.recheckPilot(cx); // never a write before the last one is settled
+    // The text that came back, untouched since (the store keeps it as that attempt's), or a text typed again after it.
+    const back = writes().drafts[key];
+    const retyped = back?.earlier !== undefined && (back.retyped === true || !sameText(back.text, text)
+      || typedDrafts()[pilotOwner(host, target.object)]?.from !== back.attempt);
+    const attempt = claim(target, { text, retyped });
+    if (!attempt) return;
+    this.adopted.add(`w:${attempt}`);
+    this.draftHost = (props() as { host?: string }).host ? "" : host;
+    this.draftConversation = conversation;
+    // The field's text is this attempt's from now on: only its arrival empties it, and the store keeps it until then.
+    this.fieldFrom.pilot = attempt;
+    keepTyped(pilotOwner(host, target.object), this.inputs.pilot?.value() || text, attempt);
+    this.requestError = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let sent = false;
+      try {
+        // Asked of forge right before sending, of the draft's host: is the session Pilot's, can it take a message now?
+        // (Made already, and applied, when it named the conversation of a text typed before any reading.)
+        const { reading, fresh } = prior ?? await (async () => {
+          const readAt = Date.now();
+          const seq = readTicket(pilotChannel(host));
+          const reading = await call("pilot.messages", { host });
+          // The decision uses that reading only when it is the latest applied of its host: one a newer reading overtook is no ground to send.
+          return { reading, fresh: this.applyPilotReading(host, seq, reading, readAt) };
+        })();
+        // The reading names another conversation than the one the text was typed for, or none: nothing goes.
+        const named = "data" in reading ? readConversation(reading.data) : conversation;
+        if (named !== conversation) {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: named === null ? NO_IDENTITY : CONVERSATION_CHANGED }));
+          return;
+        }
+        if ("error" in reading && fresh && this.part === "pilot-chat") this.setFallback(host, true); // the terminal, as after a poll that fails
+        const earlier = writes().writes[key]?.earlier;
+        if (fresh && "data" in reading && earlier && sameText(earlier.text, text) && messageVerdict({ host, ...earlier }, reading.data) === "arrived" && retyped) {
+          // The same words typed again after the earlier one came back: a new text, never erased by that delivery. Not sent
+          // this time (the screen says the earlier one arrived); the operator's next click sends it.
+          editWrites((ledger) => {
+            const next = concludeWrite(ledger, key, attempt, { kind: "returned", why: ARRIVED_BEFORE });
+            const { earlier: _known, retyped: _again, ...draft } = next.drafts[key] ?? {};
+            return next.drafts[key] ? { ...next, drafts: { ...next.drafts, [key]: draft as DraftEntry } } : next;
+          });
+          return;
+        }
+        if (fresh && "data" in reading && earlier && sameText(earlier.text, text) && messageVerdict({ host, ...earlier }, reading.data) === "arrived") {
+          // An earlier send of this text, given up without proof, has arrived: never sent twice.
+          // The delivery is the attempt's that sent it: this one called nothing; its field holds that text untouched.
+          editWrites((ledger) => {
+            const next = concludeWrite(ledger, key, attempt, { kind: "arrived", why: ALREADY_ARRIVED });
+            const one = next.arrived[key];
+            return one && earlier.attempt ? { ...next, arrived: { ...next.arrived, [key]: { ...one, attempt: earlier.attempt } } } : next;
+          });
+          this.clearPilotField(host, text, target.object, attempt);
+          return;
+        }
+        if (!fresh) {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: STALE_READING }));
+          return;
+        }
+        const decision = sendDecision(reading, host);
+        if (!decision.send || !("data" in reading)) {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: decision.why }));
+          return;
+        }
+        if (reading.data.truncated && reading.data.messages.length === 0) {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: "La conversation ne se lit pas assez pour suivre cet envoi : rien n’est envoyé. Écrivez-lui en mode Terminal." }));
+          return;
+        }
+        const last = reading.data.messages.at(-1);
+        const marker = last ? { who: last.who, at: last.at, text: last.text } : null;
+        editWrites((ledger) => patchWrite(ledger, key, attempt, { marker }));
+        if (writes().writes[key]?.attempt !== attempt) return; // the entry was lifted meanwhile: nothing goes
+        sent = true;
+        // Forge delivers only to the conversation named: another session verified there is a refusal, never a delivery.
+        const reply = await call("pilot.send", { host, text, conversation });
+        const outcome = pilotSendOutcome(reply);
+        const mine = writes().writes[key]?.attempt === attempt; // a late answer of an older attempt changes nothing
+        if (outcome.kind === "sent") {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "arrived" }));
+          if (mine) {
+            this.clearPilotField(host, text, target.object, attempt);
+            if (this.part === "pilot-chat") {
+              // Shown at once as a pending bubble, until a reading gives it back; then read at once.
+              this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
+              this.chatScroll?.scroll_to_item((this.pilotTalk?.messages.length ?? 0) + this.pendingSends.length - 1);
+              this.pollEvery = 1;
+              this.readPilot(cx, true);
+            }
+          }
+        } else if (outcome.kind === "refused") {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: outcome.text }));
+          // Forge cannot take the condition: nothing more goes through the chat to that host, the terminal is the way.
+          if ("error" in reply && (reply.error.code === "pilot_conversation_unavailable" || reply.error.code === "pilot_deadline_unavailable")) this.unconditional.set(host, outcome.text);
+          // The session changed under the send: newer than any reading on its way, then read again.
+          if (mine && outcome.session) this.sessionRefused(host, cx);
+        } else {
+          editWrites((ledger) => patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: unconfirmedLine("message") }));
+          await this.readSentPilot(key, attempt);
+        }
+      } catch {
+        // Past the reading before the send, it may have gone: unknown; before it, nothing was sent.
+        editWrites((ledger) => sent ? patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: unconfirmedLine("message") })
+          : concludeWrite(ledger, key, attempt, { kind: "returned", why: "La console n’a pas pu préparer l’envoi : rien n’est parti." }));
+      }
+      this.syncFields();
+      cx.notify();
+    });
+  }
+
+  /** A session refusal of pilot.send is newer than any reading on its way: the arrow goes off now, then the session is read. */
+  sessionRefused(host: string, cx: Spawner) {
+    readIsFresh(pilotChannel(host), readTicket(pilotChannel(host)));
+    if (this.pilotTalk) this.pilotTalk = { ...this.pilotTalk, accepts: false };
+    if (this.part === "pilot-composer") this.probePilot(cx, true);
+    else this.readPilot(cx, true);
+  }
+
+  /**
+   * The text an attempt sent arrived on that host: it leaves the store (unless typed again since), and the field that
+   * still holds it untouched since that attempt; a field of another host or conversation, or typed since, keeps its text.
+   */
+  clearPilotField(host: string, text: string, object: string, attempt: string) {
+    const kept = typedDrafts()[pilotOwner(host, object)];
+    if (kept && sameText(text, sentText(kept.text))) forgetTyped(pilotOwner(host, object), attempt);
+    const input = this.inputs.pilot;
+    if (input && this.fieldFrom.pilot === attempt && this.pilotTarget() === host && conversationObject(this.pilotBound() ?? null) === object
+      && sameText(text, sentText(input.value()))) this.emptyField("pilot");
+  }
+
+  /** Reads the host an unsettled send went to, for that attempt; a reading that fails leaves it unsettled, with Relire. */
+  async readSentPilot(key: string, attempt: string) {
+    const entry = writes().writes[key];
+    if (!entry || entry.attempt !== attempt || writeState(writes(), key, Date.now()) !== "unsettled") return;
+    const readAt = Date.now();
+    const seq = readTicket(pilotChannel(entry.host));
+    const again = await call("pilot.messages", { host: entry.host });
+    if ("error" in again) {
+      editWrites((ledger) => patchWrite(ledger, key, attempt, { why: `${unconfirmedLine("message")} La conversation n’a pas pu être relue : ${again.error.message}` }));
+    }
+    this.applyPilotReading(entry.host, seq, again, readAt);
+  }
+
+  /** Relire: reads the conversation for the unsettled send on screen. Reads only; never sends. */
+  recheckPilot(cx: Spawner & Pick<Context, "notify">) {
+    if (this.rechecking) return;
+    const key = this.pilotKey();
+    const entry = key ? writes().writes[key] : undefined;
+    if (!key || !entry) return;
+    const attempt = entry.attempt;
+    this.rechecking = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await this.readSentPilot(key, attempt);
+      } catch {
+        this.requestError = unconfirmedLine("message");
+      }
+      this.rechecking = false;
+      this.syncFields();
+      cx.notify();
+    });
+  }
+
+  /** The line above the prompt: what the ledger says of this host's message, else this copy's last word. */
+  pilotLine(): string {
+    return writeNotice(writes(), this.pilotKey(), Date.now()) || this.requestError;
+  }
+
+  /**
+   * A reading of the conversation that is the latest of its host settles the host's message whose result is unknown,
+   * only on positive proof (`messageVerdict`): its own text after its marker. It also recognises a text given up
+   * without proof that arrived after all. Never "not arrived".
+   */
+  settlePilot(reading: { host: string; session?: string; truncated?: boolean; messages: readonly ChatMessage[] }, _readAt: number, conversation: string | null) {
+    // Only the conversation the reading names: another one's texts are never recognised in it, they stay for the
+    // operator to judge; a reading that names none proves nothing.
+    if (conversation === null) return;
+    const object = conversationObject(conversation);
+    const key = writeKey({ host: reading.host, kind: "message", object });
+    if (!key) return;
+    const entry = writes().writes[key];
+    if (entry && standing(entry, Date.now()).phase === "unknown" && messageVerdict(entry, reading) === "arrived") {
+      editWrites((ledger) => concludeWrite(ledger, key, entry.attempt, { kind: "arrived" }));
+      this.clearPilotField(reading.host, entry.text, object, entry.attempt);
+    }
+    const draft = writes().drafts[key];
+    if (draft?.earlier && messageVerdict({ host: draft.host, ...draft.earlier }, reading) === "arrived") {
+      editWrites((ledger) => draftArrived(ledger, key, draft.attempt, ARRIVED_LATE));
+      // The field and the store that hold that text untouched are the draft's attempt's; a text typed since stays.
+      this.clearPilotField(reading.host, draft.earlier.text, object, holdsEarlier(draft) ? draft.attempt : earlierSender(draft));
+    }
+  }
+
+  card(): NativeElement {
+    return v_flex().flex_1().min_h_0().rounded(12).border_1().border_color("#2A2F40").bg("#1B1F2B");
+  }
+
+  row(id: string, key: string, title: string, right: string, host?: string): NativeElement {
+    return h_flex().id(id).w_full().items_center().gap(12).px(12).py(13).rounded(9).border_1().border_color(CLEAR)
+      .hover((style) => style.border_color("#3A4052").bg("#161923")).cursor_pointer()
+      .on_click((_event, cx) => this.open(key, cx, host))
+      .child(h_flex().flex_none().h(22).px(8).items_center().rounded(6).bg("#262B3A").text_size(12).text_color("#8C93A6").child(key))
+      .child(div().flex_1().min_w_0().truncate().text_size(15).font_medium().text_color("#E6E9F0").child(title))
+      .child(div().flex_none().text_size(12.5).text_color("#8C93A6").child(right));
+  }
+
+  note(text: string, color: `#${string}` = "#8C93A6"): NativeElement {
+    return div().px(12).py(13).text_size(15).text_color(color).child(text);
+  }
+
+  list(id: string, title: string, rows: NativeElement[] | undefined, error: string, empty: string, action?: NativeElement, problems: readonly string[] = []): NativeElement {
+    // Forge's problems with the list come first, whether or not the list has rows.
+    const said = listProblems(problems).map((problem) => this.note(problem, "#F2C14E"));
+    const body = error ? [this.note(error, "#F2C14E")]
+      : !rows ? [this.note("Chargement…")]
+      : rows.length === 0 ? [...said, this.note(empty)] : [...said, ...rows];
+    // The page header says the page's name: the card has a heading only when it says something else.
+    return this.card().px(24).py(22)
+      .when(title !== "" || action !== undefined, (el) => el.child(h_flex().h(40).flex_none().items_center().justify_between().mb(24)
+        .child(div().text_size(21).font_semibold().text_color("#ffffff").child(title))
+        .when(action, (el) => el.child(action!))))
+      .child(v_flex().id(id).flex_1().min_h_0().overflow_y_scrollbar().gap(4).children(body));
+  }
+
+  // ---- issues (mockup 01) and missions ------------------------------------
+
+  /** The chosen project's lists, and whether its host is up. */
+  chosenLists(): { lists: HostLists | undefined; up: boolean } {
+    const project = this.projects?.find((one) => one.host === this.project);
+    return { lists: this.hostLists.get(this.project ?? ""), up: project ? this.hostUp(project) : true };
+  }
+
+  issuesPage(): NativeElement[] {
+    const { lists, up } = this.chosenLists();
+    const list = projectList(lists, "issues", up);
+    const issues = list.rows;
+    const missions = lists?.missions;
+    // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
+    const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
+    return [
+      this.header("Issues", h_flex().child(pageLine(this.projectName(this.project), [countLine(issues, list.error, "issue", "issues"), countLine(missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, issue.status, issue.host)),
+        list.error, "Aucune issue ouverte", newTicket, list.problems),
+    ];
+  }
+
+  developmentPage(): NativeElement[] {
+    const { lists, up } = this.chosenLists();
+    const list = projectList(lists, "missions", up);
+    const missions = list.rows;
+    return [
+      this.header("Development", h_flex().child(pageLine(this.projectName(this.project), [countLine(missions, list.error, "mission en cours", "missions en cours")]))),
+      this.list("missions", "", missions?.map((mission) =>
+        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, stageName(mission.stage), mission.host)), list.error, "Aucune mission", undefined, list.problems),
+    ];
+  }
+
+  // ---- the page of a mission: its frame ------------------------------------
+  /** The stage a page belongs to. */
+  stageOf(tab: Tab): Stage {
+    return tab === "develop" ? "develop" : tab === "test" ? "test" : tab === "validate" ? "validate" : "prepare";
+  }
+
+  /**
+   * The four stages of the mission: the one on screen is lit, and each stage the mission has reached opens its page.
+   * `tab`: the page on screen; none before the mission exists.
+   */
+  stages(key: string, current: Stage, tab?: Tab): NativeElement {
+    const name = this.projectName(this.requestedHost);
+    const parts: NativeElement[] = [div().child(name ? `${name} · ${key}` : key)];
+    const reached = STAGES.findIndex(([stage]) => stage === current);
+    const shown = tab ? this.stageOf(tab) : current;
+    STAGES.forEach(([stage, label], index) => {
+      if (index > 0) parts.push(div().text_color("#5C6378").child("›"));
+      const on = stage === shown;
+      const part = h_flex().id(`stage-${stage}`).items_center().gap(5)
+        .child(div().w(7).h(7).rounded_full().bg(on ? "#7B8CFF" : index <= reached ? "#5DE3B8" : "#5C6378"))
+        .child(on ? div().font_semibold().text_color("#ffffff").child(label) : div().child(label));
+      // The development page needs the launched plan; the others only need the stage reached.
+      const open = tab !== undefined && !on && stageOpens(stage, current, this.detail);
+      parts.push(open ? part.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => {
+        this.tab = stage === "prepare" ? TABS[Math.min(this.reached(true), 3)]! : stage;
+        this.choices++;
+        this.ticket = "";
+        this.clear();
+        cx.notify();
+      }) : part);
+    });
+    return h_flex().items_center().gap(10).children(parts);
+  }
+
+  /** The step the mission has reached: 0 the request, 1 the questions, 2 the spec, 3 the plan, 4 the development. */
+  reached(created: boolean): number {
+    const detail = this.detail;
+    return !created ? 0 : detail?.plan?.launched ? 4 : detail?.plan || detail?.spec?.validated ? 3 : detail?.spec || detail?.pilotBusy === "spec" ? 2 : 1;
+  }
+
+  /** The four steps of the preparation. A step that was reached opens its page. */
+  steps(created: boolean, tab?: Tab): NativeElement {
+    const current = this.reached(created);
+    const shown = created && tab ? TABS.indexOf(tab) : current; // -1 on the Test and Validation pages: no step is lit
+    const questions = this.detail?.questions ?? [];
+    const answers = questions.filter((question) => question.answer !== undefined).length;
+    const spec = this.detail?.spec;
+    const plan = this.detail?.plan;
+    const asking = this.detail?.development?.requests.filter((request) => request.answer === undefined).length ?? 0;
+    const smalls = [
+      created ? "validée" : "",
+      !questions.length ? "" : current > 1 ? (answers === 1 ? "1 réponse" : `${answers} réponses`) : `${answers} sur ${questions.length}`,
+      !spec ? "" : spec.validated ? `validée · v${spec.version}` : "à relire",
+      current < 3 ? "" : !plan?.tickets.length ? "en cours" : subtasks(plan.tickets.length),
+      !asking ? "" : asking === 1 ? "1 demande" : `${asking} demandes`,
+    ];
+    const parts: NativeElement[] = [];
+    STEPS.slice(0, plan?.launched ? 5 : 4).forEach((name, index) => {
+      if (index > 0) parts.push(div().text_size(13).text_color("#4A5066").child("›"));
+      const on = index === shown;
+      const done = !on && index < current || (index === 3 && plan?.launched === true);
+      const small = smalls[index];
+      const pill = h_flex().id(`step-${index}`).h(30).items_center().gap(8).pl(5).pr(13).rounded(15).border_1()
+        .border_color(on ? "#4A52A8" : "#2A2F40").bg(on ? "#1C2040" : CLEAR).text_size(13.5).text_color(on ? "#ffffff" : done ? "#C9CFDB" : "#8C93A6")
+        .child(h_flex().w(20).h(20).rounded_full().items_center().justify_center().text_size(11).font_semibold()
+          .bg(done ? "#163028" : on ? "#7B8CFF" : "#262B3A").text_color(done ? "#5DE3B8" : on ? "#12151D" : "#C9CFDB").child(done ? "✓" : String(index + 1)))
+        .child(name)
+        .when(small, (el) => el.child(div().text_size(12.5).text_color(on ? "#A9B4FF" : "#6F7689").child(small!)));
+      parts.push(created && index <= current ? pill.cursor_pointer().on_click((_event, cx) => {
+        if (index === shown) return;
+        this.tab = TABS[index]!;
+        this.choices++;
+        this.clear(); // a draft belongs to its step
+        cx.notify();
+      }) : pill);
+    });
+    return h_flex().h(30).flex_none().items_center().gap(8).children(parts);
+  }
+
+  // One block, one button (mockup README, "Le composeur"): the button validates
+  // while the field is empty and sends what is written once it is not.
+  /** `field` is null for a composer that only says where things stand. */
+  composer(field: Field | null, hint: string, label: string, validate: ((cx: Context) => void) | null,
+    sendHint = "", send: ((text: string, cx: Context) => void) | null = null): NativeElement {
+    const input = field ? this.inputs[field] : undefined;
+    const text = send ? input?.value().trim() ?? "" : "";
+    const role = this.busy() ? "off" : text ? "send" : validate ? "validate" : "off";
+    const button = h_flex().id("validate").flex_none().h(40).px(18).items_center().rounded(10).border_1().text_size(14.5).font_semibold()
+      .border_color(role === "off" ? "#2A2F40" : role === "send" ? "#6B6CF5" : "#2FA37A")
+      .bg(role === "off" ? "#262B3A" : role === "send" ? "#6B6CF5" : "#1F7A5C").text_color(role === "off" ? "#8C93A6" : "#ffffff")
+      .when(role !== "off", (el) => el.cursor_pointer().on_click((_event, cx) => (role === "send" ? send!(text, cx) : validate!(cx))))
+      .child(role === "send" ? "Envoyer à Pilot  ↑" : label);
+    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#2A2F40")
+      .child(v_flex().rounded(14).border_1().border_color(text ? "#4A52A8" : "#3A4052").bg("#0F1219").overflow_hidden()
+        .child(div().min_h(66).px(18).pt(16).pb(18).text_size(15).text_color("#E6E9F0")
+          // No field while a gesture is on its way: nothing can be written that the answer would erase.
+          .child(input && send && !this.busy() ? Input.new(input) : div().text_color("#6F7689").child(field ? FIELDS[field] : "")))
+        .child(h_flex().items_center().gap(12).pl(18).pr(10).py(10).border_t_1().border_color("#2A2F40").bg("#1B1F2B")
+          .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F2C14E" : "#8C93A6")
+            .child(this.pageNotice() || (text ? sendHint : hint)))
+          .child(button)));
+  }
+
+  /** `.cmp` with its footer only (`.cf`): where things stand, and one button or none. Nothing to write. */
+  footer(hint: string, action: NativeElement | null): NativeElement {
+    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#2A2F40")
+      .child(h_flex().rounded(14).border_1().border_color("#3A4052").bg("#1B1F2B").overflow_hidden().items_center().gap(12).pl(18).pr(10).py(10)
+        .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F2C14E" : "#8C93A6").child(this.pageNotice() || hint))
+        .when(action, (el) => el.child(action!)));
+  }
+
+  /** `.cbtn.off`: says what comes next, does nothing. */
+  offButton(label: string): NativeElement {
+    return h_flex().flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#2A2F40").bg("#1B1F2B")
+      .text_size(14.5).font_semibold().text_color("#8C93A6").child(label);
+  }
+
+  /**
+   * The button that shows Pilot's terminal in a window over the console (`terminalWindow`).
+   * A mod cannot draw a live terminal in its own view. While the terminal is not known: a plain line instead.
+   */
+  pilotButton(detail: MissionDetail, id = "open-pilot"): NativeElement {
+    const address = this.pilotTerminalOf(detail);
+    if (!address) return div().flex_none().text_size(13.5).text_color("#8C93A6").child("Terminal de Pilot pas encore disponible");
+    return h_flex().id(id).flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#2FA37A").bg("#1F7A5C")
+      .text_size(14.5).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#248A68"))
+      .on_click(() => this.openPilot(address, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)).child("Ouvrir le terminal de Pilot");
+  }
+
+  /** The main card: what the step shows, then the composer. */
+  conversation(id: string, content: NativeElement[], composer: NativeElement): NativeElement {
+    return this.card().h_full().min_w_0() // long passages never push the right column out of the window
+      .child(v_flex().id(id).flex_1().min_h_0().overflow_y_scrollbar().px(36).pt(30).pb(22).child(v_flex().max_w(880).children(content)))
+      .child(composer);
+  }
+
+  heading(label: string, title: string, lead = ""): NativeElement[] {
+    return [
+      div().text_size(12).font_semibold().text_color("#A9B4FF").child(label),
+      div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(title),
+      ...(lead ? [div().mt(10).text_size(15.5).text_color("#C9CFDB").child(lead)] : []),
+    ];
+  }
+
+  /** The right column, 440 px wide on every step. */
+  column(title: string, id: string, children: NativeElement[]): NativeElement {
+    return v_flex().w(440).flex_none().h_full().min_h_0().rounded(12).border_1().border_color("#3A4052").bg("#1D2130")
+      .child(h_flex().h(52).flex_none().items_center().px(18).border_b_1().border_color("#2A2F40")
+        .child(div().text_size(12).font_semibold().text_color("#A3AABB").child(title)))
+      .child(v_flex().id(id).flex_1().min_h_0().overflow_y_scrollbar().px(10).pt(16).pb(18).children(children));
+  }
+
+  label(text: string): NativeElement {
+    return div().mt(20).mb(8).px(10).text_size(11.5).font_semibold().text_color("#8C93A6").child(text);
+  }
+
+  line(badge: string, text: string, small = "", tone: Tone = "todo", on = false): NativeElement {
+    const [bg, fg] = tone === "done" ? ["#163028", "#5DE3B8"] as const : tone === "fixed" ? ["#3A2E12", "#F2C14E"] as const
+      : tone === "pending" ? [CLEAR, "#8C93A6"] as const : ["#262B3A", "#C9CFDB"] as const;
+    const mark = h_flex().flex_none().min_w(22).h(22).px(4).rounded(6).bg(bg).items_center().justify_center().text_size(11).font_bold().text_color(fg).child(badge);
+    return h_flex().items_start().gap(11).px(10).py(7).rounded(9).border_1().border_color(on ? "#4A52A8" : CLEAR).bg(on ? "#1C2040" : CLEAR)
+      .text_size(14).text_color("#E6E9F0")
+      // `.rl .o.pd`: a dashed mark for what is still on its way.
+      .when(badge, (el) => el.child(tone === "pending" ? mark.border_1().border_dashed().border_color("#4A5066") : mark))
+      .child(v_flex().flex_1().min_w_0().child(text).when(small, (el) => el.child(div().mt(2).text_size(13).text_color("#8C93A6").child(small))));
+  }
+
+  // ---- the request (mockup 02) ---------------------------------------------
+  bubble(text: string, label = "VOUS"): NativeElement {
+    return h_flex().mt(14).justify_end().child(v_flex().max_w(686).px(14).py(10).rounded(12).border_1().border_color("#4A52A8").bg("#262B5E")
+      .text_size(14.5).text_color("#E6E9F0")
+      .child(div().mb(3).text_size(11.5).font_semibold().text_color("#A9B4FF").child(label)).child(text));
+  }
+
+  /**
+   * The précision field of the Demande page, for the ticket on screen: a text typed for another ticket is kept for that
+   * one and leaves the field; the text kept for this one comes back. Never a précision under a ticket it was not typed for.
+   */
+  bindPrecision() {
+    const input = this.inputs.request;
+    if (!input) return;
+    const here = this.here();
+    this.shownRequest = here;
+    if (input.value().trim() && this.requestFor && this.requestFor !== here) {
+      holdTyped(precisionOwner(this.requestFor), input.value());
+      input.set_value("");
+      this.requestFor = undefined;
+    }
+    if (!input.value().trim()) {
+      const back = typedText(precisionOwner(here));
+      if (back !== undefined) input.set_value(back);
+    }
+    if (input.value().trim()) this.requestFor ??= here;
+  }
+
+  requestBody(issue: IssueDetail, created: boolean): NativeElement {
+    const chip = (text: string) => h_flex().h(26).px(9).items_center().rounded(6).border_1().border_color("#363C50").text_size(12.5).text_color("#C9CFDB").child(text);
+    const here = this.here(); // the ticket this drawing shows: its buttons write for it, and only while it is on screen
+    const local = !this.detail?.details?.length; // the précisions kept here, not handed to Pilot: the operator may remove one
+    const details = local ? detailsOf(here) : this.detail!.details;
+    // What allows Valider is the ledger, never this copy's reading of the ticket alone: an arrival shows the ticket
+    // handed to Pilot, an entry shows it on its way or its result unknown.
+    const key = this.pageKeys().opening;
+    const entry = key ? writes().writes[key] : undefined;
+    const phase = writeState(writes(), key, Date.now());
+    const handed = created || (key !== null && writes().arrived[key] !== undefined);
+    // An opening on its way or unknown comes first, a new conversation on a ticket already handed to Pilot included:
+    // never « Demande validée » beside an opening not confirmed.
+    const composer = phase === "sending" ? this.footer("transmission du ticket au Pilote…", this.offButton("Transmission…"))
+      // Valider not confirmed: Relire and, apart, the operator's own gesture; neither is off because the entry exists.
+      : phase === "unsettled" && entry ? this.footer(this.pageNotice() || openingUnknownLine(this.requested), h_flex().gap(12).items_center()
+        .child(this.abandonLink(key, entry.attempt, "opening"))
+        .child(h_flex().id("recheck-opening").flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#4A52A8")
+          .text_size(14.5).font_semibold().text_color(this.inflight.has("opening") ? "#6F7689" : "#A9B4FF")
+          .when(!this.inflight.has("opening"), (el) => el.cursor_pointer().on_click((_event, cx) => this.recheckOpening([[key!, entry.attempt]], cx)))
+          .child(this.inflight.has("opening") ? "Relecture…" : "Relire le ticket")))
+      : handed
+      ? this.composer("request", "Pilot a votre demande · la suite est à l’étape Questions", "Demande validée", null)
+      : (this.bindPrecision(), this.composer("request", "ou validez la demande · Pilot prépare ensuite ses questions", "✓  Valider la demande",
+        // Drawn as Valider while the field was empty: a text typed since asks for the next drawing (« Envoyer à Pilot »).
+        (cx) => (this.stillDrawn(here) && !sentText(this.inputs.request?.value() ?? "") ? this.validate(cx) : cx.notify()),
+        "la précision s’ajoute à votre demande · vous validez ensuite", (_text, cx) => {
+          // The précision goes to the ticket it was typed for, as it is now in the field; another ticket shown: nothing.
+          const text = sentText(this.inputs.request?.value() ?? "");
+          if (!text || !this.stillDrawn(here) || this.requestFor !== here) return void cx.notify();
+          setDetails(here, [...detailsOf(here), text]);
+          keepTyped(precisionOwner(here), "");
+          this.inputs.request?.set_value("");
+          this.requestFor = undefined;
+          cx.notify();
+        }));
+    // A précision typed and never added, once its field is no longer drawn (the ticket handed to Pilot meanwhile): in sight,
+    // to copy into Pilot's terminal, until the operator erases it.
+    const fieldDrawn = phase === "free" && !handed;
+    const typed = fieldDrawn ? "" : typedText(precisionOwner(here)) ?? "";
+    return h_flex().flex_1().min_h_0().gap(14).items_stretch()
+      .child(this.conversation("request", [
+        div().text_size(12).font_semibold().text_color("#A9B4FF").child(`${issue.key} · LA DEMANDE`),
+        div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(issue.title),
+        h_flex().mt(12).gap(6).child(chip(issue.status)).when(this.projectName(issue.host) !== "", (el) => el.child(chip(this.projectName(issue.host)))),
+        div().mt(12).text_size(15.5).text_color("#D6DAE6").child(TextView.markdown("description", issue.description)),
+        ...details.map((detail) => this.bubble(detail)),
+        ...(typed.trim() ? [v_flex().id("precision-kept").mt(14).px(12).py(10).gap(6).rounded(10).border_1().border_color("#8F6B1E").bg("#2A220F")
+          .child(div().text_size(12).font_semibold().text_color("#F2C14E").child("VOTRE PRÉCISION, NON TRANSMISE AU PILOTE"))
+          .child(TextView.markdown("precision-kept-text", fenced(typed)).selectable(true))
+          .child(div().text_size(13).text_color("#D9C9A3").child("Donnez-la au Pilote dans son terminal."))
+          .child(div().id("precision-kept-drop").text_size(13).text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => {
+            keepTyped(precisionOwner(here), "");
+            if (this.requestFor === here) { this.inputs.request?.set_value(""); this.requestFor = undefined; }
+            cx.notify();
+          }).child("Effacer"))] : []),
+      ], composer))
+      .child(this.column("LA DEMANDE EN BREF", "brief", [
+        div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(issue.key),
+        div().px(10).mt(6).text_size(13.5).text_color("#8C93A6").child("L’issue telle qu’elle est dans le tracker."),
+        ...(phase === "unsettled" && entry ? [this.label("OUVERTURE NON CONFIRMÉE"),
+          div().px(10).text_size(13).text_color("#8C93A6").child("Regardez la conversation du Pilote : il a pu recevoir ce ticket.")] : []),
+        this.label("RANGEMENT"),
+        this.line("P", `Projet · ${this.projectName(issue.host) || "—"}`, issue.host ?? ""),
+        // Each précision kept here can be removed: the engine refuses an opening that carries one today.
+        ...(details.length ? [this.label("VOS PRÉCISIONS"), ...details.map((detail, index) => local
+          ? v_flex().child(this.line(String(index + 1), detail)).child(div().id(`precision-drop-${index}`).px(10).text_size(12.5).text_color("#A9B4FF").cursor_pointer()
+            .on_click((_event, cx) => {
+              const now = detailsOf(here);
+              if (now[index] === detail) setDetails(here, now.filter((_one, at) => at !== index)); // only the one drawn
+              cx.notify();
+            }).child("Retirer"))
+          : this.line(String(index + 1), detail))] : []),
+        this.label("ENSUITE"),
+        this.line("2", "Les questions de Pilot", "dans sa conversation, avec une réponse proposée"),
+        this.line("3", "La spec", "écrite par Pilot, relue par vous"),
+        this.line("4", "Le plan", "les sous-tâches, confiées aux exécuteurs"),
+      ]));
+  }
+
+  // ---- Pilot's questions (mockups 08 to 13, 23, 24) -------------------------
+  // ---- a conversation with an agent (mockups etats/05, 05b, 08) ------------------
+  /** A proposed answer: `.sug.act` while it can be kept, `.sug.old` once the operator wrote back. */
+  proposal(proposal: Proposal): NativeElement {
+    const old = proposal.state === "old";
+    return v_flex().mt(14).px(old ? 16 : 18).py(old ? 14 : 16).rounded(12).border_1()
+      .border_color(proposal.state === "validated" ? "#2E6B56" : "#2A2F40").bg("#161923")
+      .child(div().mb(4).text_size(12).font_semibold().text_color(old ? "#8C93A6" : "#5DE3B8").child(proposal.label.toUpperCase()))
+      .child(old ? div().text_size(15).text_color("#A3AABB").child(proposal.text) : div().text_size(17).font_semibold().text_color("#ffffff").child(proposal.text));
+  }
+
+  /** Under the open proposal: the button that keeps it, then where to write otherwise. */
+  keep(id: string, keep: ((cx: Context) => void) | null): NativeElement {
+    const on = keep !== null && !this.busy();
+    const button = h_flex().id(id).flex_none().h(38).px(16).items_center().rounded(10).border_1()
+      .border_color(on ? "#2FA37A" : "#2A2F40").bg(on ? "#1F7A5C" : "#1B1F2B").text_size(14.5).font_semibold().text_color(on ? "#ffffff" : "#8C93A6")
+      .child("✓  Valider cette réponse");
+    return h_flex().items_center().gap(12).mt(14)
+      .child(on ? button.cursor_pointer().hover((style) => style.bg("#248A68")).on_click((_event, cx) => keep!(cx)) : button)
+      .child(div().text_size(13.5).text_color("#8C93A6").child("ou écrivez autre chose en bas"));
+  }
+
+  /** What a validated proposal shows in place of its button. */
+  kept(extra?: NativeElement): NativeElement {
+    return h_flex().items_center().gap(12).mt(12)
+      .child(div().text_size(13.5).font_semibold().text_color("#5DE3B8").child("✓ Réponse validée"))
+      .when(extra, (el) => el.child(extra!));
+  }
+
+  /** A message of the agent: its round avatar and its name on the left, then what it says. */
+  agentMessage(name: string, body: NativeElement[]): NativeElement {
+    return h_flex().items_start().gap(12)
+      .child(h_flex().flex_none().w(34).h(34).rounded_full().border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
+        .text_size(13).font_semibold().text_color("#C9D0FF").child(name.charAt(0).toUpperCase()))
+      .child(v_flex().flex_1().min_w_0().max_w(760)
+        .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(name))
+        .children(body));
+  }
+
+  /**
+   * A message of Pilot in the chat: the "P" avatar, "Pilote · <time>" above, then a bubble on the left in a neutral card
+   * tone, its small corner bottom-left (the operator's mirrored), at most about 70 % of the card.
+   */
+  pilotMessage(time: string, body: NativeElement): NativeElement {
+    return h_flex().items_start().gap(12)
+      .child(h_flex().flex_none().w(34).h(34).rounded_full().border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
+        .text_size(13).font_semibold().text_color("#C9D0FF").child("P"))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(time ? `Pilote · ${time}` : "Pilote"))
+        .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#2A2F40").bg("#161923")
+          .text_size(15.5).text_color("#E6E9F0").child(body))));
+  }
+
+  /** A message of the operator: a bubble on the right. */
+  myMessage(text: string, sent = false, extra?: NativeElement): NativeElement {
+    const bubble = div().flex_none().max_w(620).px(15).py(11).rounded(16).rounded_br(4).border_1().border_color("#3A4180").bg("#2A2F55")
+      .text_size(15.5).text_color("#ffffff").child(text);
+    if (!sent) return h_flex().justify_end().child(bubble);
+    // The answer the agent received: said under the bubble, in place of anything to send (`.m .ok`).
+    return v_flex().items_end().child(bubble).child(h_flex().items_center().gap(12).mt(8)
+      .when(extra, (el) => el.child(extra!))
+      .child(div().text_size(13.5).font_semibold().text_color("#5DE3B8").child("✓ Réponse envoyée")));
+  }
+
+  /** The messages of a conversation, each drawn by the caller's `agent` for the agent's ones. */
+  thread(said: Said[], agent: (said: AgentSaid) => NativeElement, sentExtra?: () => NativeElement | undefined): NativeElement {
+    return v_flex().mt(20).max_w(880).gap(20).children(said.map((one) => (one.from === "me" ? this.myMessage(one.text, one.sent === true, one.sent ? sentExtra?.() : undefined) : agent(one))));
+  }
+
+  /** What the agent says in one message, before its button or its validated mark. */
+  saying(said: AgentSaid): NativeElement[] {
+    return [
+      ...(said.title ? [div().text_size(21).font_semibold().text_color("#ffffff").child(said.title)] : []),
+      ...(said.context ? [div().mt(6).text_size(15).text_color("#C9CFDB").child(said.context)] : []),
+      ...(said.proposal ? [this.proposal(said.proposal)] : []),
+    ];
+  }
+
+  /** Under an answer whose result is unknown: Relire (reads the ticket) and, apart, the operator's own gesture; never off. */
+  answerWayOut(to: DraftTarget): NativeElement[] {
+    const key = draftKey(to);
+    const entry = key ? writes().writes[key] : undefined;
+    if (!entry || writeState(writes(), key, Date.now()) !== "unsettled") return [];
+    return [h_flex().id(`answer-way-out-${to.id}`).mb(10).gap(16).items_center()
+      .child(this.recheckLink(`recheck-answer-${to.id}`, "Relire le ticket", this.reading === this.opens, (cx) => this.follow(cx)))
+      .child(this.abandonLink(key, entry.attempt, "answer"))];
+  }
+
+  /** The operator throws away a text the ledger kept for that addressee (never one still held by an attempt). */
+  dropAnswer(to: DraftTarget, text?: string) {
+    const key = draftKey(to);
+    const draft = key ? writes().drafts[key] : undefined;
+    if (key && draft) editWrites((ledger) => dropDraft(ledger, key, draft.attempt));
+    if (draft) dropTyped(draftOwner(to), draft.text);
+    if (text !== undefined) dropTyped(draftOwner(to), text);
+  }
+
+  /**
+   * The answers the ledger keeps for this ticket that no prompt shows (their request closed, gone, or not on screen):
+   * each with its text, its notice and its ways out, so a draft is never out of reach.
+   */
+  answerHolds(requests: readonly Request[], shown: Request | undefined): NativeElement[] {
+    const ledger = writes();
+    const items = this.answerKeys().map((key) => ({ key, one: (ledger.writes[key] ?? ledger.drafts[key])! }))
+      .filter(({ one }) => {
+        const to = answerAddressee(one);
+        const request = to && requests.find((candidate) => candidate.id === to.id);
+        // The prompt of the request on screen, open, shows its own; every other one is shown here.
+        return to?.kind === "request" && !(shown && request === shown && shown.answer === undefined);
+      });
+    return items.map(({ key, one }, index) => {
+      const to = answerAddressee(one)!;
+      const request = requests.find((candidate) => candidate.id === to.id);
+      const free = writeState(ledger, key, Date.now()) === "free";
+      return v_flex().id(`answer-hold-${index}`).mx(10).mb(10).px(12).py(10).gap(6).rounded(10).border_1().border_color("#8F6B1E").bg("#2A220F")
+        .child(div().text_size(12).font_semibold().text_color("#F2C14E").child(request ? `VOTRE RÉPONSE À « ${request.text} »` : "VOTRE RÉPONSE À UNE DEMANDE QUI N’EST PLUS DANS LE TICKET"))
+        .child(div().text_size(14.5).text_color("#E6E9F0").child(one.text))
+        .when(writeNotice(ledger, key, Date.now()) !== "", (el) => el.child(div().text_size(13).text_color("#D9C9A3").child(writeNotice(ledger, key, Date.now()))))
+        .children(this.answerWayOut(to))
+        .when(request !== undefined && request !== shown, (el) => el.child(div().id(`answer-hold-back-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { this.asked = to.id; this.askedExplicit = true; this.away = false; this.ticket = ""; cx.notify(); }).child("Revenir à la demande")))
+        .when(free, (el) => el.child(div().id(`answer-hold-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { this.dropAnswer(to); cx.notify(); }).child("Effacer le brouillon")));
+    }).concat(this.typedHolds(requests, shown, items.map(({ one }) => one)));
+  }
+
+  /** The texts kept for requests of this ticket the prompt does not show (`console.typed`), apart from what the ledger shows. */
+  typedHolds(requests: readonly Request[], shown: Request | undefined, inLedger: readonly (WriteEntry | DraftEntry)[]): NativeElement[] {
+    const prefix = `${this.here()}#request:`;
+    const kept = Object.entries(typedDrafts()).map(([owner, one]) => [owner, one.text] as const).filter(([owner, text]) => owner.startsWith(prefix)
+      && owner !== `${prefix}${shown?.id ?? "\u0000"}`
+      && !inLedger.some((one) => draftOwner(answerAddressee(one)!) === owner && sameText(one.text, sentText(text))));
+    return kept.map(([owner, text], index) => {
+      const id = owner.slice(prefix.length);
+      const request = requests.find((candidate) => candidate.id === id);
+      const to: DraftTarget = { ticket: this.here(), kind: "request", id };
+      return v_flex().id(`typed-hold-${index}`).mx(10).mb(10).px(12).py(10).gap(6).rounded(10).border_1().border_color("#3A4052").bg("#161923")
+        .child(div().text_size(12).font_semibold().text_color("#A9B4FF").child(request ? `VOTRE BROUILLON POUR « ${request.text} »` : "VOTRE BROUILLON POUR UNE DEMANDE QUI N’EST PLUS DANS LE TICKET"))
+        .child(div().text_size(14.5).text_color("#E6E9F0").child(text))
+        .when(request !== undefined, (el) => el.child(div().id(`typed-hold-back-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { this.clear(); this.asked = id; this.askedExplicit = true; this.away = false; this.ticket = ""; cx.notify(); }).child("Revenir à la demande")))
+        .child(div().id(`typed-hold-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { dropTyped(draftOwner(to), text); cx.notify(); }).child("Effacer le brouillon"));
+    });
+  }
+
+  /**
+   * The chat prompt under a conversation (`.pc`): a "+" drawn and inert, one field, a round send button.
+   * No field while `send` is null or a gesture is on its way: `off` then says why.
+   */
+  /**
+   * `target`: the request or question this prompt answers. The first text typed binds the draft to it; Envoyer sends
+   * to the draft's own target, and only while it is open. A draft whose target was answered elsewhere is shown, not sent.
+   */
+  prompt(field: Field, target: DraftTarget | null, send: ((text: string, to: DraftTarget, cx: Context) => void) | null, off = ""): NativeElement {
+    if (target) this.bindField(field, target); // each request or question has its own draft
+    const input = this.inputs[field];
+    const value = input?.value().trim() ?? "";
+    if (!value) delete this.drafts[field];
+    else if (!this.drafts[field] && target) this.drafts[field] = target;
+    const draft = this.drafts[field];
+    const to = draft && this.detail ? draftDestination(draft, this.detail) : null;
+    const orphan = value !== "" && draft !== undefined && (to === null || target === null || draftOwner(draft) !== draftOwner(target));
+    const frame = v_flex().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#2A2F40");
+    if (orphan) {
+      // Answered elsewhere: nothing is sent; the text stays to be copied.
+      const what = draft!.kind === "request" ? "une demande" : "une question";
+      return frame
+        .child(div().mb(10).text_size(13.5).text_color("#F2C14E").child(to
+          ? `Ce brouillon répond à ${what} qui n’est plus à l’écran : il n’est envoyé qu’à elle.`
+          : `Ce brouillon répondait à ${what} qui a reçu une réponse ailleurs : il n’est pas envoyé.`))
+        .when(to !== null, (el) => el.child(h_flex().mb(10).child(div().id("back-to-draft").text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => {
+            if (draft!.kind === "request") { this.asked = draft!.id; this.askedExplicit = true; this.away = false; this.ticket = ""; } else this.viewing = draft!.id;
+            cx.notify();
+          }).child(`Revenir à ${what === "une demande" ? "la demande" : "la question"}`))))
+        .child(div().px(14).py(10).rounded(12).border_1().border_color("#8F6B1E").bg("#0F1219").text_size(15).text_color("#E6E9F0").child(value))
+        // A draft the ledger holds for its addressee: its notice and its ways out stay at hand.
+        .when(writeNotice(writes(), draftKey(draft!), Date.now()) !== "", (el) => el.child(div().mt(10).text_size(13.5).text_color("#F2C14E").child(writeNotice(writes(), draftKey(draft!), Date.now()))))
+        .children(this.answerWayOut(draft!))
+        .when(writeState(writes(), draftKey(draft!), Date.now()) === "free", (el) => el.child(h_flex().mt(10).child(div().id("drop-draft").text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => { this.dropAnswer(draft!, input?.value()); input?.set_value(""); delete this.drafts[field]; delete this.fieldFrom[field]; cx.notify(); }).child("Effacer le brouillon"))));
+    }
+    // An answer the ledger holds (on its way, or its result unknown) keeps its request: no second send to it.
+    const held = target !== null && this.held(target);
+    const open = send !== null && !this.busy() && !held && input !== undefined;
+    const text = open ? value : "";
+    const button = h_flex().id("send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#E6E9F0")
+      .text_size(19).font_bold().text_color("#12151D").opacity(open ? 1 : 0.4).child("↑");
+    return frame
+      .when(this.pageNotice() !== "", (el) => el.child(div().mb(10).text_size(13.5).text_color("#F2C14E").child(this.pageNotice())))
+      // An answer whose result stays unknown: Relire and, apart from the send button, the operator's own gesture.
+      .children(target ? this.answerWayOut(target) : [])
+      .child(v_flex().rounded(18).border_1().border_color(text ? "#4A52A8" : "#3A4052").bg("#0F1219").pt(16).pr(16).pb(12).pl(20)
+        .child(div().min_h(46).text_size(15.5).text_color("#E6E9F0")
+          .child(open ? Input.new(input!) : div().text_color(held && value ? "#E6E9F0" : "#6F7689").child(held && value ? value : off || FIELDS[field])))
+        .child(h_flex().items_center()
+          // Drawn and inert: nothing can be attached yet.
+          .child(h_flex().flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#8C93A6").child("+"))
+          .child(div().flex_1())
+          .child(text && to ? button.cursor_pointer().on_click((_event, cx) => {
+            // Checked again at the click: the text as the field holds it goes to the target it was typed for, still open,
+            // and only while that is the target this prompt shows; otherwise nothing goes.
+            const said = sentText(input?.value() ?? "");
+            const now = this.detail ? draftDestination(this.drafts[field], this.detail) : null;
+            if (said && now && target && draftOwner(now) === draftOwner(target)) send!(said, now, cx);
+            else cx.notify();
+          }) : button)));
+  }
+
+  waiting(text: string, small = ""): NativeElement {
+    return h_flex().items_center().gap(14).mt(20).px(16).py(14).rounded(12).border_1().border_color("#3A4AB8").bg("#151A38")
+      .child(div().flex_none().w(20).text_size(16).text_color("#A9B4FF").frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
+      .child(v_flex().child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(text))
+        .when(small, (el) => el.child(div().mt(2).text_size(13.5).text_color("#A9B1D6").child(small))));
+  }
+
+  tone(question: Question): Tone {
+    return question.answer === undefined ? "todo" : question.replies.length ? "fixed" : "done";
+  }
+
+  badge(question: Question, index: number): string {
+    return question.answer === undefined ? String(index + 1) : question.replies.length ? "✎" : "✓";
+  }
+
+  questionsBody(detail: MissionDetail): NativeElement {
+    const key = detail.issueKey;
+    const questions = detail.questions;
+    const total = questions.length;
+    const done = questions.filter((question) => question.answer !== undefined).length;
+    const current = questions.find((question) => question.id === this.viewing) ?? questions.find((question) => question.answer === undefined);
+    const side = (counter: string, lead: string, rows: NativeElement[]) => this.column("LES QUESTIONS DE PILOT", "questions-list", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(counter),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child(lead),
+      ...rows,
+    ]);
+    // Functions, not values: an element is placed once, and each page builds its own.
+    const rows = () => [
+      ...questions.map((question, index) => this.line(this.badge(question, index), question.text, question.answer ?? "", this.tone(question), question === current)
+        .id(`question-${question.id}`).cursor_pointer().on_click((_event, cx) => {
+          if (this.busy()) return; // the gesture on its way belongs to the question on screen
+          this.viewing = question.id;
+          this.clear();
+          cx.notify();
+        })),
+      this.label("À SAVOIR"),
+      this.line("", "Pilot peut ajouter une question selon vos réponses."),
+    ];
+    const page = (content: NativeElement[], composer: NativeElement, column: NativeElement) =>
+      h_flex().flex_1().min_h_0().gap(14).items_stretch().child(this.conversation("questions", content, composer)).child(column);
+
+    const busy = detail.pilotBusy === "questions";
+    // Once the spec is written, the answers it is written from no longer change here: a change is told to Pilot.
+    const settled = Boolean(detail.spec) || detail.pilotBusy === "spec";
+    const settledLabel = detail.spec ? "Spec écrite" : "Pilot écrit la spec…";
+    const settledHint = detail.spec?.validated ? "la spec validée est écrite d’après vos réponses"
+      : detail.spec ? "la spec est écrite d’après vos réponses · elle se relit à l’étape Spec" : "Pilot écrit la spec d’après vos réponses";
+    if (total === 0) {
+      // Pilot asks in its own terminal (mockup etats/04): the screen has no question as data, so it says where they are.
+      const machine = detail.pilotTerminal?.machine;
+      const where = this.pilotTerminalOf(detail);
+      return page([
+        ...this.heading("LES QUESTIONS", "Pilot vous pose ses questions", "Il les pose dans sa conversation, quelques-unes à la fois, avec une réponse proposée."),
+        h_flex().mt(22).items_center().gap(8).text_size(11.5).text_color("#6F7689")
+          .child(div().w(7).h(7).rounded_full().bg(where ? "#3DD6B0" : "#4A5066"))
+          .child(`PILOT · MACHINE DE CONTRÔLE${machine ? ` · ${machine.toUpperCase()}` : ""}`),
+        v_flex().mt(18).gap(14).px(18).py(16).rounded(10).border_1().border_color("#2A2F40").bg("#0C0E14")
+          .font_family("JetBrains Mono").text_size(13.5).text_color("#C9CFDB")
+          .child(where ? "La conversation avec Pilot se tient dans son terminal : ses questions, vos réponses, puis la spec."
+            : "Le terminal de Pilot n’est pas encore connu : il apparaît ici dès que sa machine de contrôle tourne.")
+          .when(where !== undefined, (el) => el.child(h_flex().child(this.pilotButton(detail, "open-pilot-card")))),
+      ], settled ? this.footer(settledHint, this.offButton(settledLabel))
+        : this.footer("Vous écrivez directement à Pilot, dans son terminal · vous pouvez quitter, il garde la conversation", this.offButton("Spec après vos réponses")),
+      side("Dans sa conversation", "Pilot ne publie pas encore ses questions ici : elles sont dans son terminal.",
+        [this.line("…", "Les questions", busy ? "en cours dans la conversation" : "dans la conversation", "pending")]));
+    }
+    if (!current) {
+      return page([
+        ...this.heading("LES QUESTIONS", total === 1 ? "La question a une réponse" : `Les ${total} questions ont une réponse`,
+          "Relisez-les si vous voulez : un clic sur une question, à droite, la rouvre."),
+        v_flex().mt(18).children(questions.map((question, index) => this.line(this.badge(question, index), question.text, question.answer, this.tone(question)))),
+        ...(busy ? [this.waiting("Pilot vérifie s’il lui reste une question")] : []),
+      ], settled ? this.footer(settledHint, this.offButton(settledLabel))
+        : this.footer("vos réponses sont notées · la suite se dit à Pilot, dans son terminal", this.pilotButton(detail)),
+      side(`${total} réponses sur ${total}`, "Une question par page. Un clic pour revenir sur une réponse.", rows()));
+    }
+
+    // The question as a conversation (mockups etats/05 and 05b): Pilot's messages, the operator's replies, the prompt below.
+    const next = questions.find((question) => question !== current && question.answer === undefined);
+    const revised = current.replies.length > 0;
+    const pending = current.answer === undefined && revised && current.proposals.length <= current.replies.length;
+    const field: Field = current.answer === undefined && revised ? "again" : "answer";
+    const reply = (text: string, to: DraftTarget, cx: Context) => this.send("questions.reply", { issueKey: key, ...this.onHost(), questionId: to.id, text }, cx, field, to);
+    // The proposal on screen goes with the validation: the only recorded answer that says it succeeded.
+    const validate = (cx: Context) => this.send("questions.validate", { issueKey: key, ...this.onHost(), questionId: current.id }, cx, undefined, undefined, current.proposals.at(-1));
+    // A question reopened from the list: keeping its answer goes back where the operator was.
+    const back = () => settled ? undefined : div().id("keep-answer").text_size(13.5).text_color("#A9B4FF")
+      .when(!this.busy(), (el) => el.cursor_pointer().on_click((_event, cx) => {
+        this.viewing = "";
+        this.clear();
+        cx.notify();
+      }))
+      .child(next ? "retour aux questions" : "retour au récapitulatif");
+    const agent = (said: AgentSaid) => this.agentMessage("Pilot", [
+      ...this.saying(said),
+      ...(said.waiting ? [this.waiting("Pilot met sa réponse à jour")] : []),
+      ...(said.proposal?.state === "open" && !settled ? [this.keep("validate", validate)] : []),
+      ...(said.proposal?.state === "validated" ? [this.kept(back())] : []),
+    ]);
+    const content = [
+      div().text_size(12).font_semibold().text_color("#A9B4FF").child(`QUESTION ${questions.indexOf(current) + 1} SUR ${total}`),
+      this.thread(questionThread(current), agent, back),
+    ];
+    // Nothing can be sent once the spec is written, once the question has its answer (the runtime takes no second one),
+    // nor while Pilot reformulates: no field then.
+    const prompt = settled ? this.footer(settledHint, this.offButton(settledLabel))
+      : current.answer !== undefined ? this.footer("votre réponse est envoyée · Pilot n’en prend pas une seconde", null)
+      : pending ? this.footer("Pilot reformule votre réponse", this.offButton("Pilot reformule…"))
+      : this.prompt(field, { ticket: this.here(), kind: "question", id: current.id }, reply);
+    return page(content, prompt, side(`${done} sur ${total}`, "Une question par page. Un clic pour revenir sur une réponse.", rows()));
+  }
+
+  // ---- the spec (mockups 14 to 16, 25) --------------------------------------
+  said(text: string): NativeElement {
+    return v_flex().mt(22).px(18).py(16).rounded(12).border_1().border_color("#2A2F40").bg("#161923")
+      .child(div().mb(4).text_size(12).font_semibold().text_color("#5DE3B8").child("PILOT"))
+      .child(div().text_size(15.5).font_medium().text_color("#E6E9F0").child(text));
+  }
+
+  specBody(detail: MissionDetail): NativeElement {
+    const key = detail.issueKey;
+    const spec = detail.spec;
+    const questions = detail.questions;
+    const count = questions.length === 1 ? "1 réponse" : `${questions.length} réponses`;
+    const versions = !spec ? [] : [this.label("VERSIONS"), ...Array.from({ length: spec.version }, (_unused, index) => {
+      const version = spec.version - index; // the one to read comes first
+      const last = version === spec.version;
+      const changed = spec.sections.reduce((sum, section) => sum + section.passages.filter((passage) => passage.changed).length, 0);
+      return this.line(String(version), last && version > 1 && !spec.validated ? `Version ${version} · à relire` : `Version ${version}`,
+        // No count without structured answers: the conversation was held in Pilot's terminal.
+        version === 1 ? (questions.length ? `écrite d’après vos ${count}` : "") : last ? (changed === 1 ? "1 passage modifié à votre demande" : `${changed} passages modifiés à votre demande`) : "",
+        last && version > 1 ? "fixed" : "todo");
+    })];
+    const column = () => this.column("VOS RÉPONSES", "spec-answers", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(questions.length ? `${count}, 1 page` : "Dans sa conversation"),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child(questions.length ? "La spec est écrite d’après elles. À droite de chaque passage : d’où il vient."
+        : "Pilot a écrit la spec d’après votre conversation, dans son terminal."),
+      ...questions.map((question, index) => this.line(this.badge(question, index), question.text, question.answer ?? "", this.tone(question))),
+      ...versions,
+    ]);
+    const page = (content: NativeElement[], composer: NativeElement) =>
+      h_flex().flex_1().min_h_0().gap(14).items_stretch().child(this.conversation("spec", content, composer)).child(column());
+    if (!spec) {
+      return page([...this.heading("LA SPEC", "Pilot écrit la spec", "Une page, à relire avant le découpage en sous-tâches."), this.waiting("Pilot écrit la spec d’après vos réponses")],
+        this.footer("vous pouvez quitter cette page, Pilot continue · lui parler se fait dans son terminal", this.pilotButton(detail)));
+    }
+
+    // A change request waits for its version: version 1 answers none, version 2 the first, and so on.
+    const pending = !spec.validated && spec.requests.length >= spec.version;
+    const document = v_flex().mt(4).opacity(pending ? 0.45 : 1).children(spec.sections.flatMap((section) => [
+      ...(section.title ? [div().mt(22).mb(6).text_size(11.5).font_semibold().text_color("#8C93A6").child(section.title.toUpperCase())] : [div().mt(22)]),
+      ...section.passages.map((passage, index) => h_flex().items_start().gap(11).px(10).py(7).rounded(9).border_1()
+        .border_color(passage.changed ? "#8A6B1F" : CLEAR).bg(passage.changed ? "#241F12" : CLEAR).text_size(15).text_color("#E6E9F0")
+        .when(section.passages.length > 1, (el) => el.child(h_flex().flex_none().min_w(22).h(22).mt(1).rounded(6).bg("#262B3A").items_center().justify_center()
+          .text_size(11).font_bold().text_color("#C9CFDB").child(String(index + 1))))
+        .child(div().flex_1().min_w_0().child(passage.text))
+        .when(passage.changed === true, (el) => el.child(h_flex().flex_none().h(19).px(8).rounded(11).bg("#3A2E12").items_center()
+          .text_size(11.5).font_semibold().text_color("#F2C14E").child(`modifié · v${spec.version}`)))
+        .when(passage.source !== "", (el) => el.child(div().flex_none().mt(3).text_size(12).text_color("#6F7689").child(passage.source)))),
+    ]));
+    const content = [
+      div().text_size(12).font_semibold().text_color("#A9B4FF").child(`LA SPEC, ÉCRITE PAR PILOT · VERSION ${spec.version}`),
+      div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(detail.title),
+      ...(pending ? [this.bubble(spec.requests[spec.requests.length - 1] ?? "", "VOTRE DEMANDE DE CHANGEMENT"),
+        this.waiting("Pilot met la spec à jour", "Il vérifie ce que ça change ailleurs, puis réécrit ce qui doit l’être")] : spec.note ? [this.said(spec.note)] : []),
+      document,
+    ];
+    // Read-only: the agreement or a change is told to Pilot in its terminal (mockup etats/06).
+    const composer = spec.validated ? this.footer("la spec est dans le projet · la suite est à l’étape Plan", this.offButton("Spec validée"))
+      : pending ? this.footer("Pilot réécrit ce qui change, le reste ne bouge pas.", this.offButton("Pilot met la spec à jour…"))
+      : this.footer("Un changement ou votre accord se disent à Pilot, dans son terminal", this.pilotButton(detail));
+    return page(content, composer);
+  }
+
+  // ---- the plan (mockups 17 to 21, 26; etats/07) -----------------------------
+  // The runtime gives no estimate, no team and no "sensitive" mark: a card is a sub-task, nothing more.
+  ticketCard(ticket: PlanTicket, plan: Plan): NativeElement {
+    const launched = plan.launched === true; // a launched plan shows what happened, not a ticket's detail
+    const on = !launched && this.ticket === ticket.id;
+    const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(3).border_t_1().border_color("#2A2F40").text_size(12.5).text_color("#A3AABB")
+      .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7689").child(label)).children(lines);
+    const card = v_flex().id(`ticket-${ticket.id}`).flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1()
+      .border_color(on ? "#E6E9ED" : "#2A2F40").bg("#1B1F2B")
+      .when(!launched, (el) => el.cursor_pointer().on_click((_event, cx) => {
+        this.ticket = on ? "" : ticket.id;
+        cx.notify();
+      }));
+    const top = h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#8C93A6")
+      .child(div().font_family("JetBrains Mono").child(ticket.key && ticket.key !== ticket.id ? `${ticket.id} · ${ticket.key}` : ticket.id))
+      .child(div().flex_1())
+      .when(fixTarget(ticket, plan.tickets) !== undefined, (el) => el.child(div().text_color("#F2C14E").child(`correctif de ${fixTarget(ticket, plan.tickets)}`)))
+      .when(!fixTarget(ticket, plan.tickets) && ticket.after.length > 0, (el) => el.child(div().text_color("#6F7689").child(`après ${ticket.after.join(", ")}`)));
+    const content = [
+      div().text_size(15.5).font_semibold().text_color("#ffffff").child(ticket.title),
+      ...(ticket.change ? [div().text_size(13.5).text_color("#C9CFDB").child(ticket.change)] : []),
+      ...(ticket.how ? [section("COMMENT", [div().child(ticket.how)])] : []),
+      ...(ticket.covers.length ? [section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6)
+        .child(div().flex_none().text_size(10).text_color("#3DD6B0").child("✓")).child(div().flex_1().min_w_0().child(line))))] : []),
+    ];
+    // The card takes the height of the board; its text scrolls.
+    return card.child(top).child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6).children(content));
+  }
+
+  /** Test and validation close the plan: drawn like sub-tasks, with a dashed border (`.cd.vq`). */
+  closingCard(sign: string, title: string, text: string, state = "À venir", color: `#${string}` = "#6F7689"): NativeElement {
+    return v_flex().flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_dashed().border_color("#3A4052").bg("#1B1F2B")
+      .child(div().text_size(11).text_color("#A9B4FF").child(sign))
+      .child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(title))
+      .child(h_flex().items_center().gap(7).text_size(13).font_semibold().text_color(color)
+        .child(div().w(8).h(8).rounded_full().border_1().border_color(color)).child(state))
+      .child(div().text_size(13).text_color("#A3AABB").child(text));
+  }
+
+  /** Test and Validation, as far as the mission has gone. */
+  closings(detail?: MissionDetail): NativeElement[] {
+    const waiting = detail?.development?.requests.some((request) => request.answer === undefined) ?? false;
+    const qa = detail ? qaStatus(detail.stage, detail.qaRuns ?? [], waiting).state : "none";
+    const [test, testColor]: [string, `#${string}`] = qa === "waiting" ? ["Vous attend", "#F2C14E"] : qa === "running" ? ["En cours", "#A9B4FF"] : qa === "ok" ? ["Réussi", "#5DE3B8"] : qa === "ko" ? ["Échec", "#F2C14E"] : ["À venir", "#6F7689"];
+    const delivery = detail?.delivery;
+    const [validation, validationColor]: [string, `#${string}`] = delivery === "human-review" ? ["À vous", "#A9B4FF"] : delivery === "held" ? ["Retenu", "#F2C14E"]
+      : delivery === "pr-review" ? ["Livré", "#5DE3B8"] : detail?.stage === "validate" ? ["Terminé", "#5DE3B8"] : ["À venir", "#6F7689"];
+    return [
+      this.closingCard("▶", "Test", "La QA du runtime teste le haut de la pile.", test, testColor),
+      this.closingCard("✓", "Validation", "Vous relisez, puis vous livrez en PR.", validation, validationColor),
+    ];
+  }
+
+  /** The delivery of a ticket, created empty. */
+  deliveryOf(id: string) {
+    let delivery = this.deliveries.get(id);
+    if (!delivery) this.deliveries.set(id, (delivery = { terminals: {} }));
+    return delivery;
+  }
+
+  /**
+   * The two gestures of the delivery, each in a terminal the operator sees, in a window over the console:
+   * "Relire" runs `fetch` (the branches arrive in the operator's clone), "Livrer" runs `ship`, which asks for
+   * confirmation in its terminal before signing. Both only for the ticket on screen; a window that starts once another
+   * ticket is shown stays closed, its button reopens it.
+   */
+  deliver(gesture: "fetch" | "ship", detail: MissionDetail, cx: Context) {
+    const argv = detail.deliveryCommands?.[gesture];
+    const id = ticketId(detail.host, detail.issueKey);
+    const delivery = this.deliveryOf(id);
+    if (!argv || delivery.starting) return;
+    if (!isOnScreen(detail, this.requested, this.requestedHost)) {
+      delivery.error = "Ce n’est pas le ticket affiché : rien n’est lancé.";
+      cx.notify();
+      return;
+    }
+    const stage = this.freshStage(detail);
+    if (gesture === "ship" ? !canShip(detail, this.detailError !== "", stage) : !canRead(detail, stage)) return; // never over a stale page
+    delivery.starting = gesture;
+    delivery.error = undefined;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const failed = gesture === "fetch" ? "Le terminal de relecture n’a pas démarré : copiez les commandes ci-dessous." : "Le terminal de livraison n’a pas démarré : copiez les commandes ci-dessous.";
+      try {
+        // A terminal of this machine's core, from the home folder, started without a parent: hc gives its address.
+        const started = await hc(deliveryStart(argv, home()));
+        const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+        if (typeof address === "string") {
+          delivery.terminals[gesture] = address;
+          if (windowOpens(this.page, this.here(), id)) this.showTerminal(address, this.deliveryTitle(gesture, detail));
+        } else delivery.error = failed;
+      } catch {
+        delivery.error = failed;
+      }
+      delivery.starting = undefined;
+      cx.notify();
+    });
+  }
+
+  deliveryTitle(gesture: "fetch" | "ship", detail: MissionDetail): string {
+    return `${gesture === "fetch" ? "Relire" : "Livrer"} · ${detail.issueKey}${detail.host ? ` · ${detail.host}` : ""}`;
+  }
+
+  /** Shows a live terminal in a window over the console; the window's bar brings the operator back. */
+  showTerminal(address: string, title: string) {
+    openOverlay(terminalWindow(address, title));
+  }
+
+  /** `.dchip`: one executor at work, and what it builds. */
+  executorChip(executor: string, doing = ""): NativeElement {
+    return h_flex().h(30).pl(5).pr(10).gap(7).items_center().rounded(9).border_1().border_color("#2A2F40").bg("#161923").text_size(13)
+      .child(h_flex().flex_none().min_w(26).h(20).px(5).rounded(10).border_1().border_color("#7B8CFF").items_center().justify_center()
+        .text_size(11).font_bold().text_color("#C9D0FF").child("E"))
+      .child(executor)
+      .when(doing, (el) => el.child(div().text_color("#8C93A6").child(doing)));
+  }
+
+  /** A mission without sub-tasks, out of Pilot's split: its problems and the retry, or a plain line. */
+  noPlanBody(detail: MissionDetail): NativeElement {
+    const key = detail.issueKey;
+    const problems = detail.problems ?? [];
+    const retrying = this.retryHeld();
+    const drawn = this.here();
+    const retry = h_flex().id("retry").flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#8F6B1E").bg("#3A2E12")
+      .text_size(14.5).font_semibold().text_color("#F2C14E").child(retrying ? "Nouvel essai demandé…" : "Réessayer");
+    const blocked = withoutPlan(detail) === "blocked";
+    return h_flex().flex_1().min_h_0().gap(14).items_stretch().child(this.conversation("no-plan", [
+      ...this.heading("LES SOUS-TÂCHES", blocked ? "Le ticket est bloqué" : "Aucune sous-tâche en cours",
+        blocked ? "Aucune sous-tâche n’avance : voici ce que dit l’orchestrateur." : "Le runtime ne donne aucune sous-tâche pour ce ticket."),
+      v_flex().mt(18).children(problems.map((problem) => this.line("!", problem.text,
+        problem.retryAt ? `prochain essai à ${hour(problem.retryAt)}` : "aucun nouvel essai prévu", "fixed"))),
+      ...this.retryWayOut(),
+    ], blocked ? this.footer("un nouvel essai, ou voyez avec Pilot dans son terminal", retrying ? retry : retry.cursor_pointer().on_click((_event, cx) => this.retry(key, cx, drawn)))
+      : this.footer("lui parler se fait dans le terminal de Pilot", this.pilotButton(detail))));
+  }
+
+  planBody(detail: MissionDetail): NativeElement {
+    const plan = detail.plan;
+    const tickets = plan?.tickets ?? [];
+    const body = (left: NativeElement[], right: NativeElement) => h_flex().flex_1().min_h_0().gap(14).items_stretch()
+      .child(v_flex().flex_1().min_w_0().h_full().gap(14).children(left)).child(right);
+
+    if ((!plan || tickets.length === 0) && withoutPlan(detail) !== "splitting") return this.noPlanBody(detail);
+    if (!plan || tickets.length === 0) {
+      // Pilot is splitting: the sub-tasks show as it finds them (mockup 17).
+      const found = plan?.found ?? [];
+      const count = found.length === 0 ? "" : found.length === 1 ? " · 1 sous-tâche trouvée" : ` · ${found.length} sous-tâches trouvées`;
+      const card = (label: string, title: string, text: string, foot: string, ghost = false) => {
+        const el = v_flex().flex_1().min_w_0().gap(8).p(14).rounded(10).border_1().border_color("#2A2F40").bg(ghost ? CLEAR : "#1B1F2B")
+          .child(div().font_family("JetBrains Mono").text_size(11).text_color("#8C93A6").child(label))
+          .when(title, (el) => el.child(div().text_size(15).font_semibold().text_color("#ffffff").child(title)))
+          .when(text, (el) => el.child(div().text_size(13).text_color("#A3AABB").child(text)))
+          .child(div().mt(8).text_size(12.5).text_color("#C9CFDB").child(foot));
+        return ghost ? el.border_dashed() : el;
+      };
+      return h_flex().flex_1().min_h_0().gap(14).items_stretch()
+        .child(this.conversation("plan", [
+          ...this.heading("LE PLAN", "Pilot découpe la spec en sous-tâches", "Rien à valider ici : le découpage s’affiche dès qu’il est complet."),
+          this.waiting(`Pilot découpe${count}`),
+          h_flex().mt(16).gap(12).items_stretch().children([
+            ...found.map((ticket) => card(`SOUS-TÂCHE ${ticket.id}`, ticket.title, ticket.change, "trouvée")),
+            card(`SOUS-TÂCHE ${found.length + 1}`, "", "", "Pilot cherche encore", true),
+          ]),
+        ], this.footer("vous pouvez quitter cette page, Pilot continue · lui parler se fait dans son terminal", this.pilotButton(detail))))
+        .child(this.column("EN CE MOMENT", "plan-now", [
+          div().px(10).text_size(20).font_semibold().text_color("#ffffff").child("Pilot découpe la spec"),
+          div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Vous pouvez quitter cette page."),
+          this.label("CE QU’IL FAIT"),
+          this.line("✓", "Lit la spec validée", detail.spec ? `version ${detail.spec.version}` : "", "done"),
+          this.line("●", "Découpe en sous-tâches", found.length ? `${found.length === 1 ? "1 sous-tâche trouvée" : `${found.length} sous-tâches trouvées`}, il continue` : ""),
+          this.line("○", "Vérifie que chaque point de la spec est couvert"),
+        ]));
+    }
+
+    const launched = plan.launched === true;
+    const atWork = executorsAtWork(detail.development?.tickets ?? []);
+    const name = (id: string) => tickets.find((ticket) => ticket.id === id)?.key ?? `sous-tâche ${id}`;
+    const banner = h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1()
+      .border_color(launched ? "#3A4AB8" : "#2E8F6C").bg(launched ? "#151A38" : "#132823")
+      .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(launched ? "#1F2756" : "#1C3A31")
+        .text_color(launched ? "#A9B4FF" : "#5DE3B8").font_bold().child("✓"))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().text_size(20).font_semibold().text_color("#ffffff").child(
+          launched ? `C’est parti : ${tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`}` : `Le découpage est prêt : ${subtasks(tickets.length)}`))
+        .child(div().mt(4).text_size(14).text_color(launched ? "#A9B1D6" : "#A9C9BE").truncate().child(
+          launched ? "Le découpage est figé · la suite se passe dans Développement" : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
+      .when(!launched, (el) => el.child(this.pilotButton(detail)));
+
+    const teamRow = h_flex().h(32).flex_none().items_center().gap(8)
+      .child(div().mr(4).text_size(17).font_semibold().child("Plan"))
+      .children(atWork.map((one) => this.executorChip(one.executor)));
+    const board = h_flex().id("plan-board").flex_1().min_h_0().overflow_x_scrollbar().items_stretch().gap(12)
+      .children([...tickets.map((ticket) => this.ticketCard(ticket, plan)), ...this.closings(detail)]);
+
+    const chosen = launched ? undefined : tickets.find((ticket) => ticket.id === this.ticket);
+    const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#E6E9F0").child(value);
+    const right = launched ? this.column("LANCEMENT", "plan-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child("C’est parti"),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Le découpage est approuvé. Le runtime confie chaque sous-tâche prête à un exécuteur libre."),
+      this.label("CE QUI VIENT DE SE PASSER"),
+      this.line("✓", "Spec et découpage approuvés", "avec Pilot", "done"),
+      this.line("✓", tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`,
+        branchesLine(tickets), "done"),
+      ...(atWork.length ? atWork.map((one) => this.line("●", `${one.executor} construit ${name(one.ticketId)}`, tickets.find((ticket) => ticket.id === one.ticketId)?.title ?? ""))
+        : detail.team === "unavailable" ? [this.line("!", nobodyAtWork(detail.team), "qui tient chaque sous-tâche n’est pas connu", "fixed")]
+        : [this.line("○", "L’orchestrateur confie la première sous-tâche dès qu’un exécuteur est libre")]),
+      this.label("ET MAINTENANT"),
+      this.line("", "Vous pouvez quitter. Une demande d’un exécuteur ou une sous-tâche bloquée s’affiche dans Développement."),
+    ]) : chosen ? this.column(`SOUS-TÂCHE ${tickets.indexOf(chosen) + 1} SUR ${tickets.length}`, "plan-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(chosen.title),
+      ...(chosen.change ? [this.label("CE QUE ÇA CHANGE"), text(chosen.change)] : []),
+      ...(chosen.how ? [this.label("COMMENT"), text(chosen.how)] : []),
+      ...(chosen.covers.length ? [this.label("COUVRE, DANS LA SPEC"), ...chosen.covers.map((line) => this.line("✓", line, "", "done"))] : []),
+      ...(chosen.after.length ? [this.label("ATTEND"), ...chosen.after.map((id) => this.line("→", `La sous-tâche ${id}`, tickets.find((ticket) => ticket.id === id)?.title ?? ""))] : []),
+    ]) : this.column("LE DÉCOUPAGE", "plan-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(subtasks(tickets.length)),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Écrites par Pilot d’après la spec. Un clic sur une sous-tâche pour la lire."),
+      ...tickets.map((ticket, index) => this.line(String(index + 1), ticket.title, ticket.after.length ? `après ${ticket.after.join(", ")}` : "")),
+      ...(plan.advice ? [this.label("CONSEIL"), text(plan.advice)] : []),
+    ]);
+
+    return v_flex().flex_1().min_h_0().gap(14).child(banner)
+      .child(body([v_flex().flex_1().min_h_0().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#2A2F40").bg("#1B1F2B").child(teamRow).child(board)], right));
+  }
+
+  // ---- the development (mockup develop, states 1dev-01 to 1dev-17; etats/07) --
+  // No Lead: the runtime's orchestrator hands each sub-task to a free executor by itself.
+  developBody(detail: MissionDetail, page: "develop" | "test" | "validate" = "develop"): NativeElement {
+    const key = detail.issueKey;
+    // The ticket this drawing shows, and its host: a gesture of its buttons writes for it, and only while it is on screen.
+    const drawn = this.here();
+    const drawnHost = this.onHost();
+    const plan = detail.plan!;
+    const tickets = plan.tickets;
+    const work = detail.development;
+    // A request the ledger knows answered from here is answered, whatever an older reading of the mission shows.
+    const requests = this.answeredFromHere(work?.requests ?? []);
+    const runOf = (ticket: PlanTicket) => work?.tickets.find((run) => run.id === ticket.id);
+    const name = (ticket: PlanTicket) => ticket.key ?? `sous-tâche ${ticket.id}`;
+    const held = new Map(tickets.map((ticket) => [ticket.id, subtaskState(ticket, runOf(ticket), requests)]));
+    const accepted = tickets.filter((ticket) => held.get(ticket.id) === "done").length;
+    const count = doneCount(tickets.map((ticket) => held.get(ticket.id)!));
+    const target = (ticket: PlanTicket) => fixTarget(ticket, tickets);
+    const open = requests.find((request) => request.answer === undefined);
+    // What the page shows: a picked card, the conversation of the request on screen, or the board (see pageView).
+    const chosen = tickets.find((ticket) => ticket.id === this.ticket);
+    const shown = requestOnScreen(requests, this.asked, this.askedExplicit);
+    const view = pageView({ chosen: chosen !== undefined, request: shown !== undefined, away: this.away });
+    const about = (request: Request) => tickets.find((ticket) => ticket.id === request.ticketId);
+    const active = tickets.filter((ticket) => held.get(ticket.id) === "running");
+    const atWork = executorsAtWork(work?.tickets ?? []);
+    // Time actually spent, as far as the steps carry times: the runtime gives no estimate to compare it with.
+    const time = (work?.tickets ?? []).reduce((sum, run) => sum + run.steps.reduce((total, step) => total + spent(step), 0), 0);
+    const doing: Record<SubtaskState, string> = { todo: "à faire", running: "en cours", waiting: "vous attend", done: "terminée" };
+    // A fix is named as the fix of its target.
+    const label = (ticket: PlanTicket) => (target(ticket) ? `correctif de ${target(ticket)}` : ticket.title);
+    const who = (ticket: PlanTicket) => runOf(ticket)?.executor ?? "un exécuteur";
+    const next = "l’orchestrateur lance les suivantes dès qu’un exécuteur est libre";
+    const spinner = () => div().text_size(16).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90);
+    const SPIN = "spinner"; // the banner draws its spinner when shown: an element is never kept in a value
+    const problem = detail.problems?.[0];
+    // A retry on its way, whose result is unknown, or acknowledged and not read back yet: no second one (`retry`).
+    const retrying = this.retryHeld();
+    const runs = detail.qaRuns ?? [];
+    const qa = qaStatus(detail.stage, runs, open !== undefined);
+    const pilot = this.pilotTerminalOf(detail);
+    type Button = [string, string, (cx: Context) => void];
+    type Banner = ["blue" | "amber" | "green", string, string, string, Button | null];
+    const toValidate = (cx: Context) => { this.tab = "validate"; this.choices++; this.ticket = ""; cx.notify(); };
+    const testBanner = (): Banner => qa.state === "waiting" ? ["amber", "◆", "Le test attend votre réponse", count, null]
+      : qa.state === "running" ? ["blue", SPIN, `Test en cours : ${ordinal(qa.pass)} passage`,
+        [qa.pass > 1 && runs[qa.pass - 2]?.verdict === "ko" ? `Le ${ordinal(qa.pass - 1)} a trouvé un défaut` : "", count].filter(Boolean).join(" · "), null]
+      : qa.state === "ok" ? ["green", "✓", `Test réussi${qa.pass > 1 ? ` au ${ordinal(qa.pass)} passage` : ""}`, "La suite est à l’étape Valider : relire, puis livrer",
+        ["see-validate", "Valider", toValidate]]
+      : qa.state === "ko" ? ["amber", "✗", `Le ${ordinal(qa.pass)} passage a trouvé un défaut`,
+        detail.delivery === "held" ? "Retenu : le runtime ne relance plus le test · voyez avec Pilot, dans son terminal" : "Le test repasse quand les correctifs sont prêts", null]
+      : ["blue", "▶", "Le test n’a pas commencé", "La QA du runtime teste le haut de la pile quand toutes les sous-tâches sont terminées", null];
+    // One branch and one PR per implementation: a fix lives on its target's branch.
+    const implementations = implementationsOf(tickets);
+    const branches = implementations.filter((ticket) => runOf(ticket)?.branch).length;
+    const delivery = this.deliveryOf(ticketId(detail.host, detail.issueKey));
+    const shippable = canShip(detail, this.detailError !== "", this.freshStage(detail));
+    const readable = canRead(detail, this.freshStage(detail));
+    const validateBanner = (): Banner => detail.delivery === "held" ? ["amber", "!", "Retenu : le test a échoué",
+        "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)] : null]
+      : detail.delivery === "human-review" ? ["blue", "✓", "À vous : relisez, puis livrez",
+        `Test réussi${qa.pass > 1 ? ` au ${ordinal(qa.pass)} passage` : ""} · ${branches === 1 ? "1 branche prête" : `${branches} branches prêtes`} · rien n’est poussé sans vous`,
+        readable ? ["fetch", "Relire", (cx) => this.deliver("fetch", detail, cx)] : null]
+      : detail.delivery === "pr-review" ? ["green", "✓", "Livré : les PR attendent votre fusion", "Sur GitHub · le ticket passe à « terminé » quand toutes les PR sont fusionnées", null]
+      : detail.stage === "validate" ? ["green", "✓", "Terminé", "Toutes les PR sont fusionnées", null]
+      : ["blue", "○", "La validation vient après le test", "Vous relirez, puis vous livrerez en PR", null];
+
+    // One message at a time, the first that applies (mockup README, "Le bandeau").
+    // A blocking problem and an open request each keep their button: neither hides the other.
+    const toRequest: Button | null = open ? ["see-request", "Répondre", (cx) => { this.ticket = ""; this.away = false; this.asked = open.id; this.askedExplicit = false; this.clear(); cx.notify(); }] : null;
+    const toRetry: Button = ["retry", "Réessayer", (cx) => this.retry(key, cx, drawn)];
+    const buttons = bannerActions({ problem: problem !== undefined, open: open !== undefined, conversation: view === "conversation", retrying: retrying || this.busy() })
+      .map((one) => (one === "retry" ? toRetry : toRequest!));
+    const [tone, sign, title, sub, action]: Banner =
+      problem ? ["amber", retrying ? SPIN : "!", `Bloqué : ${problem.text}`,
+        [problem.retryAt ? `Prochain essai à ${hour(problem.retryAt)}` : "Aucun nouvel essai prévu",
+          (detail.problems?.length ?? 0) > 1 ? `${detail.problems!.length} blocages` : "", count].filter(Boolean).join(" · "),
+        null]
+      : open ? ["amber", "◆", `À vous : une demande ${ASKERS[open.from]}${about(open) ? ` sur ${name(about(open)!)}` : ""}`,
+        `${about(open) ? `${name(about(open)!)} attend votre réponse · ` : ""}${count}`,
+        null]
+      : page === "test" ? testBanner()
+      : page === "validate" ? validateBanner()
+      : !work ? ["blue", SPIN, "L’orchestrateur prépare la première sous-tâche", `Le découpage est approuvé · ${next}`, null]
+      : accepted === tickets.length ? ["green", "✓", tickets.length === 1 ? "La sous-tâche est terminée" : `Les ${tickets.length} sous-tâches sont terminées`,
+        "La QA du runtime teste ensuite le haut de la pile", null]
+      : active.length ? ["blue", SPIN, `En cours : ${who(active[0]!)} ${target(active[0]!) ? `corrige ${target(active[0]!)}` : `construit ${name(active[0]!)}`}`
+        + (active.length > 1 ? ` (+${active.length - 1})` : ""), `${count} · ${next}`, null]
+      : ["blue", SPIN, count[0]!.toUpperCase() + count.slice(1), next[0]!.toUpperCase() + next.slice(1), null];
+    const [edge, back, disc, ink, soft] = tone === "blue" ? ["#3A4AB8", "#151A38", "#1F2756", "#A9B4FF", "#A9B1D6"] as const
+      : tone === "amber" ? ["#8F6B1E", "#2A220F", "#3A2E12", "#F2C14E", "#D9C9A3"] as const : ["#2E8F6C", "#132823", "#1C3A31", "#5DE3B8", "#A9C9BE"] as const;
+    // Functions: the board, its banner and its column are built only when shown, never for the conversation of a request.
+    const banner = () => h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1().border_color(edge).bg(back)
+      .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(disc).text_color(ink).font_bold().child(sign === SPIN ? spinner() : sign))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().text_size(20).font_semibold().text_color("#ffffff").truncate().child(title))
+        .child(div().mt(4).text_size(14).text_color(this.pageNotice() ? "#F2C14E" : soft).truncate().child(this.pageNotice() || sub)))
+      .children([...buttons, ...(action && !buttons.length ? [action] : [])].map(([id, label, act]) => h_flex().id(id).flex_none().h(46).px(22).items_center().rounded(10).border_1()
+        .border_color(edge).bg(disc).text_size(15).font_semibold().text_color(ink).cursor_pointer().on_click((_event, cx) => act(cx)).child(label)));
+
+    const pick = (id: string, cx: Context) => {
+      this.ticket = this.ticket === id ? "" : id;
+      cx.notify();
+    };
+    const row = () => h_flex().h(32).flex_none().items_center().gap(8)
+      .child(div().mr(4).text_size(17).font_semibold().child("Plan"))
+      .children(atWork.map((one) => {
+        const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
+        return this.executorChip(one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
+      }))
+      .when(atWork.length === 0, (el) => el.child(div().text_size(13).text_color("#8C93A6").child(nobodyAtWork(detail.team))))
+      .child(div().flex_1())
+      .when(time > 0, (el) => el.child(h_flex().id("develop-now").h(30).px(11).items_center().rounded(9).border_1().border_color(this.ticket ? "#2A2F40" : "#7B8CFF").bg("#161923")
+        .font_family("JetBrains Mono").text_size(13).text_color("#ffffff").cursor_pointer().on_click((_event, cx) => pick(this.ticket, cx)).child(duration(time))));
+
+    // The steps this machine saw (build or fix, with their times); the sub-task's state is the runtime's status.
+    const work_ = (run: TicketRun) => run.steps.filter((step) => step.kind !== "review");
+    const stepLine = (run: TicketRun, step: TicketStep) => {
+      const running = !step.endedAt;
+      const holder = run.executor ?? "Un exécuteur";
+      const text = step.kind === "fix" ? (running ? `${holder} corrige` : "Correction") : (running ? `${holder} construit` : "Construction");
+      const [mark, color] = running ? ["●", "#7B8CFF"] as const : ["✓", "#3DD6B0"] as const;
+      return h_flex().items_center().gap(7).text_size(12.5).text_color(running ? "#ffffff" : "#C9CFDB")
+        .child(div().flex_none().w(12).text_size(10).text_color(color).child(mark)).child(div().flex_1().min_w_0().truncate().child(text))
+        .when(spent(step) > 0, (el) => el.child(div().flex_none().text_color("#8C93A6").child(duration(spent(step)))));
+    };
+    const card = (ticket: PlanTicket) => {
+      const state = held.get(ticket.id)!;
+      const run = runOf(ticket);
+      const last = run ? work_(run).at(-1) : undefined;
+      const on = this.ticket === ticket.id;
+      const [border, fill]: [`#${string}`, `#${string}`] = state === "waiting" ? ["#8F6B1E", "#2A220F"] : state === "done" ? ["#1F5A47", "#14211E"]
+        : state === "todo" ? ["#2A2F40", "#1B1F2B"] : ["#3A4AB8", "#151A38"];
+      const holder: [string, `#${string}`, `#${string}`] = state === "waiting" ? ["Vous", "#F2C14E", "#3A2E12"]
+        : state === "running" ? ["E", "#A9B4FF", "#1F2756"] : state === "done" ? ["✓", "#3DD6B0", "#163028"] : ["●", "#6F7689", CLEAR];
+      const total = run ? work_(run).reduce((sum, step) => sum + spent(step), 0) : 0;
+      const shown = state === "done" ? total : state === "running" && last ? spent(last) : 0;
+      const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(4).border_t_1().border_color("#2A2F40")
+        .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7689").child(label)).children(lines);
+      return v_flex().id(`ticket-${ticket.id}`).flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_color(on ? "#E6E9ED" : border).bg(fill)
+        .cursor_pointer().on_click((_event, cx) => pick(ticket.id, cx))
+        .child(h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#8C93A6")
+          .child(div().font_family("JetBrains Mono").child(ticket.key && ticket.key !== ticket.id ? `${ticket.id} · ${ticket.key}` : ticket.id)).child(div().flex_1())
+          .when(target(ticket) !== undefined, (el) => el.child(div().text_color("#F2C14E").child(`correctif de ${target(ticket)}`)))
+          .when(!target(ticket) && ticket.after.length > 0 && state === "todo", (el) => el.child(div().text_color("#6F7689").child(`après ${ticket.after.join(", ")}`))))
+        .child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(ticket.title))
+        .child(h_flex().flex_none().items_center().gap(7).text_size(13).font_semibold().text_color(holder[1])
+          .child(h_flex().flex_none().min_w(20).h(18).px(5).rounded(9).bg(holder[2]).items_center().justify_center().text_size(10.5).child(holder[0]))
+          .child(div().flex_1().child(state === "running" && run?.executor ? `${run.executor} ${target(ticket) ? "corrige" : "construit"}`
+            : doing[state].replace(/^./, (first) => first.toUpperCase())))
+          .when(shown > 0, (el) => el.child(div().font_normal().text_color("#8C93A6").child(duration(shown)))))
+        .child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6)
+          .when(run !== undefined && work_(run).length > 0, (el) => el.child(section("ÉTAPES", work_(run!).map((step) => stepLine(run!, step)))))
+          .when(ticket.change !== "", (el) => el.child(div().mt(run ? 6 : 0).text_size(13.5).text_color("#C9CFDB").child(ticket.change)))
+          .when(ticket.covers.length > 0, (el) => el.child(section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6).text_size(12.5).text_color("#A3AABB")
+            .child(div().flex_none().text_size(10).text_color("#3DD6B0").child("✓")).child(div().flex_1().min_w_0().child(line)))))));
+    };
+    const board = () => h_flex().id("develop-board").flex_1().min_h_0().overflow_x_scrollbar().items_stretch().gap(12)
+      .children([...tickets.map(card), ...this.closings(detail)]);
+
+    const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#E6E9F0").child(value);
+    const sent = shown !== undefined && writeState(writes(), this.answerKey({ kind: "request", id: shown.id }), Date.now()) === "sending";
+    // `typed`: the text comes from the field; a button's choice leaves a draft in place until the engine accepts it.
+    const answer = (request: Request, said: string, cx: Context, typed?: DraftTarget) => {
+      if (!this.stillDrawn(drawn)) return void cx.notify(); // another ticket or host on screen since: nothing goes
+      // The request on screen now, as the next drawing will show it: another chosen since this drawing sends nothing.
+      // Read as the drawing reads it: the answers the ledger knows delivered from here applied (`answeredFromHere`).
+      const live = this.detail ? requestOnScreen(this.answeredFromHere(this.detail.development?.requests ?? []), this.asked, this.askedExplicit) : undefined;
+      if (live?.id !== request.id) return void cx.notify();
+      this.send("requests.answer", { issueKey: key, ...drawnHost, requestId: request.id, text: said }, cx, typed ? "reply" : undefined, typed);
+    };
+    const side = () => chosen ? (() => {
+      const run = runOf(chosen);
+      return this.column(`SOUS-TÂCHE ${tickets.indexOf(chosen) + 1} SUR ${tickets.length}`, "develop-side", [
+        div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(chosen.title),
+        div().px(10).mt(6).text_size(13.5).text_color("#8C93A6").child([doing[held.get(chosen.id)!], target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
+        ...(chosen.change ? [this.label("CE QUE ÇA CHANGE"), text(chosen.change)] : []),
+        ...(chosen.how ? [this.label("COMMENT"), text(chosen.how)] : []),
+        ...(run?.executor ? [this.label("TENUE PAR"), this.line("E", run.executor, "un exécuteur du runtime")] : []),
+        ...(run ? [
+          this.label("DÉROULÉ"),
+          ...work_(run).map((step) => this.line(!step.endedAt ? "●" : "✓",
+            `${hour(step.startedAt)} · ${step.kind === "fix" ? "Correction" : "Construction"} · ${duration(spent(step))}`,
+            [step.summary, step.commit ? `commit ${step.commit.slice(0, 7)}` : ""].filter(Boolean).join(" · "), !step.endedAt ? "todo" : "done")),
+          this.label("CODE"),
+          target(chosen) ? this.line("⑂", run.branch || `la branche de ${target(chosen)}`, `sur la branche de ${target(chosen)} · pas de PR à lui`)
+            : this.line("⑂", run.branch || "branche pas encore connue", run.pr ? `PR #${run.pr.number}` : "pas encore livrée"),
+        ] : []),
+      ]);
+    })() : (() => {
+      const events = (work?.tickets ?? []).flatMap((run) => {
+        const ticket = tickets.find((candidate) => candidate.id === run.id);
+        const label = ticket ? name(ticket) : `sous-tâche ${run.id}`;
+        return work_(run).map((step) => ({ at: step.startedAt,
+          text: step.kind === "fix" ? `Correction ${ticket && target(ticket) ? `de ${target(ticket)} ` : ""}commencée` : `${label} commencée${run.executor && !step.endedAt ? ` par ${run.executor}` : ""}` }));
+      }).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
+      const answered = requests.filter((request) => request.answer !== undefined);
+      return this.column("EN CE MOMENT", "develop-side", [
+        div().px(10).font_family("JetBrains Mono").text_size(26).font_medium().text_color("#ffffff").child(duration(time)),
+        div().px(10).mt(4).text_size(13.5).text_color("#8C93A6").child(`temps passé · ${count}`),
+        ...(detail.problems?.length ? [this.label("BLOCAGES"), ...detail.problems.map((one) =>
+          this.line("!", one.text, one.retryAt ? `prochain essai à ${hour(one.retryAt)}` : "aucun nouvel essai prévu", "fixed"))] : []),
+        this.label("QUI TRAVAILLE"),
+        ...(atWork.length ? atWork.map((one) => {
+          const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
+          return this.line("E", one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
+        }) : detail.team === "unavailable" ? [this.line("!", nobodyAtWork(detail.team), "qui tient chaque sous-tâche n’est pas connu", "fixed")]
+        : [this.line("○", nobodyAtWork(detail.team), accepted === tickets.length ? "toutes les sous-tâches sont terminées" : next)]),
+        ...(events.length ? [this.label("ACTIVITÉ RÉCENTE"), ...events.map((event) => h_flex().px(10).py(4).gap(12).text_size(13.5)
+          .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#8C93A6").child(hour(event.at))).child(div().flex_1().min_w_0().child(event.text)))] : []),
+        ...(answered.length ? [this.label("VOS RÉPONSES"), ...answered.map((request) => this.line("✓", request.answer!, request.text, "done")
+          .id(`answered-${request.id}`).cursor_pointer().on_click((_event, cx) => {
+            this.asked = request.id; // read the exchange again as a conversation
+            this.askedExplicit = true;
+            this.away = false;
+            this.ticket = "";
+            this.clear();
+            cx.notify();
+          }))] : []),
+        this.label("RÉFÉRENCES"),
+        this.line("#", key, "le ticket principal"),
+        this.line("⑂", `mission/${key}`, work?.pr ? `PR #${work.pr.number} vers main · brouillon, vous seul la fusionnez` : "pas encore poussée"),
+      ]);
+    })();
+
+    // The request on screen: the one chosen in the list on the right, else the first still open.
+    // On every page: a request opened during the test is answered where the operator is.
+    if (shown && view === "conversation") {
+      // The field answers the request on screen: a text typed for another is kept for it before anything is drawn.
+      this.bindField("reply", { ticket: this.here(), kind: "request", id: shown.id });
+      // An agent's request as a conversation (mockup etats/08), in place of the board; a sub-task picked on the right shows the board again.
+      const ticket = about(shown);
+      const answered = shown.answer !== undefined;
+      const others = answered ? [] : shown.choices.slice(1);
+      const heldHere = this.held({ kind: "request", id: shown.id }); // an answer to it on its way or unknown: no other
+      // Kept from the previous screen, absent from the mockup: the other proposed answers, each chosen in one click.
+      const other = (choice: string, index: number) => v_flex().mt(14).px(16).py(14).rounded(12).border_1().border_color("#2A2F40").bg("#161923")
+        .child(div().mb(4).text_size(12).font_semibold().text_color("#8C93A6").child("AUTRE RÉPONSE POSSIBLE"))
+        .child(h_flex().items_center().gap(12)
+          .child(div().flex_1().min_w_0().text_size(15).text_color("#E6E9F0").child(choice))
+          .child(h_flex().id(`choice-${index + 1}`).flex_none().h(34).px(13).items_center().rounded(9).border_1().border_color("#363C50")
+            .text_size(14).font_semibold().text_color(this.busy() || heldHere ? "#6F7689" : "#A3AABB")
+            .when(!this.busy() && !heldHere, (el) => el.cursor_pointer().on_click((_event, cx) => answer(shown, choice, cx))).child("Choisir")));
+      const agent = (said: AgentSaid) => this.agentMessage(NAMES[shown.from], [
+        ...this.saying(said),
+        ...(said.proposal?.state === "open" ? [this.keep("validate", heldHere ? null : (cx) => answer(shown, said.proposal!.text, cx))] : []),
+        ...others.map(other),
+      ]);
+      const choose = (id: string, cx: Context) => {
+        if (this.busy() || id === shown.id) return; // the gesture on its way belongs to the request on screen
+        this.asked = id;
+        this.askedExplicit = true;
+        this.away = false;
+        this.clear(); // a draft belongs to its request
+        cx.notify();
+      };
+      const row = (request: Request, badge: string, tone: Tone) => this.line(badge, request.answer ?? request.text,
+        [request.answer !== undefined ? request.text : NAMES[request.from].toLowerCase(), about(request) ? name(about(request)!) : ""].filter(Boolean).join(" · "), tone, request === shown)
+        .id(`request-${request.id}`).cursor_pointer().on_click((_event, cx) => choose(request.id, cx));
+      const opened = requests.filter((request) => request.answer === undefined);
+      const done = requests.filter((request) => request.answer !== undefined);
+      const meanwhile = tickets.filter((candidate) => candidate !== ticket && held.get(candidate.id) !== "todo");
+      const list = this.column("LES DEMANDES DES AGENTS", "develop-side", [
+        div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(opened.length === 0 ? "Aucune demande ouverte" : opened.length === 1 ? "1 demande ouverte" : `${opened.length} demandes ouvertes`),
+        div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Un exécuteur bloqué vous pose sa question, avec la réponse qu’il recommande. Un clic pour la lire."),
+        ...this.answerHolds(requests, shown),
+        // A blocking problem stays at hand from the conversation too.
+        ...(problem ? [this.label("BLOCAGE"), this.line("!", problem.text, problem.retryAt ? `prochain essai à ${hour(problem.retryAt)}` : "aucun nouvel essai prévu", "fixed"),
+          ...(retrying || this.busy() ? [] : [div().id("retry-from-conversation").px(10).py(4).text_size(13).text_color("#F2C14E").cursor_pointer()
+            .on_click((_event, cx) => this.retry(key, cx, drawn)).child("Réessayer")]), ...this.retryWayOut()] : []),
+        ...opened.map((request, index) => row(request, String(index + 1), "todo")),
+        ...(done.length ? [this.label("VOS RÉPONSES"), ...done.map((request) => row(request, "✓", "done"))] : []),
+        ...(meanwhile.length ? [this.label("PENDANT CE TEMPS"), ...meanwhile.map((candidate) => {
+          const state = held.get(candidate.id)!;
+          return this.line(state === "done" ? "✓" : "●", `${name(candidate)} ${doing[state]}`, state === "done" ? label(candidate) : runOf(candidate)?.executor ?? "",
+            state === "done" ? "done" : "todo").id(`meanwhile-${candidate.id}`).cursor_pointer().on_click((_event, cx) => pick(candidate.id, cx));
+        })] : []),
+        div().id("see-board").px(10).mt(16).py(4).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .on_click((_event, cx) => {
+            this.away = true; // the board and the page's column; "Répondre" in the banner brings the conversation back
+            this.ticket = "";
+            cx.notify();
+          }).child(page === "test" ? "Voir le tableau et le rapport de test" : "Voir le tableau des sous-tâches"),
+        div().px(10).mt(8).mb(8).text_size(13).text_color("#8C93A6").child("Votre réponse arrive une seule fois dans le terminal de l’agent."),
+      ]);
+      // An answered request is read-only: the runtime takes no second answer.
+      // A draft still in the field stays shown under a request answered meanwhile (by someone else): never lost.
+      const bottom = replyBottom(answered, this.inputs.reply?.value() ?? "") === "closed" ? this.footer("votre réponse est arrivée dans le terminal de l’agent · il n’en prend pas une seconde", null)
+        : this.prompt("reply", { ticket: this.here(), kind: "request", id: shown.id }, (text, to, cx) => {
+          const request = requests.find((one) => one.id === to.id);
+          if (request) answer(request, text, cx, to);
+        }, sent ? "Envoi de votre réponse…" : "");
+      return h_flex().flex_1().min_h_0().gap(14).items_stretch()
+        .child(this.conversation("request", [
+          div().text_size(12).font_semibold().text_color("#A9B4FF").child(`DEMANDE ${ASKERS[shown.from].toUpperCase()}${ticket ? ` · ${name(ticket)}` : ""}`),
+          this.thread(requestThread(shown), agent),
+        ], bottom))
+        .child(list);
+    }
+
+    // A text of the runtime, shown as it is: never cut into fields.
+    const verbatim = (label: string, value: string) => [
+      div().px(10).mt(8).text_size(11.5).font_semibold().text_color("#6F7689").child(label),
+      div().mx(10).mt(4).px(12).py(10).rounded(8).border_1().border_color("#2A2F40").bg("#0C0E14")
+        .font_family("JetBrains Mono").text_size(12.5).text_color("#C9CFDB").child(value),
+    ];
+    // The passes, then the fixes: the runtime does not say which pass asked for which fix, so the page does not either.
+    const fixes = fixesOf(tickets);
+    const testColumn = () => this.column("TEST", "test-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(qa.state === "waiting" ? "Le test attend votre réponse" : qa.state === "running" ? `${ordinal(qa.pass)} passage en cours`
+        : qa.state === "ok" ? "Test réussi" : qa.state === "ko" ? "Test en échec" : "Pas encore de test"),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Le runtime teste le haut de la pile, passage après passage."),
+      ...runs.flatMap((pass, index) => [
+        this.label(`${ordinal(index + 1).toUpperCase()} PASSAGE · ${pass.verdict === "ok" ? "RÉUSSI" : pass.verdict === "ko" ? "ÉCHEC" : "VERDICT ATTENDU"} · ${hour(pass.at)}`),
+        ...(pass.report ? verbatim("CE QUE LA QA A ÉCRIT", pass.report) : []),
+        ...(pass.note ? verbatim("LA NOTE DE L’ORCHESTRATEUR", pass.note) : []),
+      ]),
+      ...(qa.state === "running" && qa.pass > runs.length ? [this.label(`${ordinal(qa.pass).toUpperCase()} PASSAGE`), this.line("●", "En cours", "la QA du runtime teste le haut de la pile")] : []),
+      ...(fixes.length ? [this.label("CORRECTIFS"), ...fixes.map((fix) => {
+        const state = held.get(fix.id)!;
+        return this.line(state === "done" ? "✓" : "●", `${name(fix)} · ${label(fix)} · ${doing[state]}`,
+          [fix.title, runOf(fix)?.executor ?? ""].filter(Boolean).join(" · "), state === "done" ? "done" : "todo");
+      })] : []),
+    ]);
+    // The two gestures, apart: reading first, then delivering.
+    const gesture = (id: "fetch" | "ship", text: string, on: boolean) => {
+      const button = h_flex().id(`deliver-${id}`).flex_none().h(36).px(16).items_center().rounded(10).border_1().text_size(14).font_semibold()
+        .border_color(on ? "#2FA37A" : "#2A2F40").bg(on ? "#1F7A5C" : "#1B1F2B").text_color(on ? "#ffffff" : "#8C93A6").child(text);
+      return on ? button.cursor_pointer().on_click((_event, cx) => this.deliver(id, detail, cx)) : button;
+    };
+    const reopen = (id: "fetch" | "ship") => delivery.terminals[id] ? [div().id(`reopen-${id}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+      .on_click(() => this.showTerminal(delivery.terminals[id]!, this.deliveryTitle(id, detail))).child(id === "fetch" ? "rouvrir la relecture" : "rouvrir la livraison")] : [];
+    const validateColumn = () => this.column("VALIDATION", "validate-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(detail.delivery === "held" ? "Retenu" : detail.delivery === "human-review" ? "Prêt à relire"
+        : detail.delivery === "pr-review" ? "Livré" : detail.stage === "validate" ? "Terminé" : "Après le test"),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child(detail.delivery === "held"
+        ? "Le test a échoué et le runtime ne le relance plus : décidez avec Pilot, dans son terminal."
+        : detail.delivery || detail.stage === "validate" ? "Le test est passé. La suite est à vous : relire, livrer, fusionner."
+        : "Elle vient quand le test est passé : rien n’est livré sans vous."),
+      ...(detail.delivery === "held" ? [h_flex().px(10).mt(4).child(this.pilotButton(detail))] : []),
+      this.label("VOS TROIS GESTES"),
+      this.line("1", "Relire", "les branches arrivent dans votre clone", detail.delivery === "pr-review" ? "done" : "todo"),
+      this.line("2", "Livrer", "une PR par implémentation, empilées ; un correctif part dans celle de sa cible · un appui sur votre clé par commit, dans un terminal visible", detail.delivery === "pr-review" ? "done" : "todo"),
+      this.line("3", "Fusionner sur GitHub", "le ticket passe à « terminé » quand toutes les PR sont fusionnées"),
+      // The commands the button runs, to copy when it cannot.
+      ...(detail.deliveryCommands ? [
+        h_flex().px(10).mt(12).gap(10).items_center()
+          .child(gesture("fetch", delivery.starting === "fetch" ? "Relire…" : "Relire", readable && !delivery.starting))
+          .child(gesture("ship", delivery.starting === "ship" ? "Livrer…" : "Livrer", shippable && !delivery.starting))
+          .children([...reopen("fetch"), ...reopen("ship")]),
+        div().px(10).mt(8).text_size(12.5).text_color(delivery.error ? "#F2C14E" : "#8C93A6").child(delivery.error
+          ?? (shippable ? "Relisez d’abord : « Relire » met les branches dans votre clone. « Livrer » vous demande de confirmer dans le terminal avant de signer."
+            : this.freshStage(detail) !== "validate" ? "Le ticket a quitté la validation : rien à livrer pour l’instant."
+            : detail.delivery === "held" ? "Ticket retenu : voyez avec Pilot, dans son terminal. Rien ne se livre d’ici."
+            : detail.delivery === "pr-review" ? "Déjà livré : les PR attendent votre fusion sur GitHub."
+            : "Livrer attend une page à jour : la console relit le ticket.")),
+        // The commands the buttons run, to copy when they cannot.
+        ...verbatim("LES COMMANDES, À COPIER AU BESOIN", `${shownCommand(detail.deliveryCommands.fetch)}\n${shownCommand(detail.deliveryCommands.ship)}`),
+      ] : []),
+      this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
+      ...implementations.map((ticket) => {
+        const pr = runOf(ticket)?.pr;
+        return h_flex().items_center().gap(10).px(10).py(7).text_size(13.5).text_color("#C9CFDB")
+          .child(div().flex_none().font_semibold().text_color("#ffffff").child(name(ticket)))
+          .child(div().flex_1().min_w_0().truncate().child(ticket.title))
+          .child(div().flex_none().text_size(12).text_color("#8C93A6").child(pr ? `PR #${pr.number}` : "à livrer"));
+      }),
+    ]);
+    const column = () => chosen ? side() : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();
+
+    return v_flex().flex_1().min_h_0().gap(14).child(banner())
+      .children(this.retryWayOut())
+      // The answers the ledger keeps for this ticket, out of any prompt here: never out of reach.
+      .children(this.answerHolds(requests, undefined))
+      .child(h_flex().flex_1().min_h_0().gap(14).items_stretch()
+        .child(v_flex().flex_1().min_w_0().h_full().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#2A2F40").bg("#1B1F2B").child(row()).child(board()))
+        .child(column()));
+  }
+
+  /** The requests of the ticket on screen, each one the ledger knows answered from here shown with that answer. */
+  answeredFromHere(requests: readonly Request[]): Request[] {
+    const arrived = writes().arrived;
+    return requests.map((request) => {
+      const key = this.answerKey({ kind: "request", id: request.id });
+      const known = key ? arrived[key] : undefined;
+      return request.answer === undefined && known ? { ...request, answer: known.text } : request;
+    });
+  }
+
+  missionPage(): NativeElement[] {
+    const key = this.requested;
+    const issue = this.issue;
+    const mission = this.mission(key, this.requestedHost);
+    // The stage the engine gave last: the list's, else the mission's own once it has left the list.
+    const stage = mission?.stage ?? (this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail.stage : undefined) ?? issue?.missionStage;
+    // Handed to Pilot as the ledger knows it, whatever an older reading of the ticket said.
+    const created = stage !== undefined || this.openedOn(this.requestedHost).has(key);
+    const title = issue?.title ?? mission?.title;
+    // The page on screen: the one chosen, else the stage the mission has reached.
+    const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
+    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined)) : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
+    const note = (text: string, color: `#${string}` = "#8C93A6") => this.card().px(24).py(22).child(this.note(text, color));
+    if (created && tab !== "request") {
+      // The questions and the spec are local: they never wait for the tracker.
+      const detail = this.detail;
+      // A refresh that failed over an older reading: say the page shows the last state known, not the current one.
+      const stale = detail && (this.detailError || detail.stale) ? [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#8F6B1E").bg("#2A220F")
+        .text_size(13.5).text_color("#F2C14E").child(this.detailError ? `Données non actualisées : ${this.detailError} · la page montre le dernier état lu.`
+          : "Votre réponse est enregistrée, mais le reste de la page date d’avant elle : la console relit le ticket.")] : [];
+      return [header, this.steps(true, tab), ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F2C14E" : "#8C93A6")
+        // Without sub-tasks (none yet, or all cancelled) the board has nothing to show: the mission says why.
+        : (tab === "develop" || tab === "test" || tab === "validate") && !detail.plan?.tickets.length ? this.noPlanBody(detail)
+        : tab === "test" || tab === "validate" ? this.developBody(detail, tab)
+        : tab === "develop" ? this.developBody(detail) : tab === "plan" ? this.planBody(detail) : tab === "spec" ? this.specBody(detail) : this.questionsBody(detail)];
+    }
+    if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F2C14E" : "#8C93A6")];
+    return [header, this.steps(created), this.requestBody(issue, created)];
+  }
+
+  /**
+   * Herdr removes this copy (Terminal → Chat, other props) and calls this (herdr.d.ts: "async close(cx) for bounded
+   * final cleanup"). What is on its way still settles in the shared store; its fields no longer write.
+   */
+  async close(_cx?: unknown) {
+    this.closed = true;
+  }
+
+  render(): NativeElement {
+    // A Pilot copy draws the conversation last read: from now on, that is the one on screen.
+    if ((this.part === "pilot-chat" || this.part === "pilot-composer") && this.pilotTalk) {
+      this.drawnTalk = { host: this.pilotTalk.host ?? "", conversation: this.pilotTalk.conversation ?? null };
+    }
+    this.syncFields();
+    if (this.part === "nav") {
+      this.adopt();
+      return h_flex().id("console-nav").size_full().bg("#151821").text_color("#E6E9F0").text_size(14).child(this.sidebar());
+    }
+    if (this.part === "tabs") return h_flex().id("console-tabs").size_full().bg("#0F1218").text_color("#E6E9F0").child(this.tabStrip());
+    if (this.part === "pilot-composer") return this.pilotComposer();
+    if (this.part === "pilot-chat") return this.pilotChat();
+    if (this.part === "pilot-menu") return this.pilotMenuView();
+    if (this.part === "pilot-head") {
+      // The header of Pilot's page, as the Issues page's: the square icon, "Pilote", the project and its control machine.
+      const state = shared("console.state") as ConsoleState | undefined;
+      return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#12151D").text_color("#E6E9F0").text_size(14)
+        .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
+    }
+    const page = this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage() : this.developmentPage();
+    // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
+    if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
+    const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);
+    if (this.part === "page") {
+      this.tell();
+      return v_flex().id("console-page").size_full().bg("#12151D").text_color("#E6E9F0").text_size(14).child(body);
+    }
+    return h_flex().id("console").size_full().bg("#12151D").text_color("#E6E9F0").text_size(14)
+      .child(this.sidebar())
+      .child(v_flex().flex_1().min_w_0().h_full().child(this.tabStrip()).child(body));
+  }
+}
