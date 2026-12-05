@@ -170,7 +170,9 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     if (reply.subtasks.length === 0) ctx.out("  none yet");
     for (const s of [...reply.subtasks].sort((a, b) => a.rank - b.rank)) {
       const kind = s.kind === "fix" ? `fix of ${s.fixes ?? "?"}` : s.kind;
-      ctx.out(`  ${s.id}  ${s.status}  ${kind}  ${s.branch ?? "-"}  ${p(s.text.split("\n", 1)[0] ?? "")}`);
+      // Its title (lot 3), else the first line of its text (a host from before).
+      const title = s.title ?? s.text.split("\n", 1)[0] ?? "";
+      ctx.out(`  ${s.id}  ${s.status}  ${kind}  ${s.branch ?? "-"}  ${p(title)}`);
       if (s.pr !== null) ctx.out(`      ${p(s.pr)}`);
     }
     const open = reply.requests.filter((r) => r.answer === null);
@@ -178,17 +180,19 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
       ctx.out("");
       ctx.out("Waiting for you:");
       for (const r of open) {
-        ctx.out(`  request ${r.id} on ${r.subtask}:`);
+        ctx.out(`  request ${p(r.id)} on ${p(r.subtask)}:`);
         for (const l of p(r.text).replace(/\n$/, "").split("\n")) ctx.out(`    ${l}`);
         if (r.recommended !== null) ctx.out(`    recommended: ${p(r.recommended)}`);
-        ctx.out(`    answer it: forge answer ${t.id} ${r.id}`);
+        ctx.out(`    answer it: forge answer ${t.id} ${p(r.id)}`);
       }
     }
     if (reply.comments.length > 0) {
       ctx.out("");
       ctx.out("Comments:");
       for (const c of reply.comments) {
-        ctx.out(`  ${c.at.slice(0, 16).replace("T", " ")}  ${p(c.author)} (${c.kind})`);
+        // The name a screen gave (`--by`, lot 4), after the author.
+        const by = c.by === undefined || c.by === null ? "" : `, by ${c.by}`;
+        ctx.out(`  ${c.at.slice(0, 16).replace("T", " ")}  ${p(c.author)} (${p(c.kind + by)})`);
         for (const l of p(c.text).replace(/\n$/, "").split("\n")) ctx.out(`    ${l}`);
       }
     }
