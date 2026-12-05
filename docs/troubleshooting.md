@@ -22,10 +22,10 @@ forge retry T-3        # the orchestrator forgets its waits for T-3 and tries at
 
 `forge retry` changes no status. Two lines you may meet:
 
-- `web has no commit yet: push a first commit to it, then run forge team sync web`:
+- `web has no commit yet: push a first commit to it, then run forge sync from your machine`:
   the repository is empty. forge creates no repository and pushes nothing:
   push a first commit yourself, then refresh the host's mirror.
-- `web has no branch main: push it, then run forge team sync web`: the
+- `web has no branch main: push it, then run forge sync from your machine`: the
   ticket's base branch is not on GitHub (or not in the host's mirror yet).
   A ticket made without a base takes the repository's default branch, so
   this happens with a base named by hand.

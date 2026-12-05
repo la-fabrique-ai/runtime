@@ -1227,5 +1227,5 @@ test("assign on a base missing from the executor's origin says so, with the comm
   setup([...FRESH, absent("refs/remotes/origin/main")]);
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /web has no branch main: push it, then run forge team sync web/);
+  assert.match((r as { error: string }).error, /web has no branch main: push it, then run forge sync from your machine/);
 });

@@ -1280,7 +1280,7 @@ test("refresh : demandé à chaque tour ; un dépôt en échec ou un hôte qui r
 test("un assign refusé est un problème du ticket et de la sous-tâche, avec sa prochaine tentative, redit tant qu'il attend ; clearWaits l'oublie", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);
-  host.failAssign = (m) => (m.ticket === "T-2" ? new HostError("web has no branch main: push it, then run forge team sync web") : null);
+  host.failAssign = (m) => (m.ticket === "T-2" ? new HostError("web has no branch main: push it, then run forge sync from your machine") : null);
   host.refreshReply = { refreshed: [], failed: [{ repository: "web", error: "Permission denied (publickey)" }] };
   const cursor = memCursor();
   const refusals = new Map<string, number>();
@@ -1312,7 +1312,7 @@ test("un assign refusé est un problème du ticket et de la sous-tâche, avec sa
 test("each problem gets the code of what the human must do: a base branch missing, another refusal, a refresh", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b"]);
-  host.failAssign = (m) => (m.ticket === "T-2" ? new HostError("hôte, assign : web has no branch main: push it, then run forge team sync web")
+  host.failAssign = (m) => (m.ticket === "T-2" ? new HostError("hôte, assign : web has no branch main: push it, then run forge sync from your machine")
     : new HostError("hôte, assign : agent-executor-1 is busy"));
   host.refreshReply = { refreshed: [], failed: [{ repository: "web", error: "Permission denied (publickey)" }] };
   const r = await turn({ tickets, host, cursor: memCursor() });

@@ -9,7 +9,7 @@ import { isTicketId } from "../tickets/model.ts";
 // faire ; docs/reading.md les décrit. La liste est ouverte : une console lit
 // un code qu'elle ne connaît pas comme `other`.
 export const PROBLEM_CODES = [
-  "branch-missing", // pousser la branche de base (ou un premier commit), puis forge team sync
+  "branch-missing", // pousser la branche de base (ou un premier commit), puis forge sync
   "repository-refresh", // le miroir d'un dépôt à clé de déploiement ne se rafraîchit pas : la clé
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read

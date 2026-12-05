@@ -119,7 +119,9 @@ export async function sendGesture(ctx: Context, hostName: string | undefined, re
       const d = JSON.parse(last) as { error: { code: string; message: string; current?: number } };
       if (d.error.code === "phase" || d.error.code === "stale") throw new GestureRefused(printableText(d.error.message), d.error.code, d.error.current);
     }
-    throw new ForgeError(printableText(r.stderr.trim()) || `${host.name} refused the gesture`);
+    // Un refus que forge team gesture lève lui-même sort sur l'hôte en `Error: …` :
+    // ce préfixe est celui de l'hôte ; celui de la machine de dev vient de runWithDiagnostic.
+    throw new ForgeError(printableText(r.stderr.trim().replace(/^Error: /m, "")) || `${host.name} refused the gesture`);
   }
   if (r.code !== 0) {
     ctx.err(printableText(r.stderr.trim()) || `${host.name} does not answer (exit code ${r.code})`);

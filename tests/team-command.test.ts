@@ -926,7 +926,7 @@ test("status says when a ticket's base moved", async () => {
 test("converge warns of a repository with no commit, with the command to run, and still creates the other's mirrors", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "repo-web.git for-each-ref --count=1", stdout: "" }]);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
-  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
+  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge sync from your machine"), ctx.err_lines.join("\n"));
   const calls = ctx.calls.map((c) => c.join(" "));
   assert.ok(calls.some((c) => c.includes("clone --bare") && c.endsWith("/repo-api.git")), calls.join("\n"));
   assert.ok(calls.some((c) => c.includes("init --bare") && c.endsWith("/repo-api.agents.git")));
@@ -946,7 +946,7 @@ test("team sync of an empty repository warns with the same sentence, and exits 0
   const { ctx } = project(undefined, [{ match: "for-each-ref --count=1", stdout: "" }]);
   mkdirSync(join(home, "mirrors", "repo-web.git"), { recursive: true });
   assert.equal(await cmdTeam(ctx, ["sync", "web"]), 0);
-  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge team sync web"), ctx.err_lines.join("\n"));
+  assert.ok(ctx.err_lines.includes("WARNING: web (o/web) has no commit yet: push a first commit to it, then run forge sync from your machine"), ctx.err_lines.join("\n"));
 });
 
 // Première installation, plan 1, tâche 3 : forge team retry, par le canal réservé.
@@ -977,7 +977,7 @@ test("assign without --base starts from the repository's base: master here; an e
   recordBase("api", null);
   const empty = project(fake, FRESH).ctx;
   await assert.rejects(cmdTeam(empty, ["assign", "agent-executor-1", "T-3.2"], { repository: "api", stdin: instruction("x") }),
-    /api \(o\/API\) has no commit yet: push a first commit to it, then run forge team sync api/);
+    /api \(o\/API\) has no commit yet: push a first commit to it, then run forge sync from your machine/);
 });
 
 // Relecture de la PR 226, point 1 : un converge sur des miroirs qui ont leur base n'ouvre aucune connexion à GitHub.
