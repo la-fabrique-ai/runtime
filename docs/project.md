@@ -168,6 +168,66 @@ The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
 to a user of the container and is readable by all (`0644`): you read it, and
 back it up, with the folder.
 
+### Import tasks from Le Studio
+
+A host with Markdown tickets can import tasks from one Studio backlog. The
+orchestrator checks at startup and polls again 20 seconds after each completed
+pass. Each direct child of the selected epic whose type is `tache` becomes one
+`todo` ticket, including existing tasks, features and bugs. The Markdown ticket
+keeps its title, description and repository. Studio priorities 4, 3, 2, 1 map
+to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
+
+1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
+   Studio token with read access to the backlog. This example transfers the
+   token over SSH to a private file owned by the forge user on that host.
+
+   ```sh
+   host=forge-local
+   ssh "$host" 'set -eu
+     dir="$HOME/.config/la-fabrique-studio"
+     install -d -m 0700 "$dir"
+     tmp=$(mktemp "$dir/.api-token.XXXXXX")
+     trap '\''rm -f "$tmp"'\'' EXIT
+     cat > "$tmp"
+     chmod 0600 "$tmp"
+     mv -f "$tmp" "$dir/api-token"' < ~/.config/la-fabrique-studio/api-token
+   ```
+
+2. Edit `~/.config/agent-forge/config.json` as that user on the host. In
+   `project.repositories`, find the local name whose `repo` is
+   `la-fabrique-ai/demo-presences`. The example assumes it is `demo`. Add this
+   member inside the existing `project.tickets` object. Keep its `base` and
+   `prefix` if set. This setting requires the Markdown base and is mutually
+   exclusive with `project.tickets.adapter`.
+
+   ```json
+   "studio": {
+     "origin": "https://la-fabrique-studio.vercel.app",
+     "backlog": "DEMO",
+     "epic": "DEMO-2",
+     "repository": "demo",
+     "credential": "~/.config/la-fabrique-studio/api-token"
+   }
+   ```
+
+3. From your computer, run `forge team up --host "$host"`. The host needs a
+   version of forge that includes the bridge. Converge installs the token
+   in the control container for `forge-orch` (file 0600, directory 0700).
+   The control must be able to reach the configured origin over HTTPS. The
+   project's strict egress setting applies to its executors.
+
+4. Run `forge tickets --host "$host"` on your computer. Under normal network
+   conditions a task added under `DEMO-2` appears within a minute. Its branch
+   comes from the repository's base on the host. The list also reports
+   skipped tasks, access failures, an unavailable base or a Studio quota.
+   After a quota the import resumes at the interrupted task or page.
+
+To rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
+`studio` member and repeat step 3. This removes the control container's
+credential. Existing Markdown tickets retain their provenance. Back up the
+whole ticket base, including the hidden import receipts. Subsequent Studio
+edits do not overwrite imported tickets. [Ticket files and provenance](tickets.md#studio-provenance)
+
 ### Executors have a `.env`
 
 `"env": "<path on the host>"` on `project.executors` names a dotenv file;
@@ -253,7 +313,8 @@ Both files live on the host and are optional; `forge setup` reads them.
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its
       own, default `~/.local/share/agent-forge/tickets`; forge refuses one that
       holds your home, its config, its mirrors, workspaces or memories) and
-      `prefix` (the tickets' id prefix, default `T`);
+      `prefix` (the tickets' id prefix, default `T`), plus the optional
+      [Studio import](#import-tasks-from-le-studio);
     - `gitIdentity`: `{"name": …, "email": …}`, the commits' identity.
 
     `forge team converge` never deletes a container: lowering `count` leaves

@@ -14,7 +14,7 @@ import { briefsDir } from "./briefs.ts";
 import type { ForgeConfig } from "./config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
 import {
-  configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
+  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
@@ -24,6 +24,8 @@ import {
 import { egressNames, PROFILE } from "./objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "./paths.ts";
 import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
+import { readStudioCredential } from "./orchestrator/studio-credential.ts";
+import type { StudioSettings } from "./tickets/studio-source.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "./strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
@@ -51,6 +53,8 @@ export const TICKETS_MOUNT = `${ORCH_HOME}/tickets`;
 export const ADAPTER_DIR = `${ORCH_HOME}/adapter`;
 export const ADAPTER_PATH = `${ADAPTER_DIR}/adapter`;
 export const ADAPTER_CREDENTIAL = `${ADAPTER_DIR}/credential`;
+const STUDIO_DIR = `${ORCH_HOME}/studio`;
+const studioCredentialPath = (origin: string) => `${STUDIO_DIR}/credential-${createHash("sha256").update(origin).digest("hex")}`;
 export const TICKETS_DEVICE = "tickets";
 // Le groupe d'aiuser, dont forge-orch est membre ; l'humain sur l'hôte y est vu
 // sous l'uid 1001 (raw.idmap du profil).
@@ -122,8 +126,28 @@ function adapterFiles(p: ProjectConfig): { command: string; credential: string |
 }
 
 // La base des tickets ou l'adaptateur, vérifiés avant tout lancement.
-function requireTickets(p: ProjectConfig): void {
+function requireTickets(p: ProjectConfig): string | null {
   if (adapterFiles(p) === null) ticketsBase(p);
+  return p.tickets.studio ? readStudioCredential(hostPath(p.tickets.studio.credential)) : null;
+}
+
+// Le jeton voyage sur stdin et le renommage final est atomique. Un service
+// encore chargé avec l’ancienne origine ne peut pas ouvrir le nouveau jeton.
+async function installStudioCredential(ctx: Context, name: string, studio: StudioSettings | undefined, token: string | null) {
+  if (!studio || token === null) {
+    if ((await execArgv(ctx, name, ["test", "-d", STUDIO_DIR])).code === 0) {
+      await mustSucceed("remove the old Studio credential", execArgv(ctx, name, ["rm", "-rf", STUDIO_DIR]));
+    }
+    return;
+  }
+  const path = studioCredentialPath(studio.origin);
+  await mustSucceed("prepare the Studio credential folder", execArgv(ctx, name,
+    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", STUDIO_DIR]));
+  const result = await ctx.exec(incus("exec", name, "--user", String(ORCH_SOCKET.uid), "--group", String(ORCH_SOCKET.gid),
+    "--", "node", "-e", AGENT_WRITE_SCRIPT, path), { input: token });
+  if (result.code !== 0) throw new ForgeError("Could not install the Studio credential in the control container.");
+  await mustSucceed("remove previous Studio credentials", execArgv(ctx, name,
+    ["find", STUDIO_DIR, "-maxdepth", "1", "-type", "f", "-name", "credential-*", "!", "-name", path.slice(STUDIO_DIR.length + 1), "-delete"]));
 }
 
 // L'adaptateur dans le contrôle : la maison de forge-orch, puis son dossier
@@ -399,7 +423,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   requireClaudeToken();
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
-  requireTickets(p);
+  const studioToken = requireTickets(p);
   briefsDir(p);
 
   const limit = p.control.memory !== null ? ["-c", `limits.memory=${p.control.memory}`] : [];
@@ -415,6 +439,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   }
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await ensureTicketBase(ctx, p, m.name);
+  await installStudioCredential(ctx, m.name, p.tickets.studio, studioToken);
   await ensureControlWorkspace(ctx, p, m.name);
   await ensureBriefStore(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
@@ -432,12 +457,13 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
 // l'orchestrateur.
 export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
-  requireTickets(p);
+  const studioToken = requireTickets(p);
   await ensureRunning(ctx, m.name);
   await applyMemory(ctx, m.name, p.control.memory);
   await requireOrchestratorImage(ctx, m.name);
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
+  await installStudioCredential(ctx, m.name, p.tickets.studio, studioToken);
   await ensureControlWorkspace(ctx, p, m.name);
   await ensureBriefStore(ctx, p, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
@@ -639,7 +665,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     // vers la socket, qui seule est ouverte à son groupe).
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
-    `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts ${source} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
+    `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : ""} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
       ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
     "Restart=always",
     "RestartSec=5",
@@ -664,7 +690,10 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
   };
   const libs = ORCH_LIBS.flatMap((d) => readdirSync(join(cli, "lib", d)).filter((f) => f.endsWith(".ts")).sort()
     .map((f) => read(`lib/${d}/${f}`)));
-  return [read("orchestrator.ts"), ...libs, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
+  const studio = tickets.studio ? [{ dest: `${ORCH_DIR}/studio.json`, content: JSON.stringify({
+    ...tickets.studio, credential: studioCredentialPath(tickets.studio.origin),
+  }) }] : [];
+  return [read("orchestrator.ts"), ...libs, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
 }
 
 // Pose l'orchestrateur et son unité quand le manifeste (sha256 des fichiers et

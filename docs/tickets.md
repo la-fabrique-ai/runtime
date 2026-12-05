@@ -66,6 +66,21 @@ one executor each. A ticket lists one repository for now: one with several
 gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
 [Get the work back](#get-the-work-back).
 
+### Studio provenance
+
+A ticket imported from Le Studio carries four extra header fields in
+`ticket.md`. `studio-origin` is the canonical HTTPS origin, `studio-id` the
+stable item UUID, and `studio-backlog` and `studio-key` the readable keys at
+import time. The origin and UUID together identify the task across token
+rotations and item renames.
+
+The hidden `.studio-imports/<sha256-of-origin>/<uuid>.md` receipt records the
+allocated forge ticket ID and its initial document. Keep it with the ticket
+base when copying or restoring a host. After an interrupted import, forge
+can finish writing the ticket from the receipt even while Studio is offline.
+An interrupted or competing allocation can leave a gap in the ticket numbers.
+[Configure Studio import](project.md#import-tasks-from-le-studio)
+
 ## Follow your tickets
 
 From your machine, with no session on the host:

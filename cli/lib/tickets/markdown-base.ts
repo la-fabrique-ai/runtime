@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { studioId, studioKey, studioOrigin, type StudioSource } from "./studio-source.ts";
 import type { Connector } from "./connector.ts";
 import { formatDocument, parseDocument } from "./header.ts";
 import {
@@ -182,7 +183,14 @@ function claimNext(highest: () => number, attempt: (n: number) => void): number 
   }
 }
 
-export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date } = {}): Connector {
+type Draft = Parameters<Connector["createTicket"]>[0];
+export interface MarkdownBase extends Connector {
+  importStudioTicket(source: StudioSource, draft: Draft): string;
+  resumeStudioTicket(origin: string, uuid: string): string | null;
+  recoverStudioImports(origin: string): string[];
+}
+
+export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date } = {}): MarkdownBase {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ConnectorError(`ticket base ${dir} is not a folder`);
   const prefix = opts.prefix ?? "T";
   if (!isTicketId(`${prefix}-1`)) throw new ConnectorError(`invalid ticket prefix: ${JSON.stringify(prefix)}`);
@@ -425,7 +433,96 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     return subtaskById(id);
   }
 
+  function ticketDocument({ title, description, priority, repositories }: Draft, extra: Record<string, string> = {}) {
+    if (title === "" || /[\r\n]/.test(title)) throw new ConnectorError("ticket title must be one non-empty line");
+    for (const r of repositories) {
+      if (!isRepoName(r.name)) throw new ConnectorError(`invalid repository name: ${JSON.stringify(r.name)}`);
+      if (!isBranchBase(r.base)) throw new ConnectorError(`invalid base: ${JSON.stringify(r.base)}`);
+    }
+    // Le ticket complet passe par le parseur avant tout fichier.
+    parseTicket({ id: `${prefix}-1`, title, description, status: "todo", priority: priority ?? 0, repositories, updatedAt: now().toISOString() });
+    const doc = (id: string) => formatDocument({
+      id, title, status: "todo", priority: str(priority ?? 0), repositories: formatRepositories(repositories), ...extra,
+    }, description);
+    checkSize(dir, doc(`${prefix}-1`));
+    return doc;
+  }
+
+  function reserveId(): string {
+    const highest = () => entries(dir).reduce((max, name) =>
+      name.startsWith(prefix + "-") && isTicketId(name) ? Math.max(max, idNumber(name)) : max, 0);
+    const n = claimNext(highest, k => mkdirSync(ticketDir(`${prefix}-${k}`)));
+    return `${prefix}-${n}`;
+  }
+
+  const receipts = (origin: string) => join(dir, ".studio-imports", createHash("sha256").update(origin).digest("hex"));
+
+  // Le reçu est publié avant ticket.md. Un autre processus peut terminer la
+  // publication. Les deux fichiers doivent pouvoir être édités indépendamment.
+  function resumeStudioTicket(origin: string, uuid: string): string | null {
+    if (!studioId(uuid)) throw new ConnectorError("invalid Studio UUID");
+    const path = join(receipts(origin), uuid + ".md");
+    let receipt: string;
+    try {
+      receipt = readText(path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
+    }
+    const { fields, body } = parseDocument(receipt);
+    const id = fields.id;
+    if (!isTicketId(id) || fields["studio-id"] !== uuid || fields["studio-origin"] !== origin ||
+        !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) throw new ConnectorError("invalid Studio receipt");
+    const target = join(ticketDir(id), "ticket.md");
+    if (!existsSync(target)) {
+      parseTicket({ id, title: fields.title, description: body, status: fields.status, priority: num(fields.priority),
+        repositories: parseRepositories(fields.repositories), updatedAt: now().toISOString() });
+      try {
+        claimFile(target, receipt);
+      } catch (e) {
+        if (!isExists(e)) throw e;
+      }
+    }
+    const ticket = readDocument(target).fields;
+    if (ticket.id !== id || ticket["studio-id"] !== uuid || ticket["studio-origin"] !== origin) {
+      throw new ConnectorError("ticket and Studio receipt disagree");
+    }
+    return id;
+  }
+
   return {
+    resumeStudioTicket,
+    recoverStudioImports(origin) {
+      const problems: string[] = [];
+      for (const name of entries(receipts(origin))) {
+        if (!name.endsWith(".md")) continue;
+        const uuid = name.slice(0, -3);
+        try {
+          resumeStudioTicket(origin, uuid);
+        } catch {
+          problems.push(studioId(uuid) ? `Studio receipt ${uuid}: check the receipt and ticket.md in the Markdown base.`
+            : "Studio import: invalid receipt filename in the Markdown base.");
+        }
+      }
+      return problems;
+    },
+    importStudioTicket(source, draft) {
+      const { origin, id: uuid, backlog, key } = source;
+      if (studioOrigin(origin) !== origin || !studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+      const old = resumeStudioTicket(origin, uuid);
+      if (old !== null) return old;
+
+      const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
+      const folder = receipts(origin);
+      mkdirSync(folder, { recursive: true });
+      const id = reserveId();
+      try {
+        claimFile(join(folder, uuid + ".md"), doc(id));
+      } catch (e) {
+        if (!isExists(e)) throw e;
+      }
+      return resumeStudioTicket(origin, uuid)!;
+    },
     async listTickets({ status }) {
       const tickets: Ticket[] = [];
       const problems: Problem[] = [];
@@ -466,27 +563,10 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       };
       return parseMission({ spec: read("spec"), answers: read("answers"), split: read("split") });
     },
-    async createTicket({ title, description, priority, repositories }) {
-      if (title === "" || /[\r\n]/.test(title)) throw new ConnectorError("ticket title must be one non-empty line");
-      for (const r of repositories) {
-        if (!isRepoName(r.name)) throw new ConnectorError(`invalid repository name: ${JSON.stringify(r.name)}`);
-        if (!isBranchBase(r.base)) throw new ConnectorError(`invalid base: ${JSON.stringify(r.base)}`);
-      }
-      // Le ticket complet passe par le parseur avant tout fichier.
-      parseTicket({ id: `${prefix}-1`, title, description, status: "todo", priority: priority ?? 0, repositories, updatedAt: now().toISOString() });
-      // Le document se construit (et sa taille se vérifie) avant tout dossier.
-      const doc = (id: string): string =>
-        formatDocument(
-          { id, title, status: "todo", priority: str(priority ?? 0), repositories: formatRepositories(repositories) },
-          description,
-        );
-      checkSize(dir, doc(`${prefix}-1`));
-      const highest = (): number =>
-        Math.max(0, ...entries(dir).filter((n) => n.startsWith(`${prefix}-`) && isTicketId(n)).map(idNumber));
-      const n = claimNext(highest, (k) => mkdirSync(join(dir, `${prefix}-${k}`)));
-      const id = `${prefix}-${n}`;
-      // Le dossier appartient à son créateur : un remplacement suffit.
-      replaceFile(join(dir, id, "ticket.md"), doc(id));
+    async createTicket(draft) {
+      const doc = ticketDocument(draft);
+      const id = reserveId();
+      replaceFile(join(ticketDir(id), "ticket.md"), doc(id));
       return loadTicket(id);
     },
     async setTicketStatus({ id, status }) {

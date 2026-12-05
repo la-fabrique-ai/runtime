@@ -1,7 +1,8 @@
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/orchestrator-imports.test.ts).
-import { problemText, type Problem } from "./lib/orchestrator/problems.ts";
+import { pollStudio } from "./lib/orchestrator/studio.ts";
+import { asProblem, problemText, type Problem } from "./lib/orchestrator/problems.ts";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,16 +22,17 @@ export type Args = {
   channel: string | null; channelGroup: number | null;
   // Le canal réservé aux gestes de l'humain (plan 3d), en 600 ; null : aucun.
   human: string | null;
+  studio?: string;
   adapter: string | null; adapterCredential: string | null;
 };
 
 const USAGE =
   "usage: orchestrator.ts (--base <dir> | --adapter <executable> [--adapter-credential <file>]) --socket <path> --state <dir> " +
-  "[--prefix <p>] [--poll-seconds <n>] [--channel <path> [--channel-group <gid>]] [--human <path>] [--briefs <dir>]";
+  "[--prefix <p>] [--poll-seconds <n>] [--channel <path> [--channel-group <gid>]] [--human <path>] [--briefs <dir>] [--studio <file>]";
 
 export function parseArgs(argv: string[]): Args {
   const known = ["--base", "--socket", "--state", "--prefix", "--poll-seconds", "--channel", "--channel-group", "--human", "--briefs",
-    "--adapter", "--adapter-credential"];
+    "--adapter", "--adapter-credential", "--studio"];
   const v = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 2) {
     const k = argv[i]!;
@@ -54,7 +56,9 @@ export function parseArgs(argv: string[]): Args {
   }
   if (v.has("--base") === v.has("--adapter")) throw new Error(`one of --base or --adapter is required, not both\n${USAGE}`);
   if (v.has("--adapter-credential") && !v.has("--adapter")) throw new Error(`--adapter-credential goes with --adapter\n${USAGE}`);
+  if (v.has("--studio") && !v.has("--base")) throw new Error(`--studio requires --base\n${USAGE}`);
   return {
+    ...(v.has("--studio") && { studio: v.get("--studio")! }),
     base: v.get("--base") ?? null, socket: need("--socket"), state: need("--state"), prefix: v.get("--prefix") ?? "T", pollSeconds,
     briefs: v.get("--briefs") ?? null,
     channel: v.get("--channel") ?? null, channelGroup: group === undefined ? null : Number(group),
@@ -98,9 +102,10 @@ async function main(): Promise<number> {
     mkdirSync(args.state, { recursive: true, mode: 0o700 });
     // Un adaptateur (docs/connector.md) : lancé à chaque appel, son fichier
     // d'identifiants passé par l'environnement ; sinon la base Markdown.
+    const markdown = args.base === null ? null : openMarkdownBase(args.base, { prefix: args.prefix });
     const tickets = args.adapter !== null
       ? execAdapter(spawnExec, { argv: [args.adapter], ...(args.adapterCredential === null ? {} : { credentialFile: args.adapterCredential }) })
-      : openMarkdownBase(args.base!, { prefix: args.prefix });
+      : markdown!;
     const host = socketHost(args.socket);
     const cursor = fileCursor(join(args.state, "cursor"));
     // Un curseur d'avant (0660) devient lisible par l'utilisateur forge sur l'hôte.
@@ -112,6 +117,15 @@ async function main(): Promise<number> {
     console.log(`[orchestrator] state: after event ${from.after}${from.seen.length > 0 ? `, seen ${from.seen.join(",")}` : ""}`);
     // Les problèmes du dernier tour, que le canal local sert.
     let lastProblems: Problem[] = [];
+    let studioProblems: Problem[] = [];
+    const problems = () => [...lastProblems, ...studioProblems];
+    const studio = args.studio && markdown
+      ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
+          const previous = new Set(studioProblems.map(problemText));
+          studioProblems = lines.map(line => asProblem(line, "base-error"));
+          for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
+        })
+      : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
     // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
     const refusals = new Map<string, number>();
@@ -120,7 +134,7 @@ async function main(): Promise<number> {
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
       channel = serveChannel({
-        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host,
+        tickets, problems, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host,
       }, { path: args.channel, group: args.channelGroup }, stopChannel.signal);
       // Un canal qui ne s'ouvre pas arrête le processus : systemd le relance.
       channel.catch((e) => {
@@ -132,7 +146,7 @@ async function main(): Promise<number> {
     let human: Promise<void> = Promise.resolve();
     if (args.human !== null) {
       human = serveChannel({
-        tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
+        tickets, problems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
         retry: (id) => clearWaits(refusals, why, id),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
@@ -159,6 +173,7 @@ async function main(): Promise<number> {
     }
     await channel;
     await human;
+    await studio;
     return 0;
   } catch (e) {
     console.error(`[orchestrator] fatal: ${e instanceof Error ? e.message : String(e)}`);

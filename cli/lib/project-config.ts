@@ -2,6 +2,8 @@
 // projet, ses exécuteurs, l'endroit des tickets. Validée à la main comme
 // le reste de la config : une faute de frappe arrête forge avec le fichier et la clé.
 import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.ts";
+import { ForgeError } from "./context.ts";
+import { parseStudioSettings, type StudioSettings } from "./tickets/studio-source.ts";
 import { validateRepo } from "./validate.ts";
 import { isGitRef, isTicketId } from "./tickets/model.ts";
 
@@ -16,7 +18,7 @@ export type ProjectConfig = {
   executors: { count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null };
   // `adapter` : un connecteur de tickets hors de ce dépôt (docs/connector.md),
   // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
-  tickets: { base: string; prefix: string; adapter: { command: string; credential: string | null } | null };
+  tickets: { base: string; prefix: string; studio?: StudioSettings; adapter: { command: string; credential: string | null } | null };
   // Le dossier des briefs sur l'hôte (spec des briefs, §6.1), `~/` permis.
   briefs: { dir: string };
   // La limite du container de contrôle ; null : celle du profil (limits.memory).
@@ -94,7 +96,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     env: envPath(invalid, "project.executors.env", e.env),
   };
 
-  const t = fields(p.tickets ?? {}, "project.tickets", ["base", "prefix", "adapter"]);
+  const t = fields(p.tickets ?? {}, "project.tickets", ["base", "prefix", "adapter", "studio"]);
   const base = t.base ?? DEFAULT_TICKETS_BASE;
   if (typeof base !== "string" || !(base.startsWith("/") || base.startsWith("~/"))) {
     throw invalid("project.tickets.base", "an absolute path (or ~/…)", t.base);
@@ -124,6 +126,17 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     adapter = { command: a.command, credential };
   }
+  let studio: StudioSettings | undefined;
+  if (t.studio !== undefined && t.studio !== null) {
+    const at = `${path}: project.tickets.studio`;
+    if (adapter) throw new ForgeError(`${at} requires Markdown tickets and cannot be combined with an adapter`);
+    try {
+      studio = parseStudioSettings(t.studio, at);
+    } catch (error) {
+      throw new ForgeError((error as Error).message);
+    }
+    if (!Object.hasOwn(repositories, studio.repository)) throw new ForgeError(`${at}.repository must name a repository in this project`);
+  }
   const b = fields(p.briefs ?? {}, "project.briefs", ["dir"]);
   const dir = b.dir ?? DEFAULT_BRIEFS_DIR;
   if (typeof dir !== "string" || !(dir.startsWith("/") || dir.startsWith("~/")) || dir.includes("\0")) {
@@ -131,5 +144,5 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   }
   const c = fields(p.control ?? {}, "project.control", ["memory"]);
   const control = { memory: memory(invalid, "project.control.memory", c.memory) };
-  return { repositories, executors, tickets: { base, prefix, adapter }, briefs: { dir }, control, gitIdentity };
+  return { repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) }, briefs: { dir }, control, gitIdentity };
 }
