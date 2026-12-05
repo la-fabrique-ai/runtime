@@ -36,7 +36,8 @@ import { cmdNotify } from "./lib/commands/notify.ts";
 import { cmdTeam } from "./lib/commands/team.ts";
 import { cmdTeamLaptop } from "./lib/commands/team-laptop.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
-import { cmdPilot, cmdPilotLaptop } from "./lib/commands/pilot.ts";
+import { cmdPilot, cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts";
+import { hostPilotMessages, laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
 import { cmdHcExec } from "./lib/commands/hc-exec.ts";
 import { currentSide, requireSide } from "./lib/side.ts";
 import { help, helpFor } from "./lib/help.ts";
@@ -45,7 +46,7 @@ import { help, helpFor } from "./lib/help.ts";
 const usage = (): string => helpFor(currentSide());
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; conversation?: string; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string };
 type NoticeArgs = { pid?: string; rssKib?: string };
@@ -69,9 +70,18 @@ function dispatch(
     case "notify": return cmdNotify(ctx, a, b, notice);
     case "hc-via": return cmdHcVia(ctx, a, b, positionals[3]);
     case "hc-exec": return cmdHcExec(ctx, a, b);
-    case "pilot": return currentSide() === "laptop"
-      ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, brief: laptop.brief })
-      : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, brief: laptop.brief });
+    case "pilot":
+      if (a === "send") {
+        if (b !== undefined || laptop.fresh) throw new UsageError("usage: forge pilot send [--conversation <uuid>] [--host <name>] < message");
+        return cmdPilotSend(ctx, currentSide(), laptop.host, undefined, laptop.conversation);
+      }
+      if (a === "messages") {
+        if (b !== undefined || laptop.fresh) throw new UsageError("usage: forge pilot messages [--json] [--host <name>]");
+        return currentSide() === "laptop" ? laptopPilotMessages(ctx, laptop.host, relay.json === true) : hostPilotMessages(ctx, relay.json === true);
+      }
+      return currentSide() === "laptop"
+        ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, brief: laptop.brief })
+        : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, brief: laptop.brief });
     case "image": return cmdImage(ctx, a, b);
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
@@ -136,8 +146,9 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
       remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
       title: { type: "string" }, "body-file": { type: "string" },
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
-      pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
+      pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, conversation: { type: "string" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
+      "typed-only": { type: "boolean" }, "checked-send": { type: "boolean" }, "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -158,6 +169,18 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
     throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }
+  const pilotMessages = cmd === "pilot" && positionals[1] === "messages";
+  const pilotSend = cmd === "pilot" && positionals[1] === "send";
+  if ((values["typed-only"] || values["checked-send"]) && !pilotMessages) {
+    throw new UsageError("--typed-only and --checked-send only go with pilot messages");
+  }
+  if (values["bounded-pilot"] && (cmd !== "pilot" || pilotMessages || !process.env.FORGE_PILOT_DEADLINE_MS)) {
+    throw new UsageError("--bounded-pilot requires a Pilot action and a deadline from the console");
+  }
+  if (values.conversation !== undefined && !pilotSend) throw new UsageError("--conversation only goes with pilot send");
+  if (values.brief !== undefined && (pilotMessages || pilotSend)) {
+    throw new UsageError(`--brief starts the Pilot with a brief and cannot be used with pilot ${positionals[1]}`);
+  }
   if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
   if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
@@ -168,8 +191,8 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
     throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
   }
-  if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
-    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
+  if (values.json && !pilotMessages && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
+    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, pilot messages, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
@@ -184,7 +207,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
     throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
   }
   const laptop = {
-    remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, name: values.name, file: picked[0],
+    remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, conversation: values.conversation, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,

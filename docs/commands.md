@@ -87,6 +87,9 @@ link):
 | `forge briefs pull [<folder>] [--name <set>] [--host <name>]` | Bring back the briefs the Pilot wrote, never over a file you changed since your last push; without a folder, the one `forge project` set |
 | `forge briefs [--host <name>]` | The brief sets on the host: files, size, date, and what the Pilot wrote that you have not pulled |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | A set's files with their size, or one text file |
+| `forge pilot [<ticket>] [--fresh] [--host <name>]` | Open the ticket with the Pilot. If a conversation change or conditional send holds the lock, `--fresh` exits 1 with `pilot_busy` before replacing the Pilot. Retry in a moment. After an attempted opening, exit 2 means the session or ticket notice could already have changed. Check the Pilot terminal before retrying, especially with `--fresh`. An SSH disconnect can return 255 |
+| `forge pilot send [--conversation <uuid>] [--host <name>]` | Send plain chat text on stdin. The optional UUID from the reading conditions delivery on that conversation. A different UUID gives `pilot_conversation_changed`. An invalid UUID gives `pilot_conversation_invalid`. An older host that rejects the option gives `pilot_conversation_unavailable` on the laptop. Exit 0 with empty stdout confirms submission. Exit 1 means refusal (reason on stderr). On `pilot_busy`, a conversation change or another conditional send holds the lock. Retry in a moment. On `pilot_send_timeout`, `forge` stopped before submitting the message and you can retry. On `pilot_lock_error`, check the host lock described below. A console action returning `pilot_deadline_unavailable` requires a Runtime update on the workstation and host. Exit 2 means delivery is uncertain. Check the conversation before resending |
+| `forge pilot messages [--json] [--host <name>]` | Read up to 100 recent Pilot messages, oldest first. JSON includes the session state, its verified `conversation` UUID when available, `accepts` for sending and `truncated` for earlier history |
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
 | `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
@@ -105,6 +108,36 @@ when its session is not running (without your SSH agent: it refreshes no
 mirror), and offers the tickets only when the session runs. `forge ship`, `forge fetch <ticket>` and `forge comments` work
 in the ticket's repository's clone recorded on this machine, wherever they
 are run from (see [The working clone](project.md#the-working-clone)).
+
+The Pilot lock on the host is `~/.local/share/agent-forge/api/pilot.lock`,
+or `$XDG_DATA_HOME/agent-forge/api/pilot.lock` with a custom data directory.
+`mission.lock` lives alongside it. On Linux, Runtime records the boot ID and
+process start time at acquisition and reclaims a dead owner's lock even if its
+PID has been reused. Each recovery leaves a small `.dead-<token>` directory
+beside the lock. Runtime retains these directories because an older claimant
+can resume at any time and try to move the current owner's lock.
+
+If `pilot_busy` persists, read the first field of `pilot.lock/owner` on the
+host and inspect that PID with `ps -p <pid> -o user,pid,lstart,args`. Older
+locks record only the PID and a token. Runtime waits while that PID exists,
+including when a different process has reused it. Leave the lock in place
+while a command or service might own it. To recover a confirmed abandoned
+legacy lock, first stop all Runtime commands and services that can acquire
+it. Verify the owner again, then move the directory aside before restarting
+them. For `pilot_lock_error`, check the
+named directory, its owner file and permissions on the host.
+
+A conditional send, an explicit `--fresh` restart and a Pilot action with a
+console deadline use a host time budget. A plain manual send, a notice, or
+an implicit startup during `forge team up` or `forge pilot <ticket>` keeps
+its usual wait. If the workstation cannot read the host clock over SSH for
+a console action, `forge` exits 2 with `pilot_host_unreachable` before sending
+the action. Check the SSH connection and the host’s `/proc` filesystem.
+
+After hc has accepted a request, a timeout releases the Pilot lock even if
+a paste is still waiting for the terminal draft. Another conditional send or
+`--fresh` can then proceed while the earlier paste is pending. Check the
+Pilot terminal before sending again or replacing the session.
 
 Run on the host, over `ssh`:
 
