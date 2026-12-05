@@ -78,7 +78,8 @@ test("one pull request of each state, in the order of the stack; a cancelled sub
   // gh receives the repository and the number, never the URL read on the host.
   const call = graphql(ctx)[0]!;
   assert.ok(call.includes("owner=o") && call.includes("name=web") && call.includes("number=40"), call.join(" "));
-  assert.ok(!call.some((a) => a.includes("github.com")), call.join(" "));
+  // No argument is a URL, nor a field whose value is one.
+  assert.ok(!call.some((a) => a.startsWith("https://") || /^[a-z]+=https:\/\//.test(a)), call.join(" "));
   // Of a check, its name and its state: the query asks for no text of it.
   assert.doesNotMatch(call.join(" "), /\b(summary|title|text|description|detailsUrl|targetUrl|annotations)\b/);
   // Decision 100: one call to the host, the ticket read, before gh is asked anything.
