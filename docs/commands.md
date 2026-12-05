@@ -99,6 +99,7 @@ link):
 | `forge request-change <ticket> <spec\|split> --revision <r> --body-file <file> --gesture <id>` | Ask for a change on the last version of the spec or the split |
 | `forge approve <ticket> <spec\|split> --revision <r>` | Approve the last version; the split's approval creates the stack and launches the ticket |
 | `forge ticket <id> revision <spec\|split> <n> [--json]` | One version of a prepared ticket's spec or split |
+| `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
 | `forge sync [--watch [<minutes>]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60); needs `gh auth login` for the pull requests |
 | `forge cancel <ticket> [--yes] [--by <name>] [--json] [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay; `--yes` cancels without the question, for a confirmation given elsewhere (a console), even without a terminal; `--json` needs `--yes` and answers as a gesture of a screen |
 | `forge retry <ticket> [--by <name>] [--json] [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status; `--json` answers as a gesture of a screen |
