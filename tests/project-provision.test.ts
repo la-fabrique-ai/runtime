@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -738,5 +738,28 @@ test("Studio refuses public credentials and symlinks before provisioning", async
   writeFileSync(join(home, "other"), "private-sample", { mode: 0o600 });
   symlinkSync(join(home, "other"), token);
   await refused();
+  rmSync(token);
+  // Une seconde entrée dans la base exposerait le même inode au setfacl récursif.
+  mkdirSync(join(home, "tickets"));
+  linkSync(join(home, "other"), join(home, "tickets", "alias"));
+  cfg.project!.tickets.studio!.credential = "~/other";
+  await refused();
   assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+});
+
+test("Studio refuses a host token inside a mounted directory before sharing files or changing permissions", async () => {
+  const cfg = studioConfig();
+  const directories = ["tickets", ".local/share/agent-forge/briefs", "workspaces", "mirrors", ".local/share/agent-forge/orchestrator"];
+  for (const directory of directories) {
+    const path = join(home, directory);
+    mkdirSync(path, { recursive: true });
+    const alias = join(home, "token-folder");
+    symlinkSync(path, alias);
+    writeFileSync(join(path, "sample"), "test-file", { mode: 0o600 });
+    cfg.project!.tickets.studio!.credential = join(alias, "sample");
+    const { ctx } = setup(NO_CLONE);
+    await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /studio.credential.*mounted/);
+    assert.equal(ctx.calls.length, 0);
+    rmSync(alias);
+  }
 });

@@ -33,7 +33,7 @@ function fixture(t: TestContext, respond: (url: URL) => Response, present = true
       requests.push(url.pathname);
       return respond(url);
     });
-  return { run, db, requests };
+  return { run, db, requests, dir };
 }
 
 test("two passes of a paginated local Studio import valid tasks once and report each skipped task", async t => {
@@ -42,7 +42,7 @@ test("two passes of a paginated local Studio import valid tasks once and report 
   const all = [...invalid, ...good];
   const cursor = "opaque/+?x=y";
   const { db, run, requests } = fixture(t, url => {
-    if (url.pathname.endsWith("/" + epic.key)) return json({ item: epic });
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
     if (url.pathname === "/api/v1/items") {
       assert.equal(url.searchParams.get("type"), "tache");
       assert.equal(url.searchParams.get("backlog"), "DEMO");
@@ -77,7 +77,7 @@ test("unreachable, denied, missing backlog and missing base leave a usable Markd
   for (const status of [0, 401, 403, 404, 503, 200]) {
     const { db, run } = fixture(t, url => {
       if (status === 0) throw new Error("PRIVATE-BODY");
-      if (url.pathname.endsWith(epic.key)) return json({ item: epic });
+      if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
       if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null }, status);
       return json({ item: task });
     }, status !== 200);
@@ -91,7 +91,7 @@ test("quota within a page resumes the same detail after Retry-After; a repeated 
   const tasks = [item(3), item(4)];
   let quota = true;
   const { db, run } = fixture(t, url => {
-    if (url.pathname.endsWith(epic.key)) return json({ item: epic });
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
     if (url.pathname.endsWith("/items")) return json({ items: url.searchParams.has("cursor") ? [] : tasks, nextCursor: "again" });
     if (quota && url.pathname.endsWith("DEMO-4")) {
       quota = false;
@@ -125,7 +125,7 @@ test("automatic polling exposes the imported ticket and diagnostics on the forge
     stop.abort();
   }, async url => {
     const path = new URL(String(url)).pathname;
-    if (path.endsWith(epic.key)) return json({ item: epic });
+    if (new URL(String(url)).searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
     if (path.endsWith("/items")) return json({ items: [null, task], nextCursor: null });
     return json({ item: task });
   });
@@ -158,7 +158,7 @@ test("a new Studio task is picked up by the running poller within a minute", asy
     else stop.abort();
   }, async url => {
     const path = new URL(String(url)).pathname;
-    if (path.endsWith(epic.key)) return json({ item: epic });
+    if (new URL(String(url)).searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
     if (path.endsWith("/items")) return json({ items: visible ? [task] : [], nextCursor: null });
     return json({ item: task });
   });
@@ -168,4 +168,36 @@ test("a new Studio task is picked up by the running poller within a minute", asy
   t.mock.timers.tick(20_000);
   await polling;
   assert.equal((await db.listTickets({})).tickets[0]?.title, task.title);
+});
+
+test("repairing a local receipt clears the problem and finishes publication even while Studio is offline", async t => {
+  const { run, db, dir } = fixture(t, () => { throw new Error("offline"); });
+  const task = item(4);
+  const id = db.importStudioTicket({ origin, id: task.id, key: task.key, backlog: "DEMO" },
+    { title: task.title, description: task.description, repositories: [{ name: "demo", base: "trunk" }] });
+  const path = join(dir, id, "ticket.md");
+  writeFileSync(path, "unreadable");
+  assert.match((await run()).problems.join(" "), /Studio receipt/);
+  rmSync(path);
+  const { problems } = await run();
+  assert.doesNotMatch(problems.join(" "), /Studio receipt/);
+  assert.equal((await db.getTicket({ id })).title, task.title);
+});
+
+test("a large epic detail is unnecessary; paginated epic summaries resolve the exact key", async t => {
+  const task = item(3);
+  const { run, db, requests } = fixture(t, url => {
+    if (url.pathname.endsWith("/" + epic.key)) return json({ item: { ...epic, comments: ["x".repeat(1_100_000)] } });
+    if (url.searchParams.get("type") === "epic") {
+      assert.equal(url.searchParams.get("q"), epic.key);
+      assert.equal(url.searchParams.get("backlog"), "DEMO");
+      return url.searchParams.has("cursor") ? json({ items: [epic], nextCursor: null })
+        : json({ items: [{ ...epic, id: randomUUID(), key: "DEMO-20" }], nextCursor: "more-epics" });
+    }
+    if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null });
+    return json({ item: task });
+  });
+  assert.deepEqual((await run()).problems, []);
+  assert.equal((await db.listTickets({})).tickets.length, 1);
+  assert.ok(!requests.includes("/api/v1/items/" + epic.key));
 });

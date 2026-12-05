@@ -6,7 +6,7 @@
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
 import { createHash } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "./context.ts";
 import { ForgeError, mustSucceed } from "./context.ts";
 import { hostPath, realPath, within } from "./host-paths.ts";
@@ -127,8 +127,16 @@ function adapterFiles(p: ProjectConfig): { command: string; credential: string |
 
 // La base des tickets ou l'adaptateur, vérifiés avant tout lancement.
 function requireTickets(p: ProjectConfig): string | null {
-  if (adapterFiles(p) === null) ticketsBase(p);
-  return p.tickets.studio ? readStudioCredential(hostPath(p.tickets.studio.credential)) : null;
+  if (adapterFiles(p) !== null) return null;
+  const base = ticketsBase(p);
+  if (!p.tickets.studio) return null;
+  const file = hostPath(p.tickets.studio.credential);
+  const location = join(realPath(dirname(file)), basename(file));
+  const mounted = [base, hostPath(p.briefs.dir), workspacesDir(), mirrorsDir(), orchestratorDataDir()];
+  if (mounted.some(dir => within(location, realPath(dir)))) {
+    throw new ForgeError("project.tickets.studio.credential must be outside folders mounted in the containers.");
+  }
+  return readStudioCredential(location);
 }
 
 // Le jeton voyage sur stdin et le renommage final est atomique. Un service
@@ -421,9 +429,9 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
   requireClaudeToken();
+  const studioToken = requireTickets(p);
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
-  const studioToken = requireTickets(p);
   briefsDir(p);
 
   const limit = p.control.memory !== null ? ["-c", `limits.memory=${p.control.memory}`] : [];

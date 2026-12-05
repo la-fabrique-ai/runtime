@@ -67,7 +67,7 @@ async function get(url: URL, token: string, send: typeof fetch, signal?: AbortSi
 }
 
 type Scan = {
-  epicId: string; backlogId: string; cursor: string | null; seen: Set<string>;
+  epic: { id: string; backlogId: string } | null; cursor: string | null; seen: Set<string>;
   page: { items: unknown[]; index: number; next: string | null } | null;
   problems: string[];
 };
@@ -86,7 +86,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
   let recovery: string[] | undefined;
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     try {
-      recovery ??= db.recoverStudioImports(origin);
+      if (!recovery || recovery.length > 0) recovery = db.recoverStudioImports(origin);
       let token: string;
       try {
         token = readStudioCredential(settings.credential);
@@ -94,14 +94,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         throw new StudioError("cannot read the private token file. Check its ownership and run forge team up.");
       }
       const read = (url: URL) => get(url, token, send, signal);
-      if (!scan) {
-        const e = object((await read(itemUrl(epic))).item);
-        const b = object(e.backlog);
-        if (e.type !== "epic" || e.key !== epic || !studioId(e.id) || b.key !== backlog || !studioId(b.id)) {
-          throw new StudioError("configured epic does not belong to the selected backlog. Check project.tickets.studio.");
-        }
-        scan = { epicId: e.id, backlogId: b.id, cursor: null, seen: new Set(), page: null, problems: [] };
-      }
+      scan ??= { epic: null, cursor: null, seen: new Set(), page: null, problems: [] };
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
       // Seules les réponses traitées font avancer la position.
       const state = scan;
@@ -111,7 +104,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         if (signal?.aborted) break;
         if (!state.page) {
           const url = new URL("/api/v1/items", origin);
-          url.search = new URLSearchParams({ backlog, type: "tache", limit: "100" }).toString();
+          url.search = new URLSearchParams({ backlog, type: state.epic ? "tache" : "epic", limit: "100" }).toString();
+          if (!state.epic) url.searchParams.set("q", epic);
           if (state.cursor !== null) url.searchParams.set("cursor", state.cursor);
           const { items, nextCursor } = await read(url);
           if (!Array.isArray(items) || items.length > 100 || !(nextCursor === null ||
@@ -122,6 +116,24 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
           pages++;
         }
         const page = state.page;
+        if (!state.epic) {
+          // Le détail de l’epic peut contenir tout son historique et ses enfants.
+          // La liste filtrée donne son UUID, même quand ce détail est trop grand.
+          const match = page.items.map(object).find(it => it.key === epic);
+          if (match) {
+            const b = object(match.backlog);
+            if (match.type !== "epic" || !studioId(match.id) || b.key !== backlog || !studioId(b.id)) {
+              throw new StudioError("invalid epic identity. Check project.tickets.studio.");
+            }
+            state.epic = { id: match.id, backlogId: b.id };
+            state.cursor = null;
+            state.page = null;
+            state.seen.clear();
+            continue;
+          }
+          if (page.next === null) throw new StudioError("epic not found in the configured backlog. Check project.tickets.studio.");
+          page.index = page.items.length;
+        }
         if (page.index === page.items.length) {
           const next = page.next;
           if (next === null) {
@@ -137,7 +149,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         const summary = object(page.items[page.index]);
         const key = studioKey(summary.key, backlog) ? summary.key : null;
         const validTask = (item: Obj) => item.type === "tache" && object(item.backlog).key === backlog &&
-          object(item.backlog).id === state.backlogId && item.parentId === state.epicId;
+          object(item.backlog).id === state.epic?.backlogId && item.parentId === state.epic?.id;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
           if (!validTask(summary)) throw new StudioError(`task is outside backlog ${backlog} or epic ${epic}.`);
