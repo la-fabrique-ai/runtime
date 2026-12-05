@@ -7,6 +7,7 @@ import { readdirSync, statSync, utimesSync, existsSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { studioText } from "../cli/lib/tickets/studio-outbox.ts";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import { createStudioPublish } from "../cli/lib/orchestrator/studio-publish.ts";
 
@@ -71,7 +72,12 @@ function fixture(t: TestContext, size = 2) {
     return Response.json({ comment }, { status: 201 });
   };
   const run = createStudioPublish(settings, db, send);
-  const publish = (advance = 20_000) => { now += advance; return run(); };
+  const publish = async (advance = 20_000) => {
+    now += advance;
+    const pass = await run();
+    pass.afterReport?.();
+    return pass;
+  };
   return { dir, db, ids, items, statuses, calls, fake, draft, publish, secret, settings, send, intercept: (rule: typeof intercept) => { intercept = rule; } };
 }
 
@@ -441,7 +447,8 @@ test("privacy examples from review distinguish private values from team design q
     ["secretKey=abcdefgh", true], ["dbPassword=opaque123", true], ["db_passwd='opaque123'", true],
     ['{"service_pwd":"opaque123"}', true], ["mdpLocal=opaque123", true], ["SERVICE_APIKEY=opaque123", true],
     ["signingKey=opaque123", true], ["monkey=opaque123", false], ["idToken=1234567", false],
-    ["redis://:x@cache.example", true], ["https://x@demo.example", true],
+    ["redis://:x@cache.example", true], ["https://x@demo.example", false],
+    ["ssh://git@hôte/dépôt", false], ["https://user@hôte", false], ["ssh://git:secret@hôte/dépôt", true],
     ["https://demo.example/path@abc", false], ["rk_test_abcdefgh", true], ["whsec_abcdefgh", true],
     ["Faut-il un Bearer token ou un cookie ?", false], ["password: obligatoire ?", false], ["password: obligatoire?", false],
     ["Mdp : oublié, que faire ?", false], ["password: string", false], ["password=${DB_PASSWORD}", false],
@@ -712,16 +719,18 @@ test("migrating an old journal discards legacy read failures and scrubs the back
 });
 
 test("a signed edit is diagnosed once, acknowledged, and deletion never reopens it", async t => {
-  const { db, ids: [ticket], items: [item], fake, publish, settings, send } = fixture(t, 1);
+  const { db, ids: [ticket, other], items: [item, peer], fake, publish, settings, send } = fixture(t);
   await publish();
   await db.openRequest({ ticket, text: "Question originale" });
   fake.lost = "comment";
   await publish();
   item.comments[1].body = item.comments[1].body.replace("Question originale", "Texte révisé");
   await db.openRequest({ ticket, text: "Question suivante" });
+  await db.openRequest({ ticket: other, text: "Autre ticket" });
   const { problems } = await publish();
   assert.equal(problems.length, 1);
   assert.match(problems[0], /T-1:.*event 2.*edited in (?:the )?studio/i);
+  assert.match(peer.comments.at(-1)!.body, /Autre ticket/);
   assert.equal(item.comments.length, 3);
   assert.match(item.comments[2].body, /Question suivante/);
   item.comments.splice(1, 1);
@@ -731,29 +740,30 @@ test("a signed edit is diagnosed once, acknowledged, and deletion never reopens 
   assert.match(item.comments[2].body, /Après suppression/);
 });
 
-test("a transition refusal survives idle passes and restarts, clears on success and can recur", async t => {
-  const { db, ids: [ticket], items: [item], statuses, calls, publish, intercept, settings, send } = fixture(t, 1);
+test("simultaneous refusals stay with their tickets, clear on success and stop polling after closure", async t => {
+  const { db, ids, items, calls, publish, intercept, settings, send } = fixture(t);
   await publish();
-  const refuse = (status: number) => intercept(req => req.method === "PATCH" ? Response.json({}, { status }) : undefined);
-  refuse(409);
-  await db.setTicketStatus({ id: ticket, status: "dev" });
+  intercept((req, url) => req.method === "PATCH" ? Response.json({}, { status: url.pathname.endsWith("PLAN-3") ? 409 : 422 }) : undefined);
+  for (const id of ids) await db.setTicketStatus({ id, status: "dev" });
   const first = (await publish()).problems;
-  assert.match(first.join(" "), /T-1:.*transition.*refused.*409/i);
+  assert.equal(first.length, 2);
+  assert.match(first[0], /T-1:.*transition.*refused.*409/i);
+  assert.match(first[1], /T-2:.*transition.*refused.*422/i);
   assert.deepEqual((await publish()).problems, first);
   assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, first);
-  assert.match(item.comments.at(-1)!.body, /\(dev\)/);
+  for (const item of items) assert.match(item.comments.at(-1)!.body, /\(dev\)/);
   intercept(undefined);
-  await db.setTicketStatus({ id: ticket, status: "qa" });
+  for (const id of ids) await db.setTicketStatus({ id, status: "qa" });
   assert.deepEqual((await publish()).problems, []);
-  assert.equal(item.status.category, "in_progress");
-  refuse(403);
-  await db.setTicketStatus({ id: ticket, status: "done" });
+  for (const item of items) assert.equal(item.status.category, "in_progress");
+  intercept(req => req.method === "PATCH" ? Response.json({}, { status: 403 }) : undefined);
+  await db.setTicketStatus({ id: ids[0], status: "done" });
   assert.match((await publish()).problems.join(" "), /T-1:.*transition.*refused.*403/i);
-  assert.match(item.comments.at(-1)!.body, /\(done\)/);
-  const writes = calls.filter(c => c.startsWith("PATCH") || c.startsWith("POST"));
-  item.status = statuses[2];
+  assert.match(items[0].comments.at(-1)!.body, /\(done\)/);
+  const before = calls.length;
   assert.deepEqual((await publish()).problems, []);
-  assert.deepEqual(calls.filter(c => c.startsWith("PATCH") || c.startsWith("POST")), writes);
+  await publish(3_600_000);
+  assert.equal(calls.length, before);
 });
 
 test("new journals start with the current schema and never need a vacuum", async t => {
@@ -811,4 +821,103 @@ test("upgrading an already diagnosed edit releases its ticket even if the commen
     assert.match(item.comments[0].body, /Après mise à jour/);
     assert.deepEqual((await publish()).problems, []);
   }
+});
+
+test("a later phase cannot change the category of a refused PATCH", async t => {
+  const { db, ids: [ticket], items: [item], statuses, publish, intercept } = fixture(t, 1);
+  await publish();
+  intercept(req => req.method === "PATCH" ? Response.json({}, { status: 409 }) : undefined);
+  await db.setTicketStatus({ id: ticket, status: "dev" });
+  assert.match((await publish()).problems.join(" "), /409/);
+  item.status = statuses[1];
+  statuses.splice(2);
+  await db.setTicketStatus({ id: ticket, status: "done" });
+  assert.deepEqual((await publish()).problems, []);
+  assert.match(item.comments.at(-1)!.body, /\(done\)/);
+});
+
+test("an idle refusal backs off to one hour, reports read errors and retires on 404", async t => {
+  const { db, ids: [ticket], calls, publish, intercept, settings, send } = fixture(t, 1);
+  await publish();
+  intercept(req => req.method === "PATCH" ? Response.json({}, { status: 409 }) : undefined);
+  await db.setTicketStatus({ id: ticket, status: "dev" });
+  assert.match((await publish()).problems.join(" "), /409/);
+  const reads = () => calls.filter(c => c === "GET /api/v1/items/PLAN-3").length;
+  let before = reads();
+  for (const delay of [20_000, 40_000, 80_000, 160_000, 320_000, 640_000, 1_280_000, 2_560_000, 3_600_000, 3_600_000]) {
+    if (delay === 80_000) intercept(() => Response.json({}, { status: 503 }));
+    await publish(delay - 1);
+    assert.equal(reads(), before);
+    const { problems } = await publish(1);
+    assert.equal(reads(), ++before);
+    assert.match(problems.join(" "), delay < 80_000 ? /409/ : /503/);
+    if (delay >= 80_000) assert.doesNotMatch(problems.join(" "), /409/);
+  }
+  intercept(() => Response.json({}, { status: 404 }));
+  const last = (await publish(3_600_000)).problems.join(" ");
+  assert.match(last, /not found/i);
+  assert.doesNotMatch(last, /409/);
+  assert.equal(reads(), ++before);
+  assert.deepEqual((await publish(3_600_000)).problems, []);
+  assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, []);
+  assert.equal(reads(), before);
+});
+
+test("an edited comment notice survives interruption up to its handoff to forge tickets", async t => {
+  const { dir, db, ids: [ticket], items: [item], fake, publish, settings, send } = fixture(t, 1);
+  await publish();
+  await db.openRequest({ ticket, text: "Question originale" });
+  fake.lost = "comment";
+  await publish();
+  item.comments[1].body = item.comments[1].body.replace("Question originale", "Version éditée");
+  // Livrer l'événement sans son diagnostic, comme lors d'un arrêt avant la remise.
+  const sql = new DatabaseSync(journals(dir)[0]);
+  sql.exec("UPDATE events SET retryAt=0 WHERE sent=0");
+  sql.close();
+  const pass = await createStudioPublish(settings, db, send)();
+  assert.match(pass.problems.join(" "), /event 2.*edited/);
+  const config = join(dir, "settings.json");
+  writeFileSync(config, JSON.stringify(settings));
+  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
+  for (const interrupted of [true, false]) {
+    const stop = new AbortController();
+    let received: string[] = [], atHandoff: unknown;
+    await pollStudio(config, db, async () => ({ base: "main", present: true }), stop.signal, lines => {
+      received = lines;
+      const reader = new DatabaseSync(journals(dir)[0]);
+      atHandoff = reader.prepare("SELECT sent FROM events WHERE seq=2").get()?.sent;
+      reader.close();
+      stop.abort();
+      if (interrupted) throw Error("interrupted during handoff");
+    }, send);
+    assert.match(received.join(" "), /T-1:.*event 2.*edited/);
+    assert.equal(atHandoff, 3);
+  }
+  assert.deepEqual((await createStudioPublish(settings, db, send)()).problems, []);
+  assert.equal(item.comments.length, 2);
+});
+
+test("the privacy filter reads 64 KiB of hyphenated text in under 100 ms", () => {
+  const text = "a-".repeat(32 * 1024);
+  const token = "synthetic-current-token";
+  const start = performance.now();
+  assert.equal(studioText(text, token), text);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 100, `filter took ${elapsed.toFixed(1)} ms`);
+  assert.notEqual(studioText(text + " password=synthetic123", token), text + " password=synthetic123");
+});
+
+test("a version 5 refusal without a recorded category is reported and retired without guessing a target", async t => {
+  const { dir, calls, publish } = fixture(t, 1);
+  await publish();
+  const file = journals(dir)[0];
+  const sql = new DatabaseSync(file);
+  sql.exec(`DROP TABLE IF EXISTS transition_refusal;
+    CREATE TABLE transition_refusal(id INTEGER PRIMARY KEY, status INTEGER NOT NULL);
+    INSERT INTO transition_refusal VALUES (1,409); PRAGMA user_version=5;`);
+  sql.close();
+  const before = calls.length;
+  assert.match((await publish()).problems.join(" "), /T-1:.*409/);
+  assert.deepEqual((await publish()).problems, []);
+  assert.equal(calls.length, before);
 });

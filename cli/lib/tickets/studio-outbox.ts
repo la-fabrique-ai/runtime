@@ -19,40 +19,64 @@ const credentials = [
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----/,
   /\b(?:AIza|gh[pousr]_|[a-z][a-z0-9]{0,24}_pat_|glpat-|[sr]k_(?:live|test)_|whsec_|sk-|AKIA|xox[baprs]-)[\w-]{8,}/i,
   /\bnpm_[a-z0-9]{8,}\b/i,
-  /\beyJ[\w-]+\.[\w-]+\.[\w-]+/,
-  /\b[a-z][\w+.-]*:\/\/[^\s/?#@"'<>]+@/i,
+  /\.(?<=\beyJ[\w-]+\.)[\w-]+\.[\w-]+/,
+  // Chercher le séparateur avant de vérifier le schéma, une fois par URL candidate.
+  /(?=:\/\/)(?<=\b[a-z][\w+.-]*):\/\/[^\s/?#@"'<>:]*:[^\s/?#@"'<>]+@/i,
   /\b(?:set-)?cookie["']?[ \t]*:[ \t]*["']?[\w.-]+=\S+/i,
 ];
 const authValue = /\b(?:authorization["']?[ \t]*:[ \t]*["']?(?:([\w!#$%&'*+.^|~-]+)[ \t]+)?|Bearer[ \t]+)([\w.~+/-]+=*)/gi;
-const assignment = /\b(mot de passe|[a-z_][\w-]*)["']?[ \t]*([:=])[ \t]*/gi;
+// Consommer le nom entier même s'il ne précède pas une affectation.
+const assignment = /\b(mot de passe(?=["']?[ \t]*[:=])|[a-z_][\w-]*)(?:["']?[ \t]*([:=])[ \t]*)?/gi;
 const sensitiveWord = /(?:^|[_-])(?:token|secret|password|passwd|passphrase|pwd|mdp|apikey|key|mot de passe)(?:$|[_-])/i;
 const typeName = /^(?:string|number|boolean|bigint|symbol|unknown|never|void|object|any|undefined|null)$/i;
 
-function questionWord(value: string, rest: string): boolean {
-  return /^\p{L}+\?$/u.test(value) || (/^\p{L}+$/u.test(value) && /^[^;\n]*\?/.test(rest));
+// Les candidats d'une passe arrivent dans l'ordre. Des clés imbriquées peuvent
+// partager une fin de valeur ou de question : chaque recherche conserve sa position.
+function nextPosition(text: string, pattern: RegExp) {
+  let from = -1, next = -1;
+  return (start: number) => {
+    if (start > next || start < from) {
+      pattern.lastIndex = start;
+      next = pattern.exec(text)?.index ?? text.length;
+    }
+    from = start;
+    return next;
+  };
 }
 
 export function studioText(text: string, token: string): string {
   if (text.includes(token) || credentials.some(pattern => pattern.test(text))) return withheld;
+  const punctuation = nextPosition(text, /[?;\n]/g);
+  const questionWord = (value: string, end: number) => /^\p{L}+\?$/u.test(value) ||
+    (/^\p{L}+$/u.test(value) && text[punctuation(end)] === "?");
+  const trimmedEnd = text.trimEnd().length;
   for (const match of text.matchAll(authValue)) {
-    const rest = text.slice(match.index + match[0].length);
+    const end = match.index + match[0].length;
     const [, scheme, value] = match;
-    if (scheme && !rest.trim()) return withheld;
-    const prose = scheme ? /^\p{Lu}?\p{Ll}+$/u.test(value) && /^[ \t]*\?/.test(rest) : questionWord(value, rest);
+    if (scheme && end >= trimmedEnd) return withheld;
+    const prose = scheme ? /^\p{Lu}?\p{Ll}+$/u.test(value) && /^[ \t]*\?/.test(text.slice(end)) : questionWord(value, end);
     if (value.length >= 8 && !prose) return withheld;
   }
+  const bareEnd = nextPosition(text, /[\s"',;}]/g);
+  const code = nextPosition(text, /[()<>]|\$\{/g);
   for (const match of text.matchAll(assignment)) {
+    if (!match[2]) continue;
     const words = match[1].replace(/([A-Z])([A-Z][a-z])/g, "$1_$2").replace(/([a-z0-9])([A-Z])/g, "$1_$2");
     if (!sensitiveWord.test(words)) continue;
-    const rest = text.slice(match.index + match[0].length);
-    const literal = /^(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"',;}]+))/.exec(rest);
-    if (!literal) continue;
-    const [, doubleQuoted, singleQuoted, bare] = literal;
-    const value = doubleQuoted ?? singleQuoted ?? bare;
-    if (value.length < 8 || /[\s()<>]|\$\{/.test(value)) continue;
-    if (bare && (typeName.test(bare) || /^(?:[a-z_$][\w$]*\??\.)+[a-z_$][\w$]*!?$/i.test(bare) ||
-        (match[2] === ":" && questionWord(bare, rest.slice(bare.length))))) continue;
-    return withheld;
+    const start = match.index + match[0].length;
+    if (text[start] === '"' || text[start] === "'") {
+      const literal = /^(?:"([^"\n]*)"|'([^'\n]*)')/.exec(text.slice(start));
+      if (literal) {
+        const value = literal[1] ?? literal[2];
+        if (value.length >= 8 && !/[\s()<>]|\$\{/.test(value)) return withheld;
+      }
+      continue;
+    }
+    const end = bareEnd(start);
+    if (end - start < 8 || code(start) < end) continue;
+    const value = text.slice(start, end);
+    if (!typeName.test(value) && !/^(?:[a-z_$][\w$]*\??\.)+[a-z_$][\w$]*!?$/i.test(value) &&
+        !(match[2] === ":" && questionWord(value, end))) return withheld;
   }
   return text;
 }
@@ -105,11 +129,20 @@ export class StudioOutbox {
 
   migrate(token: string) {
     const version = () => Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version() >= 5) return;
+    if (version() >= 6) return;
     this.transaction(() => {
       const from = version();
-      if (from >= 4) return;
-      this.db.exec("CREATE TABLE IF NOT EXISTS transition_refusal (id INTEGER PRIMARY KEY, status INTEGER NOT NULL)");
+      if (from >= 6) return;
+      this.db.exec(`CREATE TABLE IF NOT EXISTS transition_refusal (id INTEGER PRIMARY KEY, status INTEGER NOT NULL,
+        category TEXT, delay INTEGER NOT NULL DEFAULT 20000, retryAt INTEGER NOT NULL DEFAULT 0, issue TEXT NOT NULL DEFAULT '');`);
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('transition_refusal') WHERE name='category'").get()) {
+        this.db.exec(`ALTER TABLE transition_refusal ADD COLUMN category TEXT;
+          ALTER TABLE transition_refusal ADD COLUMN delay INTEGER NOT NULL DEFAULT 20000;
+          ALTER TABLE transition_refusal ADD COLUMN retryAt INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE transition_refusal ADD COLUMN issue TEXT NOT NULL DEFAULT '';`);
+      }
+      if (from === 5) { this.db.exec("PRAGMA user_version=6"); return; }
+      if (from === 4) return;
       if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='events'").get()) {
         this.db.exec(`CREATE TABLE events (
           seq INTEGER PRIMARY KEY, fact TEXT NOT NULL, version TEXT NOT NULL,
@@ -119,7 +152,7 @@ export class StudioOutbox {
         );
         CREATE INDEX fact_history ON events(fact, seq);
         CREATE INDEX pending ON events(sent, seq);
-        PRAGMA user_version=5;`);
+        PRAGMA user_version=6;`);
         return;
       }
       if (from < 2) {
@@ -138,7 +171,7 @@ export class StudioOutbox {
         PRAGMA user_version=4;`);
     });
     // Après un arrêt, reprendre la réécriture physique avant de livrer le journal.
-    if (version() === 4) this.db.exec("VACUUM; PRAGMA user_version=5");
+    if (version() === 4) this.db.exec("VACUUM; PRAGMA user_version=6");
   }
 
   capture(ticket: Ticket, requests: Request[], subtasks: () => Subtask[], answerMtime: (id: string) => string,
@@ -178,10 +211,15 @@ export class StudioOutbox {
   acknowledge(seq: number, edited = false) {
     this.db.prepare("UPDATE events SET sent=?,text='',attemptedHash=NULL,confirming=0,issue='' WHERE seq=?").run(edited ? 3 : 1, seq);
   }
-  takeEdited(limit: number) {
-    // L'acquittement et le diagnostic survivent ensemble à un redémarrage.
-    return this.db.prepare("UPDATE events SET sent=1 WHERE seq IN (SELECT seq FROM events WHERE sent=3 ORDER BY seq LIMIT ?) RETURNING seq")
-      .all(limit);
+  edited(limit: number) {
+    return this.db.prepare("SELECT seq,marker FROM events WHERE sent=3 ORDER BY seq LIMIT ?").all(limit) as { seq: number; marker: string }[];
+  }
+  static confirmEdited(folder: string, events: { seq: number; marker: string }[]) {
+    const journal = openDatabase(join(folder, "events.sqlite"));
+    try {
+      const confirm = journal.prepare("UPDATE events SET sent=1 WHERE sent=3 AND seq=? AND marker=?");
+      for (const event of events) confirm.run(event.seq, event.marker);
+    } finally { journal.close(); }
   }
   sending(seq: number, body: string) {
     this.db.prepare("UPDATE events SET attemptedHash=?,confirming=1 WHERE seq=?").run(commentHash(body), seq);
@@ -190,12 +228,24 @@ export class StudioOutbox {
     this.db.prepare("UPDATE events SET confirming=0,retryAt=?,issue=? WHERE seq=?")
       .run(Date.now() + 20_000, "waiting one pass to confirm the comment before retrying.", seq);
   }
-  transitionRefused(status: number) {
-    this.db.prepare("INSERT OR REPLACE INTO transition_refusal(id,status) VALUES (1,?)").run(status);
+  transitionRefused(status: number, category: string) {
+    this.db.prepare("INSERT OR REPLACE INTO transition_refusal(id,status,category,delay,retryAt) VALUES (1,?,?,20000,?)")
+      .run(status, category, Date.now() + 20_000);
   }
   transitionRefusal() {
-    return this.db.prepare(`SELECT status, (SELECT version FROM events WHERE fact='status' ORDER BY seq DESC LIMIT 1) AS phase
-      FROM transition_refusal WHERE id=1`).get() as { status: number; phase: TicketStatus } | undefined;
+    return this.db.prepare("SELECT status,category,retryAt,issue FROM transition_refusal WHERE id=1").get() as
+      { status: number; category: string | null; retryAt: number; issue: string } | undefined;
+  }
+  idleStatusDue(): boolean {
+    const refusal = this.transitionRefusal();
+    if (!refusal?.category) return false;
+    const phase = this.db.prepare("SELECT version FROM events WHERE fact='status' ORDER BY seq DESC LIMIT 1").get()?.version;
+    if (phase === "done" || phase === "cancelled") { this.clearTransitionRefusal(); return false; }
+    return refusal.retryAt <= Date.now();
+  }
+  deferStatusRead(issue = "") {
+    this.db.prepare(`UPDATE transition_refusal SET delay=min(2*delay,3600000),retryAt=?+min(2*delay,3600000),issue=? WHERE id=1`)
+      .run(Date.now(), issue);
   }
   clearTransitionRefusal() {
     this.db.exec("DELETE FROM transition_refusal");
@@ -215,7 +265,9 @@ export class StudioOutbox {
   problems(): string[] {
     const abandoned = this.db.prepare("SELECT issue FROM events WHERE sent=2 AND seq > (SELECT coalesce(max(seq),0) FROM events WHERE sent IN (1,3)) ORDER BY seq DESC LIMIT 1").get();
     const refused = this.transitionRefusal();
-    const warning = refused && "status transition refused (HTTP " + refused.status + "). Check the task’s workflow and permissions.";
+    // Un refus antérieur au stockage de la catégorie reste visible une dernière passe.
+    if (refused?.category === null) this.db.exec("DELETE FROM transition_refusal WHERE category IS NULL");
+    const warning = refused && (refused.issue || "status transition refused (HTTP " + refused.status + "). Check the task’s workflow and permissions.");
     return [warning, abandoned?.issue, this.next()?.issue].filter((s): s is string => typeof s === "string" && !!s);
   }
   async deliver(action: () => Promise<void>): Promise<void> {

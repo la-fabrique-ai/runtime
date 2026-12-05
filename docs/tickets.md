@@ -97,8 +97,9 @@ the matching ticket files and import receipts. Stop the orchestrator or use
 a consistent snapshot for this copy. Journal migration is one-way. An older
 forge version cannot use the migrated journal.
 
-The first opening of an older journal filters stored text and runs SQLite
-`VACUUM` to remove old text from free pages. Journals that combined read and
+Journal migration skips the prototype layout used by commit `0a339ab`. For
+supported journals that predate text filtering, the first opening filters stored text
+and runs SQLite `VACUUM` to remove old text from free pages. Journals that combined read and
 write failures also have their pending attempt counts reset. New journals
 start in the current format. Pre-upgrade backups contain their original bytes.
 

@@ -29,7 +29,7 @@ function eligible(item: Obj, backlog: string, epic: { id: string; backlogId: str
   return true;
 }
 
-export type ImportResult = { problems: string[]; retryAfterMs: number; quota?: boolean };
+export type ImportResult = { problems: string[]; retryAfterMs: number; quota?: boolean; afterReport?: () => void };
 
 function report(problems: string[], message: string) {
   if (problems.length < MAX_PROBLEMS) problems.push(message);
@@ -163,25 +163,28 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
           const due = [0, 0], issues: string[][] = [[], []];
           let first = 0;
           run = async signal => {
+            let afterReport: ImportResult["afterReport"];
             for (const i of [first, 1 - first]) {
               if (signal?.aborted || due[i] > Date.now()) continue;
               const pass = await bridges[i](signal);
               issues[i] = pass.problems;
+              if (pass.afterReport) afterReport = pass.afterReport;
               due[i] = Date.now() + pass.retryAfterMs;
               if (pass.quota) {
                 first = 1 - i;
-                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs };
+                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs, afterReport };
               }
             }
-            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()) };
+            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()), afterReport };
           };
         } catch {
           publish(["Studio import: cannot read its configuration in the control container. Run forge team up."]);
           return;
         }
       }
-      const { problems, retryAfterMs } = await run(signal);
+      const { problems, retryAfterMs, afterReport } = await run(signal);
       publish(problems);
+      afterReport?.();
       await timers.setTimeout(retryAfterMs, undefined, { signal });
     } catch {
       if (signal.aborted) return;

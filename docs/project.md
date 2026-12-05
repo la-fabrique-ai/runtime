@@ -269,17 +269,22 @@ An equal, earlier or missing category leaves the exact phase in the comment.
 A task-level refusal of a transition (403 forbidden, 409 or 422) also leaves
 the Studio status in place and publishes the phase comment. `forge tickets`
 shows the refusal and its HTTP status until the publisher observes that Studio
-has reached or passed the category forge requested. An idle ticket with a
-refusal is checked again after 20 seconds. A confirmed transition clears the
-warning when it reaches that category. A later refusal appears again.
+has reached or passed the category requested by the refused PATCH. For an open
+ticket with an empty queue, the first check is due after 20 seconds. Subsequent
+checks double the interval up to one hour. A read error replaces the refusal
+in `forge tickets`. A 404 ends these checks and appears for one publication
+pass. An empty queue on a closed forge ticket also ends the checks.
 
 The comment heading and final receipt marker protect leading and trailing
 whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
 with an excerpt notice. The full text remains in Markdown. Write questions
 and answers for readers of the backlog. Before journaling, Runtime withholds
 text containing the Studio token, recognizable credential formats, private
-keys, authentication headers or secret-looking assignments. Paths and log
-lines included in questions or answers are shared. A secret written as
+keys, authentication headers or secret-looking assignments. The assignment
+rule requires a literal value of at least eight characters. Values containing
+whitespace fall outside this rule. A username in a URL is shared. A password
+in its user information withholds the text. Paths and log lines included in
+questions or answers are shared. A secret written as
 ordinary prose can reach the Studio. The bridge reads no execution logs,
 mission files, general comments or reports for publication.
 Answer in forge or the console. Editing a Studio comment has no effect on a mission.
@@ -302,8 +307,9 @@ A phase or answer overwritten during the interruption can be lost.
 Before posting, Runtime records the SHA-256 hash of the exact comment body.
 A comment with the matching forge heading and final marker acknowledges the
 event. When its body differs from the saved hash, `forge tickets` reports the
-event number and the edit once. The queue continues and a later deletion
-leaves the event acknowledged. For a restored journal with no saved hash,
+event number and the edit. The journal marks that notice as delivered after
+the handoff to `forge tickets`. An interruption during handoff can repeat
+the notice. The queue continues and a later deletion leaves the event acknowledged. For a restored journal with no saved hash,
 the heading and marker alone establish the receipt.
 After an uncertain send it gives a missing receipt another pass to appear.
 A failed read, including a task detail over 1 MiB, keeps the event pending.

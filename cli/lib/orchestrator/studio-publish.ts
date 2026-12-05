@@ -1,5 +1,5 @@
 import type { MarkdownBase } from "../tickets/markdown-base.ts";
-import { commentHash, studioText, type Publication, type StudioOutbox } from "../tickets/studio-outbox.ts";
+import { commentHash, studioText, type Publication, StudioOutbox } from "../tickets/studio-outbox.ts";
 import { studioId, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
 import { readStudioCredential } from "./studio-credential.ts";
 import type { ImportResult } from "./studio.ts";
@@ -52,7 +52,7 @@ async function publishEvent(ticket: string, event: Publication | undefined, sour
   const remote = destination((await request(path)).item, source, settings);
   const current = categories.indexOf(String(remote.category));
   const refusal = box.transitionRefusal();
-  const wanted = refusal && categories.indexOf(studioCategory(refusal.phase));
+  const wanted = refusal?.category ? categories.indexOf(refusal.category) : undefined;
   if (wanted !== undefined && current >= wanted) box.clearTransitionRefusal();
   if (!event) return false;
   const tail = "\n\n[forge " + ticket + " · " + event.seq + " · " + event.marker + "]";
@@ -75,7 +75,7 @@ async function publishEvent(ticket: string, event: Publication | undefined, sour
         if (wanted !== undefined && categories.indexOf(category) >= wanted) box.clearTransitionRefusal();
       } catch (error) {
         if (!(error instanceof StudioError && error.kind !== "scope" && [403, 409, 422].includes(error.status))) throw error;
-        box.transitionRefused(error.status);
+        box.transitionRefused(error.status, category);
       }
     }
   }
@@ -92,17 +92,17 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
   let offset = 0, blockedUntil = 0, authFailures = 0;
   let authIssue = "";
   const outstanding = new Map<string, string>();
-  const nextStatusRead = new Map<string, number>();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let retryAfterMs = 20_000, quota = false, busy = false;
     const started = Date.now();
     const notices: string[] = [];
+    const confirmations: (() => void)[] = [];
     let targets: ReturnType<MarkdownBase["studioTargets"]>;
     try { targets = db.studioTargets(settings.origin); } catch {
       return { problems: ["Studio publication: cannot verify local provenance. Check the Markdown base."], retryAfterMs };
     }
     const ids = new Set(targets.map(t => t.ticket));
-    for (const id of outstanding.keys()) if (!ids.has(id)) { outstanding.delete(id); nextStatusRead.delete(id); }
+    for (const id of outstanding.keys()) if (!ids.has(id)) outstanding.delete(id);
     let token: string | undefined;
     for (let count = 0; count < targets.length && !signal?.aborted; count++) {
       if (count && Date.now() - started >= 10_000) { busy = true; break; }
@@ -115,19 +115,18 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
         }
         const box = db.studioOutbox(ticket, source, token);
         try {
-          const pending = box.next();
-          const checkStatus = !pending && Date.now() >= (nextStatusRead.get(ticket) ?? 0) && !!box.transitionRefusal();
-          if ((pending || checkStatus) && Date.now() >= blockedUntil) await box.deliver(async () => {
+          let lastReadError: string | undefined;
+          if ((box.next() || box.transitionRefusal()) && Date.now() >= blockedUntil) await box.deliver(async () => {
             for (let n = 0; n < 12 && !signal?.aborted; n++) {
               const event = box.next();
-              if (!event && (n > 0 || !checkStatus)) return;
+              if (!event && (n > 0 || !box.idleStatusDue())) return;
               if (event && event.retryAt > Date.now()) return;
-              if (!event) nextStatusRead.set(ticket, Date.now() + 20_000);
               authIssue = "";
               try {
                 const request: Request = (path, write) =>
                   studioRequest(new URL("/api/v1/" + path, settings.origin), token!, send, signal, write, "Publication");
                 if (await publishEvent(ticket, event, source, settings, db, box, request, token!)) authFailures = 0;
+                if (!event) box.deferStatusRead();
               } catch (error) {
                 if (!(error instanceof StudioError)) throw error;
                 if (error.status === 401 || error.kind === "scope") {
@@ -140,18 +139,26 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
                 const delay = error.retryAfterMs || Math.min(3_600_000, (permanent ? 30_000 : 20_000) * 2 ** Math.min(event?.attempts ?? 0, 8));
                 if (error.status === 429) { quota = true; retryAfterMs = delay; blockedUntil = Date.now() + delay; }
                 if (event) box.failed(event, error.message, delay, permanent ? error.status : 0, error.method === "POST" && error.status >= 400 && error.status < 500);
+                else if (error.status === 404) {
+                  box.clearTransitionRefusal();
+                  lastReadError = error.message;
+                } else if (error.status !== 429) box.deferStatusRead(error.message);
                 return;
               }
               if (Date.now() - started >= 10_000) break;
             }
             if (box.next()) busy = true;
           });
-          for (const { seq } of box.takeEdited(64 - notices.length)) {
-            notices.push(ticket + ": Studio publication: The comment for event " + seq + " was edited in Studio. Publication continues.");
+          const edited = box.edited(64 - notices.length);
+          if (edited.length) {
+            const folder = box.folder;
+            confirmations.push(() => StudioOutbox.confirmEdited(folder, edited));
+            for (const { seq } of edited) notices.push(ticket + ": Studio publication: The comment for event " + seq + " was edited in Studio. Publication continues.");
           }
           const messages = box.problems();
+          if (lastReadError) messages.push(lastReadError);
           if (messages.length) outstanding.set(ticket, ticket + ": Studio publication: " + messages.join(" "));
-          else { outstanding.delete(ticket); nextStatusRead.delete(ticket); }
+          else outstanding.delete(ticket);
         } finally { box.db.close(); }
       } catch (error) {
         const reason = error instanceof StudioError ? error.message : "cannot verify the publication journal or ticket provenance. Check the Markdown base.";
@@ -161,6 +168,10 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
     const all = [...notices, ...(authIssue ? [authIssue] : []), ...outstanding.values()];
     const problems = all.slice(0, 64);
     if (all.length > 64) problems.push("Studio publication: additional tasks also need attention.");
-    return { problems, quota, retryAfterMs: busy && !quota ? 1_000 : retryAfterMs };
+    return { problems, quota, retryAfterMs: busy && !quota ? 1_000 : retryAfterMs, afterReport() {
+      for (const confirm of confirmations) {
+        try { confirm(); } catch { /* Un journal indisponible rejouera son avis. */ }
+      }
+    } };
   };
 }
