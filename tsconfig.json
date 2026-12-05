@@ -11,5 +11,5 @@
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
-  "include": ["cli/**/*.ts", "tests/**/*.ts"]
+  "include": ["cli/**/*.ts", "tests/**/*.ts", "herdr/console/engine/**/*.ts", "herdr/console/install.ts"]
 }

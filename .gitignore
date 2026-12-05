@@ -4,3 +4,4 @@ infra/**/.terraform/
 infra/**/*.tfstate*
 infra/**/*.tfvars.json
 infra/**/*.tfplan
+.claude/output/

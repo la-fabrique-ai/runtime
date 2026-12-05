@@ -1,0 +1,309 @@
+import type { PilotSendRefusal } from "../../../cli/lib/pilot-diagnostics.ts";
+import type { SubtaskKind, SubtaskStatus } from "../../../cli/lib/tickets/model.ts";
+import type { PilotConversation } from "../../../cli/lib/pilot-conversation.ts";
+
+export type Stage = "prepare" | "develop" | "test" | "validate";
+
+export interface Project {
+  host: string;
+  name: string;
+  /** Whether the screen may try ticket reads. A team summary failure leaves an installed host selectable. */
+  reachable: boolean;
+  /** The reason forge gave for failing to read the team during discovery. */
+  error?: string;
+}
+
+interface OnHost {
+  /** Installed forge host. May be omitted when exactly one host is installed. */
+  host?: string;
+}
+
+export interface TicketProblem {
+  text: string;
+  /** ISO timestamp, or null when the orchestrator has no retry scheduled. */
+  retryAt: string | null;
+}
+
+export interface IssueSummary extends OnHost {
+  key: string;
+  title: string;
+  status: string;
+  missionStage?: Stage;
+  problems?: TicketProblem[];
+}
+
+export interface IssueDetail extends IssueSummary {
+  description: string;
+  url: string;
+}
+
+export interface Mission extends OnHost {
+  issueKey: string;
+  title: string;
+  stage: Stage;
+}
+
+export interface Question {
+  id: string;
+  text: string;
+  context: string;
+  /** The recommendation recorded on the runtime request, when present. */
+  proposals: string[];
+  /** Reserved for conversation history. The runtime exposes one answer. */
+  replies: string[];
+  /** The text recorded by forge answer, including a validated recommendation. */
+  answer?: string;
+}
+
+export interface SpecPassage {
+  text: string;
+  /** Author of the runtime spec. */
+  source: string;
+  /** Reserved for version history. */
+  changed?: boolean;
+}
+
+export interface Spec {
+  /** The runtime exposes the current document as version 1. */
+  version: number;
+  note: string;
+  sections: { title: string; passages: SpecPassage[] }[];
+  requests: string[];
+  /** Set when there are live sub-tasks or the ticket has left preparation. */
+  validated?: boolean;
+}
+
+export type Tool = "claude" | "codex";
+
+export interface PlanTicket {
+  /** Runtime sub-task ID. */
+  id: string;
+  status?: Exclude<SubtaskStatus, "cancelled">;
+  kind?: SubtaskKind;
+  /** ID of the implementation whose branch this fix uses. */
+  fixes?: string;
+  title: string;
+  /** What it changes for the user. */
+  change: string;
+  how: string;
+  covers: string[];
+  /** Preceding implementation in this repository, or the target of a fix. */
+  after: string[];
+  /** Legacy planning fields. Forge supplies no estimate, risk assessment or executor schedule. */
+  minutes: number;
+  sensitive: boolean;
+  parallel: { dev: 1 | 2; step: number };
+  /** Same runtime ID as `id`. */
+  key?: string;
+}
+
+export interface Plan {
+  found: { id: string; title: string; change: string }[];
+  /** Live sub-tasks ordered by position and rank. */
+  tickets: PlanTicket[];
+  /** Legacy planning fields kept for screen compatibility. */
+  testMinutes: number;
+  validationMinutes: number;
+  advice: string;
+  team: Tool[];
+  /** Set when the runtime exposes live sub-tasks. */
+  launched?: boolean;
+}
+
+/** Locally observed work on one sub-task. Read PlanTicket.status for its runtime state. */
+export interface TicketStep {
+  /** The engine emits build or fix. The review shape is retained for older screens. */
+  kind: "build" | "review" | "fix";
+  tool: Tool;
+  /** ISO timestamps when this machine first observed work and completion. */
+  startedAt: string;
+  endedAt?: string;
+  summary?: string;
+  commit?: string;
+  /** Legacy review fields. The runtime records QA on the ticket in MissionDetail.qaRuns. */
+  accepted?: boolean;
+  remarks?: string[];
+}
+
+/** A sub-task observed in development or done. */
+export interface TicketRun {
+  /** The id of its `PlanTicket`. */
+  id: string;
+  branch: string;
+  steps: TicketStep[];
+  /** The executor currently holding this sub-task. */
+  executor?: string;
+  /** PR recorded by forge for an implementation. Fixes share their target's branch. */
+  pr?: { number: number; url: string };
+}
+
+/** A runtime request answered from the screen through forge answer. */
+export interface Request {
+  id: string;
+  from: "lead" | "dev" | "reviewer";
+  /** ID of the sub-task that raised the request. */
+  ticketId?: string;
+  text: string;
+  context: string;
+  /** Proposed answers, the recommended one first. May be empty. */
+  choices: string[];
+  answer?: string;
+}
+
+export interface Development {
+  /** Started sub-tasks in plan order. */
+  tickets: TicketRun[];
+  /** Oldest first. */
+  requests: Request[];
+  /** Legacy field. The engine exposes PRs on implementation runs. */
+  pr?: { number: number; url: string };
+}
+
+/** A QA report can be visible before the orchestrator records its verdict. */
+export interface QaRun {
+  /** Time of the verdict note, or of the report while the note is absent. */
+  at: string;
+  verdict?: "ok" | "ko";
+  /** The executor's qa-report and the orchestrator's verdict note, verbatim. */
+  report?: string;
+  note?: string;
+}
+
+export interface MissionDetail extends Mission {
+  /** The answer was recorded, but the rest of the mission is the snapshot from before the answer. */
+  stale?: true;
+  /** Reserved for additional operator context. */
+  details: string[];
+  /** Activity inferred from the control session and the available mission files. */
+  pilotBusy?: "questions" | "proposal" | "spec" | "split";
+  /** Absent until Pilot has sent its first spec. */
+  spec?: Spec;
+  /** Available when the ticket has live sub-tasks. */
+  plan?: Plan;
+  /** Live sub-tasks once work starts or preparation ends. */
+  development?: Development;
+  /** Oldest first, as recorded on the ticket. */
+  qaRuns?: QaRun[];
+  delivery?: "human-review" | "held" | "pr-review";
+  /** Full argv for separate operator actions in a visible terminal, available during delivery.
+   * Run fetch for inspection. Run ship only on a subsequent operator action. */
+  deliveryCommands?: { fetch: string[]; ship: string[] };
+  problems?: TicketProblem[];
+  /** The team status could not be read. Pilot's session and current executors are unknown. */
+  team?: "unavailable";
+  /** Find this named terminal on this machine in Herdr's terminals() and show its address. */
+  pilotTerminal?: { machine: string; name: "agent" };
+  /** Runtime requests without an associated sub-task. */
+  questions: Question[];
+}
+
+interface OfMission extends OnHost {
+  issueKey: string;
+}
+
+export interface BriefSet {
+  host: string;
+  set: string;
+}
+
+/** Actions understood by the screen and their payloads. */
+export interface Payloads {
+  "projects.list": Record<string, never>;
+  /** Read the selected host's current Pilot conversation, even without an open ticket. */
+  "pilot.messages": OnHost;
+  "pilot.send": OnHost & { text: string; conversation?: string };
+  /** Deposit an existing local directory. The default name is its lower-case basename. */
+  "briefs.push": OnHost & { folder: string; name?: string };
+  /** List a named set's files. Omitting set requests the host inventory, currently brief_inventory_unavailable. */
+  "briefs.list": OnHost & { set?: string };
+  "issues.list": OnHost;
+  "issues.show": OnHost & { key: string };
+  "tickets.retry": OfMission;
+  /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
+   * without the previous context. Omit fresh or pass false to keep a running session. */
+  "missions.create": OfMission & { details?: string[]; fresh?: boolean };
+  "missions.list": OnHost;
+  "missions.show": OfMission;
+  /** Validate the current proposal of a question. */
+  "questions.validate": OfMission & { questionId: string };
+  /** Record a free-text answer using forge answer. */
+  "questions.reply": OfMission & { questionId: string; text: string };
+  "requests.answer": OfMission & { requestId: string; text: string };
+  /** Refresh development. The orchestrator starts executors. */
+  "develop.start": OfMission;
+
+  /** These gestures are handled in Pilot's terminal. The engine returns an explanatory error. */
+  "pilot.tell": OfMission & { text: string };
+  "spec.write": OfMission;
+  "spec.change": OfMission & { text: string };
+  "spec.validate": OfMission;
+  "plan.team": OfMission & { team: Tool[] };
+  "plan.launch": OfMission;
+
+  /** Legacy agent callbacks. This engine rejects all of them. */
+  "pilot.spec": OfMission & { note: string; sections: Spec["sections"] };
+  "pilot.ticket": OfMission & { ticket: Plan["found"][number] };
+  "pilot.plan": OfMission & { tickets: Omit<PlanTicket, "key">[]; testMinutes: number; validationMinutes: number; advice: string; summary: string };
+  "lead.build": OfMission & { ticketId: string };
+  "dev.done": OfMission & { ticketId: string; summary: string };
+  "review.verdict": OfMission & { ticketId: string; accepted: boolean; remarks: string[] };
+  "request.ask": OfMission & { ticketId?: string; text: string; context: string; choices: string[] };
+  "pilot.questions": OfMission & { questions: { id: string; text: string; context: string; proposal: string }[] };
+  "pilot.propose": OfMission & { questionId: string; proposal: string };
+}
+
+export interface Results {
+  "projects.list": Project[];
+  /** The sole success envelope is { data: null }. */
+  "pilot.send": null;
+  "pilot.messages": Omit<PilotConversation, "version"> & { host: string };
+  "briefs.push": BriefSet & { pilotNotified?: false };
+  /** text indicates a text file. Only metadata is returned. */
+  "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean }[] };
+  "issues.list": IssueSummary[];
+  "issues.show": IssueDetail;
+  /** forge accepted the retry. Problems are read again on the next poll. */
+  "tickets.retry": null;
+  "missions.create": Mission;
+  "missions.list": Mission[];
+  "missions.show": MissionDetail;
+  "questions.validate": MissionDetail;
+  "questions.reply": MissionDetail;
+  "spec.write": MissionDetail;
+  "spec.change": MissionDetail;
+  "spec.validate": MissionDetail;
+  "pilot.spec": MissionDetail;
+  "plan.team": MissionDetail;
+  "plan.launch": MissionDetail;
+  "develop.start": MissionDetail;
+  "requests.answer": MissionDetail;
+  "lead.build": MissionDetail;
+  "dev.done": MissionDetail;
+  "review.verdict": MissionDetail;
+  "request.ask": MissionDetail;
+  "pilot.ticket": MissionDetail;
+  "pilot.plan": MissionDetail;
+  "pilot.tell": MissionDetail;
+  "pilot.questions": MissionDetail;
+  "pilot.propose": MissionDetail;
+}
+
+export type Action = keyof Payloads;
+/** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
+export type ErrorCode = "issue_not_allowed" | "linear_key_missing" | "failed" | "outcome_unknown" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+/** On issues.list and missions.list, each global diagnostic starts with its host alias. */
+export type Reply<A extends Action> = {
+  data: Results[A];
+  problems?: A extends "pilot.send" ? never : string[];
+  /** On projects.list, the last saved aliases are being returned because discovery failed. */
+  stale?: A extends "pilot.send" ? never : true;
+} | { error: { code: ErrorCode; message: string } };
+
+/** Only fixed operator-facing messages cross the CLI boundary. */
+export class CommandError extends Error {
+  readonly code: ErrorCode;
+  constructor(message: string, code: ErrorCode = "failed") {
+    super(message);
+    this.code = code;
+  }
+}
