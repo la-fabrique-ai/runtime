@@ -40,6 +40,9 @@ export type Ticket = {
   repositories: Repo[];
   // La date de son dernier changement, donnée par le gestionnaire (#240, lot 3).
   updatedAt: string;
+  // Le geste d'un écran qui l'a créé et le nom donné (décision 96) ; null sinon.
+  gesture: string | null;
+  createdBy: string | null;
 };
 
 export type Subtask = {
@@ -192,6 +195,8 @@ export function parseTicket(raw: unknown): Ticket {
     priority: field(raw, "ticket", "priority", isPriority),
     repositories: repos.map(parseRepo),
     updatedAt: field(raw, "ticket", "updatedAt", isIsoDate),
+    gesture: field(raw, "ticket", "gesture", nullOr(isGesture)),
+    createdBy: field(raw, "ticket", "createdBy", nullOr(isLabel)),
   };
 }
 

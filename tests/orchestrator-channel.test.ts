@@ -485,6 +485,20 @@ test("create-tickets: todo tickets from brief files, their links hashed; the sam
   assert.deepEqual(readLinks(store, ids[1]!).map((l) => l.path), ["shop/stories/s2.md"]);
 });
 
+// Relecture de #265 : une importation ne reprend jamais un ticket créé par un écran.
+test("create-tickets does not take over a todo ticket a screen created with the same title, text and repository", async () => {
+  const { d, tickets } = await setup();
+  const store = briefStore();
+  useStore(d, store);
+  const made = await handleChannel(d, JSON.stringify({ op: "new", title: "Cart", text: "The cart, stories/s1.md.", gesture: "new-1", repository: "web" }), "human");
+  const screen = (made as unknown as { ticket: string }).ticket;
+  const r = await ask(d, { op: "create-tickets", tickets: [TWO[0]] });
+  const [imported] = (r as unknown as { tickets: string[] }).tickets;
+  assert.notEqual(imported, screen);
+  assert.deepEqual(readLinks(store, screen), []);
+  assert.equal((await tickets.getTicket({ id: imported! })).gesture, null);
+});
+
 test("create-tickets: a list whose second item names a folder is refused and no ticket exists; no store: no brief store", async () => {
   const { d, tickets } = await setup();
   const before = (await tickets.listTickets({})).tickets.length;
@@ -656,12 +670,12 @@ test("cancel-subtasks on a ticket that is not stopped by a changed brief is refu
 // Plan c des briefs, tâche 5 : l'humain annule un ticket (canal réservé).
 test("cancel sets a ticket in dev cancelled, accepts one already cancelled, refuses a done one; the Pilot's channel has no cancel", async () => {
   const { d, tickets, logs } = await setup();
-  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true });
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true, already: false, phase: null, wake: false });
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "cancelled");
   assert.ok(logs.includes("cancel T-1"));
-  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true });
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true, already: true, phase: null, wake: false });
   await tickets.setTicketStatus({ id: "T-1", status: "done" });
-  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: false, error: "T-1 is done" });
+  assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: false, error: "T-1 is done", code: "phase" });
   assert.equal((await ask(d, { op: "cancel", id: "T-1" })).ok, false);
 });
 
@@ -791,9 +805,9 @@ test("retry on the reserved channel forgets the ticket's waits; the Pilot's chan
   const { d } = await setup();
   const asked: string[] = [];
   d.retry = (id: string) => (asked.push(id), id === "T-1" ? 2 : 0);
-  assert.deepEqual(await human(d, { op: "retry", id: "T-1" }), { ok: true, cleared: 2 });
-  assert.deepEqual(await human(d, { op: "retry", id: "T-1" }), { ok: true, cleared: 2 });
-  assert.deepEqual(asked, ["T-1", "T-1"]);
+  assert.deepEqual(await human(d, { op: "retry", id: "T-1" }), { ok: true, cleared: 2, already: false, phase: null, wake: false });
+  assert.deepEqual(await human(d, { op: "retry", id: "T-9" }), { ok: true, cleared: 0, already: true, phase: null, wake: false });
+  assert.deepEqual(asked, ["T-1", "T-9"]);
   const pilot = await ask(d, { op: "retry", id: "T-1" });
   assert.equal(pilot.ok, false);
   assert.match((pilot as { error: string }).error, /retry/);

@@ -219,6 +219,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       priority: num(fields.priority),
       repositories: parseRepositories(fields.repositories),
       updatedAt: lastChange(id),
+      // Absentes d'un ticket d'avant (décision 80) : null.
+      gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]),
     }), id, path);
   }
 
@@ -466,18 +468,27 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       };
       return parseMission({ spec: read("spec"), answers: read("answers"), split: read("split") });
     },
-    async createTicket({ title, description, priority, repositories }) {
+    async createTicket({ title, description, priority, repositories, gesture, by }) {
       if (title === "" || /[\r\n]/.test(title)) throw new ConnectorError("ticket title must be one non-empty line");
+      if (gesture !== undefined && gesture !== null && !isGesture(gesture)) throw new ConnectorError(`invalid gesture: ${JSON.stringify(gesture)}`);
+      if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
       for (const r of repositories) {
         if (!isRepoName(r.name)) throw new ConnectorError(`invalid repository name: ${JSON.stringify(r.name)}`);
         if (!isBranchBase(r.base)) throw new ConnectorError(`invalid base: ${JSON.stringify(r.base)}`);
       }
       // Le ticket complet passe par le parseur avant tout fichier.
-      parseTicket({ id: `${prefix}-1`, title, description, status: "todo", priority: priority ?? 0, repositories, updatedAt: now().toISOString() });
+      parseTicket({
+        id: `${prefix}-1`, title, description, status: "todo", priority: priority ?? 0, repositories, updatedAt: now().toISOString(),
+        gesture: gesture ?? null, createdBy: by ?? null,
+      });
       // Le document se construit (et sa taille se vérifie) avant tout dossier.
       const doc = (id: string): string =>
         formatDocument(
-          { id, title, status: "todo", priority: str(priority ?? 0), repositories: formatRepositories(repositories) },
+          {
+            id, title, status: "todo", priority: str(priority ?? 0), repositories: formatRepositories(repositories),
+            // Seulement quand un écran les donne : un ticket du Pilote garde l'en-tête d'avant.
+            ...(gesture ? { gesture } : {}), ...(by ? { "created-by": by } : {}),
+          },
           description,
         );
       checkSize(dir, doc(`${prefix}-1`));

@@ -139,6 +139,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     };
     const w = waitsFor(line);
     ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+    if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
     for (const l of stuckLines(reply.problems)) ctx.out(l);
     ctx.out("");
     for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);

@@ -62,3 +62,21 @@ test("forge tell --body-file sends the file's text and the gesture id; forge ans
   assert.deepEqual(sent(answer), { op: "answer", id: "T-1", request: "1", accept: true, revision: 0 });
   await assert.rejects(cmdGesture(fakeContext({ rules: [] }), "tell", ["T-1"], { host: "forge-local", bodyFile: file }), /--gesture/);
 });
+
+// Créer un ticket depuis un écran ; forge cancel par le geste avec --json (décisions 97 et 98).
+test("forge ticket new sends its title, its text and its gesture, and prints the new ticket; forge cancel --json needs --yes and goes as a gesture", async () => {
+  const { cmdCancel } = await import("../cli/lib/commands/cancel.ts");
+  const file = join(tmp, "req.md");
+  writeFileSync(file, "A CSV of the cart.\n");
+  const created = { version: 1, ticket: "T-5", already: false, phase: null, wake: false, pilot: null };
+  const ctx = fakeContext({ rules: [hostSays(`${JSON.stringify(created)}\n`)] });
+  assert.equal(await cmdGesture(ctx, "new", [], { host: "forge-local", title: "Export", bodyFile: file, gesture: "new-1", by: "Ana", json: true }), 0);
+  assert.deepEqual(sent(ctx), { op: "new", title: "Export", text: "A CSV of the cart.\n", gesture: "new-1", by: "Ana" });
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), created);
+  await assert.rejects(cmdCancel(fakeContext({}), "T-1", { host: "forge-local", json: true }), /--yes/);
+  const cancelled = { version: 1, ticket: "T-1", already: true, phase: null, wake: false, pilot: null };
+  const c = fakeContext({ rules: [hostSays(`${JSON.stringify(cancelled)}\n`)] });
+  assert.equal(await cmdCancel(c, "T-1", { host: "forge-local", json: true, yes: true }), 0);
+  assert.deepEqual(sent(c), { op: "cancel", id: "T-1" });
+  assert.deepEqual(JSON.parse(c.out_lines.at(-1)!), cancelled);
+});

@@ -15,6 +15,8 @@ const ticket = (id: string, priority: Ticket["priority"] = 2, base = "main"): Ti
   priority,
   repositories: [{ name: "web", base }],
   updatedAt: "2026-12-03T10:00:00.000Z",
+  gesture: null,
+  createdBy: null,
 });
 const sub = (t: string, n: number, over: Partial<Subtask> = {}): Subtask => ({
   id: `${t}.${n}`,

@@ -99,7 +99,10 @@ function dispatch(
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": {
-      // forge ticket note <ticket> (a gesture), forge ticket <id> revision <spec|split> <n>, or one ticket whole.
+      // forge ticket new and forge ticket note <ticket> (gestures), forge ticket <id> revision <spec|split> <n>, or one ticket whole.
+      if (a === "new") {
+        return cmdGesture(ctx, "new", positionals.slice(2), { ...gestureOpts(laptop, relay), title: relay.title, repository: relay.repository, base: relay.base });
+      }
       if (a === "note") return cmdGesture(ctx, "note", positionals.slice(2), gestureOpts(laptop, relay));
       if (b === "revision") {
         if (positionals.length !== 5) throw new UsageError("forge ticket <id> revision <spec|split> <n> [--json]");
@@ -120,9 +123,9 @@ function dispatch(
       if (a !== "request") throw new UsageError(`forge spec takes request: forge spec request <ticket>\n${usage()}`);
       return cmdGesture(ctx, "spec-request", positionals.slice(2), gestureOpts(laptop, relay));
     }
-    case "retry": return cmdRetry(ctx, a, { host: laptop.host });
+    case "retry": return cmdRetry(ctx, a, { host: laptop.host, json: relay.json, by: laptop.by });
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
-    case "cancel": return cmdCancel(ctx, a, { host: laptop.host, yes: laptop.yes });
+    case "cancel": return cmdCancel(ctx, a, { host: laptop.host, yes: laptop.yes, json: relay.json, by: laptop.by });
     case "hosts": return cmdHosts(ctx, { json: relay.json });
     case "help": {
       // forge help [laptop|host|internal] : la liste de la machine, ou une autre.
@@ -189,21 +192,25 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
   if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
-  if (values.title !== undefined && cmd !== "relay") throw new ForgeError("--title only goes with relay: forge relay pr <task> --title <text> --body-file <file>");
+  if (values.title !== undefined && cmd !== "relay" && cmd !== "ticket") {
+    throw new ForgeError("--title only goes with relay and ticket new: forge ticket new --title <text> --body-file <file> --gesture <id>");
+  }
   if (values["body-file"] !== undefined && !["relay", "answer", "tell", "request-change", "ticket"].includes(cmd)) {
-    throw new ForgeError("--body-file only goes with relay, answer, tell, request-change and ticket note: forge tell <ticket> --body-file <file> --gesture <id>");
+    throw new ForgeError("--body-file only goes with relay, answer, tell, request-change, ticket new and ticket note: forge tell <ticket> --body-file <file> --gesture <id>");
   }
   // The gestures of a screen (lot 4): their options with them only.
-  if (values.gesture !== undefined && !["tell", "request-change", "ticket"].includes(cmd)) throw new ForgeError("--gesture only goes with tell, request-change and ticket note");
+  if (values.gesture !== undefined && !["tell", "request-change", "ticket"].includes(cmd)) throw new ForgeError("--gesture only goes with tell, request-change, ticket new and ticket note");
   if (values.revision !== undefined && !["answer", "request-change", "approve"].includes(cmd)) throw new ForgeError("--revision only goes with answer, request-change and approve");
   if (values.accept && cmd !== "answer") throw new ForgeError("--accept only goes with answer: forge answer <ticket> <n> --accept --revision <r>");
-  if (values.by !== undefined && !["answer", "ticket", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) throw new ForgeError("--by only goes with the gestures of a screen: prepare, ticket note, answer, tell, spec request, request-change and approve");
-  if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
-  if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
-    throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
+  if (values.by !== undefined && !["answer", "ticket", "prepare", "tell", "spec", "request-change", "approve", "cancel", "retry"].includes(cmd)) {
+    throw new ForgeError("--by only goes with the gestures of a screen: ticket new, prepare, ticket note, answer, tell, spec request, request-change, approve, cancel and retry");
   }
-  if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch", "answer", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) {
-    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts, fetch, answer and the gestures of a screen: forge team status --json, forge tickets --json");
+  if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
+  if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team" && cmd !== "ticket") {
+    throw new ForgeError("--repository and --base only go with team assign and ticket new: forge ticket new --title <text> --body-file <file> --gesture <id> --repository <name>");
+  }
+  if (values.json && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch", "answer", "prepare", "tell", "spec", "request-change", "approve", "cancel", "retry"].includes(cmd)) {
+    throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts, fetch, answer, cancel, retry and the gestures of a screen: forge team status --json, forge tickets --json");
   }
   if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
