@@ -990,7 +990,8 @@ async function humanClient(ctx: Context, req: object): Promise<{ code: number; r
 }
 
 // Les gestes d'un écran sur un ticket qu'il prépare (lot 4, §6), tels que le canal réservé les nomme.
-const SCREEN_GESTURES = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve"];
+// `new`, `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
+const SCREEN_GESTURES = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "new", "cancel", "retry"];
 const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
 
 // `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et
@@ -1011,7 +1012,13 @@ async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promi
   if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !SCREEN_GESTURES.includes(r0.op)) {
     throw new ForgeError(`forge team gesture: not a gesture of a screen (${SCREEN_GESTURES.join(", ")})`);
   }
-  const id = requireTicketId(r0.id as string | undefined);
+  // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
+  let id = r0.op === "new" ? null : requireTicketId(r0.id as string | undefined);
+  if (r0.op === "new" && (req as { repository?: unknown }).repository === undefined) {
+    const repos = Object.keys(p.repositories);
+    if (repos.length !== 1) throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
+    (req as { repository?: string }).repository = repos[0]!;
+  }
   const r = await humanClient(ctx, req);
   if (r.code === 2) return 2;
   let reply: Record<string, unknown>;
@@ -1028,6 +1035,14 @@ async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promi
       ctx.err(JSON.stringify({ version: 1, error: { code, message: reply.error, ...(Number.isSafeInteger(reply.current) ? { current: reply.current } : {}) } }));
     }
     return 1;
+  }
+  if (id === null) {
+    // La réponse de `new` porte l'id du ticket créé.
+    if (!isTicketId(reply.ticket)) {
+      ctx.err("the reserved channel answered something unreadable");
+      return 2;
+    }
+    id = reply.ticket;
   }
   if (r0.op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
   let pilot: "told" | "started" | "not told" | null = null;

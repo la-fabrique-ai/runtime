@@ -552,6 +552,24 @@ test("team gesture: a refusal with a code ends stderr with the diagnostic line, 
   assert.deepEqual(typed(ctx), []);
 });
 
+// Créer un ticket depuis un écran (décision 97) : new n'a pas d'id, sa réponse porte celui du ticket créé.
+test("team gesture new: no ticket id, the only repository filled by the host, several need one; the line names the new ticket", async () => {
+  const NEW = { op: "new", title: "Export", text: "A CSV.", gesture: "new-1" };
+  await assert.rejects(cmdTeam(project(inControl()).ctx, ["gesture"], { stdin: gesture(NEW) }), /several repositories: say which one with --repository \(web, api\)/);
+  const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, ticket: "T-5", already: false, phase: null, wake: false })]);
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } } }));
+  const sent: string[] = [];
+  const inner = ctx.exec;
+  ctx.exec = async (argv, opts) => {
+    if (argv.join(" ").includes("human-client.ts")) sent.push(String(opts?.input));
+    return inner(argv, opts);
+  };
+  assert.equal(await cmdTeam(ctx, ["gesture"], { stdin: gesture(NEW) }), 0);
+  assert.equal(JSON.parse(sent[0]!).repository, "web");
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { version: 1, ticket: "T-5", already: false, phase: null, wake: false, pilot: null });
+  assert.deepEqual(typed(ctx), []);
+});
+
 // ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
 
 test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
