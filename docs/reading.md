@@ -83,7 +83,7 @@ raw to a terminal.
               "base": "behind", "baseBranch": "main", "repository": "o/web",
               "repositories": ["web"],
               "awaits": "answer", "waitingSince": "2026-11-30T09:12:00.000Z",
-              "updatedAt": "2026-11-30T09:40:00.000Z",
+              "updatedAt": "2026-11-30T09:40:00.000Z", "createdBy": null,
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
               "preparing": null, "pilot": null,
               "problems": [{"code": "branch-missing",
@@ -111,6 +111,7 @@ raw to a terminal.
 | `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket prepared in the terminal, and once launched |
 | `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket prepared in the terminal |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
+| `createdBy` | string or `null` | the name a screen gave when it created the ticket (`forge ticket new --by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
@@ -170,7 +171,8 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 ```json
 {"version": 1,
  "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
-            "repositories": [{"name": "web", "base": "main"}], "updatedAt": "2026-11-29T11:05:00.000Z"},
+            "repositories": [{"name": "web", "base": "main"}], "updatedAt": "2026-11-29T11:05:00.000Z",
+            "createdBy": null},
  "held": false, "heldReason": null, "lastQa": null, "awaits": null, "waitingSince": null,
  "base": "current", "baseBranch": "main", "repository": "o/web",
  "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
@@ -193,7 +195,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
-- `ticket.updatedAt`, `awaits` and `waitingSince`: as in `forge tickets
+- `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
   bottom of its stack against its base, read the same way; absent from an
@@ -312,6 +314,7 @@ and never checked), `--json` and `--host <name>`; a text is read from
 
 | Command | Phase | What it does |
 |---|---|---|
+| `forge ticket new --title <t> --body-file <f> --gesture <id> [--repository <name>] [--base <branch>]` | none: no ticket yet | creates a `todo` ticket, priority 0, on the repository's default branch or `--base`; `--repository` is required when the project declares several. The base is checked by the host first: a repository the project does not declare, an empty one, or a branch the origin mirror does not have is refused with the sentence that says what to do, and nothing is created |
 | `forge prepare <ticket>` | ticket `todo` | sets it `spec` and opens its preparation in `interview`; brings the Pilot's clones up to date from the host's mirrors, without your key |
 | `forge ticket note <ticket> --body-file <f> --gesture <id>` | ticket `todo`, or before `launched` | adds a precision (`detail`) |
 | `forge answer <ticket> <n> (--accept \| --body-file <f>) --revision <r>` | `interview` | answers a question of the Pilot: its proposal, or a text; `--revision` is the question's `revision` the screen saw |
@@ -319,6 +322,8 @@ and never checked), `--json` and `--host <name>`; a text is read from
 | `forge spec request <ticket>` | `interview` | asks for the spec, once the interview is ended and every question answered; the answers are then fixed |
 | `forge request-change <ticket> <spec\|split> --revision <r> --body-file <f> --gesture <id>` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
 | `forge approve <ticket> <spec\|split> --revision <r>` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
+| `forge cancel <ticket> --yes --json` | any status but `done` | cancels the ticket; `--yes` is required with `--json`: the screen asked its own question. A `done` ticket is refused with `phase` |
+| `forge retry <ticket> --json` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 
 With `--json`, a gesture prints one line:
 
@@ -339,6 +344,22 @@ ticket's id and nothing you wrote), `started` (its session was not running:
 started, then told), or `null`. The answer adds `request` (`{id, revision}`)
 to `forge answer`, `comment` to a gesture that adds one, `subtasks` to the
 split's approval.
+
+`forge ticket new` carries `--gesture <id>` too, kept on the ticket: a
+ticket that already carries it, whatever its status, is answered with
+`"already": true` and its id, and nothing is created. Its line names the
+ticket created, and nobody is woken (a `todo` ticket waits for `forge
+prepare` or `forge pilot`):
+
+```json
+{"version": 1, "ticket": "T-7", "already": false, "phase": null, "wake": false, "pilot": null}
+```
+
+`forge cancel` and `forge retry` answer the same line with `--json` or
+`--by` (`--by` is taken and not kept), and never wake the Pilot: `already`
+is `true` for a ticket already cancelled, or when nothing was waiting;
+`forge retry` adds `cleared`, the number of waits forgotten. Without these
+options, both keep their words and their exit codes.
 
 ### `forge briefs show <set> --json` and `<set>/<path> --json`
 
@@ -483,7 +504,7 @@ should not ask more often than every few seconds.
 ## The only writes
 
 `forge answer` (a request's answer, through the orchestrator's reserved
-channel), the gestures of a screen (the same channel), `forge cancel` (a whole ticket; `--yes` skips its question, for a
+channel), the gestures of a screen (the same channel; `forge ticket new` the only one that creates a ticket), `forge cancel` (a whole ticket; `--yes` skips its question, for a
 screen that asked the human itself) and `forge sync` (the merged pull
 requests, through the same channel) are the only commands of the machine
 that change a ticket. No status is set from the machine, and nothing

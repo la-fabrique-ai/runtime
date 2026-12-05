@@ -42,6 +42,9 @@ export interface Connector {
     description: string;
     priority?: 0 | 1 | 2 | 3 | 4;
     repositories: Repo[];
+    // L'identifiant du geste d'un écran et le nom donné (décision 96).
+    gesture?: string | null;
+    by?: string | null;
   }): Promise<Ticket>;
   setTicketStatus(a: { id: string; status: TicketStatus }): Promise<Ticket>;
   createSubtask(a: {

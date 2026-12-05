@@ -106,7 +106,7 @@ request. The file belongs to the orchestrator's user, mode `0600`.
 mkdir -p /tmp/tickets
 echo '{"op":"createTicket","args":{"title":"Try it","description":"","repositories":[{"name":"api","base":"main"}]}}' \
   | node cli/markdown-adapter.ts /tmp/tickets
-# {"ok":true,"result":{"id":"T-1","title":"Try it","description":"","status":"todo","priority":0,"repositories":[{"name":"api","base":"main"}],"updatedAt":"2026-12-03T08:43:15.425Z"}}
+# {"ok":true,"result":{"id":"T-1","title":"Try it","description":"","status":"todo","priority":0,"repositories":[{"name":"api","base":"main"}],"updatedAt":"2026-12-03T08:43:15.425Z","gesture":null,"createdBy":null}}
 ```
 
 It reads one line, calls `serveLine` (`cli/lib/tickets/protocol.ts`) on the
@@ -120,7 +120,8 @@ must be updated before forge is, or the orchestrator can read no ticket. The
 fields and records an older adapter lacks: `updatedAt`, a request's `at`, a
 comment's `subtask`, a sub-task's `title` and the runs (lot 3); a request's
 `context`, `revision`, `answeredAt` and `answeredBy`, a comment's `gesture`
-and `by`, the preparation and the versions (lot 4).
+and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
+`createdBy` (a ticket created from a screen).
 
 **Ticket**
 
@@ -133,6 +134,8 @@ and `by`, the preparation and the versions (lot 4).
 | `priority` | integer 0 to 4: 1 the most urgent, 4 the least, 0 none |
 | `repositories` | list of `{name, base}`: `name` matches `^[A-Za-z0-9._-]+$` (not starting with `-`); `base` is a branch name (`main`), or `stack:<ticket id>` (the top of another ticket's stack) |
 | `updatedAt` | string, an ISO 8601 date: the time of the ticket's last change, as your manager keeps it (a change of the ticket itself, or of what it holds: a sub-task, a request, a comment, a mission file, a run) |
+| `gesture` | string or `null`: the identifier of the screen's gesture that created it, 1 to 64 characters of `[A-Za-z0-9._-]`; `null` for a ticket not created by a screen. forge finds a ticket by it, to create it once |
+| `createdBy` | string or `null`: the name the screen gave, one line of 64 bytes at most without control characters; `null` when none was given |
 
 **Sub-task**
 
@@ -256,7 +259,7 @@ and why.
 
 | `op` | `args` | `result` |
 |---|---|---|
-| `createTicket` | `{title, description, priority?: 0-4, repositories: [{name, base}…]}` | the new Ticket, status `todo`, priority 0 when none is given |
+| `createTicket` | `{title, description, priority?: 0-4, repositories: [{name, base}…], gesture?, by?}` | the new Ticket, status `todo`, priority 0 when none is given; `gesture` and `createdBy` (from `by`) `null` when not given, and kept through every later write |
 | `setTicketStatus` | `{id, status}` | the Ticket |
 | `createSubtask` | `{ticket, repository, position, rank, kind, fixes?, title, text}` | the new Subtask: status `ready`, `reason`, `branch` and `pr` null. `fixes` is given for a `fix`, and only for a `fix`; it names a sub-task of the same ticket. `title` is one line, not empty |
 | `setSubtaskStatus` | `{id, status, reason?: "rebase"}` | the Subtask; `reason` is set when given, cleared (`null`) when not |

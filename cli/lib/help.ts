@@ -45,6 +45,8 @@ Work
                                     Answer a question of the Pilot on a ticket prepared on a screen
 
 Prepare a ticket on a screen (each takes --by <name>, --json and --host <name>)
+  ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>]
+                                    Create a todo ticket; --repository when the project declares several
   prepare <ticket>                  Open a todo ticket for the screen: the Pilot interviews you by questions
   ticket note <ticket> --body-file <file> --gesture <id>
                                     Add a precision to the ticket
@@ -57,11 +59,12 @@ Prepare a ticket on a screen (each takes --by <name>, --json and --host <name>)
                                     Approve the last version; the split's approval launches the ticket
   ticket <id> revision <spec|split> <n> [--json]
                                     One version of the spec or the split, whole
-  retry <ticket> [--host <name>]    The orchestrator tries a stuck ticket again at its next turn (forge tickets
+  retry <ticket> [--by <name>] [--json] [--host <name>]
+                                    The orchestrator tries a stuck ticket again at its next turn (forge tickets
                                     says why it is stuck)
-  cancel <ticket> [--yes] [--host <name>]
+  cancel <ticket> [--yes] [--by <name>] [--json] [--host <name>]
                                     Cancel a ticket (asks first; --yes: confirmed elsewhere, no question): its
-                                    executor is released, its branches stay
+                                    executor is released, its branches stay; --json needs --yes
   team status [--json] [--host <name>]
                                     Each container: its mission, its session, the orchestrator's state
 

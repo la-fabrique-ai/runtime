@@ -6,17 +6,22 @@
 // never in an argv. The host answers one JSON line (--json prints it as it
 // is); a refusal by phase or by a stale version carries its code to the
 // diagnostic (decision 89).
+//
+// `forge ticket new` creates a ticket (decisions 96 and 97): no ticket id in
+// the request; the host's line names the ticket created.
 import { readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../context.ts";
 import { GestureRefused, isDiagnostic, UsageError } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
 import { remoteExec } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
-import { isGesture, isLabel, isTicketId } from "../tickets/model.ts";
+import { isBranchBase, isGesture, isLabel, isRepoName, isTicketId } from "../tickets/model.ts";
 
-export type GestureKind = "prepare" | "note" | "tell" | "spec-request" | "request-change" | "approve";
+export type GestureKind = "prepare" | "note" | "tell" | "spec-request" | "request-change" | "approve" | "new";
 export type GestureOptions = {
   host?: string; json?: boolean; by?: string; gesture?: string; revision?: string; bodyFile?: string; accept?: boolean;
+  // forge ticket new.
+  title?: string; repository?: string; base?: string;
 };
 
 const USAGES: Record<GestureKind, string> = {
@@ -26,7 +31,14 @@ const USAGES: Record<GestureKind, string> = {
   "spec-request": "forge spec request <ticket> [--by <name>] [--json]",
   "request-change": "forge request-change <ticket> <spec|split> --revision <r> --body-file <file> --gesture <id> [--by <name>] [--json]",
   approve: "forge approve <ticket> <spec|split> --revision <r> [--by <name>] [--json]",
+  new: "forge ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>] [--by <name>] [--json]",
 };
+
+// A title, one line (the channel bounds its length).
+function titleOf(v: string | undefined, usage: string): string {
+  if (v === undefined || v.trim() === "" || /[\r\n]/.test(v)) throw new UsageError(`--title takes one line: ${usage}`);
+  return v;
+}
 
 // A text of the human, read whole from its file.
 export function bodyOf(file: string | undefined, usage: string): string {
@@ -59,6 +71,15 @@ function gestureOf(v: string | undefined, usage: string): string {
 
 function requestOf(kind: GestureKind, args: string[], opts: GestureOptions): Record<string, unknown> {
   const usage = USAGES[kind];
+  if (kind === "new") {
+    if (args.length > 0) throw new UsageError(usage);
+    if (opts.repository !== undefined && !isRepoName(opts.repository)) throw new UsageError(`--repository takes a repository name: ${usage}`);
+    if (opts.base !== undefined && (!isBranchBase(opts.base) || opts.base.startsWith("stack:"))) throw new UsageError(`--base takes a branch name: ${usage}`);
+    return {
+      op: "new", title: titleOf(opts.title, usage), text: bodyOf(opts.bodyFile, usage), gesture: gestureOf(opts.gesture, usage),
+      ...(opts.repository === undefined ? {} : { repository: opts.repository }), ...(opts.base === undefined ? {} : { base: opts.base }), ...byOf(opts.by),
+    };
+  }
   const twoArgs = kind === "request-change" || kind === "approve";
   const [id, file, ...rest] = args;
   if (!isTicketId(id) || rest.length > 0 || (twoArgs ? file !== "spec" && file !== "split" : file !== undefined)) throw new UsageError(usage);
@@ -78,7 +99,11 @@ function requestOf(kind: GestureKind, args: string[], opts: GestureOptions): Rec
 }
 
 // What the host's line says, in one sentence.
-function said(r: Record<string, unknown>): string {
+function said(op: unknown, r: Record<string, unknown>): string {
+  const again = r.already === true;
+  if (op === "new") return `${r.ticket}: ${again ? "already created by this gesture" : "created, todo"}.`;
+  if (op === "cancel") return `${r.ticket}: ${again ? "already cancelled" : "cancelled"}.`;
+  if (op === "retry") return `${r.ticket}: ${again ? "nothing was waiting" : "the orchestrator tries again at its next turn"}.`;
   const pilot = r.pilot === "told" ? "; the Pilot was told" : r.pilot === "started" ? "; the Pilot's session was started and told" : "";
   return `${r.ticket}: ${r.already === true ? "already done" : "done"}, phase ${typeof r.phase === "string" ? r.phase : "none"}${pilot}.`;
 }
@@ -107,8 +132,9 @@ export async function sendGesture(ctx: Context, hostName: string | undefined, re
   } catch {
     throw new ForgeError(`${host.name} answered something that is not a gesture's answer`);
   }
-  if (v.version !== 1 || v.ticket !== req.id || typeof v.already !== "boolean") throw new ForgeError(`${host.name} answered something that is not a gesture's answer`);
-  ctx.out(json ? raw : printableText(said(v)));
+  const ticketOk = req.op === "new" ? isTicketId(v.ticket) : v.ticket === req.id;
+  if (v.version !== 1 || !ticketOk || typeof v.already !== "boolean") throw new ForgeError(`${host.name} answered something that is not a gesture's answer`);
+  ctx.out(json ? raw : printableText(said(req.op, v)));
   return 0;
 }
 

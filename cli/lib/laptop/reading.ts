@@ -25,6 +25,8 @@ export type TicketLine = {
   repositories?: string[];
   // Its last change, and since when it waits for the human (#240, lot 3): absent from an older host.
   updatedAt?: string | null; waitingSince?: string | null;
+  // The name the screen that created it gave (decision 96); absent from an older host.
+  createdBy?: string | null;
   // A ticket prepared on a screen (lot 4): its phase until its launch, and who owes the next step; absent from an older host.
   preparing?: string | null; pilot?: PilotLine | null;
 };
@@ -48,7 +50,10 @@ export type TicketsReply = { version: 1; tickets: TicketLine[]; problems: string
 export type TicketWhole = {
   version: 1;
   // `updatedAt`: absent from an older host.
-  ticket: { id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[]; updatedAt?: string | null };
+  ticket: {
+    id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[]; updatedAt?: string | null;
+    createdBy?: string | null;
+  };
   held: boolean; lastQa: "ok" | "ko" | null;
   // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
   awaits?: string | null; waitingSince?: string | null;
@@ -170,7 +175,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
   baseOk(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
-  awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) &&
+  awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) && (t.createdBy === undefined || strOrNull(t.createdBy)) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
@@ -187,7 +192,8 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   const bad = () => new ForgeError(`${host.name} answered something that is not a ticket`);
   const t = v.ticket;
   if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
-    !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base)) || !dateOk(t.updatedAt)) throw bad();
+    !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base)) || !dateOk(t.updatedAt) ||
+    !(t.createdBy === undefined || strOrNull(t.createdBy))) throw bad();
   if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&

@@ -152,6 +152,14 @@ the Pilot's terminal, as above; `forge prepare T-1` opens it for the screen.
 Nothing below applies to a ticket opened in the terminal, and a ticket
 opened for the screen refuses `forge pilot` until it is launched.
 
+A screen can create the ticket too, without a brief and without the Pilot:
+`forge ticket new --title "Export the cart" --body-file request.md --gesture
+<id>` creates a `todo` ticket, priority 0, on the repository's default
+branch (`--base` for another, `--repository` when the project declares
+several). The host checks the base first, as for an import. The screen
+chooses the gesture id: sent twice, the gesture creates one ticket. Nobody is
+woken: `forge prepare` or `forge pilot` opens it next.
+
 `forge prepare T-1` sets the ticket `spec`, gives it a **preparation** in its
 first phase, `interview`, brings the Pilot's clones up to date from the
 host's mirrors (without your key: keep them fresh with a deploy key or
@@ -195,7 +203,10 @@ note; then the spec, or each sub-task after a line `=== item <k>`), the
 Pilot's questions as requests without a `subtask` (their `context` in the
 header, the time and name of the last answer in `requests/<n>.answered.md`),
 and your texts as comments of author `human` (kind `detail`, `message` or
-`change-request`, with their `gesture` and `by`).
+`change-request`, with their `gesture` and `by`). A ticket created by
+`forge ticket new` has two more header lines in `ticket.md`, `gesture` and
+`created-by` (the name given by `--by`); a ticket created otherwise has
+neither.
 
 ## Questions
 

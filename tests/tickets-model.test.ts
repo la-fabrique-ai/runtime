@@ -17,6 +17,8 @@ const ticket = {
   priority: 2,
   repositories: [{ name: "web", base: "main" }],
   updatedAt: "2026-12-03T10:00:00.000Z",
+  gesture: null,
+  createdBy: null,
 };
 
 test("isTicketId", () => {

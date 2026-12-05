@@ -45,6 +45,17 @@ export function conformance(
     assert.equal(below.priority, 0, "no priority given is 0");
   });
 
+  it("a ticket created by a screen keeps its gesture and its name, through every read; another has null (decision 96)", async (c) => {
+    const plain = await newTicket(c);
+    const t = await newTicket(c, { gesture: "new-1", by: "Ana" });
+    assert.deepEqual([plain.gesture, plain.createdBy, t.gesture, t.createdBy], [null, null, "new-1", "Ana"]);
+    assert.deepEqual(await c.getTicket({ id: t.id }), t);
+    const listed = (await c.listTickets({})).tickets.find((x) => x.id === t.id)!;
+    assert.deepEqual([listed.gesture, listed.createdBy], ["new-1", "Ana"]);
+    const moved = await c.setTicketStatus({ id: t.id, status: "cancelled" });
+    assert.deepEqual([moved.gesture, moved.createdBy], ["new-1", "Ana"]);
+  });
+
   it("listTickets: priority 1 to 4, then 0, then the id's number; a status filter keeps only those", async (c) => {
     const made: Ticket[] = [];
     for (const priority of [0, 3, 1, 3, 4, 0] as const) made.push(await newTicket(c, { priority }));

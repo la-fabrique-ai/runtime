@@ -99,7 +99,12 @@ const HUMAN_VERBS: VerbSet = {
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
   approve: { need: ["id", "file", "revision"], may: ["by"] },
+  // Créer un ticket depuis un écran (décisions 96 et 97) : aucun id, le geste le reconnaît.
+  new: { need: ["title", "text", "gesture", "repository"], may: ["base", "by"] },
 };
+// `cancel` et `retry` prennent le nom d'un écran sans le garder (décision 98).
+HUMAN_VERBS.cancel = { need: ["id"], may: ["by"] };
+HUMAN_VERBS.retry = { need: ["id"], may: ["by"] };
 // `answer` répond aussi à une question du Pilote : par un texte ou sa proposition
 // (`accept`), sur la révision que l'écran a vue.
 HUMAN_VERBS.answer = { need: ["id", "request"], may: ["text", "accept", "revision", "by"] };
@@ -491,6 +496,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
+            // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
+            createdBy: t.createdBy,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -673,14 +680,18 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return proposeSplit(d, ticketId(req.id), req.subtasks, req.note);
     case "cancel": {
       // Le geste de l'humain (forge cancel) : de tout statut sauf `done`. Ses
-      // branches, ses pull requests et ses liens de brief restent.
+      // branches, ses pull requests et ses liens de brief restent. Il répond
+      // comme un geste (décision 98), sans jamais réveiller le Pilote.
       const id = ticketId(req.id);
+      label(req.by, "cancel");
       const t = await tickets.getTicket({ id });
-      if (t.status === "done") throw new ChannelError(`${id} is done`);
+      if (t.status === "done") throw new ChannelError(`${id} is done`, "phase");
       if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
       d.log(`cancel ${id}`);
-      return { ok: true };
+      return { ok: true, already: t.status === "cancelled", phase: await phaseOf(tickets, id), wake: false };
     }
+    case "new":
+      return newTicket(d, req);
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
@@ -693,9 +704,13 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "retry": {
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
+      label(req.by, "retry");
       const cleared = d.retry(id);
       d.log(`retry ${id}: ${cleared} wait${cleared === 1 ? "" : "s"} forgotten`);
-      return { ok: true, cleared };
+      // `already` : rien n'attendait (décision 98).
+      // Un id inconnu reste « rien n'attendait », comme avant : sa phase est null.
+      const phase = await phaseOf(tickets, id).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
+      return { ok: true, cleared, already: cleared === 0, phase, wake: false };
     }
     default:
       return { ok: true, problems: d.problems().map(problemText) };
@@ -1085,6 +1100,37 @@ async function gestureReply(tickets: Connector, id: string, extra: Record<string
   return { ok: true, ...extra, phase: prep?.phase ?? null, wake };
 }
 
+// La phase de la préparation d'un ticket, ou null.
+const phaseOf = async (tickets: Connector, id: string): Promise<PreparationPhase | null> => (await tickets.getPreparation({ ticket: id }))?.phase ?? null;
+
+// `new` (décisions 96 et 97) : un ticket qui porte déjà ce geste, de tout
+// statut, est rendu sans rien créer ; sinon la base vérifiée par l'hôte comme
+// pour une importation, puis le ticket créé `todo`, priorité 0. Personne n'est
+// réveillé : un ticket `todo` attend forge prepare ou forge pilot.
+async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const title = req.title;
+  if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
+    throw new ChannelError(`new: title must be one line of at most ${TITLE_MAX} bytes`);
+  }
+  const body = text(req.text, "new: text");
+  const gesture = gestureId(req.gesture, "new");
+  const by = label(req.by, "new");
+  if (!isRepoName(req.repository)) throw new ChannelError("new: repository must be a repository name");
+  const base = req.base ?? null;
+  // Une pile d'un autre ticket (stack:) n'est pas une base qu'un écran donne.
+  if (base !== null && (!isBranchBase(base) || base.startsWith("stack:"))) throw new ChannelError("new: base must be a branch name");
+  const reply = (ticket: string, already: boolean): ChannelReply => ({ ok: true, ticket, already, phase: null, wake: false });
+  const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
+  if (mine !== undefined) return reply(mine.id, true);
+  const checked = await checkedBase(hostOf(d), req.repository, base);
+  const t = await tickets.createTicket({
+    title, description: body, priority: 0, repositories: [{ name: req.repository, base: checked }], gesture, ...given(by),
+  });
+  d.log(`new ${t.id}: ${req.repository} on ${checked}`);
+  return reply(t.id, false);
+}
+
 // `prepare` : un ticket `todo` passe `spec` avec une préparation en `interview`.
 // Déjà préparé : rejoué (son statut posé s'il ne l'a pas été).
 async function prepareGesture(d: ChannelDeps, id: string, by: string | null): Promise<ChannelReply> {
@@ -1355,6 +1401,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
 // entre-temps. La base n'a pas de verrou : `setPreparation` et `answerRequest`
 // lisent puis réécrivent.
 const lanes = new Map<string, Promise<void>>();
+const NEW_LANE = " new";
 async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
   if (key === null) return fn();
   const before = lanes.get(key) ?? Promise.resolve();
@@ -1376,7 +1423,10 @@ export async function handleChannel(d: ChannelDeps, line: string, verbs: Channel
   try {
     if (Buffer.byteLength(line, "utf8") > CHANNEL_LINE_MAX) throw new ChannelError(`the request is longer than ${CHANNEL_LINE_MAX} bytes`);
     const { op, req } = parse(line, verbs === "human" ? HUMAN_VERBS : VERBS);
-    return await inTurn(typeof req.id === "string" ? req.id : null, () => run(d, op, req));
+    // `new` n'a pas encore de ticket : toutes les créations passent par une file à
+    // elles (décision 97), d'une clé qu'aucun id de ticket ne prend.
+    const lane = op === "new" ? NEW_LANE : typeof req.id === "string" ? req.id : null;
+    return await inTurn(lane, () => run(d, op, req));
   } catch (e) {
     if (e instanceof ChannelError && e.code !== undefined) {
       return { ok: false, error: e.message, code: e.code, ...(e.current === undefined ? {} : { current: e.current }) };
