@@ -2398,6 +2398,7 @@ export default class Console extends View {
       // only remembered is never taken back, and none is kept once the last server left.
       const offered = this.servers();
       if (!offered.some((project) => project.host === this.project)) this.project = offered.find((project) => project.reachable)?.host ?? offered[0]?.host;
+      this.leavePilot();
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
@@ -2547,7 +2548,13 @@ export default class Console extends View {
     cx.notify();
   }
 
+  /** Whether a line still drawn may be followed: its server is still offered, and is the one chosen on the rail if any. */
+  within(host: string | undefined): boolean {
+    return !host || (this.offered(host) && onServer(this.serverNow(), host));
+  }
+
   open(key: string, cx: Context, host?: string) {
+    if (!this.within(host)) return void cx.notify(); // a line drawn before its server left or another was chosen
     const turn = ++this.opens;
     this.page = "request";
     this.requested = key;
@@ -3262,8 +3269,8 @@ export default class Console extends View {
       .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#9AA2AD").child("Chargement…")))
       .child(v_flex().id("projects").flex_1().min_h_0().w_full().gap(4).overflow_y_scrollbar().children((state === "list" || state === "single" ? projects : []).flatMap(({ project, index }) => {
         const mine = (this.missions ?? []).filter((mission) => (mission.host ?? "") === project.host || (!this.projects?.length));
-        // The project on screen: the one of the ticket shown, or the one whose own page is shown.
-        const on = shown === project.host && all.length > 1 && (this.page === "request" || (own() && this.page !== "inbox"));
+        // The project whose own page (or a ticket opened from it) is shown; never lit with a general entry.
+        const on = shown === project.host && all.length > 1 && own() && this.page !== "inbox";
         const up = this.hostUp(project);
         const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
         const issues = this.issueCount(project.host);
@@ -3444,6 +3451,25 @@ export default class Console extends View {
   }
 
   /** Pilot's tab: its live terminal in the page area, beside the side menu, under the tab strip. */
+  /**
+   * Pilot's page on screen is the one of a server the window no longer offers: the Pilot of the project now on screen
+   * takes its place (its own terminal and chat), or the console's page when it has none. Nothing typed goes to the one that left.
+   */
+  leavePilot() {
+    if (this.part !== "page" || shared("console.tab") !== "pilot") return;
+    if (!this.projects?.length) return; // an engine without projects: its only Pilot
+    const shown = layout();
+    const mounted = pilotInLayout(shown);
+    const open = terminals();
+    // Still offered: the terminal mounted is the Pilot of a server offered, and so is the host of its chat.
+    const offered = this.servers().filter((project) => pilotAddress(open, pilotOfHost(project.host)) === mounted);
+    if (!mounted || (offered.length && (!hostInLayout(shown) || offered.some((project) => project.host === hostInLayout(shown))))) return;
+    const host = this.hostOnScreen();
+    const address = pilotAddress(terminals(), pilotOfHost(host));
+    if (address) this.openPilot(address, `Pilot · ${this.projectName(host) || host || ""}`);
+    else this.showConsoleTab();
+  }
+
   openPilot(address: string, title: string) {
     if (!this.part) return this.showTerminal(address, title); // the console alone in its layout: a window over it
     const engine = (props() as { engine: string }).engine;
@@ -4920,12 +4946,12 @@ export default class Console extends View {
     return div().px(12).py(13).text_size(15).text_color(color).child(text);
   }
 
-  list(id: string, title: string, rows: NativeElement[] | undefined, error: string, empty: string, action?: NativeElement, problems: readonly string[] = []): NativeElement {
+  list(id: string, title: string, rows: NativeElement[] | undefined, error: string, empty: string, action?: NativeElement, problems: readonly string[] = [], pending = false): NativeElement {
     // Forge's problems with the list come first, whether or not the list has rows.
     const said = listProblems(problems).map((problem) => this.note(problem, "#F1C25B"));
     const body = error ? [this.note(error, "#F1C25B")]
-      : !rows ? [this.note("Chargement…")]
-      : rows.length === 0 ? [...said, this.note(empty)] : [...said, ...rows];
+      : !rows ? [...said, this.note("Chargement…")]
+      : rows.length === 0 ? [...said, this.note(pending ? "Chargement…" : empty)] : [...said, ...rows, ...(pending ? [this.note("Chargement…")] : [])];
     // The page header says the page's name: the card has a heading only when it says something else.
     return this.card().px(24).py(22)
       .when(title !== "" || action !== undefined, (el) => el.child(h_flex().h(40).flex_none().items_center().justify_between().mb(24)
@@ -4945,18 +4971,27 @@ export default class Console extends View {
    * The lists a page shows, and whether their host is up: the chosen project's, or every shown project's together
    * (read as soon as one answered; a server that could not be read is said with the list's problems, by its alias).
    */
-  chosenLists(): { lists: HostLists | undefined; up: boolean } {
+  chosenLists(): { lists: HostLists | undefined; up: boolean; pending?: boolean } {
+    // The inventory is known and offers no server any more: nothing to list, and nothing being read.
+    if (this.projects?.length && !this.servers().length) return { up: true, lists: { issues: [], issuesError: "", issuesProblems: [], missions: [], missionsError: "", missionsProblems: [] } };
     if (!this.everyProject()) {
       const project = this.projects?.find((one) => one.host === this.project);
       return { lists: this.hostLists.get(this.project ?? ""), up: project ? this.hostUp(project) : true };
     }
     const shown = this.servers().filter((project) => onServer(this.serverNow(), project.host));
     const each = shown.map((project) => [project.host, this.hostLists.get(project.host)] as const);
-    const issues = each.some(([, one]) => one?.issues) ? each.flatMap(([, one]) => one?.issues ?? []) : null;
-    const missions = each.some(([, one]) => one?.missions) ? each.flatMap(([, one]) => one?.missions ?? []) : null;
+    // A server whose last reading failed gives no row (as on its own page); one not read yet keeps the list unfinished:
+    // its rows so far are shown, never counted as the whole nor read as an empty list.
+    const rows = <T,>(list: (one: HostLists) => T[] | null, error: (one: HostLists) => string) => {
+      const read = each.flatMap(([, one]) => one && !error(one) ? list(one) ?? [] : []);
+      const waiting = each.some(([, one]) => !one || (!list(one) && !error(one)));
+      return { rows: waiting && !read.length ? null : read, waiting };
+    };
+    const { rows: issues, waiting: issuesWaiting } = rows((one) => one.issues, (one) => one.issuesError);
+    const { rows: missions, waiting: missionsWaiting } = rows((one) => one.missions, (one) => one.missionsError);
     const failed = (kind: "issuesError" | "missionsError") => each.flatMap(([host, one]) => one?.[kind] ? [`${host}: ${one[kind]}`] : []);
     const whole = (kind: "issuesError" | "missionsError") => each.length > 0 && each.every(([, one]) => one?.[kind]) ? failed(kind).join(" · ") : "";
-    return { up: shown.some((project) => this.hostUp(project)), lists: {
+    return { up: shown.some((project) => this.hostUp(project)), pending: issuesWaiting || missionsWaiting, lists: {
       issues, missions, issuesError: whole("issuesError"), missionsError: whole("missionsError"),
       issuesProblems: [...(whole("issuesError") ? [] : failed("issuesError")), ...each.flatMap(([, one]) => one?.issuesProblems ?? [])],
       missionsProblems: [...(whole("missionsError") ? [] : failed("missionsError")), ...each.flatMap(([, one]) => one?.missionsProblems ?? [])],
@@ -4965,12 +5000,12 @@ export default class Console extends View {
 
   /** The name over a list: the project's, or the server chosen on the rail when the list is every project's. */
   listName(): string {
-    return this.everyProject() ? "" : this.projectName(this.project);
+    return this.everyProject() || !this.servers().some((project) => project.host === this.project) ? "" : this.projectName(this.project);
   }
 
   /** What a row says on its right: its state, after its project when the list is every project's. */
   rowSide(host: string | undefined, state: string): string {
-    return this.everyProject() ? pageLine(this.projectName(host), [state]) : state;
+    return this.scope === "all" && this.servers().length > 1 ? pageLine(this.projectName(host), [state]) : state;
   }
 
   /** A small label of the Inbox, as V4's pills: red for what blocks, amber for what is asked, green for what closes. */
@@ -5002,6 +5037,7 @@ export default class Console extends View {
         .child(h_flex().flex_none().gap(6)
           .child(button(`inbox-open-${item.id}`, item.issueKey, false, (cx) => this.open(item.issueKey, cx, item.host)))
           .when(address !== undefined, (el) => el.child(button(`inbox-pilot-${item.id}`, "Voir Pilot", true, (cx) => {
+            if (!this.within(item.host)) return void cx.notify();
             if (item.host) this.project = item.host; // Pilot's page is the one of the project on screen
             this.carryOut({ kind: "pilot" }, cx);
           })))));
@@ -5034,27 +5070,27 @@ export default class Console extends View {
   }
 
   issuesPage(): NativeElement[] {
-    const { lists, up } = this.chosenLists();
+    const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "issues", up);
     const issues = list.rows;
     const missions = lists?.missions;
     // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
-      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(issues, list.error, "issue", "issues"), countLine(missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending ? null : issues, list.error, "issue", "issues"), countLine(pending ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
       this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
-        list.error, "Aucune issue ouverte", newTicket, list.problems),
+        list.error, "Aucune issue ouverte", newTicket, list.problems, pending),
     ];
   }
 
   developmentPage(): NativeElement[] {
-    const { lists, up } = this.chosenLists();
+    const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "missions", up);
     const missions = list.rows;
     return [
-      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(missions, list.error, "mission en cours", "missions en cours")]))),
+      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(pending ? null : missions, list.error, "mission en cours", "missions en cours")]))),
       this.list("missions", "", missions?.map((mission) =>
-        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems),
+        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems, pending),
     ];
   }
 

@@ -4554,3 +4554,90 @@ test("the first server installed: what was read without an alias is dropped, a t
   await flush();
   assert.equal(page.inbox().length, 0);
 });
+
+test("the Pilot on screen of a server that left: the Pilot of the project now shown takes its place, nothing typed goes to the one that left", async () => {
+  const h = harness();
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
+  let tree: unknown = null;
+  const selects: any[] = [];
+  H.terminals = () => [{ address: "forge-a-control/t1", name: "agent", state: "live" }, { address: "forge-b-control/t1", name: "agent", state: "live" }];
+  H.layout = () => tree;
+  H.run = (action: string, payload: any) => { if (action === "layout.set") tree = payload.layout; if (action === "layout.select") selects.push(payload); return null; };
+  const page = twoServers(h, "page");
+  h.act(page, () => page.carryOut({ kind: "pilot" }, h.cx));
+  assert.deepEqual([pilotInLayout(tree), h.store.get("console.tab")], ["forge-a-control/t1", "pilot"]);
+  // A leaves while its Pilot is on screen: B's terminal is the one mounted, with B's name and B as the target told.
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-b", name: "B", reachable: true }] } : new Promise(() => {});
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  assert.deepEqual([pilotInLayout(tree), page.hostOnScreen(), h.store.get("console.tab")], ["forge-b-control/t1", "forge-b", "pilot"]);
+  h.act(page, () => h.draw(page));
+  assert.deepEqual([(h.store.get("console.state") as any).pilotHost, (h.store.get("console.state") as any).pilotName], ["forge-b", "B"]);
+  // The last server leaves: the console's page comes back, no Pilot stays in front.
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [] } : new Promise(() => {});
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  assert.equal(h.store.get("console.tab"), "console");
+  assert.equal(selects.at(-1)?.child, "console-content");
+});
+
+test("Pilote then Inbox, sent before the page took either: the Inbox is the page and the console is the tab in front", () => {
+  const h = harness();
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
+  let tree: unknown = null;
+  const runs: any[] = [];
+  H.terminals = () => [{ address: "forge-a-control/t1", name: "agent", state: "live" }];
+  H.layout = () => tree;
+  H.run = (action: string, payload: any) => { if (action === "layout.set") tree = payload.layout; runs.push([action, payload?.child]); return null; };
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h, "page");
+  h.act(page, () => h.draw(page));
+  const nav = h.view({ part: "nav" }) as any;
+  h.act(nav, () => { h.click(nav, "nav-pilot"); h.click(nav, "nav-inbox"); });
+  h.act(page, () => page.takeCommand(h.cx));
+  assert.deepEqual([page.page, h.store.get("console.tab")], ["inbox", "console"]);
+  assert.deepEqual(runs.filter(([action]) => action === "layout.select").at(-1), ["layout.select", "console-content"]);
+});
+
+test("a line still drawn is not followed once its server left or another was chosen; every project's list is honest while it is read", async () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.page = "issues";
+  h.draw(page);
+  // The row of A, clicked after B was chosen on the rail, then after A left the inventory.
+  page.server = "forge-b"; page.project = "forge-b";
+  page.open("T-2", h.cx, "forge-a");
+  assert.deepEqual([page.page, page.hostOnScreen()], ["issues", "forge-b"]);
+  page.server = null; page.freshHosts = ["forge-b"];
+  page.open("T-2", h.cx, "forge-a");
+  assert.equal(page.page, "issues");
+  page.freshHosts = ["forge-a", "forge-b"]; page.project = "forge-a";
+  // One server answered an empty list, the other has not answered: neither « 0 » nor « aucune ».
+  page.listsOf("forge-a").issues = []; page.listsOf("forge-b").issues = null;
+  let drawn = textIn(h.draw(page));
+  assert.match(drawn, /issues : lecture en cours/);
+  assert.match(drawn, /Chargement…/);
+  assert.doesNotMatch(drawn, /Aucune issue ouverte|0 issues/);
+  // One in error while the other is read: the error known is said, with its alias.
+  page.listsOf("forge-a").issues = null; page.listsOf("forge-a").issuesError = "ne répond pas";
+  assert.match(textIn(find(h.draw(page), "issues")), /forge-a: ne répond pas[\s\S]*Chargement…/);
+  // A reading that fails after one that succeeded: its older rows are no longer listed nor counted.
+  page.listsOf("forge-a").issues = [{ key: "T-1", host: "forge-a", title: "Un", status: "todo" }];
+  page.listsOf("forge-b").issues = [{ key: "T-9", host: "forge-b", title: "Neuf", status: "todo" }];
+  drawn = textIn(h.draw(page));
+  assert.match(drawn, /forge-a: ne répond pas/);
+  assert.match(drawn, /1 issue\b/);
+  assert.doesNotMatch(textIn(find(h.draw(page), "issues")), /T-1/);
+  // A ticket opened from every project's list: Development alone is lit, not its project's line too.
+  page.listsOf("forge-a").issuesError = "";
+  page.open("T-9", h.cx, "forge-b");
+  const lit = (el: any) => el.bg === "#2A2B5E";
+  const shown = h.draw(page);
+  assert.deepEqual([page.page, lit(find(shown, "nav-development")), lit(find(shown, "project-1"))], ["request", true, false]);
+  // The last server left: the lists are empty, not loading for ever, and no project is named over them.
+  page.page = "issues"; page.freshHosts = []; page.project = undefined;
+  drawn = textIn(h.draw(page));
+  assert.match(drawn, /Aucune issue ouverte/);
+  assert.doesNotMatch(drawn, /Chargement…|· 0 issues|^A /);
+});
