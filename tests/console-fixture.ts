@@ -112,6 +112,10 @@ else if (cmd === "briefs" && a === "show" && rest.length === 4 && rest[3] === "-
   if (!fs.existsSync(file("brief-" + b))) process.exit(1);
   console.log(JSON.stringify(read("brief-" + b)));
 }
+else if (cmd === "cancel" && rest.length === 3 && b === "--yes") {
+  if (fs.existsSync(home + "/refuse-cancel")) process.exit(1);
+  console.log(a + ": cancelled.");
+}
 else if (cmd === "retry" && rest.length === 2) {
   if (fs.existsSync(home + "/refuse-retry")) process.exit(1);
   console.log("The orchestrator tries again at its next turn.");

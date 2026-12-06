@@ -1,6 +1,6 @@
 // Génère le schéma animé du README, steps.svg (anglais) et steps.fr.svg, à côté
 // de ce fichier : `node docs/assets/steps.mjs`. Le schéma fixe, architecture.svg,
-// est écrit à la main : une boîte ou un flux qui change se change dans les deux.
+// écrit à la main, n'est plus dans le README.
 // Pour relire une étape sans attendre l'animation, une image figée :
 // `node docs/assets/steps.mjs <en|fr> <sortie.svg> <étape 1..13>`.
 import { writeFileSync } from "node:fs";

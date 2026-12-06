@@ -62,24 +62,6 @@ Homebrew (Lima, Ansible, the GitHub CLI, to log in with `gh auth login`), then
 guides you to your first brief. Allow about an hour.
 [Every step](docs/install.md).
 
-## How it fits together
-
-<p align="center">
-  <img src="docs/assets/architecture.svg" alt="How Runtime fits together: your machine, the host VM and the isolated containers, with the seven numbered flows below" width="100%">
-</p>
-
-1. **Provision.** Your machine installs and hardens the host over SSH, with
-   Ansible. The host is a Lima VM on your machine, or a cloud or LAN machine.
-2. **Clone.** The host clones your repositories with your forwarded SSH
-   agent. Your key never leaves your machine.
-3. **Start.** The host starts the control container and the executors.
-4. **Dispatch.** The orchestrator hands each ready sub-task to a free executor.
-5. **Work.** Executors read the code from the read-only mirrors and commit
-   locally. They cannot push.
-6. **Fetch.** You bring their branches into your own clone to review them.
-7. **Ship.** Your machine signs the work and opens the pull requests. Nothing
-   else writes to GitHub.
-
 ## From brief to pull request
 
 ```
@@ -114,6 +96,7 @@ and what waits for you, `forge answer` replies to an agent's question, and
 | [Updating and release notes](docs/updating.md) | `forge update`, what changed |
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
 | [Reading tickets from your machine](docs/reading.md) | The `--json` output of `forge tickets`, `ticket`, `init` and the others |
+| [The console](docs/console.md) | Installing the Herdr App screen and following a ticket from the request to shipping |
 | [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
 | [ansible/README.md](ansible/README.md) | Provisioning a host by hand |
 

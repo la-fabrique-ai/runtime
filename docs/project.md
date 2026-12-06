@@ -171,7 +171,8 @@ back it up, with the folder.
 
 ### Import tasks from Le Studio
 
-A host with Markdown tickets can import tasks from one Studio backlog. The
+A host with Markdown tickets can import tasks from one Studio backlog, and
+send its own tickets there ([local tickets](#local-tickets-go-to-the-studio-too)). The
 orchestrator checks at startup and polls again 20 seconds after each completed
 pass. Each direct child of the selected epic whose type is `tache` and whose
 status category is `todo` or `in_progress` becomes one `todo` ticket. This
@@ -184,6 +185,43 @@ write access to this backlog to people you trust to supply that material.
 The ticket takes its title and description from Studio and its repository
 from the configuration. Studio priorities 4, 3, 2, 1 map
 to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
+
+From your computer, run:
+
+```sh
+forge connect studio --host forge-local
+```
+
+It asks for the instance's URL and an API token, nothing else. Use a token
+with the write scope: its owner needs permission to read the backlog, comment
+on tasks and transition their status. A read-only token still imports tasks
+and leaves publications pending; the command says so and asks first. The
+command checks the token against the Studio, takes the backlog when the token
+reads only one (otherwise you pick it), lists the backlog's open epics for you
+to pick, and takes the project's repository when there is only one. The host
+keeps the token in a private file next to its configuration (directory 0700,
+file 0600, outside every directory mounted in a container) and writes
+`project.tickets.studio`; then `forge team up` installs the token in the
+control container for `forge-orch`. The control must be able to reach the
+origin over HTTPS. `forge project` offers the same step, at the end of a first
+run and in its menu.
+
+Run `forge tickets --host forge-local`. Under normal network conditions a task
+added under the epic appears within a minute. Its branch comes from the
+repository's base on the host. The list also reports identity mismatches,
+unreadable eligible tasks, access failures, an unavailable base or a Studio
+quota. A quota diagnostic gives the wait in seconds. After at most one hour
+the import retries the interrupted request. A scan stops and reports a
+pagination problem after 1,000 pages if more remain.
+
+To change the token, the URL or the epic, run `forge connect studio` again and
+choose to change it. To disable the bridge, run it again and choose
+disconnect: this removes the `studio` member, the token file and the control
+container's credential.
+
+#### Set it up by hand
+
+The same settings, without the command:
 
 1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
    Studio token with the write scope. Its owner needs permission to read the backlog,
@@ -237,7 +275,7 @@ to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
    seconds. After at most one hour the import retries the interrupted request.
    A scan stops and reports a pagination problem after 1,000 pages if more remain.
 
-To rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
+By hand, to rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
 `studio` member and repeat step 3. This removes the control container's
 credential. Existing Markdown tickets retain their provenance. Back up the
 whole ticket base, including the hidden import receipts. If a receipt is
@@ -330,9 +368,30 @@ its new parent. Runtime reads the backlog statuses first and the current task
 category immediately before the PATCH. Studio offers no conditional status
 update. A human closure in that remaining interval can be overwritten.
 
-Only imported tickets have a destination. Publishing a ticket created in
-Markdown or by the Pilot would require creating its Studio item with
-`Idempotency-Key` and persisting the returned identity with the local ticket.
+#### Local tickets go to the Studio too
+
+A ticket created in Runtime (by the Pilot, from a screen with
+`forge ticket new`, or by hand) whose repository is the bridge's repository,
+and which is neither `done` nor `cancelled`, becomes a `tache` under the epic.
+Tickets of other repositories stay local. Before each read of the epic, the
+orchestrator creates up to 20 such tasks: the title (200 characters at most),
+the description (20,000 at most, through the same secret filter as the
+comments), the priority (forge 1 to 4 is Studio 4 to 1) and the first status
+of the matching category (`todo` for a `todo` ticket, `in_progress` for one
+already under way). The returned identity joins `ticket.md` as for an
+imported ticket, and phases, questions and answers are then published the
+same way.
+
+The creation command, with its `Idempotency-Key`, is saved in the hidden
+`.studio-exports/` folder before it is sent. After a lost answer the same
+command goes again and the Studio returns the same task; the epic is not read
+until then, so the new task is never imported as another ticket. A definite
+refusal (400, 403, 404, 413 or 422) creates nothing: the saved command goes
+and `forge tickets` reports it, with code `studio-import`, and the next pass
+tries again. A token without the write scope stops the exports of the pass at
+the first refusal. A 409 means the first task of that command was deleted:
+remove its file from `.studio-exports/` to create a new one. Keep
+`.studio-exports/` in the same backup as the ticket files.
 
 ### Executors have a `.env`
 

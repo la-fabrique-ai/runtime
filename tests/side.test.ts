@@ -66,8 +66,9 @@ test("team runs on both sides, each its own", () => {
 
 // start, resume, finish et attach, du modèle d'avant les projets, n'ont plus de
 // commande : aucun message ne les nomme comme s'ils existaient sur l'hôte.
+// `start` came back with another meaning: back to an installed forge (forge start, on the laptop).
 test("the commands of the pre-project model are unknown on both sides", () => {
-  for (const cmd of ["start", "resume", "finish", "attach"]) {
+  for (const cmd of ["resume", "finish", "attach"]) {
     requireSide(cmd, "laptop");
     requireSide(cmd, "host");
   }

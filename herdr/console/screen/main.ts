@@ -1682,6 +1682,11 @@ export function gestureOutcome(reply: Reply<Action>): "done" | "refused" | "unkn
   return reply.error.code === "outcome_unknown" || timedOut(reply) ? "unknown" : "refused";
 }
 
+/** A ticket done or cancelled has nothing left to close (the engine's labels, from-runtime.ts). */
+export function closedStatus(status: string): boolean {
+  return status === "Terminé" || status === "Annulé";
+}
+
 /** The discreet line under the projects when `projects.list` served the last aliases it saved. */
 export function projectsNote(stale: boolean): string {
   return stale ? "liste des projets : la dernière connue" : "";
@@ -1696,7 +1701,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -1717,7 +1722,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel") return data === null;
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
     // The mission as the contract writes it (`MissionDetail`), and the request asked as a whole `Request`.
@@ -1822,6 +1827,10 @@ export default class Console extends View {
   issueError = "";
   /** Why the operator's last gesture failed; shown in the composer. */
   requestError = "";
+  /** The ticket whose Close was pressed once (the next press confirms), or whose cancellation is on its way. */
+  closing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  /** Why the last Close failed, or that its result is not known; shown beside the button. */
+  closeError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -2374,6 +2383,8 @@ export default class Console extends View {
     this.issue = null;
     this.issueError = "";
     this.requestError = "";
+    this.closing = null;
+    this.closeError = "";
     this.detail = null;
     this.detailError = "";
     this.tab = "";
@@ -5949,7 +5960,8 @@ export default class Console extends View {
     const title = issue?.title ?? mission?.title;
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
-    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined)) : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
+    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined), this.closeControl(key, this.requestedHost, issue))
+      : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#8C93A6") => this.card().px(24).py(22).child(this.note(text, color));
     if (created && tab !== "request") {
       // The questions and the spec are local: they never wait for the tracker.
@@ -5966,6 +5978,50 @@ export default class Console extends View {
     }
     if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F2C14E" : "#8C93A6")];
     return [header, this.steps(created), this.requestBody(issue, created)];
+  }
+
+  /**
+   * Close, at the right of a ticket's header: a first press asks, the second cancels the ticket through forge cancel
+   * (the human's gesture, never Pilot's). Not drawn before the ticket is read, nor for a ticket already done or cancelled.
+   */
+  closeControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
+    const mine = this.closing && this.closing.key === key && this.closing.host === host ? this.closing : null;
+    const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
+        .border_color(warn ? "#8F6B1E" : "#2A2F40").bg(warn ? "#3A2E12" : "#161923").text_size(13.5).font_semibold()
+        .text_color(warn ? "#F2C14E" : "#C9CFDB").child(label);
+      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+    };
+    if (mine?.phase === "sending") return h_flex().flex_none().child(button("ticket-close", "Fermeture…", false));
+    if (mine?.phase === "confirm") {
+      return h_flex().flex_none().items_center().gap(8)
+        .child(div().text_size(13).text_color("#D9C9A3").child(`Clore ${key} ? Il passe à « Annulé », ses branches restent.`))
+        .child(button("ticket-close-confirm", "Oui, clore", true, (cx) => this.closeTicket(key, host, cx)))
+        .child(button("ticket-close-keep", "Non", false, (cx) => { this.closing = null; cx.notify(); }));
+    }
+    return h_flex().flex_none().items_center().gap(10)
+      .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F2C14E").truncate().child(this.closeError)))
+      .child(button("ticket-close", "Close", false, (cx) => { this.closing = { key, host, phase: "confirm" }; this.closeError = ""; cx.notify(); }));
+  }
+
+  /** The confirmed Close: forge cancel, then the ticket read again, whatever the answer. */
+  closeTicket(key: string, host: string | undefined, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.closing?.key !== key || this.closing.phase !== "confirm") return void cx.notify();
+    this.closing = { key, host, phase: "sending" };
+    this.closeError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.cancel", { issueKey: key, ...(host ? { host } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.closing = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.closeError = "Forge n’a pas confirmé la fermeture : la console relit le ticket.";
+      else if ("error" in reply) this.closeError = reply.error.message;
+      this.readIssue(turn, key, host, cx);
+      cx.notify();
+    });
   }
 
   /**

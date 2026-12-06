@@ -247,3 +247,47 @@ test("repo-check's error never carries the forge team up hint, with a deploy key
     assert.doesNotMatch(r.error, /forge team up/, String(deployKey));
   }
 });
+
+// forge connect studio : l'hôte range le jeton et écrit le pont du Studio.
+const STUDIO = { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", token: "jiroo_pat_SECRET" };
+const WITH_PROJECT = { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { prefix: "W" } } };
+
+test("studio-write keeps the token in a private file next to the configuration and writes the bridge, never echoing the token", async () => {
+  writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
+  const { ctx, opts } = ctxOf(JSON.stringify(STUDIO));
+  assert.equal(await cmdTeam(ctx, ["studio-write"], opts), 0);
+  const token = join(home, "agent-forge", "studio", "api-token");
+  assert.equal(readFileSync(token, "utf8"), "jiroo_pat_SECRET");
+  assert.equal(statSync(token).mode & 0o777, 0o600);
+  assert.equal(statSync(join(home, "agent-forge", "studio")).mode & 0o777, 0o700);
+  const written = JSON.parse(readFileSync(cfgFile, "utf8"));
+  assert.deepEqual(written.project.tickets, {
+    prefix: "W", studio: { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", credential: token },
+  });
+  assert.deepEqual(lastJson(ctx), { version: 1, connected: true });
+  assert.ok(!readFileSync(cfgFile, "utf8").includes("SECRET") && !ctx.out_lines.join("\n").includes("SECRET"));
+  // project-read names the bridge, never the token's path.
+  const r = ctxOf();
+  assert.equal(await cmdTeam(r.ctx, ["project-read"]), 0);
+  assert.deepEqual(lastJson(r.ctx).studio, { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web" });
+  assert.ok(!r.ctx.out_lines.join("\n").includes("api-token"));
+});
+
+test("studio-write refused by the validation writes neither the configuration nor the token", async () => {
+  const old = JSON.stringify(WITH_PROJECT);
+  writeFileSync(cfgFile, old);
+  const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, repository: "api" }));
+  await assert.rejects(cmdTeam(ctx, ["studio-write"], opts), (e: Error) => !e.message.includes("SECRET"));
+  assert.equal(readFileSync(cfgFile, "utf8"), old);
+  assert.equal(existsSync(join(home, "agent-forge", "studio", "api-token")), false);
+});
+
+test("studio-write remove takes the bridge out and deletes the token file", async () => {
+  writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
+  assert.equal(await cmdTeam(ctxOf(JSON.stringify(STUDIO)).ctx, ["studio-write"], ctxOf(JSON.stringify(STUDIO)).opts), 0);
+  const { ctx, opts } = ctxOf(JSON.stringify({ remove: true }));
+  assert.equal(await cmdTeam(ctx, ["studio-write"], opts), 0);
+  assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).project.tickets, { prefix: "W" });
+  assert.equal(existsSync(join(home, "agent-forge", "studio", "api-token")), false);
+  assert.deepEqual(lastJson(ctx), { version: 1, connected: false });
+});

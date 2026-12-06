@@ -35,6 +35,8 @@ export type ProjectRead = {
   host: { memoryBytes: number; cpus: number; reserveBytes: number };
   bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
+  // Le pont du Studio, sans le chemin du jeton (forge connect studio).
+  studio: { origin: string; backlog: string; epic: string; repository: string } | null;
 };
 
 type Raw = Record<string, unknown>;
@@ -46,7 +48,7 @@ const KNOWN_EXECUTORS = ["count", "memory"];
 const KNOWN_CONTROL = ["memory"];
 const KNOWN_TOP = ["repositories", "executors", "control"];
 
-function readRaw(path: string): { raw: Raw; text: string | null } {
+export function readRaw(path: string): { raw: Raw; text: string | null } {
   if (!existsSync(path)) return { raw: {}, text: null };
   const text = readFileSync(path, "utf8");
   let raw: unknown;
@@ -79,7 +81,7 @@ export async function readProject(ctx: Context, path: string): Promise<ProjectRe
   const cfg = parseConfig(path, readRaw(path).raw);
   const host = { memoryBytes: totalmem(), cpus: cpus().length, reserveBytes: await hostReserveBytes(ctx) };
   const p = cfg.project;
-  if (p === null) return { version: 1, project: null, kept: [], host, bases: {}, read: {}, publicKeys: {} };
+  if (p === null) return { version: 1, project: null, kept: [], host, bases: {}, read: {}, publicKeys: {}, studio: null };
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
       [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base }])),
@@ -95,7 +97,9 @@ export async function readProject(ctx: Context, path: string): Promise<ProjectRe
       publicKeys[name] = readFileSync(`${created}.pub`, "utf8").trim();
     }
   }
-  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), host, bases, read, publicKeys };
+  const s = p.tickets.studio;
+  const studio = s === undefined ? null : { origin: s.origin, backlog: s.backlog, epic: s.epic, repository: s.repository };
+  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), host, bases, read, publicKeys, studio };
 }
 
 // La forme reçue, vérifiée avant toute fusion : rien d'autre n'entre.
@@ -178,14 +182,18 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
   }
   for (const [name, r] of Object.entries(cfg.project!.repositories)) if (r.deployKey !== null) checkKeyOf(name, r.deployKey);
 
-  // Fichier temporaire puis rename ; l'ancien gardé à côté.
+  replaceConfig(path, merged, oldText);
+  return { publicKeys };
+}
+
+// Fichier temporaire puis rename ; l'ancien gardé à côté, en config.json.before.
+export function replaceConfig(path: string, merged: Raw, oldText: string | null): void {
   mkdirSync(dirname(path), { recursive: true });
   const mode = oldText === null ? 0o600 : statSync(path).mode & 0o777;
   const tmp = `${path}.forge-${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, { mode });
   if (oldText !== null) copyFileSync(path, `${path}.before`);
   renameSync(tmp, path);
-  return { publicKeys };
 }
 
 // La clé d'un dépôt vérifiée ; le refus la nomme par son dépôt, jamais par

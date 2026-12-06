@@ -219,6 +219,8 @@ export interface Payloads {
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
   "tickets.retry": OfMission;
+  /** Close the ticket: forge cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
+  "tickets.cancel": OfMission;
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -264,6 +266,8 @@ export interface Results {
   "issues.show": IssueDetail;
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
+  /** forge cancelled the ticket. Its new status is read again. */
+  "tickets.cancel": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;
@@ -290,7 +294,7 @@ export interface Results {
 
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
-export type ErrorCode = "issue_not_allowed" | "linear_key_missing" | "failed" | "outcome_unknown" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "outcome_unknown" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

@@ -12,8 +12,10 @@ it: a separate Herdr App installation, `~/.mc1` by default, with a copy of
 your `Herdr.app`, an `env.sh` that sets `HERDR_APP_HOME` to its `home`
 folder, and a regular file named `.mission-control` in that home, which
 identifies the separate installation (the installer writes nowhere else). Your
-own Herdr App is never touched. To open the console again, from the root of
-this checkout:
+own Herdr App is never touched. To come back to it later, after closing
+everything, run `forge start`: it starts the VM, the team and the Pilot when
+they are not running, then opens the console. To open only the console, from
+the root of this checkout:
 
 ```sh
 ./herdr/console/launch.sh
@@ -105,6 +107,14 @@ When Forge identifies the report for a QA verdict, the console displays
 them together. A null report ID leaves the verdict on its own. If the
 association is missing or malformed, the console uses the last report since
 the preceding verdict. A report awaiting a verdict is visible on its own.
+
+**Close a ticket.** **Close**, at the right of an open ticket's header,
+asks first; **Oui, clore** then runs `forge cancel <ticket> --yes --host
+<host>`. The ticket becomes `cancelled` (« Annulé »), its branches stay in
+the team mirror, and a ticket linked to Le Studio has its task closed at
+the next publication. The button is not shown for a ticket already done or
+cancelled. If forge does not confirm, the console says so and reads the
+ticket again.
 
 **Review before shipping.** In Validation, choose **Relire** to open a
 visible terminal running `forge fetch <ticket> --host <host>`. Read the

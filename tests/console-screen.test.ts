@@ -4281,3 +4281,14 @@ test("relecture 16 (3): A's chat hidden but still mounted (B chosen in the side 
   assert.deepEqual(sets, [], "la disposition n’est pas réinstallée pour A");
   assert.equal(fallback, undefined, "le repli de A n’est pas touché");
 });
+
+test("Close is offered on an open ticket only, and its success is the engine's null", () => {
+  const { closedStatus, contractSuccess } = rest as {
+    closedStatus: (status: string) => boolean;
+    contractSuccess: (action: string, payload: unknown, data: unknown) => boolean;
+  };
+  for (const status of ["À faire", "Développement", "PR à fusionner", "Attend votre réponse"]) assert.equal(closedStatus(status), false, status);
+  for (const status of ["Terminé", "Annulé"]) assert.equal(closedStatus(status), true, status);
+  assert.equal(contractSuccess("tickets.cancel", { issueKey: "T-3" }, null), true);
+  assert.equal(contractSuccess("tickets.cancel", { issueKey: "T-3" }, false), false);
+});

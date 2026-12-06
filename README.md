@@ -64,27 +64,6 @@ manquent (Lima, Ansible, la CLI GitHub, à connecter par `gh auth login`), puis
 vous guide jusqu'à votre premier brief. Comptez environ une heure.
 [Le détail](docs/install.md) (en anglais).
 
-## Comment tout s'articule
-
-<p align="center">
-  <img src="docs/assets/architecture.svg" alt="L'architecture de Runtime : votre machine, la VM hôte et les containers isolés, avec les sept flux numérotés ci-dessous" width="100%">
-</p>
-
-1. **Provisionner.** Votre machine installe et durcit l'hôte par SSH, avec
-   Ansible. L'hôte est une VM Lima sur votre machine, ou une machine cloud ou
-   de votre réseau local.
-2. **Cloner.** L'hôte clone vos dépôts avec votre agent SSH transmis. Votre clé
-   ne quitte jamais votre machine.
-3. **Démarrer.** L'hôte démarre le container de contrôle et les exécuteurs.
-4. **Confier.** L'orchestrateur confie chaque sous-tâche prête à un exécuteur
-   libre.
-5. **Travailler.** Les exécuteurs lisent le code dans des miroirs en lecture
-   seule et commitent en local. Ils ne peuvent pas pousser.
-6. **Récupérer.** Vous ramenez leurs branches dans votre propre clone pour les
-   relire.
-7. **Livrer.** Votre machine signe le travail et ouvre les pull requests. Rien
-   d'autre n'écrit sur GitHub.
-
 ## Du brief à la pull request
 
 ```

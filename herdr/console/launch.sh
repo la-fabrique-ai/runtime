@@ -21,5 +21,4 @@ if [ -S "$HERDR_APP_HOME/herdr-app.sock" ] && "$app" do layout.switch '{"name":"
   echo "The console was already open: shown on its Pilot."
   exit 0
 fi
-unset LINEAR_API_KEY # the key never enters Herdr: engine.sh reads it for each engine command
 exec "$app"

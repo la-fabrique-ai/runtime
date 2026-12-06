@@ -37,7 +37,7 @@ const UNREADABLE_DIAGNOSTIC = { code: undefined, message: "" };
 // pilot.send = one checked send (300 s including startup retries, identity checks and hc draft wait).
 // pilot.messages = one conversation read (30 s), including the host's read from the control.
 // requests.answer / questions.reply / questions.validate = show + answer + show (150 s).
-// tickets.retry = retry (30 s). missions.create = pilot + show (240 s). projects.list = one inventory (60 s).
+// tickets.retry = retry (30 s). tickets.cancel = cancel (30 s). missions.create = pilot + show (240 s). projects.list = one inventory (60 s).
 // briefs.push shares 180 s between the transfer and, after exit 1, one verification read. briefs.list = one set read (30 s), or no forge call without a set.
 // Without an explicit alias, add one inventory (60 s) to each host action.
 const READ_TIMEOUT_MS = 30_000;
@@ -134,7 +134,7 @@ export async function answerTicket(forge: Forge, key: string, n: string, text: s
 }
 
 /** One action of the operator: nothing is read back. */
-export async function act(forge: Forge, args: ["pilot" | "retry", ...string[]], input?: string, timeout = WRITE_TIMEOUT_MS): Promise<void> {
+export async function act(forge: Forge, args: ["pilot" | "retry" | "cancel", ...string[]], input?: string, timeout = WRITE_TIMEOUT_MS): Promise<void> {
   const result = await run(forge, args, input, timeout);
   const { code, timedOut, stdout, reason, diagnostic } = result;
   const pilot = args[0] === "pilot";

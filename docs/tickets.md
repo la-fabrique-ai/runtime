@@ -72,7 +72,9 @@ A ticket imported from Le Studio carries four extra header fields in
 `ticket.md`. `studio-origin` is the canonical HTTPS origin, `studio-id` the
 stable item UUID, and `studio-backlog` and `studio-key` the readable keys at
 import time. The origin and UUID together identify the task across token
-rotations and item renames.
+rotations and item renames. A local ticket sent to the Studio gets the same
+four fields once its task is created; until then, its creation command waits
+in the hidden `.studio-exports/<sha256-of-origin>/<ticket>.json`.
 
 The hidden `.studio-imports/<sha256-of-origin>/<uuid>.md` receipt records the
 allocated forge ticket ID and its initial document. Keep it with the ticket
