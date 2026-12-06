@@ -132,7 +132,7 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `description` | string |
 | `status` | a ticket status (below) |
 | `priority` | integer 0 to 4: 1 the most urgent, 4 the least, 0 none |
-| `repositories` | list of `{name, base}`: `name` matches `^[A-Za-z0-9._-]+$` (not starting with `-`); `base` is a branch name (`main`), or `stack:<ticket id>` (the top of another ticket's stack) |
+| `repositories` | list of `{name, base}`: `name` is a repository name of the project, as the host accepts it: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` (`web`, `api-2`); `base` is a branch name (`main`), or `stack:<ticket id>` (the top of another ticket's stack) |
 | `updatedAt` | string, an ISO 8601 date: the time of the ticket's last change, as your manager keeps it (a change of the ticket itself, or of what it holds: a sub-task, a request, a comment, a mission file, a run) |
 | `gesture` | string or `null`: the identifier of the screen's gesture that created it, 1 to 64 characters of `[A-Za-z0-9._-]`; `null` for a ticket not created by a screen. forge finds a ticket by it, to create it once |
 | `createdBy` | string or `null`: the name the screen gave, one line of 64 bytes at most without control characters; `null` when none was given |

@@ -14,6 +14,7 @@ export const PROBLEM_CODES = [
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
+  "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis forge retry
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire
   "mission-refused", // l'hôte a refusé une mission, retentée à retryAt : forge retry

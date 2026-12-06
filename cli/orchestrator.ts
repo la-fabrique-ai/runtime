@@ -116,6 +116,7 @@ async function main(): Promise<number> {
     // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
     const refusals = new Map<string, number>();
     const why = new Map<string, Problem>();
+    const restarts = new Map<string, number>();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
@@ -133,7 +134,7 @@ async function main(): Promise<number> {
     if (args.human !== null) {
       human = serveChannel({
         tickets, problems: () => lastProblems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
-        retry: (id) => clearWaits(refusals, why, id),
+        retry: (id) => clearWaits(refusals, why, id, restarts),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
         console.error(`[orchestrator] fatal: reserved channel: ${e instanceof Error ? e.message : String(e)}`);
@@ -146,7 +147,7 @@ async function main(): Promise<number> {
     // Depuis quand chaque mission tenue n'annonce aucun état de session.
     const silent = new Map<string, number>();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, briefs: args.briefs });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);
