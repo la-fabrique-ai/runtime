@@ -149,8 +149,10 @@ project's `dev` script (or `start`). The first local address the server prints
 opens in a tab of the console's browser, which the console then shows. The server runs as long as its
 terminal does. A ticket has one preview at a time: clicking **Voir** again
 ends the previous terminal and its server, then starts afresh on the ticket's
-latest code. Run by hand, `forge preview` stops the previous server
-of the same ticket too (it keeps its process group beside the worktree).
+latest code. There is one preview at a time on your machine: a new one,
+whatever its ticket, first stops the server of the one before (a project often
+fixes its port). Run by hand, `forge preview` does the same (it keeps each
+server's process group beside its worktree).
 
 **Voir** is greyed when your clone of the ticket's repository is not a web
 project. A web project has a `dev` or `start` script in its `package.json`

@@ -4,7 +4,8 @@
 // installe les dépendances et lance le serveur de dev sur ce Mac ; la première
 // adresse locale qu'il écrit s'ouvre dans le navigateur de la console. Le
 // serveur tourne tant que son terminal est ouvert (Ctrl-C l'arrête). Un seul
-// serveur par ticket : un nouvel aperçu arrête d'abord le précédent.
+// aperçu à la fois sur la machine : un nouvel aperçu arrête d'abord ceux qui
+// tournent, de ce ticket comme des autres (un projet fixe souvent son port).
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -34,7 +35,7 @@ export async function cmdPreview(ctx: Context, ticket: string | undefined, opts:
 
   // Un worktree détaché sur le haut de la pile, réutilisé d'une fois sur l'autre (ses dépendances restent).
   const dir = previewDir(read.clonePath, ticket);
-  await stopPrevious(ctx, dir);
+  await stopPreviews(ctx);
   if (existsSync(join(dir, ".git"))) {
     await mustSucceed("git checkout", ctx.exec(["git", "checkout", "--detach", "--force", read.headSha], { cwd: dir }));
   } else {
@@ -77,17 +78,27 @@ async function running(ctx: Context, server: Server): Promise<boolean> {
   return r.code === 0 && r.stdout.includes(server.args);
 }
 
-/** Stops the previous server of this preview, if it still runs: its whole process group, gently, then for good. */
-export async function stopPrevious(ctx: Context, dir: string): Promise<void> {
+/** Stops every preview server that still runs, whatever its ticket: each one's whole process group, gently, then for good. */
+export async function stopPreviews(ctx: Context): Promise<void> {
+  const folder = join(laptopDataDir(), "previews");
+  let names: string[];
+  try { names = readdirSync(folder); } catch { return; }
+  for (const name of names.filter((n) => n.endsWith(".server.json"))) {
+    await stopServer(ctx, join(folder, name.slice(0, -".server.json".length)));
+  }
+}
+
+async function stopServer(ctx: Context, dir: string): Promise<void> {
   let server: Server;
   try {
     server = JSON.parse(readFileSync(pidFile(dir), "utf8")) as Server;
     if (!Number.isInteger(server.pid) || server.pid <= 1 || typeof server.args !== "string") throw new Error();
   } catch {
+    rmSync(pidFile(dir), { force: true });
     return;
   }
   if (await running(ctx, server)) {
-    ctx.err(`Stopping the previous server of this preview (process ${server.pid}).`);
+    ctx.err(`Stopping the preview server of ${basename(dir)} (process ${server.pid}).`);
     const signal = (sig: NodeJS.Signals) => { try { process.kill(-server.pid, sig); } catch { /* already gone */ } };
     signal("SIGTERM");
     for (let i = 0; i < 25 && (await running(ctx, server)); i++) await new Promise((r) => setTimeout(r, 200));
@@ -128,6 +139,7 @@ function serve(ctx: Context, dir: string, argv: string[]): Promise<number> {
     child.stderr.on("data", (c: Buffer) => watch(c, process.stderr));
     child.on("error", (e) => reject(new ForgeError(`${argv.join(" ")} did not start: ${e.message}`)));
     child.on("close", (code) => {
+      if (!shown) ctx.err(`The server stopped (exit code ${code ?? "none"}) before giving a local address: nothing shown. Its output is above.`);
       // Le fichier n'est retiré que s'il désigne encore ce serveur.
       try { if ((JSON.parse(readFileSync(pidFile(dir), "utf8")) as Server).pid === pid) rmSync(pidFile(dir), { force: true }); } catch { /* none */ }
       resolve(code ?? 1);
