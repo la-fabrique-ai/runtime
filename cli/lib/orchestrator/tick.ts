@@ -781,8 +781,10 @@ async function recover(
     ex.mission = null;
   }
   // Une reprise ne compte que si elle a lieu : un refus de l'hôte reste un
-  // refus (mission-refused), jamais un plantage de l'agent ; la mission tenue
-  // garde sa sous-tâche `in-dev`.
+  // refus (mission-refused), jamais un plantage de l'agent. Refusée avant le
+  // lancement, la mission reste tenue et sa sous-tâche `in-dev` ; une session
+  // qui ne démarre pas fait retirer la clé par l'hôte : l'exécuteur ne tient
+  // plus rien, et le tour suivant remet la sous-tâche `ready`.
   if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, true, failed, report, store, same)) {
     restarts.set(s.id, count + 1);
     ex.mission = { ...held, kind, base, branch };
@@ -793,7 +795,9 @@ async function recover(
 // Met la sous-tâche `in-dev` puis l'assigne ; si l'hôte refuse, elle revient
 // à `ready` et le refus devient un problème. Renvoie vrai si assignée.
 // `stillHeld` : une reprise sur l'exécuteur qui la tient encore ; refusée, elle
-// reste `in-dev`, à lui.
+// reste `in-dev` ici. S'il la tient toujours, elle reste à lui ; si l'hôte a
+// retiré sa clé (une session qui ne démarre pas), le tour suivant la remet
+// `ready`.
 async function launch(
   tickets: Connector,
   host: HostApi,
