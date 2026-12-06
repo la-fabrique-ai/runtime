@@ -24,9 +24,10 @@ the root of this checkout:
 For another location, export `CONSOLE_INSTALL` before running `forge init`
 or the launcher.
 
-While the console it starts is open, the launcher runs `forge sync --watch`
-in the background for each host that `forge hosts` lists. A pull request
-merged on GitHub then moves its ticket without a manual `forge sync`. Each
+While the console it starts is open, the launcher runs `forge sync --watch 1`
+in the background for each host that `forge hosts` lists, a pass a minute. A
+pull request merged on GitHub then moves its ticket within a minute, without a
+manual `forge sync`. Each
 sync uses the launcher's SSH agent, writes to `sync-<host>.log` in the
 installation, and stops when the app closes. A console that was already open
 starts no sync.
