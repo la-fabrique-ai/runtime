@@ -40,15 +40,20 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   const host = await selectHost(ctx, opts.host);
   // With --json, standard output carries the passes and nothing else.
   const say = (l: string) => (opts.json ? ctx.err(l) : ctx.out(l));
-  if (!opts.watch) return onePass(ctx, host, opts, say);
+  if (!opts.watch) return onePass(ctx, host, opts, say, (l) => ctx.err(l));
+  // Watching, each line carries its time: the log says when the last pass ran
+  // (the console appends every launch to the same sync-<host>.log).
+  const time = () => new Date().toTimeString().slice(0, 8);
+  const stamped = (l: string) => say(`${time()} ${l}`);
+  stamped(`watching ${host.name}: a pass every ${minutes} minute${minutes === 1 ? "" : "s"}`);
   for (;;) {
-    await onePass(ctx, host, opts, say);
+    await onePass(ctx, host, opts, stamped, (l) => ctx.err(`${time()} ${l}`));
     await new Promise((r) => setTimeout(r, minutes * 60_000));
   }
 }
 
 // 0: the pass ran; 2: the host does not answer (said on stderr).
-async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void): Promise<number> {
+async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void, warn: (l: string) => void): Promise<number> {
   try {
     const pass = await run(ctx, host, say);
     if (opts.json) ctx.out(JSON.stringify(pass));
@@ -56,10 +61,10 @@ async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (
   } catch (e) {
     if (!(e instanceof Unreachable)) {
       if (!opts.watch || !(e instanceof ForgeError)) throw e;
-      ctx.err(`forge sync: ${e.message}`);
+      warn(`forge sync: ${e.message}`);
       return 1;
     }
-    ctx.err(e.message);
+    warn(e.message);
     return 2;
   }
 }
