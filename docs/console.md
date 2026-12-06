@@ -12,8 +12,10 @@ it: a separate Herdr App installation, `~/.mc1` by default, with a copy of
 your `Herdr.app`, an `env.sh` that sets `HERDR_APP_HOME` to its `home`
 folder, and a regular file named `.mission-control` in that home, which
 identifies the separate installation (the installer writes nowhere else). Your
-own Herdr App is never touched. To open the console again, from the root of
-this checkout:
+own Herdr App is never touched. To come back to it later, after closing
+everything, run `forge start`: it starts the VM, the team and the Pilot when
+they are not running, then opens the console. To open only the console, from
+the root of this checkout:
 
 ```sh
 ./herdr/console/launch.sh

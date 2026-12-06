@@ -63,6 +63,21 @@ order:
 The Pilot's session is started by step 6 (`forge team up`); `forge init` only
 checks that it runs.
 
+## Coming back later
+
+After closing everything (the machine turned off, Herdr App quit), one command
+brings the forge back:
+
+```sh
+forge start
+```
+
+It starts the local VM if it is stopped, runs `forge team up` only when the
+team is not up, starts the Pilot, then opens the console on it (macOS, once
+`forge init` has set it up; otherwise it says where the Pilot is in Herdr App).
+It installs nothing: a forge that is not fully installed sends you to
+`forge init`. `--host <name>` picks another installed host.
+
 `forge init --json`, or `forge init` without a terminal, asks nothing and
 prints each step's state (see [Reading the tickets from your machine](reading.md#forge-init---json)).
 

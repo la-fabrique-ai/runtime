@@ -341,7 +341,7 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     const code = await deps.pilot(ctx, host, undefined);
     if (code !== 0) return code;
     const log = deps.openConsole();
-    ctx.out(`The console opens on the Pilot: tell it what you want to build (the app's output: ${log}). Again later: herdr/console/launch.sh.`);
+    ctx.out(`The console opens on the Pilot: tell it what you want to build (the app's output: ${log}). Again later, after closing everything: forge start.`);
     return 0;
   }
 
