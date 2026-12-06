@@ -12,6 +12,8 @@
 //
 // Sur Linux, identity-<jeton> identifie aussi le démarrage du noyau et celui
 // du processus. Les versions antérieures reconnaissent toujours son owner.
+// La forme « pid jeton démarrage début » de la PR 276 se lit aussi.
+// Le fichier facultatif `target` est publié avec `owner` pour la lecture de status.
 // Un verrou dont le processus ne vit plus est abandonné. Un verrou sans `owner`
 // lisible, lui, ne se reprend jamais : un verrou vivant arrive toujours en place
 // avec son `owner`, et une lecture qui tombe pendant un échange de verrou ne doit
@@ -20,7 +22,7 @@
 // Une reprise garde le dossier abandonné dans <verrou>.dead-<jeton>/retired.
 // Ce parent non vide interdit aussi à un ancien repreneur d’y renommer le
 // verrou vivant. Le dossier archivé empêche une deuxième reprise du même jeton.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { ForgeError } from "../context.ts";
@@ -34,6 +36,7 @@ export const missionLockPath = (): string => join(apiDataDir(), "mission.lock");
 export type LockOptions = {
   path?: string; busyError?: ForgeError; waitMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number;
   procRoot?: string;
+  target?: string;
   // Pour les tests seulement : appelé quand un détenteur abandonné vient d'être
   // lu, juste avant de réclamer sa reprise (deux appels qui voient le même), et
   // juste avant d'écrire `owner` dans le dossier préparé (une écriture qui échoue).
@@ -50,9 +53,24 @@ function pidGone(pid: number): boolean {
   }
 }
 
-const OWNER = /^([1-9][0-9]*) ([0-9a-f-]{36})\n?$/;
+const OWNER = /^([1-9][0-9]*) ([0-9a-f-]{36})(?: ([0-9a-f-]{36}) (\d+))?\n?$/;
+const SYSTEM_PROC = process.platform === "linux" ? "/proc" : undefined;
 
 const BOOT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+function bootId(proc: string): string {
+  const boot = readFileSync(join(proc, "sys/kernel/random/boot_id"), "utf8").trim();
+  if (!BOOT_ID.test(boot)) throw new Error("invalid boot ID");
+  return boot;
+}
+
+function readOwner(path: string) {
+  try {
+    return OWNER.exec(readFileSync(join(path, "owner"), "utf8"));
+  } catch {
+    return null;
+  }
+}
 
 function startTicks(proc: string, pid: number): string {
   const stat = readFileSync(join(proc, String(pid), "stat"), "utf8");
@@ -65,32 +83,45 @@ function startTicks(proc: string, pid: number): string {
 // Le détenteur du verrou en place : son jeton s'il est mort, `held` s'il vit,
 // `unowned` si son `owner` est absent, illisible ou malformé (ou si le verrou
 // vient de partir : la prochaine tentative de prise le dira).
-function holder(path: string, proc: string | undefined, boot: string | undefined): { dead: string } | "held" | "unowned" {
-  let content: string;
-  try {
-    content = readFileSync(join(path, "owner"), "utf8");
-  } catch {
-    return "unowned";
-  }
-  const m = OWNER.exec(content);
-  if (!m) return "unowned";
-  const pid = Number(m[1]);
+function holder(path: string, proc: string | undefined, boot?: string, owner = readOwner(path)): { dead: string } | "held" | "unowned" {
+  if (!owner || (owner[3] !== undefined && !BOOT_ID.test(owner[3]))) return "unowned";
+  const pid = Number(owner[1]);
   if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) return "unowned";
-  const dead = { dead: m[2] };
-  if (pidGone(pid)) return dead;
+  const token = owner[2]!;
+  if (pidGone(pid)) return { dead: token };
   if (!proc) return "held";
+
+  let ownerBoot = owner[3], start = owner[4];
+  if (ownerBoot === undefined) {
+    try {
+      const identity = readFileSync(join(path, `identity-${token}`), "utf8");
+      const fields = /^(\S+) (\d+)\n$/.exec(identity);
+      if (!fields || !BOOT_ID.test(fields[1]!)) return "unowned";
+      [, ownerBoot, start] = fields;
+    } catch (error) {
+      // Un ancien détenteur n'a publié que son pid et son jeton.
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "held" : "unowned";
+    }
+  }
   try {
-    const identity = readFileSync(join(path, `identity-${m[2]}`), "utf8");
-    const fields = /^(\S+) (\d+)\n$/.exec(identity);
-    if (!fields || !BOOT_ID.test(fields[1])) return "unowned";
-    if (fields[1] !== boot) return dead;
-    // Access to another user's stat may be restricted. Only positive evidence
-    // of a different owner permits takeover when the PID exists.
-    try { return fields[2] === startTicks(proc, pid) ? "held" : dead; }
-    catch { return "held"; }
-  } catch (error) {
-    // Older versions only published the PID and token.
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "held" : "unowned";
+    if (ownerBoot !== (boot ?? bootId(proc))) return { dead: token };
+    return start === startTicks(proc, pid) ? "held" : { dead: token };
+  } catch {
+    // Une visibilité limitée sur /proc ne prouve pas qu'un pid vivant a changé.
+    return "held";
+  }
+}
+
+// Le jeton relu après target empêche d'attribuer la cible d'un successeur au
+// détenteur dont on vient de vérifier l'identité.
+export function missionChangeTarget(path: string = missionLockPath()): string | null {
+  const owner = readOwner(path);
+  if (!owner || holder(path, SYSTEM_PROC, undefined, owner) !== "held") return null;
+  try {
+    const target = readFileSync(join(path, "target"), "utf8").trim();
+    return /^[A-Za-z0-9._-]{1,64}$/.test(target) && readOwner(path)?.[2] === owner[2] ? target : null;
+  } catch {
+    return null;
   }
 }
 
@@ -124,19 +155,23 @@ function renameCollision(error: unknown): boolean {
 // Une tentative de prise : vrai si le verrou est à ce processus.
 function tryAcquire(path: string, uuid: string, token: string, identity: string | undefined, opts: LockOptions): boolean {
   const tmp = `${path}.new-${randomUUID()}`;
+  mkdirSync(tmp, { mode: 0o700 });
   try {
-    mkdirSync(tmp, { mode: 0o700 });
     opts.beforeOwnerWrite?.(tmp);
     writeFileSync(join(tmp, "owner"), token, { mode: 0o600 });
     if (identity) writeFileSync(join(tmp, `identity-${uuid}`), identity, { mode: 0o600 });
-    // Un ancien dossier `mission.lock` vide est remplacé par le renommage même.
+    if (opts.target !== undefined) writeFileSync(join(tmp, "target"), opts.target, { mode: 0o600 });
+    // POSIX rename remplace un dossier vide. Un dossier déjà présent, même
+    // vide, reste à son détenteur. Les prises concurrentes publient toutes un
+    // dossier non vide d'un coup : rename départage celles qui voient la place libre.
+    if (lstatSync(path, { throwIfNoEntry: false })) return false;
     renameSync(tmp, path);
     return true;
   } catch (e) {
-    rmSync(tmp, { recursive: true, force: true });
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOTEMPTY" || code === "EEXIST") return false;
+    if (renameCollision(e)) return false;
     throw e;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 }
 
@@ -148,13 +183,12 @@ export async function withMissionLock<T>(fn: () => Promise<T>, opts: LockOptions
   const deadline = now() + waitMs;
   const uuid = randomUUID();
   const token = `${process.pid} ${uuid}\n`;
-  const proc = opts.procRoot ?? (process.platform === "linux" ? "/proc" : undefined);
+  const proc = opts.procRoot ?? SYSTEM_PROC;
   let boot: string | undefined;
   let identity: string | undefined;
   if (proc) {
     try {
-      boot = readFileSync(join(proc, "sys/kernel/random/boot_id"), "utf8").trim();
-      if (!BOOT_ID.test(boot)) throw new Error("invalid boot ID");
+      boot = bootId(proc);
       identity = `${boot} ${startTicks(proc, process.pid)}\n`;
     } catch (error) {
       throw new ForgeError(`cannot verify the boot and process identity for lock ${path}: ${(error as Error).message}`);
@@ -164,7 +198,10 @@ export async function withMissionLock<T>(fn: () => Promise<T>, opts: LockOptions
   for (;;) {
     if (tryAcquire(path, uuid, token, identity, opts)) break;
     const h = holder(path, proc, boot);
-    if (typeof h === "object") {
+    // Laisser finir un repreneur de l'ancien protocole si son owner vit.
+    // Un marqueur orphelin n'est pas nécessaire au nouveau protocole : le
+    // parent non vide protège le successeur même si un ancien repreneur repart.
+    if (typeof h === "object" && holder(`${path}.takeover-${h.dead}`, proc, boot) !== "held") {
       const dead = h.dead;
       await opts.beforeTakeover?.();
       const tomb = `${path}.dead-${dead}`;
