@@ -202,3 +202,44 @@ test("a takeover marker whose claimer still lives is never removed, however old:
     other.kill();
   }
 });
+
+test("a late caller that read a dead holder never takes over the live lock that followed, even once the dead claimer's marker is old", async () => {
+  // D et B lisent le détenteur mort X, puis traînent. A reprend, finit et sort
+  // (sa marque reste, son auteur est mort) ; C, vivant, tient le verrou.
+  const c = spawn("sleep", ["30"]);
+  try {
+    const x = `${deadPid()} ${randomUUID()}\n`;
+    heldBy(0, x);
+    const marker = `${lock}.takeover-${x.split(" ")[1]!.trim()}`;
+    const cOwner = `${c.pid} ${randomUUID()}\n`;
+    let read = 0;
+    let bothRead!: () => void;
+    const reached = new Promise<void>((r) => { bothRead = r; });
+    let goB!: () => void;
+    let goD!: () => void;
+    const gateB = new Promise<void>((r) => { goB = r; });
+    const gateD = new Promise<void>((r) => { goD = r; });
+    const call = (gate: Promise<void>) => {
+      let t = 0;
+      let first = true;
+      return withMissionLock(async () => "ran", {
+        path: lock, waitMs: 1_000, now: () => t, sleep: async () => { t += 300; },
+        beforeTakeover: async () => { if (first) { first = false; if (++read === 2) bothRead(); await gate; } },
+      });
+    };
+    const b = call(gateB);
+    const d = call(gateD);
+    await reached;
+    rmSync(lock, { recursive: true });
+    mkdirSync(marker);
+    writeFileSync(join(marker, "owner"), `${deadPid()} ${randomUUID()}\n`);
+    heldBy(c.pid!, cOwner);
+    goB();
+    await assert.rejects(b, /busy/);
+    goD();
+    await assert.rejects(d, /busy/);
+    assert.equal(readFileSync(join(lock, "owner"), "utf8"), cOwner);
+  } finally {
+    c.kill();
+  }
+});

@@ -147,11 +147,14 @@ function cleanMarkers(path: string): void {
 
 // Un autre a réclamé ce détenteur-là : il le reprend, on attend. Sauf si ce
 // réclamant est mort pendant sa reprise (ou, pour un marqueur d'avant, sans
-// détenteur, s'il est vieux) : son marqueur part, et on retente. Jamais l'âge
-// seul d'un réclamant vivant, même lent. Le retrait est un renommage, qu'un seul
+// détenteur, s'il est vieux) et que le verrou montre encore ce même détenteur
+// mort : son marqueur part, et on retente. Un verrou qui a changé dit que la
+// reprise a eu lieu : le marqueur reste, pour qu'un retardataire qui a lu le
+// même détenteur mort ne reprenne pas le verrou vivant qui a suivi. Jamais
+// l'âge seul d'un réclamant vivant, même lent. Le retrait est un renommage, qu'un seul
 // gagne ; s'il a emporté le marqueur frais d'un vivant (un autre attendant l'a
 // remplacé entre-temps), il le remet en place.
-function dropAbandonedMarker(marker: string, token: string): boolean {
+function dropAbandonedMarker(marker: string, token: string, path: string, dead: string): boolean {
   let claimer: ReturnType<typeof holder>;
   try {
     claimer = holder(marker);
@@ -160,6 +163,8 @@ function dropAbandonedMarker(marker: string, token: string): boolean {
   } catch {
     return true; // Déjà retiré : on retente.
   }
+  const now = holder(path);
+  if (typeof now !== "object" || now.dead !== dead) return false;
   const gone = `${marker}.gone-${token.split(" ")[1]}`;
   try {
     renameSync(marker, gone);
@@ -217,7 +222,7 @@ export async function withMissionLock<T>(fn: () => Promise<T>, opts: LockOptions
       const marker = `${path}.takeover-${dead}`;
       // La réclamation porte son détenteur, posée d'un coup comme le verrou.
       const claimed = tryAcquire(marker, token, {});
-      if (!claimed && dropAbandonedMarker(marker, token)) continue;
+      if (!claimed && dropAbandonedMarker(marker, token, path, dead)) continue;
       if (claimed) {
         try {
           renameSync(path, `${path}.dead-${dead}`);
