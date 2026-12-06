@@ -23,6 +23,7 @@ import { cmdComments } from "./lib/commands/comments.ts";
 import { cmdBriefs } from "./lib/commands/briefs.ts";
 import { cmdProject } from "./lib/commands/project.ts";
 import { cmdInit } from "./lib/commands/init.ts";
+import { cmdStart } from "./lib/commands/start.ts";
 import { cmdCancel } from "./lib/commands/cancel.ts";
 import { cmdHosts } from "./lib/commands/hosts.ts";
 import { cmdTicket, cmdTickets } from "./lib/commands/tickets.ts";
@@ -107,6 +108,7 @@ function dispatch(
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
+    case "start": return cmdStart(ctx, { host: laptop.host });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": {
@@ -202,7 +204,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if (values.remote !== undefined && cmd !== "install") {
     throw new ForgeError("--remote only goes with install: forge install --remote <address>");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) {
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) {
     throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }

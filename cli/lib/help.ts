@@ -10,6 +10,8 @@ Start
   init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
                                     its size, the install, the project, the team, the first brief; run again,
                                     it resumes at the first step not done (--json: each step's state)
+  start [--host <name>]             Back to your forge after closing everything: start the VM if it is stopped,
+                                    bring the team up if it is not, start the Pilot, open the console on it
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;

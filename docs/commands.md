@@ -71,6 +71,7 @@ link):
 | Command | What it does |
 |---|---|
 | `forge init [--json] [--host <name>]` | From nothing to a Pilot that knows what to build: the tools, the machine, its size, the install, the project, the team, the first brief (see [Installing Runtime](install.md)); run again, it says what is done and resumes at the first step that is not; `--json` prints each step's state and asks nothing |
+| `forge start [--host <name>]` | Back to your forge after closing everything: start the local VM if it is stopped, run `forge team up` only when the team is not up, start the Pilot, then open the console on it (see [Coming back later](install.md#coming-back-later)) |
 | `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge setup`, then what `forge team up` does (see [Updating](updating.md)) |
@@ -174,8 +175,9 @@ host's list and the commands forge calls itself (`api serve`, `notify`,
 commands read). A host command typed on your machine says where it runs and
 what does it for you from here.
 
-`forge start`, `forge attach`, `forge resume` and `forge finish`, and the herdr
-tabs, popups and key bindings that went with them, are gone, as is `forge open`
+The single-agent `forge start`, `forge attach`, `forge resume` and
+`forge finish`, and the herdr tabs, popups and key bindings that went with
+them, are gone (`forge start` now brings an installed forge back), as is `forge open`
 (the herdr TUI), and so are the
 teams that replaced them (see [Release notes](updating.md#release-notes-the-ticket-driven-model)).
 A host set up before keeps its single-agent containers, which `forge list`,
