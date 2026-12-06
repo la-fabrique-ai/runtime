@@ -3274,7 +3274,7 @@ export default class Console extends View {
       const listing = await exec(bin, ["ls", "--all", "--json"]);
       key = listing.code === 0 ? browserKey(listing.stdout, process.stdout.trim()) : undefined;
     }
-    if (!key) return "failed";
+    if (!key) return keptBrowsers().includes(address) ? "failed" : "ended"; // forgotten during the last look: nothing was sent yet
     let sent = true;
     for (const page of pages) sent = (await exec(bin, ["new-tab", "--browser", key, pageArg(page)])).code === 0 && sent;
     return sent ? "sent" : "failed";
