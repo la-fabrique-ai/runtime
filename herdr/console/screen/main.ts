@@ -3185,7 +3185,7 @@ export default class Console extends View {
         }
         else await this.pagesJob(cx, now.pages, now.mark);
       } catch {
-        this.browserError = "le navigateur n’a pas répondu";
+        this.browserError = "Impossible de terminer l’action";
       }
       cx.notify();
     }
@@ -3214,13 +3214,13 @@ export default class Console extends View {
     this.browserError = "";
     cx.notify();
     const bin = await this.findBrowser();
-    if (!bin) return void (this.browserError = "terminal-browser n’est pas installé");
+    if (!bin) return void (this.browserError = "terminal-browser introuvable");
     const started = await hc(browserStart(bin, home(), page));
     const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
-    if (typeof address !== "string" || address === "") return void (this.browserError = "le navigateur n’a pas démarré");
+    if (typeof address !== "string" || address === "") return void (this.browserError = "Impossible de démarrer le navigateur");
     if (this.browserCancelled) {
       if (await this.endTerminal(address)) return undefined;
-      this.browserError = "le navigateur ne s’est pas fermé";
+      this.browserError = "Impossible de fermer le navigateur";
     }
     setShared("console.browsers", [...keptBrowsers().filter((one) => one !== address), address]);
     return address;
@@ -3250,10 +3250,10 @@ export default class Console extends View {
       show(target);
       const outcome = await this.sendPages(target, rest);
       if (outcome === "sent") return;
-      if (outcome === "failed") return void (this.browserError = "la page n’a pas pu s’ouvrir");
+      if (outcome === "failed") return void (this.browserError = "Impossible d’ouvrir la page");
       this.dropBrowser(target);
     }
-    if (rest.length) this.browserError = "la page n’a pas pu s’ouvrir";
+    if (rest.length) this.browserError = "Impossible d’ouvrir la page";
   }
 
   /** Opens pages as tabs of that browser of the console: the one drawn on its terminal's tty, found by its key. */
@@ -3299,7 +3299,7 @@ export default class Console extends View {
     if (!keptBrowsers().includes(address)) return;
     this.browserError = "";
     if (await this.endTerminal(address)) this.dropBrowser(address);
-    else this.browserError = "le navigateur ne s’est pas fermé";
+    else this.browserError = "Impossible de fermer le navigateur";
   }
 
   /** Ends a terminal and removes it. True only when its end is known: the kill was taken, or Herdr lists it ended. */

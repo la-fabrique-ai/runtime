@@ -144,8 +144,8 @@ The browser comes when you ask for it and goes when you close it.
 
 The browser is [terminal-browser](https://terminal-browser.com/), a real
 Chromium drawn in a terminal of your machine. Install it first with
-`brew install terminal-browser`. Without it, the strip says that it is not
-installed. terminal-browser collects usage data by default. Turn that off
+`brew install terminal-browser`. Without it, the strip says
+« terminal-browser introuvable ». terminal-browser collects usage data by default. Turn that off
 with `terminal-browser config set telemetry.usage off`.
 
 An agent can drive the page with `terminal-browser action`. From a terminal
