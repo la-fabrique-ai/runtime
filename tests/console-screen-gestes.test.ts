@@ -152,11 +152,12 @@ function holders(node: Drawn | undefined, id: string, path: string[] = []): stri
 }
 function field(value = "") {
   let text = value;
+  // Only the change handlers: a keystroke is not Enter.
   const handlers: ((event: unknown, cx: unknown) => void)[] = [];
   return {
     value: () => text,
     set_value: (next: string) => { text = next; },
-    on: (_event: string, handler: (event: unknown, cx: unknown) => void) => { handlers.push(handler); },
+    on: (event: string, handler: (event: unknown, cx: unknown) => void) => { if (event === "change") handlers.push(handler); },
     type: (next: string, cx: unknown) => { text = next; for (const handler of handlers) handler({}, cx); },
   };
 }
