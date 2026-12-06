@@ -328,6 +328,12 @@ The same install, on a VM that you create:
    answers. An admin account with a sudo password, or other playbook options:
    see "Installing by hand" in `ansible/README.md`.
 
+   If you connect over Tailscale and preflight reports that the SSH address
+   belongs to a different interface, add `forge_ssh_interface: tailscale0`
+   under `all.vars` in `~/.config/agent-forge/hosts/forge-acme/inventory.yml`
+   (use your host's name). Run `forge install --host forge-acme` again.
+   Containers still use the host's external interface for Internet access.
+
 `forge team up --host forge-acme` builds its project, and
 `forge fetch --host forge-acme` fetches its work (see
 [Get the work back](tickets.md#get-the-work-back)). With several hosts

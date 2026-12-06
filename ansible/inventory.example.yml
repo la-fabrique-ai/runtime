@@ -38,8 +38,11 @@ all:
     # CIDRs (IPv4 and/or IPv6) allowed to reach SSH; [] means anywhere.
     # Include the controller's own address, or the next run is locked out.
     # forge_ssh_allowed_sources: []
-    # "" means the interface of the default IPv4 route (wlo1 on WiFi, ...).
+    # Container Internet access. "" uses the interface of the default IPv4 route.
     # forge_external_interface: ""
+    # Incoming SSH. "" uses the external interface. For SSH over Tailscale,
+    # set forge_ssh_interface to tailscale0.
+    # forge_ssh_interface: ""
     # Size of the Incus pool's loop file, e.g. "100GiB". "" means about 80 %
     # of the free space, computed once, when the pool is created.
     # forge_incus_storage_size: ""

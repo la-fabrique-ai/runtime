@@ -5,6 +5,7 @@
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../../roles/firewall/tasks/check_interface.yml"
       vars:
         forge_external_interface: "{{ unit_case.interface }}"
+        forge_ssh_interface: "{{ unit_case.ssh_interface | default('') }}"
         firewall_host_facts: "{{ unit_case.facts }}"
     - name: Record that it passed for {{ unit_case.name }}
       ansible.builtin.set_fact:

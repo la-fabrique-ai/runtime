@@ -9,6 +9,7 @@
     forge_ssh_allowed_sources: "{{ unit_case.sources }}"
     forge_ssh_port: 2222
     forge_external_interface: eth9
+    forge_ssh_interface: "{{ unit_case.ssh_interface | default('') }}"
 
 - name: Check the firewall for {{ unit_case.name }}
   ansible.builtin.assert:
@@ -18,11 +19,11 @@
       - unit_nft is search('(?m)^delete table inet forge_host$')
       - unit_nft is not search('(?m)^\\s*flush\\s+ruleset')
       - unit_nft | regex_findall('policy drop;') | length == 2
-      # SSH on the external interface only; DHCP and DNS from the bridge.
-      - "'iifname \"eth9\" tcp dport 2222 ct state new jump ssh' in unit_nft"
+      # Only one rule opens SSH and only one lets containers connect out.
+      - unit_nft.splitlines() | select('search', 'tcp dport 2222|jump ssh') | map('trim') | list == [unit_ssh_rule]
       - "'iifname \"forgebr0\" udp dport 67 accept' in unit_nft"
       - "'iifname \"forgebr0\" meta l4proto { tcp, udp } th dport 53 accept' in unit_nft"
-      - "'iifname \"forgebr0\" oifname \"eth9\" accept' in unit_nft"
+      - unit_nft.splitlines() | select('search', 'oifname') | map('trim') | list == ['iifname "forgebr0" oifname "eth9" accept']
       # The host's own IPv6: DHCPv6 replies and MLD queries come from
       # link-local addresses and conntrack cannot match them as replies.
       - "'ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept' in unit_nft"
@@ -37,4 +38,5 @@
       - unit_nft | regex_findall('auto-merge') | length == ([unit_case.v4, unit_case.v6] | select | list | length)
     fail_msg: "Case {{ unit_case.name }} failed; rendered file: {{ unit_tmp.path }}/{{ unit_case.name }}.nft"
   vars:
+    unit_ssh_rule: 'iifname "{{ unit_case.ssh_interface | default("eth9") }}" tcp dport 2222 ct state new jump ssh'
     unit_nft: "{{ lookup('ansible.builtin.file', unit_tmp.path ~ '/' ~ unit_case.name ~ '.nft') }}"

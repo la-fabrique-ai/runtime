@@ -40,10 +40,14 @@ ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-inventory.yml ansible/site.y
   authenticated login on `forge_ssh_port` and falls back to 22. To change
   `forge_ssh_port` on a provisioned host, run once with `-e ansible_port=<old
   port>`: sshd listens on neither the new port nor 22 yet.
-- **Interface.** The firewall accepts SSH on the external interface only (the
-  default route's, or `forge_external_interface`). Preflight stops if
-  Ansible's own session arrives on another interface, such as a VPN or a
-  second LAN card, because the next run would be locked out.
+- **Interface.** Containers reach the Internet through the interface of the
+  default IPv4 route, or through `forge_external_interface` if you set it.
+  Incoming SSH uses that same interface by default. If you connect through
+  a VPN or a second LAN card, set `forge_ssh_interface` to its name on the
+  host (for example, `forge_ssh_interface: tailscale0`). Preflight checks
+  that both interfaces exist and that the server address of Ansible's SSH
+  session belongs to the SSH interface. The container bridge is reserved
+  for container traffic.
 - **fail2ban counts your mistakes too.** With `public`, three failed logins
   within an hour (a wrong key, a wrong user) ban the address for a day, the
   controller's included. Put your own fixed address in
