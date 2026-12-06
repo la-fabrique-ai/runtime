@@ -3,8 +3,8 @@
 # fake credentials
 57a9d7942a305db00d80b8138a6fa7ff7fa0470f:docs/superpowers/plans/2026-11-07-dev-vm.md:generic-credential-uri:167
 # exemple factice : une origine avec identifiants que la configuration du Studio doit refuser sans la répéter
-460802ae33be560a6ae4e66fece04310bca7d8e4ests/studio-config.test.ts:generic-credential-uri:19
+460802ae33be560a6ae4e66fece04310bca7d8e4:tests/studio-config.test.ts:generic-credential-uri:19
 # exemples factices du filtre de confidentialité du pont Studio (valeurs inventées pour le test)
-460802ae33be560a6ae4e66fece04310bca7d8e4ests/studio-publish.test.ts:jwt:426
-460802ae33be560a6ae4e66fece04310bca7d8e4ests/studio-publish.test.ts:stripe-access-token:425
-460802ae33be560a6ae4e66fece04310bca7d8e4ests/studio-publish.test.ts:stripe-access-token:439
+460802ae33be560a6ae4e66fece04310bca7d8e4:tests/studio-publish.test.ts:jwt:426
+460802ae33be560a6ae4e66fece04310bca7d8e4:tests/studio-publish.test.ts:stripe-access-token:425
+460802ae33be560a6ae4e66fece04310bca7d8e4:tests/studio-publish.test.ts:stripe-access-token:439
