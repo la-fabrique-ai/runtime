@@ -17,7 +17,7 @@ export function currentSide(env: NodeJS.ProcessEnv = process.env, exists: (path:
   return exists(HOST_ROOT) ? "host" : "laptop";
 }
 
-export const LAPTOP_COMMANDS = ["init", "start", "install", "update", "project", "remove", "destroy", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "prepare", "tell", "spec", "request-change", "approve", "sync", "retry", "cloud", "hc-via", "hosts"] as const;
+export const LAPTOP_COMMANDS = ["init", "start", "connect", "install", "update", "project", "remove", "destroy", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "prepare", "tell", "spec", "request-change", "approve", "sync", "retry", "cloud", "hc-via", "hosts"] as const;
 
 const HOST_COMMANDS = [
   "setup", "stop", "delete", "list", "egress", "upload-pack", "image", "relay", "team", "hc-exec", "api", "notify",

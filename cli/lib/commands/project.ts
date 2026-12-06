@@ -8,7 +8,6 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { VersionMismatch } from "../diagnostic.ts";
 import { isSetName } from "../briefs.ts";
 import { SIZE } from "../config-fields.ts";
 import { printable, printableText } from "../printable.ts";
@@ -20,7 +19,9 @@ import { validateRepo } from "../validate.ts";
 import { openClone } from "../laptop/clone.ts";
 import { setClone } from "../laptop/clones.ts";
 import { readTickets } from "../laptop/reading.ts";
-import { answered, HostUnreachable, remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
+import { HostUnreachable } from "../laptop/remote.ts";
+import { hostLine } from "../laptop/host-line.ts";
+import { connectStudio, linkOf, type StudioLink } from "./connect.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../laptop/state.ts";
 
 export type ProjectOptions = {
@@ -34,6 +35,7 @@ type Project = { repositories: Record<string, Repo>; executors: { count: number;
 type Read = {
   project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number }; bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
+  studio: StudioLink | null;
 };
 // La moitié publique d'une clé ed25519, telle que ssh-keygen l'écrit.
 const PUBLIC_KEY = /^ssh-ed25519 [A-Za-z0-9+/=]+ [\x21-\x7e]+$/;
@@ -43,20 +45,6 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const nonNegative = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 // ---------------------------------------------------------------- l'hôte
-
-// Une commande de forge team sur l'hôte, sa dernière ligne JSON, version 1.
-// `forward` : l'agent transmis, pour un dépôt que l'hôte lit par lui.
-async function hostLine(ctx: Context, host: LaptopHost, argv: string[], input?: string, forward = false): Promise<{ raw: string; value: Record<string, unknown> }> {
-  const full = ["forge", "team", ...argv];
-  const r = answered(host, forward ? await remoteExecForwarding(ctx, host, full) : await remoteExec(ctx, host, full, input));
-  if (r.code !== 0) throw new ForgeError(`${host.name}: ${printableText(r.stderr.trim()) || `forge team ${argv[0]} exited with ${r.code}`}`);
-  const raw = r.stdout.trim().split("\n").at(-1) ?? "";
-  let value: unknown;
-  try { value = JSON.parse(raw); } catch { throw new ForgeError(`${host.name} answered something that is not forge team ${argv[0]}'s line`); }
-  if (!isObj(value)) throw new ForgeError(`${host.name} answers another version of forge team ${argv[0]}: update forge on this machine or on ${host.name}`);
-  if (value.version !== 1) throw new VersionMismatch(`${host.name} answers another version of forge team ${argv[0]}: update forge on this machine or on ${host.name}`, 1, value.version ?? null);
-  return { raw, value };
-}
 
 // Tout nom lu chez l'hôte est vérifié avant d'être montré, écrit ou utilisé.
 function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
@@ -86,8 +74,9 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
       control: { memory: p.control.memory as string | null },
     };
   }
+  const studio = project === null ? null : linkOf(host, v).studio;
   return {
-    project, kept: (v.kept as string[]).map((k) => printable(k)),
+    project, studio, kept: (v.kept as string[]).map((k) => printable(k)),
     host: v.host as Read["host"], bases: v.bases as Record<string, string | null>,
     read: v.read as Record<string, boolean>, publicKeys: v.publicKeys as Record<string, string>,
   };
@@ -330,8 +319,10 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   ctx.out(`  ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""} of ${p.executors.memory ?? "the profile's limit"}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
   ctx.out(`  briefs: ${briefs ? `${briefs.folder}, as ${briefs.set}` : "no folder yet"}`);
+  if (read.studio !== null) ctx.out(`  Studio: the tasks of ${read.studio.epic}, ${read.studio.origin}, into ${read.studio.repository}`);
   // Les clés gardées d'un dépôt retiré sont parties avec lui (#235).
   for (const k of read.kept) {
+    if (k === "tickets.studio" && read.studio !== null) continue;
     const repo = /^repositories\.([^.]+)\./.exec(k)?.[1];
     if (repo === undefined || Object.hasOwn(p.repositories, repo)) ctx.out(`  ${k}: kept as it is`);
   }
@@ -457,6 +448,9 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   summary(ctx, host, p, clones, briefs ?? undefined, read);
   if (!(await write(ctx, host, p, () => record(host, clones, briefs ?? undefined)))) return 1;
   if ((await checkAll(ctx, host, p)).size > 0) return 1;
+  if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
+    await connectStudio(ctx, host, null, Object.keys(p.repositories));
+  }
   ctx.out(`Next: forge team up --host ${host.name}`);
   return 0;
 }
@@ -483,9 +477,9 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     const i = await ctx.prompt.pick("What do you want to change?", [
       "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder",
-      "remove a repository", "nothing",
+      "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection", "nothing",
     ]);
-    if (i === null || i === 7) break;
+    if (i === null || i === 8) break;
     const names = Object.keys(p.repositories);
     const pickRepo = async () => {
       if (names.length === 1) return names[0];
@@ -535,6 +529,12 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const clone = fresh.clones?.[Object.keys(p.repositories)[0]] ?? null;
       const briefs = await askBriefs(ctx, clone, cwd);
       if (briefs !== null) record(host, {}, briefs);
+    } else if (i === 7) {
+      // Ni jeton ni réglage ne s'appliquent avant le forge team up qui suit le guide.
+      if ((await connectStudio(ctx, host, read.studio, names)) !== "unchanged") {
+        const again = checkRead(host, (await hostLine(ctx, host, ["project-read"])).value);
+        read = { ...read, studio: again.studio, kept: again.kept };
+      }
     } else {
       if (names.length === 1) { ctx.err("A project keeps at least one repository."); continue; }
       const name = await pickRepo();

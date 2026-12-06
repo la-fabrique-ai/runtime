@@ -54,6 +54,7 @@ import { handedOutSecrets } from "./api.ts";
 import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
+import { writeStudio } from "../studio-write.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -68,6 +69,7 @@ const USAGE = `Usage: forge team converge
        forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
        forge team retry <ticket>   (forget the orchestrator's waits for a ticket: forge retry)
        forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
+       forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
@@ -100,7 +102,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "gesture", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
-  "project-read", "project-write", "repo-check",
+  "project-read", "project-write", "repo-check", "studio-write",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -116,6 +118,12 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if (sub === "project-write") {
     const { publicKeys } = await writeProject(ctx, configPath(), await (opts.stdin ?? readStdin)());
     ctx.out(JSON.stringify({ version: 1, written: true, publicKeys }));
+    return 0;
+  }
+  // forge connect studio : le jeton arrive sur stdin, jamais en argument.
+  if (sub === "studio-write") {
+    const { connected } = writeStudio(configPath(), await (opts.stdin ?? readStdin)());
+    ctx.out(JSON.stringify({ version: 1, connected }));
     return 0;
   }
   // Plusieurs dépôts en un appel : une seule connexion transmise (relecture de la #234).

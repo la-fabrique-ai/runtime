@@ -21,6 +21,8 @@ Start
                                     what team up does (forge install also updates the system)
   project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
                                     clones here, its size, where the briefs live (--json: the project as it is)
+  connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
+                                    pick the epic; run again to change the token, or to disconnect
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
                                     (team assign, release, status and sync also work from here, over SSH)
 
@@ -161,6 +163,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team project-read | project-write | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
                                     (validated whole, the old file kept as config.json.before), a repository read
+  team studio-write                 Called by forge connect studio: the Studio bridge and its token from stdin,
+                                    the token kept in a private file next to the configuration
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
   relay pr <task> --title <text> --body-file <file|->
   relay comment <pr> --body-file <file|->

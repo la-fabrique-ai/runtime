@@ -154,7 +154,7 @@ test("an existing project shows the kept keys as kept; a change of size sends th
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE()],
     // change the size, the first line, keep it, write, then nothing.
-    answers: [2, 1, 1, 1, 7],
+    answers: [2, 1, 1, 1, 8],
   });
   assert.equal(await run(ctx), 0);
   assert.match(text(ctx), /tickets\.adapter[^\n]*kept|kept[^\n]*tickets\.adapter/);
@@ -191,7 +191,7 @@ test("a host that does not answer is HostUnreachable (exit 2)", async () => {
 test("a reply that names a repository forge would refuse is refused before it is used", async () => {
   const bad = { ...EXISTING, repositories: { "../x": { repo: "o/web", deployKey: false, base: null } } };
   const { rules } = fakeHost(bad);
-  const ctx = fakeContext({ rules, answers: [7] });
+  const ctx = fakeContext({ rules, answers: [8] });
   await assert.rejects(run(ctx), /not a forge project/);
 });
 
@@ -200,7 +200,7 @@ test("a reply that names a repository forge would refuse is refused before it is
 test("a repository the host has not read is checked again; still unreadable, the guide ends on 1 and can remove it", async () => {
   const two = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
   const unread = fakeHost(two, { read: { web: true, app: false }, readable: false });
-  const ctx = fakeContext({ rules: [...unread.rules, ...IN_CLONE()], answers: [7] });
+  const ctx = fakeContext({ rules: [...unread.rules, ...IN_CLONE()], answers: [8] });
   assert.equal(await run(ctx), 1);
   const checks = ctx.calls.filter((c) => c.join(" ").includes("'repo-check'"));
   assert.equal(checks.length, 1);
@@ -210,7 +210,7 @@ test("a repository the host has not read is checked again; still unreadable, the
 
   // Remove it: the project is written without it, and the guide ends well.
   const again = fakeHost(two, { read: { web: true, app: false }, readable: false });
-  const ctx2 = fakeContext({ rules: [...again.rules, ...IN_CLONE()], answers: [6, 2, 1, 7] });
+  const ctx2 = fakeContext({ rules: [...again.rules, ...IN_CLONE()], answers: [6, 2, 1, 8] });
   assert.equal(await run(ctx2), 0);
   assert.deepEqual(Object.keys((again.host.written[0] as typeof two).repositories), ["web"]);
 });
@@ -218,7 +218,7 @@ test("a repository the host has not read is checked again; still unreadable, the
 test("a deploy key the host still cannot read shows its public half again", async () => {
   const withKey = { ...EXISTING, repositories: { web: { repo: "o/web", deployKey: true, base: null } } };
   const h = fakeHost(withKey, { read: { web: false }, readable: false, known: { web: "ssh-ed25519 AAAAPUB forge-deploy-web" } });
-  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [7] });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [8] });
   assert.equal(await run(ctx), 1);
   assert.match(text(ctx), /ssh-ed25519 AAAAPUB forge-deploy-web/);
   assert.match(text(ctx), /settings\/keys\/new/);
@@ -244,7 +244,7 @@ test("a deploy key to create is shown with its command before the write", async 
 test("switching a repository that has a deploy key to a deploy key keeps it", async () => {
   const withKey = { ...EXISTING, repositories: { web: { repo: "o/web", deployKey: true, base: null } } };
   const h = fakeHost(withKey);
-  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [3, 2, 1, 7] });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [3, 2, 1, 8] });
   assert.equal(await run(ctx), 0);
   assert.equal((h.host.written[0] as typeof withKey).repositories.web.deployKey, true);
 });
@@ -264,7 +264,7 @@ test("removing a repository with unfinished tickets names them and writes nothin
   const h = fakeHost(TWO);
   const ctx = fakeContext({
     rules: [{ match: "'tickets-read'", stdout: `${ticketsReply([ticket("T-3", ["app"]), ticket("T-4", ["web"])])}\n` }, ...h.rules, ...IN_CLONE()],
-    answers: [6, 2, 7],
+    answers: [6, 2, 8],
   });
   assert.equal(await run(ctx), 0);
   assert.equal(h.host.written.length, 0);
@@ -276,7 +276,7 @@ test("removing a repository whose tickets cannot be read asks first; a no writes
   const h = fakeHost(TWO);
   const ctx = fakeContext({
     rules: [{ match: "'tickets-read'", code: 1, stderr: "agent-control is not running\n" }, ...h.rules, ...IN_CLONE()],
-    answers: [6, 2, 2, 7],
+    answers: [6, 2, 2, 8],
   });
   assert.equal(await run(ctx), 0);
   assert.equal(h.host.written.length, 0);
@@ -285,7 +285,7 @@ test("removing a repository whose tickets cannot be read asks first; a no writes
   const y = fakeHost(TWO);
   const c2 = fakeContext({
     rules: [{ match: "'tickets-read'", code: 1, stderr: "agent-control is not running\n" }, ...y.rules, ...IN_CLONE()],
-    answers: [6, 2, 1, 1, 7],
+    answers: [6, 2, 1, 1, 8],
   });
   assert.equal(await run(c2), 0);
   assert.deepEqual(Object.keys((y.host.written[0] as typeof TWO).repositories), ["web"]);
@@ -306,7 +306,7 @@ test("change the size warns about a lower limit, and on a local VM a refusal say
   saveHost(lima);
   const h = fakeHost(EXISTING);
   h.rules[0] = { match: "'project-read'", stdout: `${read(EXISTING, [], {}, { read: { web: true }, host: { memoryBytes: 3 * GIB, cpus: 2, reserveBytes: 2 * GIB } })}\n` };
-  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [2, 7] });
+  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [2, 8] });
   assert.equal(await cmdProject(ctx, { host: "forge-local", cwd: clone, tty: true }), 0);
   assert.match(text(ctx), /can kill a mission under way/);
   assert.match(text(ctx), /limactl edit[^\n]*forge-local/);

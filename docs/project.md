@@ -185,6 +185,43 @@ The ticket takes its title and description from Studio and its repository
 from the configuration. Studio priorities 4, 3, 2, 1 map
 to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
 
+From your computer, run:
+
+```sh
+forge connect studio --host forge-local
+```
+
+It asks for the instance's URL and an API token, nothing else. Use a token
+with the write scope: its owner needs permission to read the backlog, comment
+on tasks and transition their status. A read-only token still imports tasks
+and leaves publications pending; the command says so and asks first. The
+command checks the token against the Studio, takes the backlog when the token
+reads only one (otherwise you pick it), lists the backlog's open epics for you
+to pick, and takes the project's repository when there is only one. The host
+keeps the token in a private file next to its configuration (directory 0700,
+file 0600, outside every directory mounted in a container) and writes
+`project.tickets.studio`; then `forge team up` installs the token in the
+control container for `forge-orch`. The control must be able to reach the
+origin over HTTPS. `forge project` offers the same step, at the end of a first
+run and in its menu.
+
+Run `forge tickets --host forge-local`. Under normal network conditions a task
+added under the epic appears within a minute. Its branch comes from the
+repository's base on the host. The list also reports identity mismatches,
+unreadable eligible tasks, access failures, an unavailable base or a Studio
+quota. A quota diagnostic gives the wait in seconds. After at most one hour
+the import retries the interrupted request. A scan stops and reports a
+pagination problem after 1,000 pages if more remain.
+
+To change the token, the URL or the epic, run `forge connect studio` again and
+choose to change it. To disable the bridge, run it again and choose
+disconnect: this removes the `studio` member, the token file and the control
+container's credential.
+
+#### Set it up by hand
+
+The same settings, without the command:
+
 1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
    Studio token with the write scope. Its owner needs permission to read the backlog,
    comment on tasks and transition their status. A read-only token still imports
@@ -237,7 +274,7 @@ to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
    seconds. After at most one hour the import retries the interrupted request.
    A scan stops and reports a pagination problem after 1,000 pages if more remain.
 
-To rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
+By hand, to rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
 `studio` member and repeat step 3. This removes the control container's
 credential. Existing Markdown tickets retain their provenance. Back up the
 whole ticket base, including the hidden import receipts. If a receipt is
