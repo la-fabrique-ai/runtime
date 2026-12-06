@@ -196,7 +196,18 @@ export interface MarkdownBase extends Connector {
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
+  // L'autre sens : un ticket local (le Pilote, un écran, la main) devient une
+  // tâche du Studio. Sa commande de création est gardée avant l'envoi, sa clé
+  // d'idempotence comprise, puis l'identité rendue rejoint le ticket.
+  studioExportCandidates(origin: string, repository: string): string[];
+  pendingStudioExports(origin: string): StudioExport[];
+  prepareStudioExport(origin: string, ticket: string, body: Record<string, unknown>): StudioExport;
+  adoptStudioTicket(ticket: string, source: StudioSource): void;
+  // Un refus certain du Studio n'a rien créé : la commande gardée part.
+  dropStudioExport(origin: string, ticket: string): void;
 }
+
+export type StudioExport = { ticket: string; key: string; body: Record<string, unknown> };
 
 export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date } = {}): MarkdownBase {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ConnectorError(`ticket base ${dir} is not a folder`);
@@ -578,6 +589,24 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     };
   }
 
+  const exportsOf = (origin: string) => join(dir, ".studio-exports", createHash("sha256").update(origin).digest("hex"));
+
+  function readExport(origin: string, ticket: string): StudioExport | null {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readText(join(exportsOf(origin), ticket + ".json")));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new StudioBaseError(`Studio export of ${ticket}: unreadable pending export. Repair or remove it in .studio-exports.`);
+    }
+    const r = raw as Partial<StudioExport>;
+    if (typeof raw !== "object" || raw === null || r.ticket !== ticket || typeof r.key !== "string" || !/^runtime-[0-9a-f-]{36}$/.test(r.key) ||
+        typeof r.body !== "object" || r.body === null || Array.isArray(r.body)) {
+      throw new StudioBaseError(`Studio export of ${ticket}: invalid pending export. Repair or remove it in .studio-exports.`);
+    }
+    return { ticket, key: r.key, body: r.body };
+  }
+
   function provenance(ticket: string): StudioSource | null {
     requireTicket(ticket);
     const f = readDocument(join(ticketDir(ticket), "ticket.md")).fields;
@@ -630,6 +659,69 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       } catch (e) {
         if (e instanceof StudioBaseError) return [e.message];
         throw e;
+      }
+    },
+    studioExportCandidates(origin, repository) {
+      // Vérifie aussi qu'aucun ticket ne vient d'une autre origine.
+      studioImports(origin);
+      const out: string[] = [];
+      for (const name of entries(dir)) {
+        if (!isTicketId(name) || !existsSync(join(dir, name, "ticket.md"))) continue;
+        const { fields } = readDocument(join(ticketDir(name), "ticket.md"));
+        if (fields["studio-id"] !== undefined || fields["studio-origin"] !== undefined) continue;
+        if (fields.status === "done" || fields.status === "cancelled") continue;
+        const repos = parseRepositories(fields.repositories);
+        if (!Array.isArray(repos) || !repos.some((r) => (r as Repo).name === repository)) continue;
+        if (readExport(origin, name) !== null) continue;
+        out.push(name);
+      }
+      return out.sort((a, b) => idNumber(a) - idNumber(b));
+    },
+    pendingStudioExports(origin) {
+      return entries(exportsOf(origin)).filter((n) => n.endsWith(".json") && isTicketId(n.slice(0, -5)))
+        .map((n) => readExport(origin, n.slice(0, -5))!).sort((a, b) => idNumber(a.ticket) - idNumber(b.ticket));
+    },
+    prepareStudioExport(origin, ticket, body) {
+      requireTicket(ticket);
+      const folder = exportsOf(origin);
+      mkdirSync(folder, { recursive: true });
+      try {
+        claimFile(join(folder, ticket + ".json"), `${JSON.stringify({ ticket, key: `runtime-${randomUUID()}`, body })}\n`);
+      } catch (e) {
+        if (!isExists(e)) throw e;
+      }
+      // La commande gardée l'emporte : un rejeu doit renvoyer les mêmes champs.
+      return readExport(origin, ticket)!;
+    },
+    adoptStudioTicket(ticket, source) {
+      const { origin, id: uuid, backlog, key } = source;
+      if (studioOrigin(origin) !== origin || !studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+      const imports = studioImports(origin);
+      const other = imports.known.get(uuid);
+      if (other !== undefined && other !== ticket) {
+        throw new StudioBaseError(`${other} and ${ticket} have the same Studio identity. Reconcile the tickets to resume import.`);
+      }
+      const path = join(ticketDir(ticket), "ticket.md");
+      requireTicket(ticket);
+      const current = readDocument(path);
+      if (other === undefined) {
+        if (current.fields["studio-id"] !== undefined || current.fields["studio-origin"] !== undefined) {
+          throw new StudioBaseError(`Studio export of ${ticket}: the ticket already has a Studio identity.`);
+        }
+        replaceFile(path, formatDocument({ ...current.fields, "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key }, current.body));
+      }
+      publishReceipt(receipts(origin), uuid, readText(path));
+      // Le ticket, puis son reçu, puis seulement la commande retirée : un arrêt
+      // entre deux laisse une commande que le rejeu adopte de nouveau.
+      if (studioImports(origin).resume(uuid) !== ticket) throw new ConnectorError("ticket and Studio receipt disagree");
+      try { unlinkSync(join(exportsOf(origin), ticket + ".json")); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+    },
+    dropStudioExport(origin, ticket) {
+      if (!isTicketId(ticket)) throw new ConnectorError(`invalid ticket id: ${JSON.stringify(ticket)}`);
+      try { unlinkSync(join(exportsOf(origin), ticket + ".json")); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
     },
     importStudioTicket({ origin, id: uuid, backlog, key }, draft) {
