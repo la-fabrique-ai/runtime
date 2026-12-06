@@ -1588,7 +1588,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -3236,6 +3236,7 @@ export default class Console extends View {
         const up = this.hostUp(project);
         const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
         const issues = this.issueCount(project.host);
+        const missionsError = Boolean(this.hostLists.get(project.host)?.missionsError);
         return [
           h_flex().id(`project-${index}`).flex_none().w_full().items_center().gap(10).px(10).py(8).rounded(10).border_1().border_color(on ? "#6B6CF5" : CLEAR)
             .when(on, (el) => el.bg("#2A2B5E"))
@@ -3248,6 +3249,17 @@ export default class Console extends View {
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
+          // The chosen project's own menu, as V4's: its issues and its developments, each with its count; the
+          // developments in progress follow, under it.
+          ...(on ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError ? undefined : mine.length]] as const)
+            .map(([page, picto, label, count]) => {
+              const lit = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
+              return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
+                .when(lit, (el) => el.font_semibold().bg("#20242D")).when(!lit, (el) => el.hover((style) => style.bg("#20242D")))
+                .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "project", host: project.host, page }, cx))
+                .child(icon(picto, lit ? "#F4F6F8" : "#9AA2AD", 14)).child(div().flex_1().min_w_0().whitespace_nowrap().child(label))
+                .when(count !== undefined, (el) => el.child(div().flex_none().text_size(12).text_color("#9AA2AD").child(String(count))));
+            }))] : []),
           // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
           // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
           ...mine.map((mission) => {
@@ -3311,7 +3323,8 @@ export default class Console extends View {
       cx.notify();
     } else if (command.kind === "project") {
       this.project = command.host || undefined;
-      if (this.page === "request") this.page = "issues";
+      if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
+      else if (this.page === "request") this.page = "issues";
       this.refresh(cx);
       cx.notify();
     } else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);

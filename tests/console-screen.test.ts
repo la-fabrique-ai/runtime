@@ -4414,3 +4414,26 @@ test("a server the fresh inventory no longer lists is no longer offered, chosen 
   page.carryOut({ kind: "server", host: "forge-a" }, { notify() {}, spawn() {} });
   assert.equal(page.server, null);
 });
+
+test("the chosen project's own menu: its issues and its developments with their counts, the developments in progress under it", async () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.missions = [{ issueKey: "T-2", host: "forge-a", title: "Deux", stage: "develop" }, { issueKey: "T-9", host: "forge-b", title: "Neuf", stage: "prepare" }];
+  page.page = "issues";
+  const drawn = h.draw(page);
+  assert.match(textIn(find(drawn, "sub-0-issues")), /Issues\s*2/);
+  assert.match(textIn(find(drawn, "sub-0-development")), /Development\s*1/);
+  assert.ok(find(drawn, "menu-mission-forge-a-T-2") && find(drawn, "menu-mission-forge-b-T-9")); // each project keeps its developments
+  assert.equal(find(drawn, "sub-1"), undefined); // the other project has no menu of its own until chosen
+  await h.click(page, "sub-0-development");
+  assert.equal(page.page, "development");
+  assert.equal(page.project, "forge-a");
+  // An unreadable list of missions is not counted as none.
+  page.listsOf("forge-a").missionsError = "illisible";
+  assert.doesNotMatch(textIn(find(h.draw(page), "sub-0-development")), /\d/);
+  // From the menu's own copy, the line goes to the page copy with its page.
+  const nav = twoServers(h, "nav");
+  h.click(nav, "sub-0-issues");
+  assert.deepEqual({ ...(h.store.get("console.command") as object), seq: 0 }, { kind: "project", host: "forge-a", page: "issues", seq: 0 });
+});
