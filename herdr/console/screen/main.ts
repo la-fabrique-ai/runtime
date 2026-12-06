@@ -1579,7 +1579,7 @@ export interface ConsoleState {
   requested: string;
   requestedHost: string | undefined;
   missions: Mission[] | null;
-  hosts: [string, { up?: boolean; missionsError: string }][];
+  hosts: [string, { up?: boolean; missionsError: string; read?: boolean }][];
   pilotHost: string | undefined;
   pilotName: string;
   /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
@@ -1589,6 +1589,7 @@ export interface ConsoleState {
   /** The server chosen on the rail (a host), null for all of them. */
   server?: string | null;
   opened?: string[] | null;
+  scope?: "all" | "project";
   /** The hosts of the last fresh inventory: the servers the rail offers. */
   servers?: string[];
   /** The tickets that wait for the operator on every server: the rail and the side menu count them. */
@@ -1934,6 +1935,8 @@ export default class Console extends View {
   server: string | null = null;
   /** The projects whose menu the operator left unfolded; null: untouched, the one on screen. */
   opened: string[] | null = null;
+  /** What Issues and Development list: every project's (the general entries), or the one on screen's (its own menu). */
+  scope: "all" | "project" = "all";
   /** The hosts of the last fresh inventory (none yet: every known one): the servers offered. Older aliases are still read. */
   freshHosts: string[] | null = null;
   /** The Inbox as the page copy told it (the rail and the side menu). */
@@ -2382,7 +2385,6 @@ export default class Console extends View {
       const first = this.projects === null;
       // A project already known keeps being read by its alias, whatever the inventory says this time.
       if ("data" in projects) this.projects = mergeProjects(this.projects, projects.data);
-      if (!this.projects?.some((project) => project.host === this.project)) this.project = this.projects?.find((project) => project.reachable)?.host ?? this.projects?.[0]?.host;
       // A fresh inventory says which servers the window offers: one it no longer lists (its alias stays read, to see it
       // come back) is no longer the server chosen nor the project on screen.
       if ("data" in projects && !this.projectsStale) {
@@ -2391,8 +2393,11 @@ export default class Console extends View {
         // The ticket on screen and the project on screen are checked each on its own: a ticket of another server than
         // the project's may be open (from the Inbox of all), and the last server may leave.
         if (this.page === "request" && this.requestedHost !== undefined && !this.freshHosts.includes(this.requestedHost)) this.page = "issues";
-        if (this.project !== undefined && !this.freshHosts.includes(this.project)) this.project = projects.data.find((project) => project.reachable)?.host ?? projects.data[0]?.host;
       }
+      // The project on screen is one the window still offers, whatever this inventory said or failed to say: an alias
+      // only remembered is never taken back, and none is kept once the last server left.
+      const offered = this.servers();
+      if (!offered.some((project) => project.host === this.project)) this.project = offered.find((project) => project.reachable)?.host ?? offered[0]?.host;
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
@@ -2511,7 +2516,8 @@ export default class Console extends View {
 
   /** The projects whose menu is unfolded: the one on screen until the operator folds or unfolds one. */
   openedNow(): string[] {
-    return this.opened ?? (this.project ? [this.project] : []);
+    const shown = this.hostOnScreen();
+    return this.opened ?? (shown ? [shown] : []);
   }
 
   /** The servers the rail and the side menu offer: the known projects the last fresh inventory listed. */
@@ -3209,15 +3215,6 @@ export default class Console extends View {
   }
 
   // ---- frame: servers' rail, left menu, pinned PILOT tab, page header -------
-  /** An entry of the side menu, as V4's: its picto, its name; outlined and filled when it is the page on screen. */
-  entry(id: string, on: boolean, picto: NativeElement, label: string): NativeElement {
-    return h_flex().id(id).flex_none().w_full().items_center().gap(10).px(10).py(9).rounded(10).border_1()
-      .border_color(on ? "#6B6CF5" : CLEAR).text_size(14).font_semibold().text_color(on ? "#F4F6F8" : "#EAEDF1")
-      .when(on, (el) => el.bg("#2A2B5E")).when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
-      .child(h_flex().flex_none().w(20).justify_center().child(picto))
-      .child(div().flex_1().min_w_0().whitespace_nowrap().child(label));
-  }
-
   /**
    * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
    * when it is the page on screen.
@@ -3233,8 +3230,8 @@ export default class Console extends View {
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
     const item = (page: "inbox" | "issues" | "development", picto: "inbox" | "issues" | "devs", label: string, waiting = 0) => {
-      // The line of the project's own menu is the lit one when that menu is unfolded: never both.
-      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request")) && !(page !== "inbox" && inSub());
+      // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
+      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request")) && !(page !== "inbox" && own());
       return this.tool(`nav-${page}`, on, picto, label).cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx))
         .when(waiting > 0, (el) => el.child(h_flex().absolute().top(2).right(4).min_w(17).h(17).rounded(9).px(4).bg("#FF5F57").text_color("#ffffff").text_size(10).font_bold().items_center().justify_center().child(String(waiting))));
     };
@@ -3245,7 +3242,8 @@ export default class Console extends View {
     const state = projectsState(this.projects, this.projectsError);
     const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, fold: true }, cx);
     const opened = this.openedNow();
-    const inSub = () => all.length > 1 && projects.some(({ project }) => project.host === (this.project ?? "") && opened.includes(project.host));
+    const own = () => this.scope === "project" && all.length > 1;
+    const shown = this.hostOnScreen() ?? "";
     const waiting = this.waitingItems();
     return v_flex().w(248).flex_none().h_full().bg("#161920").border_r_1().border_color("#262A33").text_size(14).text_color("#EAEDF1")
       // The name, in two colours as Le Studio's: the article in the title's white, the name in the accent.
@@ -3264,7 +3262,8 @@ export default class Console extends View {
       .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#9AA2AD").child("Chargement…")))
       .child(v_flex().id("projects").flex_1().min_h_0().w_full().gap(4).overflow_y_scrollbar().children((state === "list" || state === "single" ? projects : []).flatMap(({ project, index }) => {
         const mine = (this.missions ?? []).filter((mission) => (mission.host ?? "") === project.host || (!this.projects?.length));
-        const on = (this.project ?? "") === project.host && all.length > 1;
+        // The project on screen: the one of the ticket shown, or the one whose own page is shown.
+        const on = shown === project.host && all.length > 1 && (this.page === "request" || (own() && this.page !== "inbox"));
         const up = this.hostUp(project);
         const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
         const issues = this.issueCount(project.host);
@@ -3284,9 +3283,9 @@ export default class Console extends View {
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
           // An unfolded project's own menu, as V4's: its issues and its developments, each with its count; the
           // developments in progress follow, under it. Folded, a project shows its line only.
-          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError ? undefined : mine.length]] as const)
+          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError || !this.hostLists.get(project.host)?.missions ? undefined : mine.length]] as const)
             .map(([page, picto, label, count]) => {
-              const lit = on && !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
+              const lit = on && own() && !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
               return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
                 .when(lit, (el) => el.font_semibold().bg("#20242D")).when(!lit, (el) => el.hover((style) => style.bg("#20242D")))
                 .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "project", host: project.host, page }, cx))
@@ -3334,10 +3333,14 @@ export default class Console extends View {
   }
 
   takeCommand(cx: Context) {
+    let pilot = false;
     for (const command of commandsSent()) {
       if (command.seq <= this.handled) continue;
       this.handled = command.seq;
       this.carryOut(command, cx);
+      // The tab on screen follows the order too: a console page asked after Pilot's shows the console.
+      if (command.kind === "pilot") pilot = true;
+      else if (pilot) { pilot = false; this.showConsoleTab(); }
     }
   }
 
@@ -3349,7 +3352,10 @@ export default class Console extends View {
       if (address) this.openPilot(address, `Pilot · ${this.projectName(host) || host || ""}`);
       return void cx.notify();
     }
-    if (command.kind === "show") this.show(command.page, cx);
+    if (command.kind === "show") {
+      if (command.page !== "inbox") this.scope = "all"; // a general entry: every project's
+      this.show(command.page, cx);
+    }
     else if (command.kind === "server") {
       // A server chosen is also the project on screen; a ticket of another server leaves the page.
       this.server = command.host !== null && this.servers().some((project) => project.host === command.host) ? command.host : null;
@@ -3360,7 +3366,9 @@ export default class Console extends View {
       }
       cx.notify();
     } else if (command.kind === "project") {
-      if (command.host && !this.servers().some((project) => project.host === command.host)) return; // sent by a menu drawn before the server left
+      // Sent by a menu drawn before the server left, or before another was chosen on the rail: nothing.
+      if (command.host && !this.servers().some((project) => project.host === command.host)) return;
+      if (!onServer(this.serverNow(), command.host)) return;
       // The project's own line folds and unfolds its menu: it stays open until clicked again. Opening it shows it.
       if (command.fold) {
         const opened = new Set(this.openedNow());
@@ -3370,11 +3378,12 @@ export default class Console extends View {
         if (was) return void cx.notify();
       } else if (!this.openedNow().includes(command.host)) this.opened = [...this.openedNow(), command.host];
       this.project = command.host || undefined;
+      this.scope = "project";
       if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
-      else if (this.page === "request") this.page = "issues";
+      else if (this.page === "request" || this.page === "inbox") this.page = "issues"; // the project is what the page shows
       this.refresh(cx);
       cx.notify();
-    } else if (this.offered(command.host) && !(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
+    } else if (this.offered(command.host) && onServer(this.serverNow(), command.host) && !(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
   }
 
   /** What the side menu and the tab strip draw from, told once each time it changes. */
@@ -3382,8 +3391,8 @@ export default class Console extends View {
     const state: ConsoleState = {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
-      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError }]),
-      server: this.server, opened: this.opened, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError, read: lists.missions !== null }]),
+      server: this.server, opened: this.opened, scope: this.scope, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
       issuesByHost: Object.fromEntries([...this.hostLists].filter(([host, lists]) => host !== "" && lists.issues).map(([host, lists]) =>
@@ -3409,9 +3418,10 @@ export default class Console extends View {
     this.missions = state.missions;
     this.server = state.server ?? null;
     this.opened = state.opened ?? null;
+    this.scope = state.scope ?? "all";
     this.freshHosts = state.servers ?? null;
     this.inboxTold = state.inbox ?? [];
-    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
+    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
   }
 
   /** The ticks spent waiting for Pilot's terminal at a launch (`console.start`). */
@@ -3754,7 +3764,7 @@ export default class Console extends View {
 
   /** The project on screen: the open ticket's, else the one chosen in the menu, else the only one. */
   hostOnScreen(): string | undefined {
-    return (this.page === "request" ? this.requestedHost : undefined) ?? this.project ?? this.projects?.[0]?.host;
+    return (this.page === "request" ? this.requestedHost : undefined) ?? this.project ?? this.servers()[0]?.host;
   }
 
   header(title: string, sub: NativeElement, right?: NativeElement): NativeElement {
@@ -4926,10 +4936,41 @@ export default class Console extends View {
 
   // ---- issues (mockup 01) and missions ------------------------------------
 
-  /** The chosen project's lists, and whether its host is up. */
+  /** Whether Issues and Development list every project's: the general entries, with more than one server shown. */
+  everyProject(): boolean {
+    return this.scope === "all" && this.servers().filter((project) => onServer(this.serverNow(), project.host)).length > 1;
+  }
+
+  /**
+   * The lists a page shows, and whether their host is up: the chosen project's, or every shown project's together
+   * (read as soon as one answered; a server that could not be read is said with the list's problems, by its alias).
+   */
   chosenLists(): { lists: HostLists | undefined; up: boolean } {
-    const project = this.projects?.find((one) => one.host === this.project);
-    return { lists: this.hostLists.get(this.project ?? ""), up: project ? this.hostUp(project) : true };
+    if (!this.everyProject()) {
+      const project = this.projects?.find((one) => one.host === this.project);
+      return { lists: this.hostLists.get(this.project ?? ""), up: project ? this.hostUp(project) : true };
+    }
+    const shown = this.servers().filter((project) => onServer(this.serverNow(), project.host));
+    const each = shown.map((project) => [project.host, this.hostLists.get(project.host)] as const);
+    const issues = each.some(([, one]) => one?.issues) ? each.flatMap(([, one]) => one?.issues ?? []) : null;
+    const missions = each.some(([, one]) => one?.missions) ? each.flatMap(([, one]) => one?.missions ?? []) : null;
+    const failed = (kind: "issuesError" | "missionsError") => each.flatMap(([host, one]) => one?.[kind] ? [`${host}: ${one[kind]}`] : []);
+    const whole = (kind: "issuesError" | "missionsError") => each.length > 0 && each.every(([, one]) => one?.[kind]) ? failed(kind).join(" · ") : "";
+    return { up: shown.some((project) => this.hostUp(project)), lists: {
+      issues, missions, issuesError: whole("issuesError"), missionsError: whole("missionsError"),
+      issuesProblems: [...(whole("issuesError") ? [] : failed("issuesError")), ...each.flatMap(([, one]) => one?.issuesProblems ?? [])],
+      missionsProblems: [...(whole("missionsError") ? [] : failed("missionsError")), ...each.flatMap(([, one]) => one?.missionsProblems ?? [])],
+    } };
+  }
+
+  /** The name over a list: the project's, or the server chosen on the rail when the list is every project's. */
+  listName(): string {
+    return this.everyProject() ? "" : this.projectName(this.project);
+  }
+
+  /** What a row says on its right: its state, after its project when the list is every project's. */
+  rowSide(host: string | undefined, state: string): string {
+    return this.everyProject() ? pageLine(this.projectName(host), [state]) : state;
   }
 
   /** A small label of the Inbox, as V4's pills: red for what blocks, amber for what is asked, green for what closes. */
@@ -5000,8 +5041,8 @@ export default class Console extends View {
     // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
-      this.header("Issues", h_flex().child(pageLine(this.projectName(this.project), [countLine(issues, list.error, "issue", "issues"), countLine(missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
-      this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, issue.status, issue.host)),
+      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(issues, list.error, "issue", "issues"), countLine(missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
         list.error, "Aucune issue ouverte", newTicket, list.problems),
     ];
   }
@@ -5011,9 +5052,9 @@ export default class Console extends View {
     const list = projectList(lists, "missions", up);
     const missions = list.rows;
     return [
-      this.header("Development", h_flex().child(pageLine(this.projectName(this.project), [countLine(missions, list.error, "mission en cours", "missions en cours")]))),
+      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(missions, list.error, "mission en cours", "missions en cours")]))),
       this.list("missions", "", missions?.map((mission) =>
-        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, stageName(mission.stage), mission.host)), list.error, "Aucune mission", undefined, list.problems),
+        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems),
     ];
   }
 

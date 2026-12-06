@@ -1109,6 +1109,9 @@ test("what a ticket waits for is forge's own word: held first, then `awaits`; an
   assert.equal(waitsOf({ status: "human-review", awaits: null }), "review");
   assert.equal(waitsOf({ status: "human-review", waiting: 1, awaits: "review" }), "answer");
   assert.equal(waitsOf({ status: "in-dev", waiting: 0, awaits: "answer" }), undefined);
+  // forge's time belongs to its own `awaits`: not given to another reason.
+  const mixed = issueOf({ id: "T-5", title: "Cinq", status: "human-review", waiting: 1, awaits: "review", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.deepEqual([mixed.waits, mixed.waitingSince], ["answer", undefined]);
   assert.equal(waitsOf({ status: "in-dev", waiting: 2 }), "answer");
   assert.equal(waitsOf({ status: "human-review" }), "review");
   assert.equal(waitsOf({ status: "pr-review" }), "merge");
@@ -1128,4 +1131,10 @@ test("the detail of a ticket says what it waits for as its list does", async (t)
   const { data: shown } = await r.action("issues.show", { key: "T-3" });
   assert.deepEqual([listed.waits, listed.waitingSince], ["spec-approval", since]);
   assert.deepEqual([shown.waits, shown.waitingSince], ["spec-approval", since]);
+  // A request tied to no sub-task (reserved for Pilot's questions) is not a developer's: the detail counts as the list.
+  r.put("tickets", { version: 1, problems: [], tickets: [line("T-3", "spec")] });
+  const quiet = whole("spec");
+  r.put("T-3", { ...quiet, requests: [{ id: "r1", subtask: null, question: "?", answer: null, at: since }] });
+  const again = await r.action("issues.show", { key: "T-3" });
+  assert.equal(again.data?.waits, (await r.action("issues.list", {})).data[0].waits, JSON.stringify(again));
 });

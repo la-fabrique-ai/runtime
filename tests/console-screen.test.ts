@@ -4406,6 +4406,13 @@ test("the rail and the side menu are copies: they draw what the page told and se
   page.takeCommand(h.cx);
   assert.deepEqual([page.server, page.page], ["forge-b", "inbox"]);
   assert.equal(find(h.draw(page), "inbox"), undefined); // forge-b has nothing waiting: forge-a's ticket is not shown
+  // A line of another server's project, sent by the menu drawn before the rail's choice was taken: nothing.
+  page.page = "issues"; page.server = null; page.project = "forge-a";
+  h.click(rail, "server-forge-b");
+  h.act(nav, () => nav.navigate({ kind: "project", host: "forge-a", page: "issues" }, h.cx));
+  page.takeCommand(h.cx);
+  assert.deepEqual([page.server, page.project], ["forge-b", "forge-b"]);
+  assert.doesNotMatch(textIn(find(h.draw(page), "issues")), /T-2/);
   // The rail's copy starts nothing of its own: no reading, no timer, no listening to the commands.
   (globalThis as any).consoleStarts = true;
   try {
@@ -4435,6 +4442,7 @@ test("the chosen project's own menu: its issues and its developments with their 
   const page = twoServers(h);
   page.missions = [{ issueKey: "T-2", host: "forge-a", title: "Deux", stage: "develop" }, { issueKey: "T-9", host: "forge-b", title: "Neuf", stage: "prepare" }];
   page.page = "issues";
+  page.scope = "project";
   const drawn = h.draw(page);
   assert.match(textIn(find(drawn, "sub-0-issues")), /Issues\s*2/);
   assert.match(textIn(find(drawn, "sub-0-development")), /Development\s*1/);
@@ -4462,10 +4470,29 @@ test("the chosen project's own menu: its issues and its developments with their 
   both = h.draw(page);
   assert.equal(page.project, "forge-b");
   assert.ok(!find(both, "sub-0") && !find(both, "menu-mission-forge-a-T-2") && find(both, "sub-1"));
-  await h.click(page, "project-1"); // the project on screen folded: the general entry is lit again
-  assert.equal(lit(find(h.draw(page), "nav-development")), true);
-  await h.click(page, "project-1");
   assert.deepEqual(page.opened, ["forge-b"]);
+  // A general entry shows every project's list, each row with its project; the project's own line is no longer lit.
+  await h.click(page, "nav-issues");
+  const every = h.draw(page);
+  assert.deepEqual([page.scope, lit(find(every, "nav-issues")), lit(find(every, "project-1"))], ["all", true, false]);
+  assert.match(textIn(find(every, "issues")), /T-1[\s\S]*T-2[\s\S]*T-9/);
+  assert.match(textIn(find(every, "issue-forge-b-T-9")), /B · /);
+  // A server that could not be read is said with the list, the others' rows stay.
+  page.listsOf("forge-b").issues = null; page.listsOf("forge-b").issuesError = "ne répond pas";
+  assert.match(textIn(find(h.draw(page), "issues")), /forge-b: ne répond pas[\s\S]*T-1/);
+  page.listsOf("forge-b").issues = [{ key: "T-9", host: "forge-b", title: "Neuf", status: "todo" }]; page.listsOf("forge-b").issuesError = "";
+  // The project's own page: its tickets only.
+  await h.click(page, "project-0"); // unfolded again
+  await h.click(page, "sub-0-issues");
+  assert.equal(page.scope, "project");
+  assert.doesNotMatch(textIn(find(h.draw(page), "issues")), /T-9/);
+  // Unfolding a project from the Inbox puts its page on screen.
+  page.page = "inbox"; page.opened = [];
+  await h.click(page, "project-0");
+  assert.deepEqual([page.page, page.project, page.scope], ["issues", "forge-a", "project"]);
+  // Development is not counted while its first reading has not answered.
+  page.listsOf("forge-a").missions = null;
+  assert.doesNotMatch(textIn(find(h.draw(page), "sub-0-development")), /\d/);
 });
 
 test("a server that left the fresh inventory is no longer aimed at: the ticket open on it, a gesture sent before, the last server", async () => {
@@ -4489,6 +4516,13 @@ test("a server that left the fresh inventory is no longer aimed at: the ticket o
   await flush();
   assert.equal(page.project, undefined);
   assert.equal(find(h.draw(page), "server-forge-b"), undefined);
+  assert.equal(page.hostOnScreen(), undefined); // Pilot aims at no alias only remembered
+  // The next inventory fails: the alias remembered is not taken back.
+  h.state.engine = (action: string) => action === "projects.list" ? { error: { code: "failed", message: "panne" } } : new Promise(() => {});
+  page.loadProjects(h.cx);
+  await flush();
+  assert.deepEqual([page.project, page.hostOnScreen()], [undefined, undefined]);
+  assert.doesNotMatch(textIn(h.draw(page)), /T-9|Neuf/);
 });
 
 test("the first server installed: what was read without an alias is dropped, a ticket is never counted twice nor kept once handled", async () => {
