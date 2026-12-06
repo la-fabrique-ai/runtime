@@ -22,7 +22,7 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserAddress, browserInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
   [name: string]: unknown;
   pilotSendOutcome: (reply: unknown) => { kind: string; text: string };
   deliveredIn: (messages: { who: string; at: string; text: string }[], text: string, marker: { who: string; at: string; text: string } | null) => boolean;
@@ -70,7 +70,11 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   requestThread: (request: Request) => Said[];
   pilotAddress: (list: Record<string, unknown>[], where: MissionDetail["pilotTerminal"]) => string | undefined;
   pilotOfHost: (host: string | undefined) => MissionDetail["pilotTerminal"];
-  consoleLayout: (engine: string, pilot: string | undefined, active: "console" | "pilot", mode?: "chat" | "terminal", fallback?: boolean, host?: string) => Record<string, unknown>;
+  consoleLayout: (engine: string, pilot: string | undefined, active: "console" | "pilot" | "browser", mode?: "chat" | "terminal", fallback?: boolean, host?: string, browser?: string) => Record<string, unknown>;
+  browserStart: (cwd: string, page?: string) => string[];
+  browserAddress: (list: Record<string, unknown>[], kept: unknown) => string | undefined;
+  browserInLayout: (tree: unknown) => string | undefined;
+  tabOf: (value: unknown) => string;
   hostInLayout: (tree: unknown) => string;
   pilotInLayout: (tree: unknown) => string | undefined;
   pilotLine: (name: string, host: string | undefined) => string;
@@ -413,6 +417,40 @@ test("Pilot is a tab of the window: the page area is a stack of the console's pa
   // The console's copies keep their mod and props: the page keeps its ticket and drafts across the switch.
   assert.deepEqual(stack.children[0], (before as any).children[1].children[1].children[0]);
   assert.equal(JSON.stringify((after as any).children[0]), JSON.stringify((before as any).children[0]));
+});
+
+test("the browser is a third page of the stack: a terminal that runs terminal-browser, kept across Pilot's changes", () => {
+  const stackOf = (tree: any) => tree.children[1].children[1];
+  // Without Pilot: the console's page and the browser's.
+  const alone = consoleLayout("/e/engine.sh", undefined, "browser", "terminal", false, undefined, "t7");
+  assert.deepEqual(stackOf(alone).children.map((child: any) => child.id), ["console-content", "console-browser"]);
+  assert.equal(stackOf(alone).active, "console-browser");
+  assert.equal(browserInLayout(alone), "t7");
+  assert.equal(pilotInLayout(alone), undefined);
+  // With Pilot: its page is drawn as before, and showing it keeps the browser's terminal in the tree.
+  const both = consoleLayout("/e/engine.sh", "forge-local-control/t2", "pilot", "chat", false, "forge-local", "t7");
+  assert.deepEqual(stackOf(both).children.map((child: any) => child.id), ["console-content", "console-pilot", "console-browser"]);
+  assert.equal(stackOf(both).active, "console-pilot");
+  assert.equal(browserInLayout(both), "t7");
+  assert.deepEqual(stackOf(both).children[1], stackOf(consoleLayout("/e/engine.sh", "forge-local-control/t2", "pilot", "chat", false, "forge-local")).children[1]);
+  // The browser's tab asked for with no browser: the console's page, never an empty one.
+  assert.equal(stackOf(consoleLayout("/e/engine.sh", undefined, "browser")).active, "console-content");
+  assert.equal(browserInLayout(consoleLayout("/e/engine.sh", "forge-local-control/t2", "pilot")), undefined);
+  assert.deepEqual([tabOf("pilot"), tabOf("browser"), tabOf("console"), tabOf(undefined), tabOf("other")], ["pilot", "browser", "console", "console", "console"]);
+});
+
+test("the browser starts in a terminal of this machine, and starts again once that terminal has ended", () => {
+  const start = browserStart("/home/me");
+  assert.deepEqual(start.slice(0, 9), ["run", "--json", "--bg", "--no-parent", "--cwd", "/home/me", "--", "/bin/sh", "-c"]);
+  assert.ok(start[9]!.endsWith('exec terminal-browser open "$@"'));
+  assert.deepEqual(start.slice(10), ["sh"]);
+  // A page is one argument, never joined into the shell line.
+  assert.deepEqual(browserStart("/home/me", "/tmp/a b/index.html; echo x").slice(10), ["sh", "/tmp/a b/index.html; echo x"]);
+  const list = [{ address: "t7", state: "live" }, { address: "t8", state: "dead" }];
+  assert.equal(browserAddress(list, "t7"), "t7");
+  assert.equal(browserAddress(list, "t8"), undefined); // ended: the next click starts another
+  assert.equal(browserAddress(list, "t9"), undefined);
+  assert.equal(browserAddress(list, undefined), undefined);
 });
 
 test("the strip has no CONSOLE tab: PILOT clicked again while selected brings the console's page back", () => {

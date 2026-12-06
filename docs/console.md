@@ -114,6 +114,33 @@ to sign, push and open the pull requests. This opens a terminal running
 `forge ship <ticket> --host <host>`. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
 
+## Show the app or a mockup in the browser
+
+The **NAVIGATEUR** tab, next to **PILOT**, opens a browser in the page area.
+Use it to look at the app you are building (`localhost:3000`) or at an HTML
+mockup on your machine (the path of its file), without leaving the console.
+Type the address in the browser's own address bar. Click the tab again to
+return to the console's page. The browser keeps its pages while you visit the
+other tabs.
+
+The browser is [terminal-browser](https://terminal-browser.com/), a real
+Chromium drawn in a terminal of your machine. Install it first:
+
+```sh
+brew install terminal-browser
+```
+
+Without it, the tab opens a terminal that says how to install it.
+terminal-browser collects usage data by default. Turn that off with
+`terminal-browser config set telemetry.usage off`.
+
+The first click starts the browser. The dot on the tab is green while it
+runs. If you quit the browser, the next click starts a new one. From a
+shell that has sourced the installation's `env.sh`, open the tab with
+`"$CONSOLE_INSTALL/Herdr.app/Contents/MacOS/Herdr" do console.browser`.
+An agent on your machine can then drive the page with
+`terminal-browser action`, for example `terminal-browser action -- snapshot`.
+
 ## Work on the console
 
 The screen calls the local engine through `engine.sh`. Their shared action

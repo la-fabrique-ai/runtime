@@ -328,12 +328,49 @@ export function projectsState(projects: readonly Pick<Project, "host">[] | null,
 /** Which part of the window a copy of the console draws: the side menu, the tab strip, or the page (all three, alone). */
 export type Part = "nav" | "tabs" | "page" | "pilot-head" | "pilot-composer" | "pilot-menu" | "pilot-chat" | undefined;
 
+/** What the page area shows: the console's page, Pilot's, or the browser's. */
+export type ConsoleTab = "console" | "pilot" | "browser";
+
+/** The tab the shared state names (`console.tab`); anything else is the console's page. */
+export function tabOf(value: unknown): ConsoleTab {
+  return value === "pilot" || value === "browser" ? value : "console";
+}
+
+// terminal-browser is looked for where Homebrew and its own installer put it too: a terminal started by the core does
+// not always carry the login shell's PATH. Without it, the terminal says how to install it and stays open.
+const BROWSER_SCRIPT = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"; command -v terminal-browser >/dev/null 2>&1 || { echo "terminal-browser n’est pas installé : brew install terminal-browser"; exec "${SHELL:-/bin/sh}" -l; }; exec terminal-browser open "$@"';
+
+/**
+ * The `hc` arguments that start the browser (terminal-browser, a real browser drawn in a terminal) in a terminal of
+ * this machine, from `cwd`, on `page` when one is given (an address, a localhost port or the path of an HTML file).
+ */
+export function browserStart(cwd: string, page?: string): string[] {
+  return ["run", "--json", "--bg", "--no-parent", "--cwd", cwd, "--", "/bin/sh", "-c", BROWSER_SCRIPT, "sh", ...(page ? [page] : [])];
+}
+
+/** The browser's terminal while it still runs: the address kept (`console.browser`), when Herdr lists it live. */
+export function browserAddress(list: readonly Record<string, unknown>[], kept: unknown): string | undefined {
+  return typeof kept === "string" && kept !== "" && list.some((terminal) => terminal.address === kept && terminal.state === "live") ? kept : undefined;
+}
+
+/** The browser's terminal the shown layout holds, if any. */
+export function browserInLayout(tree: unknown): string | undefined {
+  const node = tree as { id?: unknown; content?: { terminal?: unknown }; children?: unknown[] } | null;
+  if (!node || typeof node !== "object") return undefined;
+  if (node.id === "console-browser-term" && typeof node.content?.terminal === "string") return node.content.terminal;
+  for (const child of node.children ?? []) {
+    const found = browserInLayout(child);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /**
  * The console's layout: the side menu, then the tab strip above the page area. The page area is a stack: the console's
  * page, and Pilot's live terminal once known (a layout terminal block: a mod cannot draw a terminal in its own view).
  * Each copy keeps its mod and props across a change of the tree, so the page keeps its state (same ticket, same drafts).
  */
-export function consoleLayout(engine: string, pilot: string | undefined, active: "console" | "pilot", mode: PilotMode = "terminal", fallback = false, host?: string): Record<string, unknown> {
+export function consoleLayout(engine: string, pilot: string | undefined, active: ConsoleTab, mode: PilotMode = "terminal", fallback = false, host?: string, browser?: string): Record<string, unknown> {
   const block = (id: string, part: Exclude<Part, undefined>, size?: number, more: Record<string, unknown> = {}) =>
     ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part, ...more } } });
   // Chat is a conversation drawn by the console, without the terminal; when the conversation cannot be read
@@ -347,7 +384,7 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
       block("console-nav", "nav", 248),
       { id: "console-main", type: "column", resizable: false, children: [
         block("console-tabs", "tabs", 44),
-        { id: "console-page", type: "stack", active: pilot && active === "pilot" ? "console-pilot" : "console-content", children: [
+        { id: "console-page", type: "stack", active: browser && active === "browser" ? "console-browser" : pilot && active === "pilot" ? "console-pilot" : "console-content", children: [
           block("console-content", "page"),
           // Pilot's page, drawn like the others (as V4's Pilot page): a head block (the page header, "Pilote"), then the
           // terminal in a card. A terminal block has no pane frame (that is for tab blocks): the layout's own paint
@@ -362,6 +399,13 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
             ] },
             // Chat without its conversation: the console's prompt under the terminal; what is sent is typed into Pilot's terminal.
             ...(drawing === "terminal-and-prompt" ? [block("console-pilot-composer", "pilot-composer", 150, { host: host ?? "" })] : []),
+          ] }] : []),
+          // The browser's page: a terminal of this machine that runs terminal-browser (it draws its own tabs and address
+          // bar), framed as Pilot's terminal. Kept in the tree across Pilot's changes: the browser keeps its pages.
+          ...(browser ? [{ id: "console-browser", type: "column", background: "#12151D", padding: [10, 24], resizable: false, children: [
+            { id: "console-browser-card", type: "column", background: "#1B1F2B", border: { width: 1, color: "#2A2F40" }, radius: 12, padding: 8, resizable: false, children: [
+              { id: "console-browser-term", type: "block", min: 180, content: { terminal: browser } },
+            ] },
           ] }] : []),
         ] },
       ] },
@@ -1856,6 +1900,8 @@ export default class Console extends View {
         if (command === "sync") this.takeCommand(cx);
         // `console.pilot` (launch.sh, to a console already open): Pilot's page, now or once its terminal is known.
         if (command === "pilot") { setShared("console.start", "pilot"); this.openPilotAtStart(cx); }
+        // `console.browser` (from a shell: `Herdr do console.browser`): the browser's page. One copy only starts its terminal.
+        if (command === "browser" && this.part === "page") this.openBrowser(cx);
       }
     });
     for (const field of Object.keys(FIELDS) as Field[]) {
@@ -2853,8 +2899,9 @@ export default class Console extends View {
   sidebar(): NativeElement {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
+    const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
     const item = (page: "issues" | "development", label: string) => {
-      const on = !pilotShown && (this.page === page || (page === "development" && this.page === "request"));
+      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
       return h_flex().id(`nav-${page}`).h(34).items_center().px(10).rounded(8).border_1()
         .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
         .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx)).child(label);
@@ -3009,7 +3056,7 @@ export default class Console extends View {
     // The layout holds one Pilot terminal: set it again only when the terminal (a restarted session) or the drawing changed.
     const shown = layout();
     if (pilotInLayout(shown) !== address || modeInLayout(shown) !== mode || (mode === "chat" && fallbackInLayout(shown) !== fallback) || hostInLayout(shown) !== (host ?? "")) {
-      run("layout.set", { layout: consoleLayout(engine, address, "pilot", mode, fallback, host) });
+      run("layout.set", { layout: consoleLayout(engine, address, "pilot", mode, fallback, host, browserInLayout(shown)) });
     }
     else run("layout.select", { stack: "console-page", child: "console-pilot" });
     setShared("console.tab", "pilot");
@@ -3021,12 +3068,51 @@ export default class Console extends View {
     setShared("console.tab", "console");
   }
 
+  browserStarting = false;
+  browserError = "";
+
+  /** The browser's tab: its terminal in the page area, started at the first click and again once it has ended. */
+  openBrowser(cx: Context) {
+    if (!this.part || this.browserStarting) return;
+    const live = browserAddress(terminals(), shared("console.browser"));
+    if (live) return this.showBrowser(live);
+    this.browserStarting = true;
+    this.browserError = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const started = await hc(browserStart(home()));
+        const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+        if (typeof address === "string") {
+          setShared("console.browser", address);
+          this.showBrowser(address);
+        } else this.browserError = "le navigateur n’a pas démarré";
+      } catch {
+        this.browserError = "le navigateur n’a pas démarré";
+      }
+      this.browserStarting = false;
+      cx.notify();
+    });
+  }
+
+  /** Shows the browser's page; the layout is set again only for another terminal, Pilot's page kept as it is drawn. */
+  showBrowser(address: string) {
+    const shown = layout();
+    if (browserInLayout(shown) !== address) {
+      const engine = (props() as { engine: string }).engine;
+      run("layout.set", { layout: consoleLayout(engine, pilotInLayout(shown), "browser", modeInLayout(shown), fallbackInLayout(shown), hostInLayout(shown) || undefined, address) });
+    }
+    else run("layout.select", { stack: "console-page", child: "console-browser" });
+    setShared("console.tab", "browser");
+  }
+
   /**
    * The tab strip (`.ftabs`), as in the mockups: PILOT, then "+" drawn inert. PILOT shows Pilot's page and, clicked again
    * while selected, the console's page; the side menu also brings the console's page back.
    */
   tabStrip(): NativeElement {
-    const tab = shared("console.tab") === "pilot" && this.part ? "pilot" : "console";
+    const shownTab = this.part ? tabOf(shared("console.tab")) : "console";
+    const tab = shownTab === "pilot" ? "pilot" : "console";
     const state = shared("console.state") as ConsoleState | undefined;
     const host = this.part ? state?.pilotHost : this.hostOnScreen();
     const name = this.part ? state?.pilotName ?? "" : this.projectName(host);
@@ -3045,6 +3131,21 @@ export default class Console extends View {
         .when(!address, (el) => el.child(div().text_size(11.5).text_color("#8C93A6").child("terminal de Pilot non connecté"))))
       // The selected tab's accent line, at the bottom.
       .child(div().flex_none().h(2).w_full().bg(on ? "#7B8CFF" : CLEAR));
+    // The browser's tab, drawn as PILOT: the dot is green while its terminal runs. Clicked again while selected, it
+    // gives the console's page back, as PILOT does. Not drawn when the console is alone in its layout (no page area).
+    const browsing = shownTab === "browser";
+    const running = browserAddress(terminals(), shared("console.browser")) !== undefined;
+    const note = this.browserStarting ? "ouverture…" : this.browserError;
+    const browser = v_flex().id("browser-tab").h_full().flex_none().border_r_1().border_color("#2A2F40").bg(browsing ? "#12151D" : CLEAR)
+      .text_size(12.5).text_color(browsing ? "#ffffff" : "#C9CFDB")
+      .child(h_flex().flex_1().items_center().gap(8).px(18)
+        .child(div().w(7).h(7).rounded_full().bg(running ? "#3DD6B0" : "#4A5066"))
+        .child(div().font_family("JetBrains Mono").when(browsing, (el) => el.font_semibold()).child("NAVIGATEUR"))
+        .when(note !== "", (el) => el.child(div().text_size(11.5).text_color("#8C93A6").child(note))))
+      .child(div().flex_none().h(2).w_full().bg(browsing ? "#7B8CFF" : CLEAR))
+      .cursor_pointer().hover((style) => style.bg(browsing ? "#12151D" : "#161923").text_color("#ffffff"))
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_click((_event, cx) => (browsing ? this.showConsoleTab() : this.openBrowser(cx)));
     // No "+": it had no function, and a dead control is left out.
     return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0F1218").border_b_1().border_color("#2A2F40")
       .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
@@ -3057,7 +3158,8 @@ export default class Console extends View {
           if (now !== host || pilotAddress(terminals(), pilotOfHost(now)) !== address) return void cx.notify();
           this.openPilot(address!, `Pilot · ${name || host || ""}`);
         })
-        : pilot.opacity(0.55));
+        : pilot.opacity(0.55))
+      .when(this.part !== undefined, (el) => el.child(browser));
   }
 
   /** Pilot's terminal for a mission: the one the engine names, else the one of its host. */
@@ -3103,7 +3205,7 @@ export default class Console extends View {
     setShared("console.pilotModes", withPilotMode(shared("console.pilotModes") as PilotModes | undefined, host, mode));
     // Pilot's page on screen: drawn again for that mode, on Pilot's live terminal (a new conversation may have replaced it).
     const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
-    if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host) });
+    if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host, browserInLayout(layout())) });
   }
 
   /**
@@ -3512,8 +3614,8 @@ export default class Console extends View {
     const live = pilotAddress(terminals(), pilotOfHost(host));
     if (!held || !live || live === held || !this.part) return;
     const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
-    const active = shared("console.tab") === "pilot" ? "pilot" : "console";
-    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, live, active, mode, pilotFallback(host), host) });
+    const active = tabOf(shared("console.tab"));
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, live, active, mode, pilotFallback(host), host, browserInLayout(shown)) });
   }
 
   /** A project's Chat without (or back with) its conversation: the layout is drawn again when Pilot's page holds it. */
@@ -3527,8 +3629,8 @@ export default class Console extends View {
     const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
     const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
     if (!address || !this.part || mode !== "chat") return;
-    const active = shared("console.tab") === "pilot" ? "pilot" : "console";
-    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, active, mode, on, host) });
+    const active = tabOf(shared("console.tab"));
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, active, mode, on, host, browserInLayout(layout())) });
   }
 
   /** In the fallback: try the conversation again now and then; once it reads, Chat is the conversation again. */
