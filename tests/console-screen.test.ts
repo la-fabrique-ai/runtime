@@ -10,7 +10,7 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), checking = () => true;"
+  + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), checking = () => true;"
   + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, ScrollHandle = {};";
 registerHooks({
   resolve(specifier, context, next) {
@@ -403,11 +403,11 @@ test("Pilot's terminal of a host is found with no mission: machine <host>-contro
 test("Pilot is a tab of the window: the page area is a stack of the console's page and Pilot's live terminal", () => {
   const ids = (node: any): string[] => [node.id, ...(node.children ?? []).flatMap(ids)];
   const before = consoleLayout("/e/engine.sh", undefined, "console");
-  assert.deepEqual(ids(before), ["root", "console-nav", "console-main", "console-tabs", "console-page", "console-content"]);
+  assert.deepEqual(ids(before), ["root", "console-rail", "console-nav", "console-main", "console-tabs", "console-page", "console-content"]);
   assert.equal(pilotInLayout(before), undefined);
   const after = consoleLayout("/e/engine.sh", "forge-local-control/t2", "pilot");
   assert.equal(pilotInLayout(after), "forge-local-control/t2");
-  const stack = (after as any).children[1].children[1];
+  const stack = (after as any).children[2].children[1];
   assert.equal(stack.type, "stack");
   assert.equal(stack.active, "console-pilot");
   // Pilot's page like the others: its header block above the terminal, the terminal framed as a card.
@@ -415,17 +415,17 @@ test("Pilot is a tab of the window: the page area is a stack of the console's pa
   assert.deepEqual(page.children.map((child: any) => child.id), ["console-pilot-head", "console-pilot-frame"]);
   assert.equal(page.children[0].content.props.part, "pilot-head");
   const card = page.children[1].children[0];
-  assert.deepEqual([card.background, card.border, card.radius], ["#1B1F2B", { width: 1, color: "#2A2F40" }, 12]);
+  assert.deepEqual([card.background, card.border, card.radius], ["#1C2029", { width: 1, color: "#262A33" }, 12]);
   assert.deepEqual(card.children[0].content, { terminal: "forge-local-control/t2" });
   assert.equal(pilotLine("Jiroo", "forge-local"), "Jiroo · machine de contrôle · forge-local");
   assert.equal(pilotLine("forge-local", "forge-local"), "machine de contrôle · forge-local");
   // The console's copies keep their mod and props: the page keeps its ticket and drafts across the switch.
-  assert.deepEqual(stack.children[0], (before as any).children[1].children[1].children[0]);
+  assert.deepEqual(stack.children[0], (before as any).children[2].children[1].children[0]);
   assert.equal(JSON.stringify((after as any).children[0]), JSON.stringify((before as any).children[0]));
 });
 
 test("each browser is a page of the stack: a terminal that runs terminal-browser, kept across Pilot's changes", () => {
-  const stackOf = (tree: any) => tree.children[1].children[1];
+  const stackOf = (tree: any) => tree.children[2].children[1];
   // Without Pilot: the console's page and the browser's.
   const alone = consoleLayout("/e/engine.sh", undefined, "browser", "terminal", false, undefined, ["t7"], "t7");
   assert.deepEqual(stackOf(alone).children.map((child: any) => child.id), ["console-content", "console-browser-t7"]);
@@ -517,7 +517,7 @@ test("Pilot's page mode is remembered per project, Chat first", () => {
 });
 
 test("Chat is the conversation without the terminal; when it cannot be read, the terminal and the prompt come back", () => {
-  const pageOf = (tree: any) => tree.children[1].children[1].children[1];
+  const pageOf = (tree: any) => tree.children[2].children[1].children[1];
   const chat = consoleLayout("/e/engine.sh", "forge-local-control/t2", "pilot", "chat") as any;
   const card = pageOf(chat).children[1].children[0];
   assert.deepEqual(card.children.map((child: any) => child.id), ["console-pilot-chat"]);
@@ -700,7 +700,7 @@ test("the projects: a failed inventory is said, never shown as no project", () =
 test("a Pilot draft never crosses projects: each host has its own chat and prompt copy", () => {
   const a = consoleLayout("/e/engine.sh", "a-control/t1", "pilot", "chat", false, "a") as any;
   const b = consoleLayout("/e/engine.sh", "b-control/t1", "pilot", "chat", false, "b") as any;
-  const chatOf = (tree: any) => tree.children[1].children[1].children[1].children[1].children[0].children[0];
+  const chatOf = (tree: any) => tree.children[2].children[1].children[1].children[1].children[0].children[0];
   assert.notDeepEqual(chatOf(a).content.props, chatOf(b).content.props); // another copy, another field
   assert.equal(hostInLayout(a), "a");
   assert.equal(hostInLayout(consoleLayout("/e/engine.sh", "b-control/t1", "pilot", "chat", true, "b")), "b"); // the fallback prompt too
@@ -834,7 +834,7 @@ function harness() {
     setShared: (key: string, value: unknown) => { store.set(key, structuredClone(value)); return null; },
     props: () => state.props,
     layout: () => null, terminals: () => [], notify: () => null, closeOverlay: () => null, run: () => null, openOverlay: () => null,
-    div: () => element(), v_flex: () => element(), h_flex: () => element(),
+    div: () => element(), v_flex: () => element(), h_flex: () => element(), svg: () => element(),
     markdown: (_id: string, text: string) => element(text), input: (input: { value(): string }) => element(input.value()),
   });
   const cx = { notify() {}, spawn(fn: (cx: unknown) => unknown) { return fn(cx); } };
@@ -4291,4 +4291,126 @@ test("Close is offered on an open ticket only, and its success is the engine's n
   for (const status of ["Terminé", "Annulé"]) assert.equal(closedStatus(status), true, status);
   assert.equal(contractSuccess("tickets.cancel", { issueKey: "T-3" }, null), true);
   assert.equal(contractSuccess("tickets.cancel", { issueKey: "T-3" }, false), false);
+});
+
+// ---- the Inbox and the servers' rail ----------------------------------------
+const inboxRules = await import(screen) as any;
+
+test("the Inbox lists the tickets forge says wait for the human and those a problem stops, the most blocking first", () => {
+  const { inboxItems, inboxLine, waitLabel, sinceLine } = inboxRules;
+  const items = inboxItems([
+    { key: "T-1", host: "a", title: "Un", status: "todo" },
+    { key: "T-2", host: "a", title: "Deux", status: "À relire", waits: "review" },
+    { key: "T-3", host: "b", title: "Trois", status: "x", waits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" },
+    { key: "T-4", host: "b", title: "Quatre", status: "x", problems: [{ text: "Aucun exécuteur" }] },
+    { key: "T-5", host: "a", title: "Cinq", status: "x", waits: "held" },
+  ]);
+  assert.deepEqual(items.map((item: any) => item.issueKey), ["T-4", "T-5", "T-3", "T-2"]);
+  assert.deepEqual(items[0].problems, ["Aucun exécuteur"]);
+  assert.equal(items[2].since, "2026-12-01T09:00:00.000Z");
+  assert.notEqual(items[1].id, items[2].id);
+  assert.deepEqual([inboxLine(0), inboxLine(1), inboxLine(3)], ["Rien à traiter", "1 élément à traiter", "3 éléments à traiter"]);
+  assert.equal(waitLabel("held").tone, "inc");
+  assert.deepEqual(waitLabel("a-newer-word"), { text: "a-newer-word", tone: "dec" });
+  assert.equal(waitLabel("constructor").text, "constructor");
+  const now = Date.parse("2026-12-03T12:00:00.000Z");
+  assert.deepEqual([sinceLine("2026-12-03T11:58:00.000Z", now), sinceLine("2026-12-03T09:00:00.000Z", now), sinceLine("2026-12-01T09:00:00.000Z", now), sinceLine("?", now)], ["il y a 2 min", "il y a 3 h", "il y a 2 j", ""]);
+});
+
+test("the rail: every server first, then one per forge host by what tells it apart, its state and what waits there", () => {
+  const { railModel, serverName, onServer, RAIL_WIDTH, projectColor, tintOf } = inboxRules;
+  assert.equal(RAIL_WIDTH, 64);
+  assert.deepEqual([serverName("forge-ai-dev"), serverName("forge-"), serverName("mac")], ["ai-dev", "forge-", "mac"]);
+  const rail = railModel([{ host: "forge-ai-dev" }, { host: "forge-demo" }], "forge-demo", (host: string) => host === "forge-demo", [{ host: "forge-ai-dev" }, { host: "forge-ai-dev" }]);
+  assert.deepEqual(rail.map((entry: any) => [entry.key, entry.label, entry.glyph, entry.on, entry.state, entry.badge]), [
+    [null, "Tous", "⌂", false, undefined, 0], ["forge-ai-dev", "ai-dev", "ai", false, "off", 2], ["forge-demo", "demo", "de", true, "ok", 0]]);
+  assert.equal(railModel([{ host: "forge-a" }], "forge-gone", () => true, [])[0].on, true); // a server no longer offered: all of them
+  assert.deepEqual([onServer(null, "a"), onServer("a", "a"), onServer("a", "b"), onServer("a", undefined)], [true, true, false, false]);
+  assert.equal(projectColor(5), projectColor(0));
+  assert.match(tintOf("#39FF14"), /^#[0-9a-f]{6}$/);
+});
+
+/** Two servers read whole: a waits for an answer on T-2, b has nothing. */
+function twoServers(h: ReturnType<typeof harness>, part?: string) {
+  const page = h.view(part ? { part } : {}) as any;
+  page.projects = [{ host: "forge-a", name: "A", reachable: true }, { host: "forge-b", name: "B", reachable: true }];
+  page.project = "forge-a";
+  page.listsOf("forge-a").issues = [{ key: "T-1", host: "forge-a", title: "Un", status: "todo" }, { key: "T-2", host: "forge-a", title: "Deux", status: "x", waits: "answer" }];
+  page.listsOf("forge-b").issues = [{ key: "T-9", host: "forge-b", title: "Neuf", status: "todo" }];
+  page.listsOf("forge-a").missions = []; page.listsOf("forge-b").missions = [];
+  page.missions = [];
+  page.rebuild();
+  return page;
+}
+
+test("the Inbox page: the waiting ticket with its reason, counted in the side menu and on the rail; a server chosen narrows it", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.page = "inbox";
+  const drawn = h.draw(page);
+  assert.ok(find(drawn, "console-rail") && find(drawn, "server-forge-a") && find(drawn, "server-all"));
+  assert.match(textIn(find(drawn, "brand")), /La\s*Console/);
+  assert.match(textIn(find(drawn, "inbox")), /Deux[\s\S]*T-2[\s\S]*Attend votre réponse/);
+  assert.doesNotMatch(textIn(find(drawn, "inbox")), /T-1|T-9/);
+  assert.match(textIn(find(drawn, "nav-inbox")), /Inbox\s*1/);
+  assert.match(textIn(find(drawn, "server-forge-a")), /1/);
+  h.click(page, "server-forge-b");
+  assert.equal(page.server, "forge-b");
+  assert.equal(page.project, "forge-b");
+  const narrowed = h.draw(page);
+  assert.equal(find(narrowed, "inbox"), undefined);
+  assert.match(textIn(narrowed), /Aucun ticket ne demande votre attention/);
+  assert.doesNotMatch(textIn(find(narrowed, "nav-inbox")), /1/);
+  assert.equal(find(narrowed, "project-0"), undefined); // the side menu shows the chosen server's project only
+  h.click(page, "server-all");
+  assert.equal(page.server, null);
+  assert.ok(find(h.draw(page), "inbox"));
+});
+
+test("the Inbox never says « rien » before every server shown answered: it loads, or says what it could not read", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.page = "inbox";
+  page.listsOf("forge-a").issues = [];
+  page.listsOf("forge-b").issues = null;
+  page.rebuild();
+  assert.match(textIn(h.draw(page)), /Chargement…/);
+  assert.doesNotMatch(textIn(h.draw(page)), /Aucun ticket|Rien à traiter/);
+  page.listsOf("forge-b").issuesError = "ssh refusé";
+  const failed = textIn(h.draw(page));
+  assert.match(failed, /Lecture incomplète/);
+  assert.match(failed, /Issues illisibles · forge-b : ssh refusé/);
+  assert.doesNotMatch(failed, /Aucun ticket|Rien à traiter/);
+});
+
+test("the rail and the side menu are copies: they draw what the page told and send their gestures to it", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h, "page");
+  h.draw(page);
+  const told = h.store.get("console.state") as any;
+  assert.deepEqual(told.inbox.map((item: any) => item.host), ["forge-a"]);
+  assert.equal(told.server, null);
+  const rail = h.view({ part: "rail" }) as any;
+  const drawn = h.draw(rail);
+  assert.match(textIn(find(drawn, "server-forge-a")), /1/);
+  h.click(rail, "server-forge-b");
+  assert.deepEqual([(h.store.get("console.command") as any).kind, (h.store.get("console.command") as any).host], ["server", "forge-b"]);
+  assert.equal(rail.server, null); // carried out by the page copy
+});
+
+test("a server the fresh inventory no longer lists is no longer offered, chosen nor counted", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.server = "forge-a";
+  page.freshHosts = ["forge-b"];
+  assert.equal(page.serverNow(), null);
+  assert.deepEqual(page.inbox(), []);
+  assert.equal(find(h.draw(page), "server-forge-a"), undefined);
+  h.click(page, "server-forge-b");
+  page.carryOut({ kind: "server", host: "forge-a" }, { notify() {}, spawn() {} });
+  assert.equal(page.server, null);
 });

@@ -1099,3 +1099,19 @@ test("malformed optional QA metadata still allows a mission to pair its report a
     assert.deepEqual(reply.data.qaRuns, [{ at, verdict: "ok", note, report: "Tests réussis." }]);
   }
 });
+
+test("what a ticket waits for is forge's own word: held first, then `awaits`; an older host says it by its answers and its status", async () => {
+  const { issueOf, waitsOf } = await import("../herdr/console/engine/from-runtime.ts");
+  assert.equal(waitsOf({ status: "in-dev", held: true, awaits: "answer" }), "held");
+  assert.equal(waitsOf({ status: "spec", awaits: "spec-approval" }), "spec-approval");
+  assert.equal(waitsOf({ status: "in-dev", awaits: "a-newer-word" }), "a-newer-word"); // kept as it is
+  assert.equal(waitsOf({ status: "human-review", awaits: null }), undefined); // forge said: nothing
+  assert.equal(waitsOf({ status: "in-dev", waiting: 2 }), "answer");
+  assert.equal(waitsOf({ status: "human-review" }), "review");
+  assert.equal(waitsOf({ status: "pr-review" }), "merge");
+  assert.equal(waitsOf({ status: "in-dev", waiting: 0 }), undefined);
+  const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
+  const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.equal("waits" in quiet || "waitingSince" in quiet, false);
+});

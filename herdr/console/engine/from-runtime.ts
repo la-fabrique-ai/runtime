@@ -26,8 +26,22 @@ function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "h
   return STATUS[line.status] ?? line.status;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "held" | "waiting">>, opened = false): IssueSummary {
-  return { key: line.id, title: line.title, status: statusOf(line), missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems) };
+/**
+ * What the ticket waits for from the human, by forge's own rule: held first, then its `awaits`. A host older than
+ * `awaits` says it by what it does give: answers awaited, then the review and the merge of its status.
+ */
+export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "awaits">>): string | undefined {
+  if (line.held) return "held";
+  if (typeof line.awaits === "string" && line.awaits) return line.awaits;
+  if (line.awaits === null) return undefined;
+  if (line.waiting) return "answer";
+  return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
+}
+
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "held" | "waiting" | "awaits" | "waitingSince">>, opened = false): IssueSummary {
+  const waits = waitsOf(line);
+  return { key: line.id, title: line.title, status: statusOf(line), missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+    ...(waits ? { waits, ...(line.waitingSince ? { waitingSince: line.waitingSince } : {}) } : {}) };
 }
 
 function screenProblems(problems: TicketLine["problems"]) {
