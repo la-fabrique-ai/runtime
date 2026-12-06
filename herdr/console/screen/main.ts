@@ -3265,6 +3265,7 @@ export default class Console extends View {
     // A browser just started takes a moment to register itself.
     for (let attempt = 0; !key && attempt < 12; attempt++) {
       if (attempt) await exec("/bin/sleep", ["0.5"]);
+      if (!keptBrowsers().includes(address)) return "ended"; // the watch forgot it meanwhile: another takes the pages
       const pid = terminals().find((terminal) => terminal.address === address)?.pid;
       // Herdr's list can be a few seconds late: a program that is gone has ended, whatever the list still says.
       const process = typeof pid === "number" ? await exec("/bin/ps", ["-o", "tty=", "-p", String(pid)]) : undefined;
