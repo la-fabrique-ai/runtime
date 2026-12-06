@@ -2576,6 +2576,20 @@ export default class Console extends View {
     return this.offered(host) && onServer(this.serverNow(), host);
   }
 
+  /**
+   * The one project the ticket on screen surely belongs to, for a gesture that writes or opens its Pilot: `false` when
+   * its readings name different projects, when its project is not among those known by alias, or when no host is
+   * known on an engine that has an inventory; `undefined` only for an engine without one.
+   */
+  ticketProject(): string | undefined | false {
+    const seen = [...new Set([this.requestedHost, this.detail?.host, this.issue?.host].filter((host): host is string => !!host))];
+    if (seen.length > 1) return false;
+    const host = seen[0];
+    if (!host) return this.projects === null && withoutInventory(this.projectsError) ? undefined : false;
+    const named = (this.projects ?? []).filter((project) => project.host);
+    return named.length && !named.some((project) => project.host === host) ? false : host;
+  }
+
   open(key: string, cx: Context, host?: string) {
     if (!this.within(host)) { this.refused = true; return void cx.notify(); } // a line drawn before its server left or another was chosen
     const turn = ++this.opens;
@@ -5298,7 +5312,7 @@ export default class Console extends View {
     return h_flex().id(id).flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#4DD4AE").bg("#224C43")
       .text_size(14.5).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#2A5C51"))
       .on_click(() => {
-        if (!this.within(detail.host)) return; // drawn before its server left or another was chosen
+        if (!this.within(detail.host) || this.ticketProject() === false) return; // drawn before its server left or another was chosen
         this.openPilot(address, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
         this.leavePilot(); // never a ticket's Pilot under another project's name
       }).child("Ouvrir le terminal de Pilot");
@@ -6156,7 +6170,7 @@ export default class Console extends View {
     const previewable = canPreview(detail, this.freshStage(detail));
     const validateBanner = (): Banner => detail.delivery === "held" ? ["amber", "!", "Retenu : le test a échoué",
         "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => {
-          if (!this.within(detail.host)) return; // drawn before its server left or another was chosen
+          if (!this.within(detail.host) || this.ticketProject() === false) return; // drawn before its server left or another was chosen
           this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
           this.leavePilot();
         }] : null]
@@ -6545,7 +6559,11 @@ export default class Console extends View {
     }
     return h_flex().flex_none().items_center().gap(10)
       .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.closeError)))
-      .child(button("ticket-close", "Close", false, (cx) => { this.closing = { key, host: host ?? (this.pageHost() || undefined), phase: "confirm" }; this.closeError = ""; cx.notify(); }));
+      .child(button("ticket-close", "Close", false, (cx) => {
+        const project = this.ticketProject();
+        if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
+        this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
+      }));
   }
 
   /** The confirmed Close: forge cancel, then the ticket read again, whatever the answer. */
@@ -6556,9 +6574,7 @@ export default class Console extends View {
     // themselves are read without one.
     // The project is the one of the first click: a reading that names another one since makes the confirmation void.
     const target = this.closing.host;
-    const now = host ?? (this.pageHost() || undefined);
-    const implicit = this.hosts().length === 1 && this.hosts()[0] === undefined; // an engine without an inventory
-    if (target !== now || (!target && !implicit)) { this.closing = null; return void cx.notify(); }
+    if (this.ticketProject() !== target) { this.closing = null; return void cx.notify(); }
     this.closing = { key, host: target, phase: "sending" };
     this.closeError = "";
     cx.notify();

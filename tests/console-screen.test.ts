@@ -4820,3 +4820,23 @@ test("Close stays with the project of its first click: void when a later reading
   await flush();
   assert.deepEqual(sent, []);
 });
+
+test("no gesture on a ticket whose readings name two projects, whose project is unknown by alias, or without a host after an empty inventory", async () => {
+  const h = harness();
+  const view = h.view({}) as any;
+  view.open("T-8", h.cx);
+  view.issue = { issueKey: "T-8", host: "forge-a" };
+  view.detail = { issueKey: "T-8", host: "forge-b" };
+  assert.equal(view.ticketProject(), false); // a new attempt is refused as long as they disagree
+  view.detail = { issueKey: "T-8", host: "forge-a" };
+  assert.equal(view.ticketProject(), "forge-a");
+  view.projects = [{ host: "forge-b", name: "B", reachable: true }]; // an inventory from the cache, B alone
+  assert.equal(view.ticketProject(), false);
+  view.issue = null; view.detail = null;
+  view.projects = []; view.projectsError = "";
+  assert.equal(view.ticketProject(), false); // an engine with an inventory, empty: never a cancel without a host
+  view.projects = null; view.projectsError = "timeout";
+  assert.equal(view.ticketProject(), false);
+  view.projectsError = "Action inconnue.";
+  assert.equal(view.ticketProject(), undefined); // the older engine keeps its Close
+});
