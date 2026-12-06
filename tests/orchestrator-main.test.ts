@@ -258,3 +258,9 @@ test("a full turn through cli/markdown-adapter.ts plugged in as the adapter", as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the Studio poller can only be enabled with the Markdown base", () => {
+  const common = ["--socket", "/socket", "--state", "/state"];
+  assert.equal(parseArgs([...common, "--base", "/tickets", "--studio", "/opt/forge/studio.json"]).studio, "/opt/forge/studio.json");
+  assert.throws(() => parseArgs([...common, "--adapter", "/adapter", "--studio", "/studio.json"]), /--studio.*--base/);
+});

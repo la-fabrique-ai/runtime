@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { studioId, studioKey, studioOrigin, type StudioSource } from "./studio-source.ts";
+import { StudioOutbox, outboxFolder } from "./studio-outbox.ts";
 import type { Connector } from "./connector.ts";
 import { formatDocument, parseDocument } from "./header.ts";
 import {
@@ -182,7 +184,21 @@ function claimNext(highest: () => number, attempt: (n: number) => void): number 
   }
 }
 
-export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date } = {}): Connector {
+type Draft = Parameters<Connector["createTicket"]>[0];
+// Only fixed diagnostics and validated local ticket IDs may reach the Studio channel.
+export class StudioBaseError extends ConnectorError {}
+
+export interface MarkdownBase extends Connector {
+  studioTargets(origin: string): { ticket: string; source: StudioSource }[];
+  studioOutbox(ticket: string, source: StudioSource, token: string): StudioOutbox;
+  assertStudioTarget(ticket: string, source: StudioSource): void;
+  scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; problems: string[] };
+  importStudioTicket(source: StudioSource, draft: Draft): string;
+  resumeStudioTicket(origin: string, uuid: string): string | null;
+  recoverStudioImports(origin: string): string[];
+}
+
+export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () => Date } = {}): MarkdownBase {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ConnectorError(`ticket base ${dir} is not a folder`);
   const prefix = opts.prefix ?? "T";
   if (!isTicketId(`${prefix}-1`)) throw new ConnectorError(`invalid ticket prefix: ${JSON.stringify(prefix)}`);
@@ -427,7 +443,209 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     return subtaskById(id);
   }
 
+  function ticketDocument({ title, description, priority, repositories }: Draft, extra: Record<string, string>) {
+    const { gesture, "created-by": by } = extra;
+    if (title === "" || /[\r\n]/.test(title)) throw new ConnectorError("ticket title must be one non-empty line");
+    if (gesture !== undefined && !isGesture(gesture)) throw new ConnectorError(`invalid gesture: ${JSON.stringify(gesture)}`);
+    if (by !== undefined && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
+    for (const r of repositories) {
+      if (!isRepoName(r.name)) throw new ConnectorError(`invalid repository name: ${JSON.stringify(r.name)}`);
+      if (!isBranchBase(r.base)) throw new ConnectorError(`invalid base: ${JSON.stringify(r.base)}`);
+    }
+    // Le ticket complet passe par le parseur avant tout fichier.
+    parseTicket({
+      id: `${prefix}-1`, title, description, status: "todo", priority: priority ?? 0, repositories, updatedAt: now().toISOString(),
+      gesture: gesture ?? null, createdBy: by ?? null,
+    });
+    const doc = (id: string) => formatDocument({
+      id, title, status: "todo", priority: str(priority ?? 0), repositories: formatRepositories(repositories), ...extra,
+    }, description);
+    checkSize(dir, doc(`${prefix}-1`));
+    return doc;
+  }
+
+  function reserveId(): string {
+    const highest = () => entries(dir).reduce((max, name) =>
+      name.startsWith(prefix + "-") && isTicketId(name) ? Math.max(max, idNumber(name)) : max, 0);
+    const n = claimNext(highest, k => mkdirSync(ticketDir(`${prefix}-${k}`)));
+    return `${prefix}-${n}`;
+  }
+
+  const receipts = (origin: string) => join(dir, ".studio-imports", createHash("sha256").update(origin).digest("hex"));
+
+  function publishReceipt(folder: string, uuid: string, content: string) {
+    mkdirSync(folder, { recursive: true });
+    try {
+      claimFile(join(folder, uuid + ".md"), content);
+    } catch (e) {
+      if (!isExists(e)) throw e;
+    }
+  }
+
+  // Vérifie toute la base avant la première écriture. L’index vit le temps d’un
+  // tour de lecture, jusqu’à la prochaine pause. Un fichier Markdown restauré suffit.
+  function studioImports(origin: string) {
+    if (studioOrigin(origin) !== origin) throw new ConnectorError("invalid Studio origin");
+    const known = new Map<string, string>();
+    for (const name of entries(dir)) {
+      if (!isTicketId(name)) continue;
+      let fields: Record<string, string>;
+      try {
+        fields = readDocument(join(ticketDir(name), "ticket.md")).fields;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw new StudioBaseError(`Studio receipt: cannot verify ${name}/ticket.md. Repair the ticket to resume import.`);
+      }
+      const source = fields["studio-origin"];
+      const uuid = fields["studio-id"];
+      if (source === undefined && uuid === undefined) continue;
+      if (source !== undefined && source !== origin) {
+        throw new StudioBaseError(`${name} belongs to a different Studio origin. Restore the configured origin or select a separate Markdown base.`);
+      }
+      if (source !== origin || !studioId(uuid) || fields.id !== name || !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) {
+        throw new StudioBaseError(`Studio receipt: invalid provenance in ${name}/ticket.md. Repair the ticket to resume import.`);
+      }
+      if (known.has(uuid)) throw new StudioBaseError(`${known.get(uuid)} and ${name} have the same Studio identity. Reconcile the tickets to resume import.`);
+      known.set(uuid, name);
+    }
+    const folder = receipts(origin);
+    function resume(uuid: string): string | null {
+      if (!studioId(uuid)) throw new ConnectorError("invalid Studio UUID");
+      const path = join(folder, uuid + ".md");
+      const existing = known.get(uuid);
+      let receipt: string;
+      try {
+        receipt = readText(path);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        if (existing === undefined) return null;
+        const restored = readText(join(ticketDir(existing), "ticket.md"));
+        const { fields } = parseDocument(restored);
+        if (fields.id !== existing || fields["studio-id"] !== uuid || fields["studio-origin"] !== origin) {
+          throw new ConnectorError("changed Studio identity during receipt repair");
+        }
+        publishReceipt(folder, uuid, restored);
+        receipt = readText(path); // en cas de concurrence, vérifier le gagnant
+      }
+      const { fields, body } = parseDocument(receipt);
+      const id = fields.id;
+      if (existing !== undefined && existing !== id) {
+        throw new StudioBaseError(`Studio receipt for ${existing} names a different ticket. Reconcile the receipt and ticket.md to resume import.`);
+      }
+      if (!isTicketId(id) || fields["studio-id"] !== uuid ||
+          fields["studio-origin"] !== origin || !studioKey(fields["studio-key"], fields["studio-backlog"] ?? "")) {
+        throw new ConnectorError("invalid Studio receipt");
+      }
+      const target = join(ticketDir(id), "ticket.md");
+      if (!existsSync(target)) {
+        parseTicket({ id, title: fields.title, description: body, status: fields.status, priority: num(fields.priority),
+          repositories: parseRepositories(fields.repositories), updatedAt: now().toISOString(),
+          gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]) });
+        try {
+          claimFile(target, receipt);
+        } catch (e) {
+          if (!isExists(e)) throw e;
+        }
+      }
+      const ticket = readDocument(target).fields;
+      if (ticket.id !== id || ticket["studio-id"] !== uuid || ticket["studio-origin"] !== origin) {
+        throw new ConnectorError("ticket and Studio receipt disagree");
+      }
+      known.set(uuid, id);
+      return id;
+    }
+
+    return {
+      resume,
+      known,
+      hasTicket: (uuid: string) => known.has(uuid),
+      recover() {
+        const problems: string[] = [];
+        const uuids = new Set(known.keys());
+        for (const name of entries(folder)) {
+          if (name.endsWith(".md")) uuids.add(name.slice(0, -3));
+        }
+        for (const uuid of uuids) {
+          try {
+            resume(uuid);
+          } catch {
+            problems.push(studioId(uuid) ? `Studio receipt ${uuid}: check the receipt and ticket.md in the Markdown base.`
+              : "Studio import: invalid receipt filename in the Markdown base.");
+          }
+        }
+        return problems;
+      },
+    };
+  }
+
+  function provenance(ticket: string): StudioSource | null {
+    requireTicket(ticket);
+    const f = readDocument(join(ticketDir(ticket), "ticket.md")).fields;
+    const origin = f["studio-origin"], id = f["studio-id"], key = f["studio-key"], backlog = f["studio-backlog"];
+    return f.id === ticket && origin && studioOrigin(origin) === origin && studioId(id) && studioKey(key, backlog)
+      ? { origin, id, key, backlog } : null;
+  }
+
+  function checkSource(ticket: string, source: StudioSource) {
+    const current = provenance(ticket);
+    if (!current || current.origin !== source.origin || current.id !== source.id ||
+        current.key !== source.key || current.backlog !== source.backlog) {
+      throw new StudioBaseError("Studio publication: ticket provenance changed.");
+    }
+  }
+
   return {
+    studioTargets(origin) {
+      const imports = studioImports(origin);
+      return [...imports.known.values()].map(ticket => ({ ticket, source: provenance(ticket)! }));
+    },
+    assertStudioTarget(ticket, source) {
+      const receipt = readDocument(join(receipts(source.origin), source.id + ".md")).fields;
+      if (studioImports(source.origin).known.get(source.id) !== ticket || receipt.id !== ticket ||
+          receipt["studio-id"] !== source.id || receipt["studio-origin"] !== source.origin)
+        throw new StudioBaseError("Studio publication: check the import receipt.");
+      checkSource(ticket, source);
+    },
+    studioOutbox(ticket, source, token) {
+      checkSource(ticket, source);
+      const box = new StudioOutbox(outboxFolder(dir, ticket, source));
+      try {
+        box.migrate(token);
+        box.transaction(() => {
+          const requests = loadRequests(ticket);
+          box.capture(loadTicket(ticket), requests, () => loadSubtasks(ticket), id =>
+            mtimeOf(join(ticketDir(ticket), "requests", id + ".answer.md")), mtimeOf(join(ticketDir(ticket), "ticket.md")), token);
+        });
+        return box;
+      } catch (error) { box.db.close(); throw error; }
+    },
+    scanStudioImports(origin) {
+      const imports = studioImports(origin);
+      return { hasTicket: imports.hasTicket, problems: imports.recover() };
+    },
+    resumeStudioTicket: (origin, uuid) => studioImports(origin).resume(uuid),
+    recoverStudioImports(origin) {
+      try {
+        return studioImports(origin).recover();
+      } catch (e) {
+        if (e instanceof StudioBaseError) return [e.message];
+        throw e;
+      }
+    },
+    importStudioTicket({ origin, id: uuid, backlog, key }, draft) {
+      if (!studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+      // La lecture du détail ou de la branche peut avoir laissé le temps de
+      // restaurer des tickets. Refaire la vérification juste avant l’allocation.
+      const imports = studioImports(origin);
+      const old = imports.resume(uuid);
+      if (old !== null) return old;
+      const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
+      const folder = receipts(origin);
+      mkdirSync(folder, { recursive: true });
+      const id = reserveId();
+      publishReceipt(folder, uuid, doc(id));
+      return imports.resume(uuid)!;
+    },
     async listTickets({ status }) {
       const tickets: Ticket[] = [];
       const problems: Problem[] = [];
@@ -468,36 +686,12 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       };
       return parseMission({ spec: read("spec"), answers: read("answers"), split: read("split") });
     },
-    async createTicket({ title, description, priority, repositories, gesture, by }) {
-      if (title === "" || /[\r\n]/.test(title)) throw new ConnectorError("ticket title must be one non-empty line");
-      if (gesture !== undefined && gesture !== null && !isGesture(gesture)) throw new ConnectorError(`invalid gesture: ${JSON.stringify(gesture)}`);
-      if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
-      for (const r of repositories) {
-        if (!isRepoName(r.name)) throw new ConnectorError(`invalid repository name: ${JSON.stringify(r.name)}`);
-        if (!isBranchBase(r.base)) throw new ConnectorError(`invalid base: ${JSON.stringify(r.base)}`);
-      }
-      // Le ticket complet passe par le parseur avant tout fichier.
-      parseTicket({
-        id: `${prefix}-1`, title, description, status: "todo", priority: priority ?? 0, repositories, updatedAt: now().toISOString(),
-        gesture: gesture ?? null, createdBy: by ?? null,
+    async createTicket({ gesture, by, ...draft }) {
+      const doc = ticketDocument(draft, {
+        ...(gesture != null ? { gesture } : {}), ...(by != null ? { "created-by": by } : {}),
       });
-      // Le document se construit (et sa taille se vérifie) avant tout dossier.
-      const doc = (id: string): string =>
-        formatDocument(
-          {
-            id, title, status: "todo", priority: str(priority ?? 0), repositories: formatRepositories(repositories),
-            // Seulement quand un écran les donne : un ticket du Pilote garde l'en-tête d'avant.
-            ...(gesture ? { gesture } : {}), ...(by ? { "created-by": by } : {}),
-          },
-          description,
-        );
-      checkSize(dir, doc(`${prefix}-1`));
-      const highest = (): number =>
-        Math.max(0, ...entries(dir).filter((n) => n.startsWith(`${prefix}-`) && isTicketId(n)).map(idNumber));
-      const n = claimNext(highest, (k) => mkdirSync(join(dir, `${prefix}-${k}`)));
-      const id = `${prefix}-${n}`;
-      // Le dossier appartient à son créateur : un remplacement suffit.
-      replaceFile(join(dir, id, "ticket.md"), doc(id));
+      const id = reserveId();
+      replaceFile(join(ticketDir(id), "ticket.md"), doc(id));
       return loadTicket(id);
     },
     async setTicketStatus({ id, status }) {

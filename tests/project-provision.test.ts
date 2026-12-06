@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -729,4 +729,117 @@ test("converge says when a repository's lfs no longer matches its clone, and lea
   assert.equal(notes.length, 1, ctx.out_lines.join("\n"));
   assert.match(notes[0]!, /web.*lfs/);
   assert.ok(!flat(ctx).some((c) => c.includes("lfs install --local") || c.includes("git clone")), flat(ctx).join("\n"));
+});
+
+const studioDir = "/var/lib/forge-orch/studio";
+function studioConfig() {
+  return parseConfig("/config", { project: {
+    repositories: { web: { repo: "o/web" } }, executors: { count: 1 },
+    tickets: { base: "~/tickets", studio: {
+      origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", credential: "~/studio-token",
+    } },
+  } });
+}
+
+test("Studio installs a private origin-bound credential only in the control; removal clears the old copy", async () => {
+  const cfg = studioConfig();
+  const sample = "test-value-generated-for-provisioning";
+  writeFileSync(join(home, "studio-token"), sample, { mode: 0o600 });
+  const { fake, ctx } = setup(NO_CLONE);
+  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  const transfers = ctx.calls.filter((_, i) => ctx.execOptions[i]?.input === sample);
+  assert.equal(transfers.length, 1);
+  const transfer = transfers[0]!;
+  assert.ok(transfer.at(-1)!.startsWith(studioDir + "/credential-"));
+  assert.match(transfer.at(-1)!, /[0-9a-f]{64}$/);
+  assert.ok(transfer.join(" ").includes("--user 1002 --group 1002"));
+  assert.ok(transfer.some(arg => arg.includes("mode: 0o600") && arg.includes("renameSync")));
+  const calls = flat(ctx);
+  assert.ok(calls.some(c => c.endsWith(`-m 0700 ${studioDir}`)));
+  assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));
+  const unit = fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content;
+  assert.ok(unit.includes("--base ") && unit.includes("--studio "));
+  const clean = config();
+  const again = fakeContext({ incus: fake, rules: [{ match: `test -d ${studioDir}`, code: 0 }, ...IDENTITY, NO_OLD_ADAPTER] });
+  await convergeControl(again, clean, member(clean, CONTROL));
+  assert.ok(flat(again).some(c => c.endsWith(`rm -rf ${studioDir}`)));
+});
+
+test("Studio refuses public credentials and symlinks before provisioning", async () => {
+  const { fake, ctx } = setup(NO_CLONE);
+  const token = join(home, "studio-token");
+  writeFileSync(token, "private-sample", { mode: 0o644 });
+  const cfg = studioConfig();
+  const refused = () => assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /studio.credential/);
+  await refused();
+  rmSync(token);
+  writeFileSync(join(home, "other"), "private-sample", { mode: 0o600 });
+  symlinkSync(join(home, "other"), token);
+  await refused();
+  rmSync(token);
+  // Une seconde entrée dans la base exposerait le même inode au setfacl récursif.
+  mkdirSync(join(home, "tickets"));
+  linkSync(join(home, "other"), join(home, "tickets", "alias"));
+  cfg.project!.tickets.studio!.credential = "~/other";
+  await refused();
+  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+});
+
+test("Studio refuses a host token inside a mounted directory before sharing files or changing permissions", async () => {
+  const cfg = studioConfig();
+  const directories = ["tickets", ".local/share/agent-forge/briefs", "workspaces", "mirrors", ".local/share/agent-forge/orchestrator"];
+  for (const directory of directories) {
+    const path = join(home, directory);
+    mkdirSync(path, { recursive: true });
+    const alias = join(home, "token-folder");
+    symlinkSync(path, alias);
+    writeFileSync(join(path, "sample"), "test-file", { mode: 0o600 });
+    cfg.project!.tickets.studio!.credential = join(alias, "sample");
+    const { ctx } = setup(NO_CLONE);
+    await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /studio.credential.*mounted/);
+    assert.equal(ctx.calls.length, 0);
+    rmSync(alias);
+  }
+});
+
+test("Studio checks the existing control mounts before updating ACLs or installing a token", async () => {
+  const cfg = studioConfig();
+  const previous = join(home, "previous");
+  mkdirSync(previous, { mode: 0o700 });
+  writeFileSync(join(previous, "sample"), "test-file", { mode: 0o600 });
+  writeFileSync(join(home, "studio-token"), "test-file", { mode: 0o600 });
+  for (const [device, mount, credential, reason] of [
+    ["tickets", TICKETS_MOUNT, join(previous, "sample"), /studio.credential.*mounted/],
+    ["briefs", "/workspace/briefs", join(previous, "sample"), /studio.credential.*mounted/],
+    ["tickets", TICKETS_MOUNT, "~/studio-token", /mounted ticket base.*project.tickets.base/],
+  ] as const) {
+    const { fake, ctx } = setup();
+    cfg.project!.tickets.studio!.credential = credential;
+    fake.addInstance("agent-forge", CONTROL, {
+      status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+      devices: { [device]: { type: "disk", source: previous, path: mount } },
+    });
+    await assert.rejects(convergeControl(ctx, cfg, member(cfg, CONTROL)), reason);
+    assert.ok(!flat(ctx).some(call => call.includes("setfacl") || call.includes("chgrp -R") || call.includes("file push")));
+  }
+});
+
+test("Studio refuses a private token in a group-readable folder before provisioning", async () => {
+  const folder = join(home, "studio");
+  mkdirSync(folder, { mode: 0o700 });
+  chmodSync(folder, 0o750);
+  writeFileSync(join(folder, "token"), "private-sample", { mode: 0o600 });
+  const cfg = studioConfig();
+  cfg.project!.tickets.studio!.credential = join(folder, "token");
+  const { ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /credential.*directory.*0700/);
+  assert.equal(ctx.calls.length, 0);
+});
+
+test("a missing Studio credential directory gives a public diagnostic", async () => {
+  const cfg = studioConfig();
+  cfg.project!.tickets.studio!.credential = join(home, "PRIVATE-PATH", "token");
+  const { ctx } = setup(NO_CLONE);
+  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)),
+    (e: Error) => /studio.credential/.test(e.message) && !e.message.includes("PRIVATE-PATH"));
 });
