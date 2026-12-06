@@ -168,8 +168,11 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         return { data: list.tickets.map((line) => ({ ...issueOf(line, kept(line.id).opened), host })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
-        const { ticket: t, problems } = await ticket(forge, id(key));
-        return { data: { ...issueOf({ ...t, problems }, kept(key).opened), host, description: t.description, url: "" } };
+        const whole = await ticket(forge, id(key));
+        const { ticket: t, problems } = whole;
+        // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
+        const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
       },
       "tickets.retry": async ({ issueKey }) => {
         await act(forge, ["retry", id(issueKey)]);

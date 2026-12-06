@@ -1099,3 +1099,43 @@ test("malformed optional QA metadata still allows a mission to pair its report a
     assert.deepEqual(reply.data.qaRuns, [{ at, verdict: "ok", note, report: "Tests réussis." }]);
   }
 });
+
+test("what a ticket waits for is forge's own word: held first, then `awaits`; an older host says it by its answers and its status", async () => {
+  const { issueOf, waitsOf } = await import("../herdr/console/engine/from-runtime.ts");
+  assert.equal(waitsOf({ status: "in-dev", held: true, awaits: "answer" }), "held");
+  assert.equal(waitsOf({ status: "spec", awaits: "spec-approval" }), "spec-approval");
+  assert.equal(waitsOf({ status: "in-dev", awaits: "a-newer-word" }), "a-newer-word"); // kept as it is
+  // forge's precedence when its fields disagree: the answers awaited, then the status, whatever `awaits` says of them.
+  assert.equal(waitsOf({ status: "human-review", awaits: null }), "review");
+  assert.equal(waitsOf({ status: "human-review", waiting: 1, awaits: "review" }), "answer");
+  assert.equal(waitsOf({ status: "in-dev", waiting: 0, awaits: "answer" }), undefined);
+  // forge's time belongs to its own `awaits`: not given to another reason.
+  const mixed = issueOf({ id: "T-5", title: "Cinq", status: "human-review", waiting: 1, awaits: "review", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.deepEqual([mixed.waits, mixed.waitingSince], ["answer", undefined]);
+  assert.equal(waitsOf({ status: "in-dev", waiting: 2 }), "answer");
+  assert.equal(waitsOf({ status: "human-review" }), "review");
+  assert.equal(waitsOf({ status: "pr-review" }), "merge");
+  assert.equal(waitsOf({ status: "in-dev", waiting: 0 }), undefined);
+  const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", waiting: 1, awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
+  const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.equal("waits" in quiet || "waitingSince" in quiet, false);
+});
+
+test("the detail of a ticket says what it waits for as its list does", async (t) => {
+  const r = runtime(t);
+  const since = "2026-12-01T09:00:00.000Z";
+  r.put("tickets", { version: 1, problems: [], tickets: [{ ...line("T-3", "spec"), awaits: "spec-approval", waitingSince: since }] });
+  r.put("T-3", { ...whole("spec"), awaits: "spec-approval", waitingSince: since });
+  const { data: [listed] } = await r.action("issues.list", {});
+  const { data: shown } = await r.action("issues.show", { key: "T-3" });
+  assert.deepEqual([listed.waits, listed.waitingSince], ["spec-approval", since]);
+  assert.deepEqual([shown.waits, shown.waitingSince], ["spec-approval", since]);
+  // A request tied to no sub-task (reserved for Pilot's questions) is not a developer's: the detail counts as the list.
+  r.put("tickets", { version: 1, problems: [], tickets: [line("T-3", "spec")] });
+  const quiet = whole("spec");
+  r.put("T-3", { ...quiet, requests: [{ id: "r1", subtask: null, question: "?", answer: null, at: since }] });
+  const again = await r.action("issues.show", { key: "T-3" });
+  assert.equal(again.data?.key, "T-3", JSON.stringify(again)); // read, not an error
+  assert.deepEqual([again.data.waits, (await r.action("issues.list", {})).data[0].waits], [undefined, undefined]);
+});
