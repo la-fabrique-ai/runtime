@@ -773,7 +773,7 @@ function field(value = "") {
 }
 
 /** What the view drew: an element's id, its texts, its children, and the click handler the rendering built. */
-interface Drawn { id?: string; texts: string[]; kids: Drawn[]; click?: (event: unknown, cx: unknown) => unknown }
+interface Drawn { id?: string; bg?: string; texts: string[]; kids: Drawn[]; click?: (event: unknown, cx: unknown) => unknown }
 
 /** A stand-in for gpui's elements: every style call is accepted, ids, texts, children and clicks are kept. */
 function element(text?: string): any {
@@ -787,6 +787,7 @@ function element(text?: string): any {
       if (prop === "__node") return node;
       if (typeof prop === "symbol" || prop === "then") return undefined;
       if (prop === "id") return (id: string) => { node.id = id; return proxy; };
+      if (prop === "bg") return (color: string) => { node.bg = color; return proxy; }; // what is lit
       if (prop === "child") return (child: unknown) => { add(child); return proxy; };
       if (prop === "children") return (children: unknown[]) => { for (const child of children ?? []) add(child); return proxy; };
       if (prop === "when") return (condition: unknown, then: (el: unknown) => unknown) => (condition ? then(proxy) : proxy);
@@ -4353,7 +4354,7 @@ test("the Inbox page: the waiting ticket with its reason, counted in the side me
   assert.match(textIn(find(drawn, "brand")), /La\s*Console/);
   assert.match(textIn(find(drawn, "inbox")), /Deux[\s\S]*T-2[\s\S]*Attend votre réponse/);
   assert.doesNotMatch(textIn(find(drawn, "inbox")), /T-1|T-9/);
-  assert.match(textIn(find(drawn, "nav-inbox")), /Inbox\s*1/);
+  assert.match(textIn(find(drawn, "nav-inbox")), /^\s*1\s*$/); // a picto: its count only
   assert.match(textIn(find(drawn, "server-forge-a")), /1/);
   h.click(page, "server-forge-b");
   assert.equal(page.server, "forge-b");
@@ -4437,6 +4438,8 @@ test("the chosen project's own menu: its issues and its developments with their 
   const drawn = h.draw(page);
   assert.match(textIn(find(drawn, "sub-0-issues")), /Issues\s*2/);
   assert.match(textIn(find(drawn, "sub-0-development")), /Development\s*1/);
+  const lit = (el: any) => el.bg === "#2A2B5E";
+  assert.equal(lit(find(drawn, "nav-issues")), false); // the project's own line is the lit one, not the general entry
   assert.ok(find(drawn, "menu-mission-forge-a-T-2"));
   assert.equal(find(drawn, "sub-1"), undefined); // the other project is folded: its line only
   assert.equal(find(drawn, "menu-mission-forge-b-T-9"), undefined);
@@ -4459,6 +4462,9 @@ test("the chosen project's own menu: its issues and its developments with their 
   both = h.draw(page);
   assert.equal(page.project, "forge-b");
   assert.ok(!find(both, "sub-0") && !find(both, "menu-mission-forge-a-T-2") && find(both, "sub-1"));
+  await h.click(page, "project-1"); // the project on screen folded: the general entry is lit again
+  assert.equal(lit(find(h.draw(page), "nav-development")), true);
+  await h.click(page, "project-1");
   assert.deepEqual(page.opened, ["forge-b"]);
 });
 

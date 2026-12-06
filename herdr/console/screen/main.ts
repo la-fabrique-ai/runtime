@@ -539,7 +539,7 @@ export function tintOf(color: string): `#${string}` {
 }
 
 /** A picto of the side menu (V4's, drawn in strokes), in the colour given. */
-function icon(name: "inbox" | "issues" | "devs" | "projects", color: `#${string}`, size = 17): NativeElement {
+function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects", color: `#${string}`, size = 17): NativeElement {
   return svg(`mods/console/icons/${name}.svg`).w(size).h(size).flex_none().text_color(color);
 }
 
@@ -3218,14 +3218,25 @@ export default class Console extends View {
       .child(div().flex_1().min_w_0().whitespace_nowrap().child(label));
   }
 
+  /**
+   * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
+   * when it is the page on screen.
+   */
+  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs", label: string): NativeElement {
+    return h_flex().id(id).tooltip(label).relative().flex_1().min_w_0().h(40).items_center().justify_center().rounded(10).border_1()
+      .border_color(on ? "#6B6CF5" : CLEAR).when(on, (el) => el.bg("#2A2B5E")).when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
+      .child(icon(picto, on ? "#F4F6F8" : "#C0C6CF", 19));
+  }
+
   sidebar(): NativeElement {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
     const item = (page: "inbox" | "issues" | "development", picto: "inbox" | "issues" | "devs", label: string, waiting = 0) => {
-      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
-      return this.entry(`nav-${page}`, on, icon(picto, on ? "#F4F6F8" : "#C0C6CF"), label).cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx))
-        .when(waiting > 0, (el) => el.child(this.count(waiting)));
+      // The line of the project's own menu is the lit one when that menu is unfolded: never both.
+      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request")) && !(page !== "inbox" && inSub());
+      return this.tool(`nav-${page}`, on, picto, label).cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx))
+        .when(waiting > 0, (el) => el.child(h_flex().absolute().top(2).right(4).min_w(17).h(17).rounded(9).px(4).bg("#FF5F57").text_color("#ffffff").text_size(10).font_bold().items_center().justify_center().child(String(waiting))));
     };
     const all: Project[] = this.projects?.length ? this.servers() : [{ host: "", name: "", reachable: true }];
     const server = this.serverNow();
@@ -3234,13 +3245,14 @@ export default class Console extends View {
     const state = projectsState(this.projects, this.projectsError);
     const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, fold: true }, cx);
     const opened = this.openedNow();
+    const inSub = () => all.length > 1 && projects.some(({ project }) => project.host === (this.project ?? "") && opened.includes(project.host));
     const waiting = this.waitingItems();
     return v_flex().w(248).flex_none().h_full().bg("#161920").border_r_1().border_color("#262A33").text_size(14).text_color("#EAEDF1")
       // The name, in two colours as Le Studio's: the article in the title's white, the name in the accent.
       .child(h_flex().id("brand").flex_none().w_full().h(44).px(16).gap(5).items_center().border_b_1().border_color("#262A33").text_size(16).font_bold()
         .child(div().flex_none().text_color("#F4F6F8").child("La")).child(div().flex_none().text_color("#8E8FF9").child("Console")))
       .child(v_flex().flex_1().min_h_0().w_full().pt(12).pb(12).px(10).gap(4)
-      .child(v_flex().flex_none().w_full().gap(2).mb(10).pb(10).border_b_1().border_color("#262A33")
+      .child(h_flex().id("tools").flex_none().w_full().gap(4).mb(10).pb(10).border_b_1().border_color("#262A33")
         .child(this.pilotEntry(pilotShown))
         .child(item("inbox", "inbox", "Inbox", waiting.length))
         .child(item("issues", "issues", "Issues"))
@@ -3303,7 +3315,9 @@ export default class Console extends View {
     const state = shared("console.state") as ConsoleState | undefined;
     const host = this.part ? state?.pilotHost : this.hostOnScreen();
     const address = pilotAddress(terminals(), pilotOfHost(host));
-    const entry = this.entry("nav-pilot", on, div().w(8).h(8).rounded_full().bg(address ? "#4DD4AE" : "#4A515B"), "Pilote");
+    // Its picto, with its state at the corner: green once its terminal is connected.
+    const entry = this.tool("nav-pilot", on, "pilot", "Pilote")
+      .child(div().absolute().right(7).bottom(6).w(8).h(8).rounded_full().border_1().border_color("#161920").bg(address ? "#4DD4AE" : "#4A515B"));
     if (!address && !on) return entry.opacity(0.55);
     // The page copy opens it, for the project it shows then: never one this drawing named before a project changed.
     return entry.cursor_pointer().on_click((_event, cx) => { if (!on) this.navigate({ kind: "pilot" }, cx); });
