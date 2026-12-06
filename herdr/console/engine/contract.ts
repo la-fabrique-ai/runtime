@@ -30,6 +30,14 @@ export interface IssueSummary extends OnHost {
   status: string;
   missionStage?: Stage;
   problems?: TicketProblem[];
+  /**
+   * What the ticket waits for from the human, as forge says it (docs/reading.md, "What waits for the human"):
+   * "held", else forge's `awaits` ("answer", "review", "merge", "question", "spec-request", "spec-approval",
+   * "split-approval"). A value of a newer host is given as it is. Absent: it waits for nothing.
+   */
+  waits?: string;
+  /** Since when it waits (ISO 8601), when forge wrote that time. */
+  waitingSince?: string;
 }
 
 export interface IssueDetail extends IssueSummary {

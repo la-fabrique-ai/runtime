@@ -3,12 +3,12 @@
 // docs/mockups/prepare-flow (states 01, 02, 08 to 13, 23 and 24), then after the
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
-import { View, div, type Context, type NativeElement } from "gpui-kit";
+import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
 import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
-type Page = "issues" | "request" | "development";
+type Page = "inbox" | "issues" | "request" | "development";
 type Spawner = Pick<Context, "spawn">;
 type Field = "request" | "answer" | "again" | "reply" | "pilot";
 /** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
@@ -334,7 +334,7 @@ export function projectsState(projects: readonly Pick<Project, "host">[] | null,
 }
 
 /** Which part of the window a copy of the console draws: the side menu, the tab strip, or the page (all three, alone). */
-export type Part = "nav" | "tabs" | "page" | "pilot-head" | "pilot-composer" | "pilot-menu" | "pilot-chat" | undefined;
+export type Part = "rail" | "nav" | "tabs" | "page" | "pilot-head" | "pilot-composer" | "pilot-menu" | "pilot-chat" | undefined;
 
 /** How many times a tab was chosen (`console.nav`): with the side menu's last gesture, what the operator did last. */
 function navCount(): number {
@@ -451,6 +451,111 @@ function currentBrowser(): string | undefined {
   return typeof current === "string" && current !== "" ? current : undefined;
 }
 
+/** The gestures the side menu and the rail sent, the oldest first (a single one, from a copy of an older build). */
+function commandsSent(): NavCommand[] {
+  const sent = shared("console.command") as NavCommand[] | NavCommand | undefined;
+  return Array.isArray(sent) ? sent : sent ? [sent] : [];
+}
+const lastCommand = (): number => commandsSent().at(-1)?.seq ?? 0;
+
+/** The width of the servers' rail, as V4's. */
+export const RAIL_WIDTH = 64;
+
+/** One ticket that waits for the operator: forge says it waits for the human, or something keeps it from moving. */
+export interface InboxItem {
+  id: string;
+  host: string | undefined;
+  issueKey: string;
+  title: string;
+  /** What it waits for (`IssueSummary.waits`); none: it only has problems. */
+  waits?: string;
+  since?: string;
+  problems: string[];
+}
+
+/** The order of the Inbox: what stops a ticket first, then what stops an agent, then what closes a ticket. */
+const WAITS_ORDER = ["held", "answer", "question", "spec-request", "spec-approval", "split-approval", "review", "merge"];
+
+/**
+ * The Inbox, from the lists forge gives (one reading per server, nothing read ticket by ticket): the tickets that wait
+ * for the human by forge's own rule (`waits`) and those a problem keeps from moving. The most blocking first, then
+ * the order of the lists.
+ */
+export function inboxItems(issues: readonly IssueSummary[]): InboxItem[] {
+  const rank = (item: InboxItem) => item.problems.length ? 0 : 1 + (WAITS_ORDER.includes(item.waits ?? "") ? WAITS_ORDER.indexOf(item.waits!) : WAITS_ORDER.length);
+  return issues.filter((issue) => issue.waits || issue.problems?.length)
+    .map((issue, index) => ({ index, item: { id: ticketId(issue.host, issue.key), host: issue.host, issueKey: issue.key, title: issue.title,
+      ...(issue.waits ? { waits: issue.waits } : {}), ...(issue.waitingSince ? { since: issue.waitingSince } : {}), problems: (issue.problems ?? []).map((problem) => problem.text) } as InboxItem }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index).map(({ item }) => item);
+}
+
+/** What a ticket waits for, in the Inbox's words; a value of a newer forge is shown as it is. */
+export function waitLabel(waits: string): { text: string; tone: "inc" | "dec" | "ok" } {
+  const known: Record<string, { text: string; tone: "inc" | "dec" | "ok" }> = {
+    held: { text: "Retenu : le test a échoué", tone: "inc" }, answer: { text: "Attend votre réponse", tone: "dec" },
+    question: { text: "Questions de Pilot", tone: "dec" }, "spec-request": { text: "Spec à demander", tone: "dec" },
+    "spec-approval": { text: "Spec à valider", tone: "dec" }, "split-approval": { text: "Découpage à valider", tone: "dec" },
+    review: { text: "À relire", tone: "ok" }, merge: { text: "PR à fusionner", tone: "ok" },
+  };
+  return Object.hasOwn(known, waits) ? known[waits]! : { text: waits, tone: "dec" };
+}
+
+/** Since when a ticket waits: minutes, hours, then days. */
+export function sinceLine(at: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(at)) / 60_000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return "à l’instant";
+  if (minutes < 60) return `il y a ${minutes} min`;
+  return minutes < 24 * 60 ? `il y a ${Math.floor(minutes / 60)} h` : `il y a ${Math.floor(minutes / (24 * 60))} j`;
+}
+
+/** The line under the Inbox's name. */
+export function inboxLine(count: number): string {
+  return count === 0 ? "Rien à traiter" : count === 1 ? "1 élément à traiter" : `${count} éléments à traiter`;
+}
+
+/** Whether a server chosen on the rail (null: all of them) shows what belongs to this host. */
+export function onServer(server: string | null | undefined, host: string | undefined): boolean {
+  return server === null || server === undefined || (host ?? "") === server;
+}
+
+/** What tells a server from the others: forge's aliases all start with "forge-". */
+export function serverName(host: string): string {
+  return host.replace(/^forge-(?=.)/, "");
+}
+
+/** A circle of the rail: every server first, then each one. */
+export interface RailEntry { key: string | null; label: string; glyph: string; on: boolean; state?: "ok" | "off"; badge: number }
+
+/**
+ * The servers, as V4's rail shows its machines: all of them, then one per forge host, each with its state (it answered
+ * its last reading or not) and how many tickets wait for the operator there.
+ */
+export function railModel(projects: readonly Pick<Project, "host">[] | null, chosen: string | null | undefined, up: (host: string) => boolean, waiting: readonly Pick<InboxItem, "host">[]): RailEntry[] {
+  const hosts = [...new Set((projects ?? []).map((project) => project.host).filter(Boolean))];
+  return [{ key: null, label: "Tous", glyph: "⌂", on: chosen === null || chosen === undefined || !hosts.includes(chosen), badge: 0 },
+    ...hosts.map((host) => ({ key: host, label: serverName(host), glyph: serverName(host).slice(0, 2).toLowerCase(), on: chosen === host, state: up(host) ? "ok" as const : "off" as const,
+      badge: waiting.filter((item) => (item.host ?? "") === host).length }))];
+}
+
+/** The colours of the projects, as V4's: neon, to be told apart at a glance; one per project, in the order of the list. */
+const PROJECT_COLORS = ["#39FF14", "#FF2E97", "#B14CFF", "#FFE600", "#00E5FF"] as const;
+export function projectColor(index: number): `#${string}` {
+  return PROJECT_COLORS[((index % PROJECT_COLORS.length) + PROJECT_COLORS.length) % PROJECT_COLORS.length]!;
+}
+
+/** A colour with its pale inside, as V4's tiles: the colour over the dark of the cards. */
+export function tintOf(color: string): `#${string}` {
+  const n = parseInt(color.slice(1), 16);
+  const mix = (c: number, dark: number) => Math.round(c * 0.24 + dark * 0.76).toString(16).padStart(2, "0");
+  return `#${mix((n >> 16) & 255, 0x1C)}${mix((n >> 8) & 255, 0x20)}${mix(n & 255, 0x29)}`;
+}
+
+/** A picto of the side menu (V4's, drawn in strokes), in the colour given. */
+function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects", color: `#${string}`, size = 17): NativeElement {
+  return svg(`mods/console/icons/${name}.svg`).w(size).h(size).flex_none().text_color(color);
+}
+
 /**
  * The console's layout: the side menu, then the tab strip above the page area. The page area is a stack: the console's
  * page, and Pilot's live terminal once known (a layout terminal block: a mod cannot draw a terminal in its own view).
@@ -466,7 +571,8 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
   // The console is drawn dark: its theme is set here, never left to settings.json (a light system gives paper,
   // whose dark text a Markdown view would draw on the console's dark cards).
   return {
-    id: "root", type: "row", theme: CONSOLE_THEME, background: "#12151D", resizable: false, terminal_padding: [8, 8], children: [
+    id: "root", type: "row", theme: CONSOLE_THEME, background: "#0F1115", resizable: false, terminal_padding: [8, 8], children: [
+      block("console-rail", "rail", RAIL_WIDTH),
       block("console-nav", "nav", 248),
       { id: "console-main", type: "column", resizable: false, children: [
         block("console-tabs", "tabs", 44),
@@ -475,10 +581,10 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
           // Pilot's page, drawn like the others (as V4's Pilot page): a head block (the page header, "Pilote"), then the
           // terminal in a card. A terminal block has no pane frame (that is for tab blocks): the layout's own paint
           // (background, border, radius, padding) draws the card around it, at the page's margins.
-          ...(pilot ? [{ id: "console-pilot", type: "column", background: "#12151D", resizable: false, children: [
+          ...(pilot ? [{ id: "console-pilot", type: "column", background: "#0F1115", resizable: false, children: [
             block("console-pilot-head", "pilot-head", 72),
             { id: "console-pilot-frame", type: "column", padding: [10, 24], resizable: false, children: [
-              { id: "console-pilot-card", type: "column", background: "#1B1F2B", border: { width: 1, color: "#2A2F40" }, radius: 12, padding: 8, resizable: false, children: [
+              { id: "console-pilot-card", type: "column", background: "#1C2029", border: { width: 1, color: "#262A33" }, radius: 12, padding: 8, resizable: false, children: [
                 // One copy per host (`host` in its props): a draft, its sending and its error never cross projects.
                 chat ? block("console-pilot-chat", "pilot-chat", undefined, { terminal: pilot, host: host ?? "" }) : { id: "console-pilot-term", type: "block", min: 180, content: { terminal: pilot } },
               ] },
@@ -488,8 +594,8 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
           ] }] : []),
           // A page per browser: a terminal of this machine that runs terminal-browser (it draws its own tabs and address
           // bar), framed as Pilot's terminal. All kept in the tree across Pilot's changes: each browser keeps its pages.
-          ...browsers.map((browser) => ({ id: `console-browser-${browser}`, type: "column", background: "#12151D", padding: [10, 24], resizable: false, children: [
-            { id: `console-browser-card-${browser}`, type: "column", background: "#1B1F2B", border: { width: 1, color: "#2A2F40" }, radius: 12, padding: 8, resizable: false, children: [
+          ...browsers.map((browser) => ({ id: `console-browser-${browser}`, type: "column", background: "#0F1115", padding: [10, 24], resizable: false, children: [
+            { id: `console-browser-card-${browser}`, type: "column", background: "#1C2029", border: { width: 1, color: "#262A33" }, radius: 12, padding: 8, resizable: false, children: [
               { id: `console-browser-term-${browser}`, type: "block", min: 180, content: { terminal: browser } },
             ] },
           ] })),
@@ -1486,17 +1592,25 @@ export interface ConsoleState {
   requested: string;
   requestedHost: string | undefined;
   missions: Mission[] | null;
-  hosts: [string, { up?: boolean; missionsError: string }][];
+  hosts: [string, { up?: boolean; missionsError: string; read?: boolean }][];
   pilotHost: string | undefined;
   pilotName: string;
   /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
   pilotIssues: Pick<IssueSummary, "key" | "title" | "missionStage">[];
   /** The tickets of every host read, for a "+" menu opened from a conversation of another host than the page's. */
   issuesByHost?: Record<string, Pick<IssueSummary, "key" | "title" | "missionStage">[]>;
+  /** The server chosen on the rail (a host), null for all of them. */
+  server?: string | null;
+  opened?: string[] | null;
+  scope?: "all" | "project";
+  /** The hosts of the last fresh inventory: the servers the rail offers. */
+  servers?: string[];
+  /** The tickets that wait for the operator on every server: the rail and the side menu count them. */
+  inbox?: Pick<InboxItem, "id" | "host">[];
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "show"; page: "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -1830,6 +1944,18 @@ export default class Console extends View {
   projectsStale = false;
   /** The project whose issues and missions the Issues and Development pages show; none: the first reachable. */
   project: string | undefined = undefined;
+  /** The server chosen on the rail; null: all of them. It narrows the Inbox and the projects of the side menu. */
+  server: string | null = null;
+  /** The projects whose menu the operator left unfolded; null: untouched, the one on screen. */
+  opened: string[] | null = null;
+  /** What Issues and Development list: every project's (the general entries), or the one on screen's (its own menu). */
+  scope: "all" | "project" = "all";
+  /** The last gesture carried out led nowhere: its server left, or is not the one chosen on the rail. */
+  refused = false;
+  /** The hosts of the last fresh inventory (none yet: every known one): the servers offered. Older aliases are still read. */
+  freshHosts: string[] | null = null;
+  /** The Inbox as the page copy told it (the rail and the side menu). */
+  inboxTold: Pick<InboxItem, "id" | "host">[] = [];
   /** What forge said about its lists as a whole (`problems` beside `data`), shown even when a list is empty. */
   issuesProblems: string[] = [];
   missionsProblems: string[] = [];
@@ -2001,8 +2127,8 @@ export default class Console extends View {
       });
       return;
     }
-    if (this.part === "nav" || this.part === "pilot-head") return;
-    this.handled = (shared("console.command") as NavCommand | undefined)?.seq ?? 0; // never replay an older gesture
+    if (this.part === "nav" || this.part === "rail" || this.part === "pilot-head") return;
+    this.handled = lastCommand(); // never replay an older gesture
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -2276,7 +2402,22 @@ export default class Console extends View {
       const first = this.projects === null;
       // A project already known keeps being read by its alias, whatever the inventory says this time.
       if ("data" in projects) this.projects = mergeProjects(this.projects, projects.data);
-      if (!this.projects?.some((project) => project.host === this.project)) this.project = this.projects?.find((project) => project.reachable)?.host ?? this.projects?.[0]?.host;
+      // A fresh inventory says which servers the window offers: one it no longer lists (its alias stays read, to see it
+      // come back) is no longer the server chosen nor the project on screen.
+      if ("data" in projects && !this.projectsStale) {
+        this.freshHosts = projects.data.map((project) => project.host);
+        if (this.server !== null && !this.freshHosts.includes(this.server)) this.server = null;
+        // The ticket on screen and the project on screen are checked each on its own: a ticket of another server than
+        // the project's may be open (from the Inbox of all), and the last server may leave.
+        if (this.page === "request" && this.requestedHost !== undefined && !this.freshHosts.includes(this.requestedHost)) this.page = "issues";
+      }
+      // The project on screen is one the window still offers, whatever this inventory said or failed to say: an alias
+      // only remembered is never taken back, and none is kept once the last server left.
+      const offered = this.servers();
+      if (!offered.some((project) => project.host === this.project)) this.project = offered.find((project) => project.reachable)?.host ?? offered[0]?.host;
+      this.leavePilot();
+      // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
+      if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
         for (const host of this.hosts()) this.readIssues(host, cx);
         this.relist(cx);
@@ -2309,6 +2450,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("issues.list", host ? { host } : {});
       this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
       lists.up = !("error" in reply);
       lists.issuesError = "error" in reply ? reply.error.message : "";
@@ -2334,6 +2476,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("missions.list", host ? { host } : {});
       this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
       lists.up = !("error" in reply);
       lists.missionsError = "error" in reply ? reply.error.message : "";
@@ -2365,7 +2508,7 @@ export default class Console extends View {
 
   /** A project's name; with a single host and no project known, nothing. */
   projectName(host: string | undefined): string {
-    return this.projects?.find((project) => project.host === host)?.name ?? host ?? this.projects?.[0]?.name ?? "";
+    return this.projects?.find((project) => project.host === host)?.name ?? host ?? this.servers()[0]?.name ?? "";
   }
 
   /** The freshest stage known for a mission: the list's when the list read it after the detail, else the detail's. */
@@ -2384,13 +2527,53 @@ export default class Console extends View {
     return host ? { host } : {};
   }
 
-  show(page: "issues" | "development", cx: Context) {
+  /** A host the last fresh inventory lists (or any, before one): what the window offers and counts. */
+  offered(host: string | undefined): boolean {
+    return this.freshHosts === null || !host || this.freshHosts.includes(host);
+  }
+
+  /** The projects whose menu is unfolded: the one on screen until the operator folds or unfolds one. */
+  openedNow(): string[] {
+    const shown = this.hostOnScreen();
+    return this.opened ?? (shown ? [shown] : []);
+  }
+
+  /** The servers the rail and the side menu offer: the known projects the last fresh inventory listed. */
+  servers(): Project[] {
+    return (this.projects ?? []).filter((project) => this.offered(project.host));
+  }
+
+  /** The server chosen on the rail while it is still offered; else all of them. */
+  serverNow(): string | null {
+    return this.server !== null && this.servers().some((project) => project.host === this.server) ? this.server : null;
+  }
+
+  /** The tickets that wait for the operator on every server offered, from the lists already read. */
+  inbox(): InboxItem[] {
+    return inboxItems((this.issues ?? []).filter((issue) => this.offered(issue.host)));
+  }
+
+  /** Those of the server chosen: computed by the page copy, told to the others. */
+  waitingItems(): Pick<InboxItem, "id" | "host">[] {
+    const server = this.serverNow();
+    return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
+  }
+
+  show(page: "inbox" | "issues" | "development", cx: Context) {
     this.page = page;
     this.refresh(cx);
     cx.notify();
   }
 
+  /** Whether a line still drawn may be followed: its server is still offered, and is the one chosen on the rail if any. */
+  within(host: string | undefined): boolean {
+    // Without an alias: only while the lists are read without one (an engine that has no projects).
+    if (!host) return this.projects === null || this.hosts().some((one) => !one);
+    return this.offered(host) && onServer(this.serverNow(), host);
+  }
+
   open(key: string, cx: Context, host?: string) {
+    if (!this.within(host)) { this.refused = true; return void cx.notify(); } // a line drawn before its server left or another was chosen
     const turn = ++this.opens;
     this.page = "request";
     this.requested = key;
@@ -2763,7 +2946,7 @@ export default class Console extends View {
 
   /** The operator's distinct gesture, as a link apart from the write's own button, for the attempt drawn. */
   abandonLink(key: string | null, attempt: string, kind: WriteKind): NativeElement {
-    return div().id(`abandon-${kind}`).px(12).pt(6).text_size(12.5).text_color("#8C93A6").cursor_pointer()
+    return div().id(`abandon-${kind}`).px(12).pt(6).text_size(12.5).text_color("#9AA2AD").cursor_pointer()
       .on_click((_event, cx) => { this.abandonWrite(key, attempt); cx.notify(); }).child(ABANDON_LABEL[kind]);
   }
 
@@ -3005,60 +3188,155 @@ export default class Console extends View {
   }
 
   // ---- frame: left menu, pinned PILOT tab, page header ---------------------
+  /** The picto of a project in its colour, outlined and filled, as V4's; grey while its host does not answer. */
+  projectTile(name: string, index: number, size = 34, up = true): NativeElement {
+    const color = up ? projectColor(index) : "#4A515B";
+    return h_flex().flex_none().w(size).h(size).rounded(Math.round(size / 4)).border_1().border_color(color).bg(up ? tintOf(color) : CLEAR).text_color(color)
+      .text_size(Math.round(size / 2)).font_semibold().items_center().justify_center().child((name || "P").slice(0, 1).toUpperCase());
+  }
+
+  /** A red count, as V4's: what waits for the operator. */
+  count(value: number): NativeElement {
+    return h_flex().flex_none().min_w(20).h(20).rounded(10).px(6).bg("#FF5F57").text_color("#ffffff").text_size(11).font_bold().items_center().justify_center().child(String(value));
+  }
+
+  /** How many issues a host listed; unknown until read. */
+  issueCount(host: string): number | undefined {
+    if (this.part === "nav") return (shared("console.state") as ConsoleState | undefined)?.issuesByHost?.[host]?.length;
+    return this.hostLists.get(host)?.issues?.length;
+  }
+
+  /**
+   * The servers' rail, as V4's rail of machines: every server, then each forge host with its state and how many
+   * tickets wait there. The one chosen narrows the Inbox and the projects of the side menu, and becomes the project on screen.
+   */
+  rail(): NativeElement {
+    const entries = railModel(this.servers(), this.serverNow(), (host) => { const project = this.projects?.find((one) => one.host === host); return project ? this.hostUp(project) : false; },
+      this.part === "rail" ? this.inboxTold : this.inbox());
+    // One server: always a circle; a bar on the rail's edge and a filled circle when chosen (no ring: the edge cuts it);
+    // its state at the bottom right, what waits at the top right; its name under it. Each line centres itself.
+    const server = (entry: RailEntry) => {
+      const down = entry.state === "off";
+      return v_flex().flex_none().w_full().items_center().gap(3)
+        .child(h_flex().relative().flex_none().w_full().h(42).items_center().justify_center()
+          .when(entry.on, (el) => el.child(div().absolute().left(0).top(9).w(3).h(24).rounded(2).bg("#6B6CF5")))
+          .child(div().id(`server-${entry.key ?? "all"}`).tooltip(entry.key ?? "Tous les serveurs").relative().flex_none().w(44).h(42).flex().items_center().justify_center().cursor_pointer()
+            .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .on_click((_event, cx) => this.navigate({ kind: "server", host: entry.key }, cx))
+            .child(h_flex().flex_none().w(38).h(38).rounded(19).border_1().border_color(entry.on ? "#6B6CF5" : "#262A33").bg(entry.on ? "#2A2B5E" : "#1C2029")
+              .when(!entry.on, (el) => el.hover((style) => style.bg("#262A33").border_color("#3A4049")))
+              .text_color(entry.on ? "#ffffff" : down ? "#6F7883" : "#C0C6CF").font_semibold().text_size(entry.key === null ? 16 : 13).items_center().justify_center().child(entry.glyph))
+            .when(entry.state !== undefined, (el) => el.child(div().absolute().right(1).bottom(0).w(12).h(12).rounded(6).border_2().border_color("#0A0C10").bg(down ? "#F1C25B" : "#4DD4AE")))
+            .when(entry.badge > 0, (el) => el.child(h_flex().absolute().top(0).right(0).min_w(17).h(17).rounded(9).border_2().border_color("#0A0C10").bg("#FF5F57").text_color("#ffffff").text_size(10).font_bold().items_center().justify_center().px(3).child(String(entry.badge))))))
+        .child(div().flex_none().w_full().px(3).text_center().truncate().text_size(10).text_color(entry.on ? "#EAEDF1" : down ? "#6F7883" : "#9AA2AD").when(entry.on, (el) => el.font_medium()).child(entry.label));
+    };
+    const [all, ...others] = entries;
+    return v_flex().id("console-rail").w(RAIL_WIDTH).flex_none().h_full().bg("#0A0C10").border_r_1().border_color("#262A33").text_size(13.5)
+      .child(h_flex().flex_none().w_full().h(44).items_center().justify_center().border_b_1().border_color("#262A33")
+        .child(h_flex().flex_none().w(28).h(28).rounded(8).bg("#6869E7").text_color("#ffffff").font_bold().text_size(11.5).items_center().justify_center().child("LC")))
+      .child(v_flex().id("servers").flex_1().min_h_0().w_full().gap(12).py(12).overflow_y_scrollbar()
+        .child(server(all!))
+        .when(others.length > 0, (el) => el.child(h_flex().flex_none().w_full().justify_center().child(div().flex_none().w(28).h(1).bg("#262A33"))))
+        .children(others.map(server)));
+  }
+
+  // ---- frame: servers' rail, left menu, pinned PILOT tab, page header -------
+  /**
+   * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
+   * when it is the page on screen.
+   */
+  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs", label: string): NativeElement {
+    return h_flex().id(id).tooltip(label).relative().flex_1().min_w_0().h(40).items_center().justify_center().rounded(10).border_1()
+      .border_color(on ? "#6B6CF5" : CLEAR).when(on, (el) => el.bg("#2A2B5E")).when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
+      .child(icon(picto, on ? "#F4F6F8" : "#C0C6CF", 19));
+  }
+
   sidebar(): NativeElement {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "issues" | "development", label: string) => {
+    const item = (page: "inbox" | "issues" | "development", picto: "inbox" | "issues" | "devs", label: string, waiting = 0) => {
+      // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
-      const on = !pilotShown && !browserShown && this.page === page;
-      return h_flex().id(`nav-${page}`).h(34).items_center().px(10).rounded(8).border_1()
-        .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
-        .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx)).child(label);
+      const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
+      return this.tool(`nav-${page}`, on, picto, label).cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx))
+        .when(waiting > 0, (el) => el.child(h_flex().absolute().top(2).right(4).min_w(17).h(17).rounded(9).px(4).bg("#FF5F57").text_color("#ffffff").text_size(10).font_bold().items_center().justify_center().child(String(waiting))));
     };
-    const projects: Project[] = this.projects?.length ? this.projects : [{ host: "", name: "", reachable: true }];
+    const all: Project[] = this.projects?.length ? this.servers() : [{ host: "", name: "", reachable: true }];
+    const server = this.serverNow();
+    // The rail's server narrows the projects; each keeps its place in the whole list (its colour, its id).
+    const projects = all.map((project, index) => ({ project, index })).filter(({ project }) => onServer(server, project.host));
     const state = projectsState(this.projects, this.projectsError);
-    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host }, cx);
-    return v_flex().w(248).flex_none().h_full().bg("#151821").border_r_1().border_color("#232838").px(14).py(18).gap(4)
-      .text_size(14).text_color("#C9CFDB")
-      .child(div().mx(6).mb(14).text_size(15).font_bold().text_color("#ffffff").child("Console"))
-      .child(this.pilotEntry(pilotShown))
-      .child(item("issues", "☰  Issues"))
-      .child(item("development", "‹/›  Development"))
-      .child(div().mt(16).mx(10).mb(6).text_size(11.5).text_color("#6F7689").child("PROJETS"))
+    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, fold: true }, cx);
+    const opened = this.openedNow();
+    const own = () => this.scope === "project" && all.length > 1;
+    const shown = this.hostOnScreen() ?? "";
+    const waiting = this.waitingItems();
+    return v_flex().w(248).flex_none().h_full().bg("#161920").border_r_1().border_color("#262A33").text_size(14).text_color("#EAEDF1")
+      // The name, in two colours as Le Studio's: the article in the title's white, the name in the accent.
+      .child(h_flex().id("brand").flex_none().w_full().h(44).px(16).gap(5).items_center().border_b_1().border_color("#262A33").text_size(16).font_bold()
+        .child(div().flex_none().text_color("#F4F6F8").child("La")).child(div().flex_none().text_color("#8E8FF9").child("Console")))
+      .child(v_flex().flex_1().min_h_0().w_full().pt(12).pb(12).px(10).gap(4)
+      .child(h_flex().id("tools").flex_none().w_full().gap(4).mb(10).pb(10).border_b_1().border_color("#262A33")
+        .child(this.pilotEntry(pilotShown))
+        .child(item("inbox", "inbox", "Inbox", waiting.length))
+        .child(item("issues", "issues", "Issues"))
+        .child(item("development", "devs", "Development")))
+      .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
-      .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#8C93A6").child(projectsNote(true))))
-      .when(state === "error", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#F2C14E").child(`Projets illisibles : ${this.projectsError}`)))
-      .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#8C93A6").child("Chargement…")))
-      .children((state === "list" || state === "single" ? projects : []).flatMap((project, index) => {
+      .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
+      .when(state === "error", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#F1C25B").child(`Projets illisibles : ${this.projectsError}`)))
+      .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#9AA2AD").child("Chargement…")))
+      .child(v_flex().id("projects").flex_1().min_h_0().w_full().gap(4).overflow_y_scrollbar().children((state === "list" || state === "single" ? projects : []).flatMap(({ project, index }) => {
         const mine = (this.missions ?? []).filter((mission) => (mission.host ?? "") === project.host || (!this.projects?.length));
-        const on = (this.project ?? "") === project.host;
+        // The project whose own page (or a ticket opened from it) is shown; never lit with a general entry.
+        const on = shown === project.host && all.length > 1 && own() && this.page !== "inbox";
         const up = this.hostUp(project);
+        const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
+        const issues = this.issueCount(project.host);
+        const missionsError = Boolean(this.hostLists.get(project.host)?.missionsError);
+        const unfolded = all.length === 1 || opened.includes(project.host);
         return [
-          h_flex().id(`project-${index}`).items_center().gap(10).px(10).py(6).rounded(8).bg(on && projects.length > 1 ? "#1B1F2B" : CLEAR)
-            .when(projects.length > 1, (el) => el.cursor_pointer().on_click((_event, cx) => choose(project.host, cx)))
-            .child(div().w(22).h(22).rounded(6).border_1().border_color(up ? "#8E7CFF" : "#4A5066").bg(up ? "#261F4A" : CLEAR))
-            .child(v_flex().min_w_0().child(div().truncate().text_color(up ? "#C9CFDB" : "#6F7689").child(project.name || "Projet"))
-              .child(div().text_size(11.5).text_color(up ? "#6F7689" : "#F2C14E")
-                .child(project.host ? projectLine({ host: project.host, reachable: up }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`))),
+          h_flex().id(`project-${index}`).flex_none().w_full().items_center().gap(10).px(10).py(8).rounded(10).border_1().border_color(on ? "#6B6CF5" : CLEAR)
+            .when(on, (el) => el.bg("#2A2B5E"))
+            .when(all.length > 1, (el) => el.cursor_pointer().on_click((_event, cx) => choose(project.host, cx)))
+            .when(all.length > 1 && !on, (el) => el.hover((style) => style.bg("#1C2029")))
+            .child(this.projectTile(project.name, index, 34, up))
+            .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
+              .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
+                .child(project.host ? projectLine({ host: project.host, reachable: up }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
+            // What waits for the operator there, in red; else how many issues the project lists.
+            .when(hot > 0, (el) => el.child(this.count(hot)))
+            .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
+          // An unfolded project's own menu, as V4's: its issues and its developments, each with its count; the
+          // developments in progress follow, under it. Folded, a project shows its line only.
+          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError || !this.hostLists.get(project.host)?.missions ? undefined : mine.length]] as const)
+            .map(([page, picto, label, count]) => {
+              const lit = on && own() && !pilotShown && !browserShown && this.page === page;
+              return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
+                .when(lit, (el) => el.font_semibold().bg("#20242D")).when(!lit, (el) => el.hover((style) => style.bg("#20242D")))
+                .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "project", host: project.host, page }, cx))
+                .child(icon(picto, lit ? "#F4F6F8" : "#9AA2AD", 14)).child(div().flex_1().min_w_0().whitespace_nowrap().child(label))
+                .when(count !== undefined, (el) => el.child(div().flex_none().text_size(12).text_color("#9AA2AD").child(String(count))));
+            }))] : []),
           // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
           // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
-          ...mine.map((mission) => {
+          ...(unfolded ? mine : []).map((mission) => {
             const open = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
             // Selected (as Development or Pilote are) while its page is the one shown; only bold under Pilot or a browser.
             const current = open && !pilotShown && !browserShown;
-            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).justify_between().pl(42).pr(10).py(4).rounded(6).text_size(13).border_1()
-              .border_color(current ? "#3A4180" : CLEAR).bg(current ? "#1F2440" : CLEAR)
-              .text_color(open ? "#ffffff" : "#A3AABB").when(open, (el) => el.font_semibold())
-              .cursor_pointer().hover((style) => style.bg("#1B1F2B").text_color("#ffffff"))
+            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().justify_between().items_center().gap(6).pl(48).pr(10).py(4).rounded(8).text_size(12.5).border_1()
+              .border_color(current ? "#6B6CF5" : CLEAR).bg(current ? "#2A2B5E" : CLEAR)
+              .text_color(open ? "#ffffff" : "#C0C6CF").when(open, (el) => el.font_semibold())
+              .cursor_pointer().hover((style) => style.bg("#20242D").text_color("#ffffff"))
               .on_click((_event, cx) => {
                 if (!open) this.navigate({ kind: "open", key: mission.issueKey, host: mission.host }, cx);
                 else if (!current) this.showConsoleTab(); // its page is under Pilot or a browser: back to it, drafts kept
               })
-              .child(mission.issueKey).child(stageName(mission.stage));
+              .child(mission.issueKey).child(div().flex_none().text_size(11.5).text_color(open ? "#C0C6CF" : "#9AA2AD").child(stageName(mission.stage)));
           }),
         ];
-      }))
+      }))));
   }
 
   /**
@@ -3069,10 +3347,9 @@ export default class Console extends View {
     const state = shared("console.state") as ConsoleState | undefined;
     const host = this.part ? state?.pilotHost : this.hostOnScreen();
     const address = pilotAddress(terminals(), pilotOfHost(host));
-    const entry = h_flex().id("nav-pilot").h(34).items_center().gap(8).px(10).rounded(8).border_1()
-      .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
-      .child(div().w(7).h(7).rounded_full().bg(address ? "#3DD6B0" : "#4A5066"))
-      .child("Pilote");
+    // Its picto, with its state at the corner: green once its terminal is connected.
+    const entry = this.tool("nav-pilot", on, "pilot", "Pilote")
+      .child(div().absolute().right(7).bottom(6).w(8).h(8).rounded_full().border_1().border_color("#161920").bg(address ? "#4DD4AE" : "#4A515B"));
     if (!address && !on) return entry.opacity(0.55);
     // The page copy opens it, for the project it shows then: never one this drawing named before a project changed.
     return entry.cursor_pointer().on_click((_event, cx) => { if (!on) this.navigate({ kind: "pilot" }, cx); });
@@ -3080,17 +3357,26 @@ export default class Console extends View {
 
   /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
   navigate(command: NavGesture, cx: Context) {
-    if (this.part !== "nav") return this.carryOut(command, cx);
-    setShared("console.command", { ...command, seq: Date.now() });
+    if (this.part !== "nav" && this.part !== "rail") return this.carryOut(command, cx);
+    // The last gestures, in order: one sent before the page copy took the previous one does not replace it.
+    const sent = commandsSent();
+    setShared("console.command", [...sent.slice(-7), { ...command, seq: Math.max(Date.now(), (sent.at(-1)?.seq ?? 0) + 1) }]);
     if (command.kind !== "pilot") this.showConsoleTab();
     run("console.sync");
   }
 
   takeCommand(cx: Context) {
-    const command = shared("console.command") as NavCommand | undefined;
-    if (!command || command.seq <= this.handled) return;
-    this.handled = command.seq;
-    this.carryOut(command, cx);
+    let pilot = false;
+    for (const command of commandsSent()) {
+      if (command.seq <= this.handled) continue;
+      this.handled = command.seq;
+      this.refused = false;
+      this.carryOut(command, cx);
+      // The tab on screen follows the order too: a console page asked after Pilot's shows the console; a gesture
+      // refused (its server left) leads nowhere and leaves Pilot in front.
+      if (command.kind === "pilot") pilot = true;
+      else if (pilot && !this.refused) { pilot = false; this.showConsoleTab(); }
+    }
   }
 
   carryOut(command: NavGesture, cx: Context) {
@@ -3101,13 +3387,37 @@ export default class Console extends View {
       if (address) this.openPilot(address, `Pilot · ${this.projectName(host) || host || ""}`);
       return void cx.notify();
     }
-    if (command.kind === "show") this.show(command.page, cx);
-    else if (command.kind === "project") {
+    if (command.kind === "show") {
+      if (command.page !== "inbox") this.scope = "all"; // a general entry: every project's
+      this.show(command.page, cx);
+    }
+    else if (command.kind === "server") {
+      // A server chosen is also the project on screen; a ticket of another server leaves the page.
+      this.server = command.host !== null && this.servers().some((project) => project.host === command.host) ? command.host : null;
+      if (this.server !== null) {
+        this.project = this.server;
+        if (this.page === "request" && (this.requestedHost ?? "") !== this.server) this.page = "issues";
+        this.refresh(cx);
+      }
+      cx.notify();
+    } else if (command.kind === "project") {
+      // Sent by a menu drawn before the server left, or before another was chosen on the rail: nothing.
+      if ((command.host && !this.servers().some((project) => project.host === command.host)) || !onServer(this.serverNow(), command.host)) return void (this.refused = true);
+      // The project's own line folds and unfolds its menu: it stays open until clicked again. Opening it shows it.
+      if (command.fold) {
+        const opened = new Set(this.openedNow());
+        const was = opened.delete(command.host);
+        if (!was) opened.add(command.host);
+        this.opened = [...opened];
+        if (was) return void cx.notify();
+      } else if (!this.openedNow().includes(command.host)) this.opened = [...this.openedNow(), command.host];
       this.project = command.host || undefined;
-      if (this.page === "request") this.page = "issues";
+      this.scope = "project";
+      if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
+      else if (this.page === "request" || this.page === "inbox") this.page = "issues"; // the project is what the page shows
       this.refresh(cx);
       cx.notify();
-    } else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
+    } else if (this.offered(command.host) && onServer(this.serverNow(), command.host) && !(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
   }
 
   /** What the side menu and the tab strip draw from, told once each time it changes. */
@@ -3115,7 +3425,8 @@ export default class Console extends View {
     const state: ConsoleState = {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
-      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError }]),
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError, read: lists.missions !== null }]),
+      server: this.server, opened: this.opened, scope: this.scope, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
       issuesByHost: Object.fromEntries([...this.hostLists].filter(([host, lists]) => host !== "" && lists.issues).map(([host, lists]) =>
@@ -3139,7 +3450,12 @@ export default class Console extends View {
     this.requested = state.requested;
     this.requestedHost = state.requestedHost;
     this.missions = state.missions;
-    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
+    this.server = state.server ?? null;
+    this.opened = state.opened ?? null;
+    this.scope = state.scope ?? "all";
+    this.freshHosts = state.servers ?? null;
+    this.inboxTold = state.inbox ?? [];
+    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
   }
 
   /** The ticks spent waiting for Pilot's terminal at a launch (`console.start`). */
@@ -3149,7 +3465,10 @@ export default class Console extends View {
   openPilotAtStart(cx: Pick<Context, "notify">) {
     if (shared("console.start") !== "pilot") { this.startWaits = 0; return; }
     const state = shared("console.state") as ConsoleState | undefined;
-    const address = pilotAddress(terminals(), pilotOfHost(state?.pilotHost));
+    // The page copy aims at the project it shows now, as `openPilot` does: never at one an older publication named.
+    const host = this.part === "page" ? this.hostOnScreen() : state?.pilotHost;
+    const name = this.part === "page" ? this.projectName(host) : state?.pilotName;
+    const address = pilotAddress(terminals(), pilotOfHost(host));
     if (!openPilotAtStart(shared("console.start"), address)) {
       // A Pilot that never shows (its session down, the host unreachable): the waiting page gives way to the Issues.
       if (++this.startWaits >= PILOT_START_WAITS) { this.startWaits = 0; setShared("console.start", ""); }
@@ -3158,12 +3477,33 @@ export default class Console extends View {
     }
     this.startWaits = 0;
     setShared("console.start", "");
-    this.openPilot(address!, `Pilot · ${state?.pilotName || state?.pilotHost || ""}`);
+    this.openPilot(address!, `Pilot · ${name || host || ""}`);
   }
 
   /** Pilot's tab: its live terminal in the page area, beside the side menu, under the tab strip. */
+  /**
+   * Pilot's page on screen is the one of a server the window no longer offers: the Pilot of the project now on screen
+   * takes its place (its own terminal and chat), or the console's page when it has none. Nothing typed goes to the one that left.
+   */
+  leavePilot() {
+    if (this.part !== "page" || shared("console.tab") !== "pilot") return;
+    if (!this.projects?.length) return; // an engine without projects: its only Pilot
+    const shown = layout();
+    const mounted = pilotInLayout(shown);
+    const open = terminals();
+    // Still offered: the terminal mounted is the Pilot of a server offered, and so is the host of its chat.
+    const offered = this.servers().filter((project) => pilotAddress(open, pilotOfHost(project.host)) === mounted);
+    if (!mounted || (offered.length && (!hostInLayout(shown) || offered.some((project) => project.host === hostInLayout(shown))))) return;
+    const host = this.hostOnScreen();
+    const address = pilotAddress(terminals(), pilotOfHost(host));
+    if (address) this.openPilot(address, `Pilot · ${this.projectName(host) || host || ""}`);
+    else this.showConsoleTab();
+  }
+
   openPilot(address: string, title: string) {
     if (!this.part) return this.showTerminal(address, title); // the console alone in its layout: a window over it
+    // The name over Pilot's page, its terminal and where its prompt goes change together: told before it is mounted.
+    if (this.part === "page") this.tell();
     const engine = (props() as { engine: string }).engine;
     const state = shared("console.state") as ConsoleState | undefined;
     const host = this.part === "page" ? this.hostOnScreen() : state?.pilotHost;
@@ -3195,7 +3535,7 @@ export default class Console extends View {
 
   /** What the operator did last: a late return shows a browser only if this has not changed since it was asked. */
   navMark(): string {
-    return `${navCount()}|${(shared("console.command") as NavCommand | undefined)?.seq ?? 0}`;
+    return `${navCount()}|${lastCommand()}`;
   }
 
   /**
@@ -3412,14 +3752,14 @@ export default class Console extends View {
     // A real tab: the whole rectangle (the strip's full height, padding included) takes the click, with the pointer,
     // a hover state, and the selected look (the page's background and an accent line at the bottom). It is never
     // window-drag chrome: the press stops here.
-    const pilot = v_flex().id("pilot-tab").h_full().flex_none().border_r_1().border_color("#2A2F40").bg(on ? "#12151D" : CLEAR)
-      .text_size(12.5).text_color(on ? "#ffffff" : "#C9CFDB")
+    const pilot = v_flex().id("pilot-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(on ? "#0F1115" : CLEAR)
+      .text_size(12.5).text_color(on ? "#ffffff" : "#C0C6CF")
       .child(h_flex().flex_1().items_center().gap(8).px(18)
-        .child(div().w(7).h(7).rounded_full().bg(address ? "#3DD6B0" : "#4A5066"))
+        .child(div().w(7).h(7).rounded_full().bg(address ? "#4DD4AE" : "#4A515B"))
         .child(div().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child(several && name ? `PILOT · ${name}` : "PILOT"))
-        .when(!address, (el) => el.child(div().text_size(11.5).text_color("#8C93A6").child("terminal de Pilot non connecté"))))
+        .when(!address, (el) => el.child(div().text_size(11.5).text_color("#9AA2AD").child("terminal de Pilot non connecté"))))
       // The selected tab's accent line, at the bottom.
-      .child(div().flex_none().h(2).w_full().bg(on ? "#7B8CFF" : CLEAR));
+      .child(div().flex_none().h(2).w_full().bg(on ? "#6B6CF5" : CLEAR));
     // Browsers come when asked and go when closed: a tab each, drawn as PILOT, with a cross that ends it, then "+",
     // always there, which starts another. A tab is the selected one only while the page area really shows its terminal.
     // The tabs shrink when they are many: "+" keeps its place in the window.
@@ -3428,18 +3768,18 @@ export default class Console extends View {
     const inTree = browsersInLayout(layout());
     const current = currentBrowser();
     const browserTab = (id: string, label: string, live: boolean, on: boolean, note: string, close: ((cx: Context) => void) | undefined, click: (cx: Context) => void) =>
-      v_flex().id(`browser-tab-${id}`).h_full().min_w(56).border_r_1().border_color("#2A2F40").bg(on ? "#12151D" : CLEAR)
-        .text_size(12.5).text_color(on ? "#ffffff" : "#C9CFDB")
+      v_flex().id(`browser-tab-${id}`).h_full().min_w(56).border_r_1().border_color("#262A33").bg(on ? "#0F1115" : CLEAR)
+        .text_size(12.5).text_color(on ? "#ffffff" : "#C0C6CF")
         .child(h_flex().flex_1().min_w_0().items_center().gap(8).pl(18).pr(10)
-          .child(div().w(7).h(7).flex_none().rounded_full().bg(live ? "#3DD6B0" : "#4A5066"))
+          .child(div().w(7).h(7).flex_none().rounded_full().bg(live ? "#4DD4AE" : "#4A515B"))
           .child(div().min_w_0().truncate().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child(label))
-          .when(note !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#8C93A6").child(note)))
-          .when(close !== undefined, (el) => el.child(h_flex().id(`browser-close-${id}`).w(20).h(20).flex_none().items_center().justify_center().rounded(5).text_size(13).text_color("#8C93A6")
-            .cursor_pointer().hover((style) => style.bg("#2A2F40").text_color("#ffffff"))
+          .when(note !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#9AA2AD").child(note)))
+          .when(close !== undefined, (el) => el.child(h_flex().id(`browser-close-${id}`).w(20).h(20).flex_none().items_center().justify_center().rounded(5).text_size(13).text_color("#9AA2AD")
+            .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
             .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
             .on_click((_event, cx) => { cx.stop_propagation(); close!(cx); }).child("×"))))
-        .child(div().flex_none().h(2).w_full().bg(on ? "#7B8CFF" : CLEAR))
-        .cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
+        .child(div().flex_none().h(2).w_full().bg(on ? "#6B6CF5" : CLEAR))
+        .cursor_pointer().hover((style) => style.bg(on ? "#0F1115" : "#20242D").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => click(cx));
     const browserTabs = kept.map((address, index) => {
@@ -3455,27 +3795,27 @@ export default class Console extends View {
       browserTabs.push(browserTab(`starting-${index}`, "NAVIGATEUR", false, false, "ouverture…", (cx) => this.cancelBrowserStart(cx, queued), () => {}));
     });
     const plus = h_flex().h_full().flex_none().items_center().gap(10).px(10)
-      .child(h_flex().id("browser-open").w(26).h(26).flex_none().items_center().justify_center().rounded(6).text_size(15).text_color("#8C93A6")
-        .cursor_pointer().hover((style) => style.bg("#161923").text_color("#ffffff"))
+      .child(h_flex().id("browser-open").w(26).h(26).flex_none().items_center().justify_center().rounded(6).text_size(15).text_color("#9AA2AD")
+        .cursor_pointer().hover((style) => style.bg("#20242D").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => { const mark = this.navMark(); cx.spawn(async (cx) => this.browserRun(cx, { kind: "new", mark })); }).child("+"))
-      .when(this.browserError !== "", (el) => el.child(div().text_size(11.5).text_color("#F2C14E").truncate().child(this.browserError)));
+      .when(this.browserError !== "", (el) => el.child(div().text_size(11.5).text_color("#F1C25B").truncate().child(this.browserError)));
     // No "+": it had no function, and a dead control is left out.
     // The console's own page, as a tab after PILOT (always first): the ticket open (or the list shown), selected while the page area
     // shows it; clicked, it brings the page back from Pilot or a browser.
     const page = this.part ? state?.page ?? "issues" : this.page;
     const requested = this.part ? state?.requested ?? "" : this.requested;
     const consoleOn = shownTab === "console";
-    const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#2A2F40").bg(consoleOn ? "#12151D" : CLEAR)
-      .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C9CFDB")
+    const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
+      .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
       .child(h_flex().flex_1().items_center().px(18)
         .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested))))
-      .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#7B8CFF" : CLEAR))
-      .cursor_pointer().hover((style) => style.bg(consoleOn ? "#12151D" : "#161923").text_color("#ffffff"))
+      .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#6B6CF5" : CLEAR))
+      .cursor_pointer().hover((style) => style.bg(consoleOn ? "#0F1115" : "#20242D").text_color("#ffffff"))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_click(() => { if (!consoleOn) this.showConsoleTab(); });
-    return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0F1218").border_b_1().border_color("#2A2F40")
-      .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
+    return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0C0E12").border_b_1().border_color("#262A33")
+      .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#0F1115" : "#20242D").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => {
           if (pilotTabClick(tab, address !== undefined) === "console") return this.showConsoleTab();
@@ -3503,15 +3843,15 @@ export default class Console extends View {
 
   /** The project on screen: the open ticket's, else the one chosen in the menu, else the only one. */
   hostOnScreen(): string | undefined {
-    return (this.page === "request" ? this.requestedHost : undefined) ?? this.project ?? this.projects?.[0]?.host;
+    return (this.page === "request" ? this.requestedHost : undefined) ?? this.project ?? this.servers()[0]?.host;
   }
 
   header(title: string, sub: NativeElement, right?: NativeElement): NativeElement {
     return h_flex().h(52).flex_none().items_center().gap(14)
-      .child(h_flex().w(44).h(44).flex_none().rounded(10).border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center().text_color("#C9D0FF").child("⚑"))
+      .child(h_flex().w(44).h(44).flex_none().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center().text_color("#B7B8FF").child("⚑"))
       .child(v_flex().flex_1().min_w_0()
         .child(div().text_size(22).font_semibold().truncate().child(title))
-        .child(sub.mt(3).text_size(13).text_color("#8C93A6")))
+        .child(sub.mt(3).text_size(13).text_color("#9AA2AD")))
       .when(right !== undefined, (el) => el.child(right!));
   }
 
@@ -3521,16 +3861,19 @@ export default class Console extends View {
     const mode = pilotMode(modes, host);
     const side = (id: PilotMode, label: string) => {
       const on = mode === id;
-      const el = h_flex().id(`pilot-mode-${id}`).px(16).py(8).items_center().bg(on ? "#3A4AB8" : "#161923").text_color(on ? "#ffffff" : "#8C93A6").child(label);
+      const el = h_flex().id(`pilot-mode-${id}`).px(16).py(8).items_center().bg(on ? "#6B6CF5" : "#20242D").text_color(on ? "#ffffff" : "#9AA2AD").child(label);
       return on ? el : el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click(() => this.setPilotMode(host, id));
     };
-    return h_flex().flex_none().rounded(10).border_1().border_color("#2A2F40").overflow_hidden().text_size(13.5).font_semibold()
+    return h_flex().flex_none().rounded(10).border_1().border_color("#262A33").overflow_hidden().text_size(13.5).font_semibold()
       .child(side("chat", "Chat")).child(side("terminal", "Terminal"));
   }
 
   /** Remembers the mode of a project's Pilot page. */
   setPilotMode(host: string | undefined, mode: PilotMode) {
     setShared("console.pilotModes", withPilotMode(shared("console.pilotModes") as PilotModes | undefined, host, mode));
+    // A switch drawn for a project that is no longer the one of Pilot's page, or while that page is not in front: the
+    // mode is remembered, nothing is mounted.
+    if (this.part && (((shared("console.state") as ConsoleState | undefined)?.pilotHost ?? "") !== (host ?? "") || shared("console.tab") !== "pilot")) return;
     // Pilot's page on screen: drawn again for that mode, on Pilot's live terminal (a new conversation may have replaced it).
     const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
     if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host, browsersInLayout(layout()), currentBrowser()) });
@@ -3546,22 +3889,22 @@ export default class Console extends View {
     const input = this.inputs.pilot;
     const text = input?.value().trim() ?? "";
     const fallback = pilotFallback(host);
-    return v_flex().id("console-pilot-composer").size_full().px(24).pt(4).pb(20).bg("#12151D").text_color("#E6E9F0")
-      .when(fallback, (el) => el.child(div().mb(6).text_size(12.5).text_color("#8C93A6").truncate()
+    return v_flex().id("console-pilot-composer").size_full().px(24).pt(4).pb(20).bg("#0F1115").text_color("#EAEDF1")
+      .when(fallback, (el) => el.child(div().mb(6).text_size(12.5).text_color("#9AA2AD").truncate()
         .child(this.composerNote())))
-      .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F2C14E").child(this.pilotLine())))
+      .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F1C25B").child(this.pilotLine())))
       // A message whose result is unknown: Relire and the operator's own gesture, in the fallback too.
       .when(fallback, (el) => el.children(this.pilotWayOut()))
       // The text kept for it (unknown, or back): shown and selectable, to check it in the terminal or type it there.
-      .when(fallback && this.keptPilotText() !== "", (el) => el.child(v_flex().id("pilot-kept-text").mb(8).px(12).py(8).rounded(10).border_1().border_color("#3A4052").bg("#0F1219")
-        .child(div().mb(4).text_size(12).text_color("#8C93A6").child("Votre texte, à vérifier ou à reprendre dans le terminal :"))
+      .when(fallback && this.keptPilotText() !== "", (el) => el.child(v_flex().id("pilot-kept-text").mb(8).px(12).py(8).rounded(10).border_1().border_color("#3A4049").bg("#0C0E12")
+        .child(div().mb(4).text_size(12).text_color("#9AA2AD").child("Votre texte, à vérifier ou à reprendre dans le terminal :"))
         .child(TextView.markdown("pilot-kept-text-body", fenced(this.keptPilotText())).selectable(true))))
       .children([...this.unplacedPanel(), ...this.earlierPanel()])
       // Without a reading, forge cannot say the terminal is Pilot's: nothing is typed from here.
-      .child(fallback ? h_flex().gap(12).items_center().px(18).py(14).rounded(18).border_1().border_color("#3A4052").bg("#0F1219")
+      .child(fallback ? h_flex().gap(12).items_center().px(18).py(14).rounded(18).border_1().border_color("#3A4049").bg("#0C0E12")
         .child(this.pilotPlus())
-        .child(div().flex_1().min_w_0().text_size(14).text_color("#8C93A6").child("Écrivez à Pilote en mode Terminal, où vous voyez ce que vous tapez."))
-        .child(div().id("fallback-to-terminal").flex_none().text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+        .child(div().flex_1().min_w_0().text_size(14).text_color("#9AA2AD").child("Écrivez à Pilote en mode Terminal, où vous voyez ce que vous tapez."))
+        .child(div().id("fallback-to-terminal").flex_none().text_size(13.5).text_color("#B7B8FF").cursor_pointer()
           .on_click(() => this.setPilotMode(host, "terminal")).child("Passer en mode Terminal"))
         : this.pilotPrompt(input, text));
   }
@@ -3601,8 +3944,8 @@ export default class Console extends View {
     // No conversation named, or no conditional send on that host: nothing goes from here, the terminal is the way.
     const closed = this.chatClosed();
     const action = promptAction({ text, phase, accepts: stale || closed ? false : this.pilotTalk?.accepts, rechecking: this.rechecking });
-    const button = h_flex().id("pilot-send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#E6E9F0")
-      .text_size(19).font_bold().text_color("#12151D").opacity(action === "send" ? 1 : 0.4).child("↑");
+    const button = h_flex().id("pilot-send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#EAEDF1")
+      .text_size(19).font_bold().text_color("#0F1115").opacity(action === "send" ? 1 : 0.4).child("↑");
     // Unsettled: the text stays readable, and Relire replaces the arrow until a reading says whether it arrived.
     // What this drawing shows: the host and the conversation the arrow is drawn for.
     const drawnHost = this.pilotTarget();
@@ -3610,20 +3953,20 @@ export default class Console extends View {
     const drawn = { host: drawnHost, conversation: drawnConversation };
     // Enter in the field sends as the arrow does, only while the arrow is drawn as send.
     this.pilotDrawn = action === "send" ? drawn : undefined;
-    const recheck = h_flex().id("pilot-recheck").flex_none().h(38).px(16).rounded_full().items_center().border_1().border_color("#4A52A8")
-      .text_size(14).font_semibold().text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => this.recheckPilot(cx)).child("Relire");
+    const recheck = h_flex().id("pilot-recheck").flex_none().h(38).px(16).rounded_full().items_center().border_1().border_color("#6B6CF5")
+      .text_size(14).font_semibold().text_color("#B7B8FF").cursor_pointer().on_click((_event, cx) => this.recheckPilot(cx)).child("Relire");
     return v_flex()
-      .when(closed !== "", (el) => el.child(h_flex().mb(8).gap(12).items_center().text_size(13.5).text_color("#F2C14E")
+      .when(closed !== "", (el) => el.child(h_flex().mb(8).gap(12).items_center().text_size(13.5).text_color("#F1C25B")
         .child(div().flex_1().min_w_0().child(closed === this.pilotLine() ? "" : closed))
-        .child(div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
+        .child(div().id("pilot-to-terminal").flex_none().text_color("#B7B8FF").cursor_pointer()
           .on_click(() => this.setPilotMode(this.pilotHostOf(), "terminal")).child("Passer en mode Terminal"))))
-      .when(stale, (el) => el.child(h_flex().mb(8).gap(12).items_center().text_size(13.5).text_color("#F2C14E")
+      .when(stale, (el) => el.child(h_flex().mb(8).gap(12).items_center().text_size(13.5).text_color("#F1C25B")
         .child(div().flex_1().min_w_0().child("Ce texte a été écrit pour la conversation précédente du Pilote : il ne part pas dans la nouvelle sans votre accord."))
-        .child(div().id("pilot-rebind").flex_none().text_color("#A9B4FF").cursor_pointer()
+        .child(div().id("pilot-rebind").flex_none().text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { if (!this.rebindDraft()) this.readPilot(cx, true); cx.notify(); }).child("L’adresser à la conversation actuelle"))))
-      .child(v_flex().rounded(18).border_1().border_color(text ? "#4A52A8" : "#3A4052").bg("#0F1219").pt(14).pr(16).pb(12).pl(20)
-      .child(div().min_h(40).text_size(15.5).text_color("#E6E9F0")
-        .child(input !== undefined && action !== "wait" ? Input.new(input) : div().text_color("#6F7689").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
+      .child(v_flex().rounded(18).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").pt(14).pr(16).pb(12).pl(20)
+      .child(div().min_h(40).text_size(15.5).text_color("#EAEDF1")
+        .child(input !== undefined && action !== "wait" ? Input.new(input) : div().text_color("#6F7883").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
       .child(h_flex().items_center()
         .child(this.pilotPlus())
         .child(div().flex_1())
@@ -3647,37 +3990,37 @@ export default class Console extends View {
     // Only the bubbles sent to the conversation drawn: one sent to an earlier conversation never shows in this one.
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown;
     const line = sessionLine(this.pilotTalk?.session);
-    const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
+    const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#B7B8FF").cursor_pointer()
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
     const items = messages.map((message, index) => message.pending
-      ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
+      ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#9AA2AD").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
-      : message.who === "forge" ? h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(message.text))
+      : message.who === "forge" ? h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7883").child(message.text))
       : this.pilotMessage(relativeTime(message.at, now), TextView.markdown(`pilot-message-${index}`, message.text)));
     const state = chatState(this.pilotTalk !== null, items.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
-    return v_flex().id("console-pilot-chat").size_full().bg("#1B1F2B").text_color("#E6E9F0").text_size(14)
+    return v_flex().id("console-pilot-chat").size_full().bg("#1C2029").text_color("#EAEDF1").text_size(14)
       .child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
         .children(state === "messages"
-          ? [...(historyNote(this.pilotTalk?.truncated) ? [h_flex().justify_center().child(div().text_size(12.5).text_color("#6F7689").child(historyNote(true)))] : []), ...items]
+          ? [...(historyNote(this.pilotTalk?.truncated) ? [h_flex().justify_center().child(div().text_size(12.5).text_color("#6F7883").child(historyNote(true)))] : []), ...items]
           // Pilot waits for an answer in its terminal and no history could be verified: said in the card, no invitation to write.
           : state === "blocked"
             ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
-              .child(div().max_w(460).text_size(15).text_color("#E6E9F0").child(line.text))
+              .child(div().max_w(460).text_size(15).text_color("#EAEDF1").child(line.text))
               .child(toTerminal("Répondre dans le terminal").text_size(14))]
           : state === "empty"
             // A quiet invitation to write, not a blank card.
             ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
-              .child(h_flex().w(44).h(44).rounded_full().border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
-                .text_size(16).font_semibold().text_color("#C9D0FF").child("P"))
+              .child(h_flex().w(44).h(44).rounded_full().border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center()
+                .text_size(16).font_semibold().text_color("#B7B8FF").child("P"))
               .child(div().text_size(17).font_semibold().text_color("#ffffff").child("Écrivez à Pilote pour commencer"))
-              .child(div().max_w(460).text_size(14).text_color("#8C93A6").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
-            : [div().text_size(14).text_color("#8C93A6").child(this.conversationError || "Lecture de la conversation…")]))
+              .child(div().max_w(460).text_size(14).text_color("#9AA2AD").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
+            : [div().text_size(14).text_color("#9AA2AD").child(this.conversationError || "Lecture de la conversation…")]))
       .child(v_flex().px(12).pb(10)
-        .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
+        .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#C0C6CF")
           .child(div().flex_1().min_w_0().child(line.text))
           .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
         // Forge's reason for a refusal can run long (a markup refusal says how to write it): wrapped, never cut.
-        .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F2C14E").child(this.pilotLine())))
+        .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F1C25B").child(this.pilotLine())))
         .children([...this.unplacedPanel(), ...this.earlierPanel()])
         .child(this.pilotPrompt(input, input?.value().trim() ?? "")));
   }
@@ -3808,14 +4151,14 @@ export default class Console extends View {
   earlierPanel(): NativeElement[] {
     const ledger = writes();
     return this.earlierConversation().map(({ key, one, held, typed }, index) => {
-      return v_flex().id(`pilot-old-${index}`).mb(8).px(12).py(10).gap(6).rounded(10).border_1().border_color("#8F6B1E").bg("#2A220F")
-        .child(div().text_size(12).font_semibold().text_color("#F2C14E").child("ÉCRIT POUR UNE CONVERSATION PRÉCÉDENTE DU PILOTE"))
+      return v_flex().id(`pilot-old-${index}`).mb(8).px(12).py(10).gap(6).rounded(10).border_1().border_color("#6B5218").bg("#2A2112")
+        .child(div().text_size(12).font_semibold().text_color("#F1C25B").child("ÉCRIT POUR UNE CONVERSATION PRÉCÉDENTE DU PILOTE"))
         .child(TextView.markdown(`pilot-old-text-${index}`, fenced(one.text)).selectable(true))
-        .when(writeNotice(ledger, key, Date.now()) !== "", (el) => el.child(div().text_size(13).text_color("#D9C9A3").child(writeNotice(ledger, key, Date.now()))))
-        .when(held && writeState(ledger, key, Date.now()) === "unsettled", (el) => el.child(div().id(`pilot-old-abandon-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+        .when(writeNotice(ledger, key, Date.now()) !== "", (el) => el.child(div().text_size(13).text_color("#C0C6CF").child(writeNotice(ledger, key, Date.now()))))
+        .when(held && writeState(ledger, key, Date.now()) === "unsettled", (el) => el.child(div().id(`pilot-old-abandon-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { this.abandonWrite(key, (one as WriteEntry).attempt); cx.notify(); }).child(ABANDON_LABEL.message)))
         .when(!held, (el) => el.child(h_flex().gap(16)
-          .child(div().id(`pilot-old-take-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => {
+          .child(div().id(`pilot-old-take-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer().on_click((_event, cx) => {
             // The operator decides: the text comes into the empty field, for the current conversation; never sent by this gesture.
             const input = this.inputs.pilot;
             // The conversation this copy has drawn, never one it only read since (not on screen yet) nor one only another
@@ -3833,7 +4176,7 @@ export default class Console extends View {
             keepTyped(pilotOwner(one.host, conversationObject(shown)), one.text);
             cx.notify();
           }).child("Le reprendre pour la conversation actuelle"))
-          .child(div().id(`pilot-old-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+          .child(div().id(`pilot-old-drop-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
             .on_click((_event, cx) => {
               if (!typed) editWrites((next) => dropDraft(next, key, one.attempt));
               dropTyped(pilotOwner(one.host, one.object), one.text);
@@ -3845,10 +4188,10 @@ export default class Console extends View {
   /** The texts the ledger could not place (a form of another version): shown, with the operator's gesture to drop them. */
   unplacedPanel(): NativeElement[] {
     return Object.entries(writes().unplaced ?? {}).map(([id, one], index) => v_flex().id(`unplaced-${index}`).mb(8).px(12).py(10).gap(6).rounded(10)
-      .border_1().border_color("#8F6B1E").bg("#2A220F")
-      .child(div().text_size(12).font_semibold().text_color("#F2C14E").child("GARDÉ PAR UNE AUTRE VERSION DE LA CONSOLE · SORT INCONNU"))
+      .border_1().border_color("#6B5218").bg("#2A2112")
+      .child(div().text_size(12).font_semibold().text_color("#F1C25B").child("GARDÉ PAR UNE AUTRE VERSION DE LA CONSOLE · SORT INCONNU"))
       .child(TextView.markdown(`unplaced-text-${index}`, fenced(one.text)).selectable(true))
-      .child(div().id(`unplaced-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+      .child(div().id(`unplaced-drop-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
         .on_click((_event, cx) => { editWrites((ledger) => dropUnplaced(ledger, id)); cx.notify(); }).child("J’ai vérifié : effacer")));
   }
 
@@ -4004,8 +4347,8 @@ export default class Console extends View {
     const issues = issuesOf(opener);
     const count = pilotMenu(issues).length;
     const all = freshTickets(issues).length;
-    return h_flex().id("pilot-plus").flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#8C93A6")
-      .cursor_pointer().hover((style) => style.bg("#1F2440").text_color("#ffffff"))
+    return h_flex().id("pilot-plus").flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#9AA2AD")
+      .cursor_pointer().hover((style) => style.bg("#2A2B5E").text_color("#ffffff"))
       // A menu over the composer, at the pointer (mockup etats/11), drawn by a copy of the console.
       .on_click(() => openOverlay({ mod: "console", props: { engine: (props() as { engine: string }).engine, part: "pilot-menu", ...(opener ? { host: opener } : {}) }, kind: "popup",
         // The fixed part (the title, the brief and its three lines, both headings, the new conversation's two lines),
@@ -4053,8 +4396,8 @@ export default class Console extends View {
     // An opening on its way, or unknown and not settled: no other one on this host, whichever copy started it.
     const idle = openings.length === 0;
     const offered = this.depositOffered(host);
-    const entry = (key: string, title: string) => h_flex().id(`pilot-menu-${key}`).items_center().gap(10).px(12).py(8).rounded(8).text_size(14.5).text_color("#E6E9F0")
-      .when(idle, (el) => el.cursor_pointer().hover((style) => style.bg("#1F2440")).on_click((_event, cx) => {
+    const entry = (key: string, title: string) => h_flex().id(`pilot-menu-${key}`).items_center().gap(10).px(12).py(8).rounded(8).text_size(14.5).text_color("#EAEDF1")
+      .when(idle, (el) => el.cursor_pointer().hover((style) => style.bg("#2A2B5E")).on_click((_event, cx) => {
         // The ticket drawn, on the host shown now: a project changed since this drawing sends nothing.
         if (!this.menuStill(host)) {
           this.requestError = TARGET_MOVED;
@@ -4062,28 +4405,28 @@ export default class Console extends View {
         }
         this.handToPilot(key, host, cx);
       }))
-      .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#8C93A6").child(key))
+      .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#9AA2AD").child(key))
       .child(div().flex_1().min_w_0().truncate().child(title));
     const briefLine = this.brief.text || (briefs[0] ? writeNotice(writes(), briefs[0][0], Date.now()) : "");
     const notice = this.menuNotice();
     // The menu scrolls as a whole when the popup is shorter than it (a low window): its lists keep their height, never
     // squeezed under the next section.
-    return v_flex().id("console-pilot-menu").size_full().overflow_y_scrollbar().px(6).py(10).bg("#161923").text_color("#E6E9F0")
-      .child(div().px(12).pb(8).text_size(12).text_color("#6F7689").child("Ajouter"))
+    return v_flex().id("console-pilot-menu").size_full().overflow_y_scrollbar().px(6).py(10).bg("#20242D").text_color("#EAEDF1")
+      .child(div().px(12).pb(8).text_size(12).text_color("#6F7883").child("Ajouter"))
       // A brief: a folder of this machine, picked with the system's folder picker, deposited on the project's host.
       .child(v_flex().id("pilot-menu-brief").px(12).py(6).rounded(8)
-        .when(offered, (el) => el.cursor_pointer().hover((style) => style.bg("#1F2440")).on_click((_event, cx) => this.pushBrief(host, cx)))
-        .child(div().text_size(14.5).text_color("#E6E9F0").child(this.brief.state === "sending" ? "📎  Dépôt du brief…" : "📎  Un brief (un dossier)"))
-        .child(div().text_size(12.5).text_color("#6F7689").child("Un dossier de votre machine, déposé sur l’hôte du projet. Pas d’image collée ni de fichier seul : forge ne prend qu’un dossier.")))
+        .when(offered, (el) => el.cursor_pointer().hover((style) => style.bg("#2A2B5E")).on_click((_event, cx) => this.pushBrief(host, cx)))
+        .child(div().text_size(14.5).text_color("#EAEDF1").child(this.brief.state === "sending" ? "📎  Dépôt du brief…" : "📎  Un brief (un dossier)"))
+        .child(div().text_size(12.5).text_color("#6F7883").child("Un dossier de votre machine, déposé sur l’hôte du projet. Pas d’image collée ni de fichier seul : forge ne prend qu’un dossier.")))
       .when(this.brief.state === "naming" && this.briefName !== null, (el) => {
         const name = this.briefName!.value().trim();
         const valid = isSetName(name);
         return el.child(v_flex().px(12).py(4).gap(6)
-          .child(div().text_size(12.5).text_color("#8C93A6").child("Le nom de ce dossier n’est pas un nom de jeu : en voici un, à modifier si besoin (minuscules, chiffres et tirets)."))
+          .child(div().text_size(12.5).text_color("#9AA2AD").child("Le nom de ce dossier n’est pas un nom de jeu : en voici un, à modifier si besoin (minuscules, chiffres et tirets)."))
           .child(h_flex().gap(8).items_center()
-            .child(div().flex_1().min_w_0().px(10).py(6).rounded(8).border_1().border_color(valid ? "#3A4052" : "#8F6B1E").bg("#0F1219").text_size(14).child(Input.new(this.briefName!)))
+            .child(div().flex_1().min_w_0().px(10).py(6).rounded(8).border_1().border_color(valid ? "#3A4049" : "#6B5218").bg("#0C0E12").text_size(14).child(Input.new(this.briefName!)))
             .child(div().id("brief-deposit").flex_none().px(12).py(6).rounded(8).text_size(13.5).font_semibold()
-              .bg(valid ? "#1F7A5C" : "#1B1F2B").text_color(valid ? "#ffffff" : "#8C93A6")
+              .bg(valid ? "#224C43" : "#1C2029").text_color(valid ? "#ffffff" : "#9AA2AD")
               .when(valid, (el) => el.cursor_pointer().on_click((_event, cx) => {
                 const folder = this.brief.folder!;
                 // The folder goes to the host it was picked for, the one shown now: a project changed meanwhile refuses the deposit.
@@ -4096,44 +4439,44 @@ export default class Console extends View {
                 if (!isSetName(typed)) return void cx.notify();
                 cx.spawn(async (cx) => { await this.depositBrief(folder, typed, host, cx); });
               })).child("Déposer"))
-            .child(div().id("brief-cancel").flex_none().text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+            .child(div().id("brief-cancel").flex_none().text_size(13.5).text_color("#B7B8FF").cursor_pointer()
               .on_click((_event, cx) => {
                 // The operator's own erasing of the name typed for this folder.
                 if (this.brief.folder) keepTyped(briefOwner(this.brief.host ?? "", this.brief.folder), "");
                 this.brief = { state: "idle", text: "", files: [] };
                 cx.notify();
               }).child("Annuler")))
-          .when(!valid && name !== "", (el) => el.child(div().text_size(12.5).text_color("#F2C14E").child("Nom invalide : une lettre minuscule d’abord, puis minuscules, chiffres et tirets (ex. design-notes)."))));
+          .when(!valid && name !== "", (el) => el.child(div().text_size(12.5).text_color("#F1C25B").child("Nom invalide : une lettre minuscule d’abord, puis minuscules, chiffres et tirets (ex. design-notes)."))));
       })
       .when(briefLine !== "", (el) => el.child(v_flex().px(12).py(4).gap(2)
-        .child(div().text_size(13).text_color(this.brief.state === "done" ? "#5DE3B8" : "#F2C14E").child(briefLine))
-        .children(this.brief.files.map((file) => div().text_size(12.5).font_family("JetBrains Mono").text_color("#A3AABB").truncate()
+        .child(div().text_size(13).text_color(this.brief.state === "done" ? "#4DD4AE" : "#F1C25B").child(briefLine))
+        .children(this.brief.files.map((file) => div().text_size(12.5).font_family("JetBrains Mono").text_color("#B3BAC4").truncate()
           .child(`${file.path} · ${file.bytes} o${file.text ? "" : " · binaire"}`)))
-        .when(briefEmptyShown(this.brief), (el) => el.child(div().text_size(12.5).text_color("#8C93A6").child("Le jeu est vide.")))))
+        .when(briefEmptyShown(this.brief), (el) => el.child(div().text_size(12.5).text_color("#9AA2AD").child("Le jeu est vide.")))))
       // A deposit forge made without its notice to Pilot: said in every copy, until the operator says it is done.
       .children(this.briefNotices(host).map(([key, one], index) => v_flex().id(`pilot-menu-notice-${index}`).px(12).py(4).gap(2)
-        .child(div().text_size(13).text_color("#F2C14E").child(`Jeu « ${one.object} » déposé. ${one.why}`))
-        .child(div().id(`pilot-menu-notice-done-${index}`).text_size(12.5).text_color("#A9B4FF").cursor_pointer()
+        .child(div().text_size(13).text_color("#F1C25B").child(`Jeu « ${one.object} » déposé. ${one.why}`))
+        .child(div().id(`pilot-menu-notice-done-${index}`).text_size(12.5).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { editWrites((ledger) => noticeDone(ledger, key, one.attempt)); cx.notify(); }).child("C’est fait"))))
       // An unknown deposit on this host: Relire (this view's host only) and, apart, the operator's own gesture.
       .when(unsettledBriefs.length > 0, (el) => el
         .child(this.recheckLink("pilot-menu-recheck-brief", "Relire le jeu", this.inflight.has("brief"), (cx) => this.recheckBrief(unsettledBriefs.map(([key, one]) => [key, one.attempt]), cx)))
         .child(this.abandonLink(unsettledBriefs[0]![0], unsettledBriefs[0]![1].attempt, "brief")))
-      .child(div().px(12).pt(8).pb(4).text_size(14.5).text_color("#E6E9F0").child("⚑  Un ticket à ouvrir"))
+      .child(div().px(12).pt(8).pb(4).text_size(14.5).text_color("#EAEDF1").child("⚑  Un ticket à ouvrir"))
       .child(v_flex().id("pilot-menu-tickets").flex_none().pl(14).children(tickets.length
         ? tickets.map((ticket) => entry(ticket.key, ticket.title))
-        : [div().px(12).py(8).text_size(13.5).text_color("#8C93A6").child("Aucun ticket à ouvrir dans ce projet.")]))
+        : [div().px(12).py(8).text_size(13.5).text_color("#9AA2AD").child("Aucun ticket à ouvrir dans ce projet.")]))
       // A new conversation: on a ticket of the project, handed to Pilot or not, after one confirmation.
-      .child(div().px(12).pt(8).text_size(14.5).text_color("#E6E9F0").child("↺  Nouvelle conversation"))
-      .child(div().px(12).pb(4).text_size(12.5).text_color("#6F7689").child("Pilote repart de zéro sur le ticket choisi ; la conversation en cours s’arrête."))
+      .child(div().px(12).pt(8).text_size(14.5).text_color("#EAEDF1").child("↺  Nouvelle conversation"))
+      .child(div().px(12).pb(4).text_size(12.5).text_color("#6F7883").child("Pilote repart de zéro sur le ticket choisi ; la conversation en cours s’arrête."))
       .child(v_flex().id("pilot-menu-fresh").flex_none().pl(14).children(openings.some(([, one]) => one.detail?.fresh)
-        ? [div().px(12).py(8).text_size(13.5).text_color("#F2C14E").child("Une nouvelle conversation démarre : attendez que son résultat soit connu avant d’en lancer une autre.")]
+        ? [div().px(12).py(8).text_size(13.5).text_color("#F1C25B").child("Une nouvelle conversation démarre : attendez que son résultat soit connu avant d’en lancer une autre.")]
         : freshTickets(issues).map((ticket) =>
         this.confirmFresh === ticket.key
-          ? v_flex().px(12).py(6).gap(6).rounded(8).bg("#2A220F")
-            .child(div().text_size(13.5).text_color("#F2C14E").child(`Nouvelle conversation sur ${ticket.key} ? La conversation en cours s’arrête.`))
+          ? v_flex().px(12).py(6).gap(6).rounded(8).bg("#2A2112")
+            .child(div().text_size(13.5).text_color("#F1C25B").child(`Nouvelle conversation sur ${ticket.key} ? La conversation en cours s’arrête.`))
             .child(h_flex().gap(10)
-              .child(div().id(`pilot-fresh-yes-${ticket.key}`).px(12).py(4).rounded(8).bg("#3A2E12").text_size(13.5).font_semibold().text_color("#F2C14E").cursor_pointer()
+              .child(div().id(`pilot-fresh-yes-${ticket.key}`).px(12).py(4).rounded(8).bg("#54461F").text_size(13.5).font_semibold().text_color("#F1C25B").cursor_pointer()
                 .on_click((_event, cx) => {
                   // The ticket confirmed is the one chosen, on the host it was chosen on: a project changed meanwhile refuses it.
                   // Confirmed as drawn: still the ticket chosen (another chosen since sends nothing), on this host.
@@ -4146,13 +4489,13 @@ export default class Console extends View {
                   }
                   this.handToPilot(ticket.key, host, cx, true);
                 }).child("Confirmer"))
-              .child(div().id(`pilot-fresh-no-${ticket.key}`).px(12).py(4).text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+              .child(div().id(`pilot-fresh-no-${ticket.key}`).px(12).py(4).text_size(13.5).text_color("#B7B8FF").cursor_pointer()
                 .on_click((_event, cx) => { this.confirmFresh = ""; this.confirmHost = ""; cx.notify(); }).child("Annuler")))
-          : h_flex().id(`pilot-fresh-${ticket.key}`).items_center().gap(10).px(12).py(8).rounded(8).text_size(14.5).text_color("#E6E9F0")
-            .when(idle, (el) => el.cursor_pointer().hover((style) => style.bg("#1F2440")).on_click((_event, cx) => { this.confirmFresh = ticket.key; this.confirmHost = host ?? ""; this.requestError = ""; cx.notify(); }))
-            .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#8C93A6").child(ticket.key))
+          : h_flex().id(`pilot-fresh-${ticket.key}`).items_center().gap(10).px(12).py(8).rounded(8).text_size(14.5).text_color("#EAEDF1")
+            .when(idle, (el) => el.cursor_pointer().hover((style) => style.bg("#2A2B5E")).on_click((_event, cx) => { this.confirmFresh = ticket.key; this.confirmHost = host ?? ""; this.requestError = ""; cx.notify(); }))
+            .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#9AA2AD").child(ticket.key))
             .child(div().flex_1().min_w_0().truncate().child(ticket.title)))))
-      .when(notice !== "", (el) => el.child(div().px(12).pt(6).text_size(13).text_color("#F2C14E").child(notice)))
+      .when(notice !== "", (el) => el.child(div().px(12).pt(6).text_size(13).text_color("#F1C25B").child(notice)))
       // An unknown opening: Relire, and apart from it the operator's own gesture once the conversation was checked.
       .when(unsettledOpenings.length > 0, (el) => el
         .child(this.recheckLink("pilot-menu-recheck-opening", "Relire le ticket", this.inflight.has("opening"), (cx) => this.recheckOpening(unsettledOpenings.map(([key, one]) => [key, one.attempt]), cx)))
@@ -4161,7 +4504,7 @@ export default class Console extends View {
 
   /** "Relire": the way out of an unconfirmed write whose reading failed; never the write itself. */
   recheckLink(id: string, label: string, busy: boolean, recheck: (cx: Context) => void): NativeElement {
-    return div().id(id).px(12).pt(6).text_size(13.5).text_color(busy ? "#6F7689" : "#A9B4FF")
+    return div().id(id).px(12).pt(6).text_size(13.5).text_color(busy ? "#6F7883" : "#B7B8FF")
       .when(!busy, (el) => el.cursor_pointer().on_click((_event, cx) => recheck(cx))).child(busy ? "Relecture…" : label);
   }
 
@@ -4643,28 +4986,28 @@ export default class Console extends View {
   }
 
   card(): NativeElement {
-    return v_flex().flex_1().min_h_0().rounded(12).border_1().border_color("#2A2F40").bg("#1B1F2B");
+    return v_flex().flex_1().min_h_0().rounded(12).border_1().border_color("#262A33").bg("#1C2029");
   }
 
   row(id: string, key: string, title: string, right: string, host?: string): NativeElement {
     return h_flex().id(id).w_full().items_center().gap(12).px(12).py(13).rounded(9).border_1().border_color(CLEAR)
-      .hover((style) => style.border_color("#3A4052").bg("#161923")).cursor_pointer()
+      .hover((style) => style.border_color("#3A4049").bg("#20242D")).cursor_pointer()
       .on_click((_event, cx) => this.open(key, cx, host))
-      .child(h_flex().flex_none().h(22).px(8).items_center().rounded(6).bg("#262B3A").text_size(12).text_color("#8C93A6").child(key))
-      .child(div().flex_1().min_w_0().truncate().text_size(15).font_medium().text_color("#E6E9F0").child(title))
-      .child(div().flex_none().text_size(12.5).text_color("#8C93A6").child(right));
+      .child(h_flex().flex_none().h(22).px(8).items_center().rounded(6).bg("#2C3139").text_size(12).text_color("#9AA2AD").child(key))
+      .child(div().flex_1().min_w_0().truncate().text_size(15).font_medium().text_color("#EAEDF1").child(title))
+      .child(div().flex_none().text_size(12.5).text_color("#9AA2AD").child(right));
   }
 
-  note(text: string, color: `#${string}` = "#8C93A6"): NativeElement {
+  note(text: string, color: `#${string}` = "#9AA2AD"): NativeElement {
     return div().px(12).py(13).text_size(15).text_color(color).child(text);
   }
 
-  list(id: string, title: string, rows: NativeElement[] | undefined, error: string, empty: string, action?: NativeElement, problems: readonly string[] = []): NativeElement {
+  list(id: string, title: string, rows: NativeElement[] | undefined, error: string, empty: string, action?: NativeElement, problems: readonly string[] = [], pending = false): NativeElement {
     // Forge's problems with the list come first, whether or not the list has rows.
-    const said = listProblems(problems).map((problem) => this.note(problem, "#F2C14E"));
-    const body = error ? [this.note(error, "#F2C14E")]
-      : !rows ? [this.note("Chargement…")]
-      : rows.length === 0 ? [...said, this.note(empty)] : [...said, ...rows];
+    const said = listProblems(problems).map((problem) => this.note(problem, "#F1C25B"));
+    const body = error ? [this.note(error, "#F1C25B")]
+      : !rows ? [...said, this.note("Chargement…")]
+      : rows.length === 0 ? [...said, this.note(pending ? "Chargement…" : empty)] : [...said, ...rows, ...(pending ? [this.note("Chargement…")] : [])];
     // The page header says the page's name: the card has a heading only when it says something else.
     return this.card().px(24).py(22)
       .when(title !== "" || action !== undefined, (el) => el.child(h_flex().h(40).flex_none().items_center().justify_between().mb(24)
@@ -4675,34 +5018,136 @@ export default class Console extends View {
 
   // ---- issues (mockup 01) and missions ------------------------------------
 
-  /** The chosen project's lists, and whether its host is up. */
-  chosenLists(): { lists: HostLists | undefined; up: boolean } {
-    const project = this.projects?.find((one) => one.host === this.project);
-    return { lists: this.hostLists.get(this.project ?? ""), up: project ? this.hostUp(project) : true };
+  /** Whether Issues and Development list every project's: the general entries, with more than one server shown. */
+  everyProject(): boolean {
+    return this.scope === "all" && this.servers().filter((project) => onServer(this.serverNow(), project.host)).length > 1;
+  }
+
+  /**
+   * The lists a page shows, and whether their host is up: the chosen project's, or every shown project's together
+   * (read as soon as one answered; a server that could not be read is said with the list's problems, by its alias).
+   */
+  chosenLists(): { lists: HostLists | undefined; up: boolean; pending?: { issues: boolean; missions: boolean } } {
+    // The inventory is known and offers no server any more: nothing to list, and nothing being read.
+    if (this.projects?.length && !this.servers().length) return { up: true, lists: { issues: [], issuesError: "", issuesProblems: [], missions: [], missionsError: "", missionsProblems: [] } };
+    if (!this.everyProject()) {
+      const project = this.projects?.find((one) => one.host === this.project);
+      return { lists: this.hostLists.get(this.project ?? ""), up: project ? this.hostUp(project) : true };
+    }
+    const shown = this.servers().filter((project) => onServer(this.serverNow(), project.host));
+    const each = shown.map((project) => [project.host, this.hostLists.get(project.host)] as const);
+    // A server whose last reading failed gives no row (as on its own page); one not read yet keeps the list unfinished:
+    // its rows so far are shown, never counted as the whole nor read as an empty list.
+    const rows = <T,>(list: (one: HostLists) => T[] | null, error: (one: HostLists) => string) => {
+      const read = each.flatMap(([, one]) => one && !error(one) ? list(one) ?? [] : []);
+      const waiting = each.some(([, one]) => !one || (!list(one) && !error(one)));
+      return { rows: waiting && !read.length ? null : read, waiting };
+    };
+    const { rows: issues, waiting: issuesWaiting } = rows((one) => one.issues, (one) => one.issuesError);
+    const { rows: missions, waiting: missionsWaiting } = rows((one) => one.missions, (one) => one.missionsError);
+    const failed = (kind: "issuesError" | "missionsError") => each.flatMap(([host, one]) => one?.[kind] ? [`${host}: ${one[kind]}`] : []);
+    const whole = (kind: "issuesError" | "missionsError") => each.length > 0 && each.every(([, one]) => one?.[kind]) ? failed(kind).join(" · ") : "";
+    // Each server's failure is said by its alias with the list: never the one line of a single host that does not answer.
+    return { up: true, pending: { issues: issuesWaiting, missions: missionsWaiting }, lists: {
+      issues, missions, issuesError: whole("issuesError"), missionsError: whole("missionsError"),
+      issuesProblems: [...(whole("issuesError") ? [] : failed("issuesError")), ...each.flatMap(([, one]) => one?.issuesProblems ?? [])],
+      missionsProblems: [...(whole("missionsError") ? [] : failed("missionsError")), ...each.flatMap(([, one]) => one?.missionsProblems ?? [])],
+    } };
+  }
+
+  /** The name over a list: the project's, or the server chosen on the rail when the list is every project's. */
+  listName(): string {
+    return this.everyProject() || !this.servers().some((project) => project.host === this.project) ? "" : this.projectName(this.project);
+  }
+
+  /** What a row says on its right: its state, after its project when the list is every project's. */
+  rowSide(host: string | undefined, state: string): string {
+    return this.scope === "all" && this.servers().length > 1 ? pageLine(this.projectName(host), [state]) : state;
+  }
+
+  /** A small label of the Inbox, as V4's pills: red for what blocks, amber for what is asked, green for what closes. */
+  pill(tone: "inc" | "dec" | "ok", label: string): NativeElement {
+    const [ink, edge, back] = tone === "inc" ? ["#FF8A7E", "#6E3129", "#2B1715"] as const : tone === "ok" ? ["#4DD4AE", "#1F5C49", "#10271F"] as const : ["#F1C25B", "#6B5218", "#2A2112"] as const;
+    return h_flex().flex_none().items_center().h(20).px(7).rounded(5).border_1().border_color(edge).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(label);
+  }
+
+  /** One ticket of the Inbox (V4's row): its project and key, what it waits for and since when, then the ways to it. Nothing is answered here. */
+  inboxRow(item: InboxItem, first: boolean, open: ReturnType<typeof terminals>): NativeElement {
+    const index = Math.max(0, this.servers().findIndex((project) => project.host === (item.host ?? "")));
+    const name = this.projectName(item.host);
+    const address = pilotAddress(open, pilotOfHost(item.host));
+    const since = item.since ? sinceLine(item.since, Date.now()) : "";
+    const button = (id: string, label: string, accent: boolean, act: (cx: Context) => void) => h_flex().id(id).flex_none().items_center().h(30).px(12).rounded(8).border_1()
+      .border_color(accent ? "#6B6CF5" : "#3A4049").bg(accent ? "#2A2B5E" : "#23272D").text_size(13).text_color(accent ? "#ffffff" : "#EAEDF1").when(accent, (el) => el.font_semibold())
+      .whitespace_nowrap().cursor_pointer().on_click((_event, cx) => act(cx)).child(label);
+    return v_flex().id(`inbox-${item.id}`).flex_none().w_full().px(16).py(12).when(!first, (el) => el.border_t_1().border_color("#22262C"))
+      .child(h_flex().items_start().gap(14)
+        .child(this.projectTile(name, index, 30))
+        .child(v_flex().flex_1().min_w_0()
+          .child(h_flex().flex_wrap().items_center().gap(8).font_semibold().text_color("#F4F6F8")
+            .child(div().font_medium().text_color("#9AA2AD").child([name, item.issueKey].filter(Boolean).join(" · ")))
+            .child(item.title)
+            .when(item.problems.length > 0, (el) => el.child(this.pill("inc", "Ticket bloqué")))
+            .when(item.waits !== undefined, (el) => el.child(this.pill(waitLabel(item.waits!).tone, waitLabel(item.waits!).text)))
+            .when(since !== "", (el) => el.child(div().flex_none().font_normal().text_size(12.5).text_color("#9AA2AD").child(`◷ ${since}`))))
+          .children(item.problems.map((problem) => div().mt(6).text_size(13.5).text_color("#F4F6F8").child(problem))))
+        .child(h_flex().flex_none().gap(6)
+          .child(button(`inbox-open-${item.id}`, item.issueKey, false, (cx) => this.open(item.issueKey, cx, item.host)))
+          .when(address !== undefined, (el) => el.child(button(`inbox-pilot-${item.id}`, "Voir Pilot", true, (cx) => {
+            if (!this.within(item.host)) return void cx.notify();
+            if (item.host) this.project = item.host; // Pilot's page is the one of the project on screen
+            this.carryOut({ kind: "pilot" }, cx);
+          })))));
+  }
+
+  /**
+   * The Inbox: the tickets that wait for the operator, from the lists already read. « Rien » only once every server
+   * shown answered whole: until then the page loads, or says what it could not read.
+   */
+  inboxPage(): NativeElement[] {
+    const server = this.serverNow();
+    const items = this.inbox().filter((item) => onServer(server, item.host));
+    const open = terminals(); // read once for every row
+    const lists = this.hosts().filter((host) => onServer(server, host) && this.offered(host)).map((host) => [host ?? "", this.hostLists.get(host ?? "")] as const);
+    const said = [
+      ...(this.projects === null && this.projectsError && !withoutInventory(this.projectsError) ? [`Projets illisibles : ${this.projectsError}`] : []),
+      ...lists.flatMap(([host, one]) => one?.issuesError ? [`Issues illisibles · ${host ? `${host} : ` : ""}${one.issuesError}`] : []),
+      ...listProblems(lists.flatMap(([, one]) => one?.issuesProblems ?? [])),
+    ];
+    const loading = (this.projects === null && !this.projectsError) || lists.some(([, one]) => !one || (one.issues === null && !one.issuesError));
+    const notes = said.map((text, index) => div().id(`inbox-note-${index}`).flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112").text_size(13.5).text_color("#F1C25B").child(text));
+    const head = this.header("Inbox", h_flex().child(pageLine(server === null ? "" : this.projectName(server), [items.length ? inboxLine(items.length) : loading ? "Chargement…" : said.length ? "Lecture incomplète" : inboxLine(0)])));
+    if (!items.length) {
+      return [head, ...notes, ...(loading || !notes.length ? [h_flex().flex_none().w_full().justify_center().p(40).rounded(12).border_1().border_dashed().border_color("#262A33").text_color("#6F7883")
+        .child(loading ? "Chargement…" : "Aucun ticket ne demande votre attention.")] : [])];
+    }
+    return [head, ...notes, v_flex().id("inbox").flex_1().min_h_0().overflow_y_scrollbar()
+      .child(v_flex().flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029").children(items.map((item, index) => this.inboxRow(item, index === 0, open))))
+      .when(loading, (el) => el.child(div().flex_none().px(16).py(10).text_size(12.5).text_color("#9AA2AD").child("Chargement…")))];
   }
 
   issuesPage(): NativeElement[] {
-    const { lists, up } = this.chosenLists();
+    const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "issues", up);
     const issues = list.rows;
     const missions = lists?.missions;
     // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
-      this.header("Issues", h_flex().child(pageLine(this.projectName(this.project), [countLine(issues, list.error, "issue", "issues"), countLine(missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
-      this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, issue.status, issue.host)),
-        list.error, "Aucune issue ouverte", newTicket, list.problems),
+      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
+        list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
     ];
   }
 
   developmentPage(): NativeElement[] {
-    const { lists, up } = this.chosenLists();
+    const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "missions", up);
     const missions = list.rows;
     return [
-      this.header("Development", h_flex().child(pageLine(this.projectName(this.project), [countLine(missions, list.error, "mission en cours", "missions en cours")]))),
+      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(pending?.missions ? null : missions, list.error, "mission en cours", "missions en cours")]))),
       this.list("missions", "", missions?.map((mission) =>
-        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, stageName(mission.stage), mission.host)), list.error, "Aucune mission", undefined, list.problems),
+        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems, pending?.missions),
     ];
   }
 
@@ -4722,10 +5167,10 @@ export default class Console extends View {
     const reached = STAGES.findIndex(([stage]) => stage === current);
     const shown = tab ? this.stageOf(tab) : current;
     STAGES.forEach(([stage, label], index) => {
-      if (index > 0) parts.push(div().text_color("#5C6378").child("›"));
+      if (index > 0) parts.push(div().text_color("#6F7883").child("›"));
       const on = stage === shown;
       const part = h_flex().id(`stage-${stage}`).items_center().gap(5)
-        .child(div().w(7).h(7).rounded_full().bg(on ? "#7B8CFF" : index <= reached ? "#5DE3B8" : "#5C6378"))
+        .child(div().w(7).h(7).rounded_full().bg(on ? "#6B6CF5" : index <= reached ? "#4DD4AE" : "#6F7883"))
         .child(on ? div().font_semibold().text_color("#ffffff").child(label) : div().child(label));
       // The development page needs the launched plan; the others only need the stage reached.
       const open = tab !== undefined && !on && stageOpens(stage, current, this.detail);
@@ -4764,16 +5209,16 @@ export default class Console extends View {
     ];
     const parts: NativeElement[] = [];
     STEPS.slice(0, plan?.launched ? 5 : 4).forEach((name, index) => {
-      if (index > 0) parts.push(div().text_size(13).text_color("#4A5066").child("›"));
+      if (index > 0) parts.push(div().text_size(13).text_color("#4A515B").child("›"));
       const on = index === shown;
       const done = !on && index < current || (index === 3 && plan?.launched === true);
       const small = smalls[index];
       const pill = h_flex().id(`step-${index}`).h(30).items_center().gap(8).pl(5).pr(13).rounded(15).border_1()
-        .border_color(on ? "#4A52A8" : "#2A2F40").bg(on ? "#1C2040" : CLEAR).text_size(13.5).text_color(on ? "#ffffff" : done ? "#C9CFDB" : "#8C93A6")
+        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : CLEAR).text_size(13.5).text_color(on ? "#ffffff" : done ? "#C0C6CF" : "#9AA2AD")
         .child(h_flex().w(20).h(20).rounded_full().items_center().justify_center().text_size(11).font_semibold()
-          .bg(done ? "#163028" : on ? "#7B8CFF" : "#262B3A").text_color(done ? "#5DE3B8" : on ? "#12151D" : "#C9CFDB").child(done ? "✓" : String(index + 1)))
+          .bg(done ? "#10271F" : on ? "#6B6CF5" : "#2C3139").text_color(done ? "#4DD4AE" : on ? "#0F1115" : "#C0C6CF").child(done ? "✓" : String(index + 1)))
         .child(name)
-        .when(small, (el) => el.child(div().text_size(12.5).text_color(on ? "#A9B4FF" : "#6F7689").child(small!)));
+        .when(small, (el) => el.child(div().text_size(12.5).text_color(on ? "#B7B8FF" : "#6F7883").child(small!)));
       parts.push(created && index <= current ? pill.cursor_pointer().on_click((_event, cx) => {
         if (index === shown) return;
         this.tab = TABS[index]!;
@@ -4794,33 +5239,33 @@ export default class Console extends View {
     const text = send ? input?.value().trim() ?? "" : "";
     const role = this.busy() ? "off" : text ? "send" : validate ? "validate" : "off";
     const button = h_flex().id("validate").flex_none().h(40).px(18).items_center().rounded(10).border_1().text_size(14.5).font_semibold()
-      .border_color(role === "off" ? "#2A2F40" : role === "send" ? "#6B6CF5" : "#2FA37A")
-      .bg(role === "off" ? "#262B3A" : role === "send" ? "#6B6CF5" : "#1F7A5C").text_color(role === "off" ? "#8C93A6" : "#ffffff")
+      .border_color(role === "off" ? "#262A33" : role === "send" ? "#6B6CF5" : "#4DD4AE")
+      .bg(role === "off" ? "#2C3139" : role === "send" ? "#6B6CF5" : "#224C43").text_color(role === "off" ? "#9AA2AD" : "#ffffff")
       .when(role !== "off", (el) => el.cursor_pointer().on_click((_event, cx) => (role === "send" ? send!(text, cx) : validate!(cx))))
       .child(role === "send" ? "Envoyer à Pilot  ↑" : label);
-    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#2A2F40")
-      .child(v_flex().rounded(14).border_1().border_color(text ? "#4A52A8" : "#3A4052").bg("#0F1219").overflow_hidden()
-        .child(div().min_h(66).px(18).pt(16).pb(18).text_size(15).text_color("#E6E9F0")
+    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
+      .child(v_flex().rounded(14).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").overflow_hidden()
+        .child(div().min_h(66).px(18).pt(16).pb(18).text_size(15).text_color("#EAEDF1")
           // No field while a gesture is on its way: nothing can be written that the answer would erase.
-          .child(input && send && !this.busy() ? Input.new(input) : div().text_color("#6F7689").child(field ? FIELDS[field] : "")))
-        .child(h_flex().items_center().gap(12).pl(18).pr(10).py(10).border_t_1().border_color("#2A2F40").bg("#1B1F2B")
-          .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F2C14E" : "#8C93A6")
+          .child(input && send && !this.busy() ? Input.new(input) : div().text_color("#6F7883").child(field ? FIELDS[field] : "")))
+        .child(h_flex().items_center().gap(12).pl(18).pr(10).py(10).border_t_1().border_color("#262A33").bg("#1C2029")
+          .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F1C25B" : "#9AA2AD")
             .child(this.pageNotice() || (text ? sendHint : hint)))
           .child(button)));
   }
 
   /** `.cmp` with its footer only (`.cf`): where things stand, and one button or none. Nothing to write. */
   footer(hint: string, action: NativeElement | null): NativeElement {
-    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#2A2F40")
-      .child(h_flex().rounded(14).border_1().border_color("#3A4052").bg("#1B1F2B").overflow_hidden().items_center().gap(12).pl(18).pr(10).py(10)
-        .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F2C14E" : "#8C93A6").child(this.pageNotice() || hint))
+    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
+      .child(h_flex().rounded(14).border_1().border_color("#3A4049").bg("#1C2029").overflow_hidden().items_center().gap(12).pl(18).pr(10).py(10)
+        .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F1C25B" : "#9AA2AD").child(this.pageNotice() || hint))
         .when(action, (el) => el.child(action!)));
   }
 
   /** `.cbtn.off`: says what comes next, does nothing. */
   offButton(label: string): NativeElement {
-    return h_flex().flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#2A2F40").bg("#1B1F2B")
-      .text_size(14.5).font_semibold().text_color("#8C93A6").child(label);
+    return h_flex().flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#262A33").bg("#1C2029")
+      .text_size(14.5).font_semibold().text_color("#9AA2AD").child(label);
   }
 
   /**
@@ -4829,9 +5274,9 @@ export default class Console extends View {
    */
   pilotButton(detail: MissionDetail, id = "open-pilot"): NativeElement {
     const address = this.pilotTerminalOf(detail);
-    if (!address) return div().flex_none().text_size(13.5).text_color("#8C93A6").child("Terminal de Pilot pas encore disponible");
-    return h_flex().id(id).flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#2FA37A").bg("#1F7A5C")
-      .text_size(14.5).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#248A68"))
+    if (!address) return div().flex_none().text_size(13.5).text_color("#9AA2AD").child("Terminal de Pilot pas encore disponible");
+    return h_flex().id(id).flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#4DD4AE").bg("#224C43")
+      .text_size(14.5).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#2A5C51"))
       .on_click(() => this.openPilot(address, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)).child("Ouvrir le terminal de Pilot");
   }
 
@@ -4844,40 +5289,40 @@ export default class Console extends View {
 
   heading(label: string, title: string, lead = ""): NativeElement[] {
     return [
-      div().text_size(12).font_semibold().text_color("#A9B4FF").child(label),
+      div().text_size(12).font_semibold().text_color("#B7B8FF").child(label),
       div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(title),
-      ...(lead ? [div().mt(10).text_size(15.5).text_color("#C9CFDB").child(lead)] : []),
+      ...(lead ? [div().mt(10).text_size(15.5).text_color("#C0C6CF").child(lead)] : []),
     ];
   }
 
   /** The right column, 440 px wide on every step. */
   column(title: string, id: string, children: NativeElement[]): NativeElement {
-    return v_flex().w(440).flex_none().h_full().min_h_0().rounded(12).border_1().border_color("#3A4052").bg("#1D2130")
-      .child(h_flex().h(52).flex_none().items_center().px(18).border_b_1().border_color("#2A2F40")
-        .child(div().text_size(12).font_semibold().text_color("#A3AABB").child(title)))
+    return v_flex().w(440).flex_none().h_full().min_h_0().rounded(12).border_1().border_color("#3A4049").bg("#1C2029")
+      .child(h_flex().h(52).flex_none().items_center().px(18).border_b_1().border_color("#262A33")
+        .child(div().text_size(12).font_semibold().text_color("#B3BAC4").child(title)))
       .child(v_flex().id(id).flex_1().min_h_0().overflow_y_scrollbar().px(10).pt(16).pb(18).children(children));
   }
 
   label(text: string): NativeElement {
-    return div().mt(20).mb(8).px(10).text_size(11.5).font_semibold().text_color("#8C93A6").child(text);
+    return div().mt(20).mb(8).px(10).text_size(11.5).font_semibold().text_color("#9AA2AD").child(text);
   }
 
   line(badge: string, text: string, small = "", tone: Tone = "todo", on = false): NativeElement {
-    const [bg, fg] = tone === "done" ? ["#163028", "#5DE3B8"] as const : tone === "fixed" ? ["#3A2E12", "#F2C14E"] as const
-      : tone === "pending" ? [CLEAR, "#8C93A6"] as const : ["#262B3A", "#C9CFDB"] as const;
+    const [bg, fg] = tone === "done" ? ["#10271F", "#4DD4AE"] as const : tone === "fixed" ? ["#54461F", "#F1C25B"] as const
+      : tone === "pending" ? [CLEAR, "#9AA2AD"] as const : ["#2C3139", "#C0C6CF"] as const;
     const mark = h_flex().flex_none().min_w(22).h(22).px(4).rounded(6).bg(bg).items_center().justify_center().text_size(11).font_bold().text_color(fg).child(badge);
-    return h_flex().items_start().gap(11).px(10).py(7).rounded(9).border_1().border_color(on ? "#4A52A8" : CLEAR).bg(on ? "#1C2040" : CLEAR)
-      .text_size(14).text_color("#E6E9F0")
+    return h_flex().items_start().gap(11).px(10).py(7).rounded(9).border_1().border_color(on ? "#6B6CF5" : CLEAR).bg(on ? "#2A2B5E" : CLEAR)
+      .text_size(14).text_color("#EAEDF1")
       // `.rl .o.pd`: a dashed mark for what is still on its way.
-      .when(badge, (el) => el.child(tone === "pending" ? mark.border_1().border_dashed().border_color("#4A5066") : mark))
-      .child(v_flex().flex_1().min_w_0().child(text).when(small, (el) => el.child(div().mt(2).text_size(13).text_color("#8C93A6").child(small))));
+      .when(badge, (el) => el.child(tone === "pending" ? mark.border_1().border_dashed().border_color("#4A515B") : mark))
+      .child(v_flex().flex_1().min_w_0().child(text).when(small, (el) => el.child(div().mt(2).text_size(13).text_color("#9AA2AD").child(small))));
   }
 
   // ---- the request (mockup 02) ---------------------------------------------
   bubble(text: string, label = "VOUS"): NativeElement {
-    return h_flex().mt(14).justify_end().child(v_flex().max_w(686).px(14).py(10).rounded(12).border_1().border_color("#4A52A8").bg("#262B5E")
-      .text_size(14.5).text_color("#E6E9F0")
-      .child(div().mb(3).text_size(11.5).font_semibold().text_color("#A9B4FF").child(label)).child(text));
+    return h_flex().mt(14).justify_end().child(v_flex().max_w(686).px(14).py(10).rounded(12).border_1().border_color("#6B6CF5").bg("#2A2B5E")
+      .text_size(14.5).text_color("#EAEDF1")
+      .child(div().mb(3).text_size(11.5).font_semibold().text_color("#B7B8FF").child(label)).child(text));
   }
 
   /**
@@ -4902,7 +5347,7 @@ export default class Console extends View {
   }
 
   requestBody(issue: IssueDetail, created: boolean): NativeElement {
-    const chip = (text: string) => h_flex().h(26).px(9).items_center().rounded(6).border_1().border_color("#363C50").text_size(12.5).text_color("#C9CFDB").child(text);
+    const chip = (text: string) => h_flex().h(26).px(9).items_center().rounded(6).border_1().border_color("#3A4049").text_size(12.5).text_color("#C0C6CF").child(text);
     const here = this.here(); // the ticket this drawing shows: its buttons write for it, and only while it is on screen
     const local = !this.detail?.details?.length; // the précisions kept here, not handed to Pilot: the operator may remove one
     const details = local ? detailsOf(here) : this.detail!.details;
@@ -4918,8 +5363,8 @@ export default class Console extends View {
       // Valider not confirmed: Relire and, apart, the operator's own gesture; neither is off because the entry exists.
       : phase === "unsettled" && entry ? this.footer(this.pageNotice() || openingUnknownLine(this.requested), h_flex().gap(12).items_center()
         .child(this.abandonLink(key, entry.attempt, "opening"))
-        .child(h_flex().id("recheck-opening").flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#4A52A8")
-          .text_size(14.5).font_semibold().text_color(this.inflight.has("opening") ? "#6F7689" : "#A9B4FF")
+        .child(h_flex().id("recheck-opening").flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#6B6CF5")
+          .text_size(14.5).font_semibold().text_color(this.inflight.has("opening") ? "#6F7883" : "#B7B8FF")
           .when(!this.inflight.has("opening"), (el) => el.cursor_pointer().on_click((_event, cx) => this.recheckOpening([[key!, entry.attempt]], cx)))
           .child(this.inflight.has("opening") ? "Relecture…" : "Relire le ticket")))
       : handed
@@ -4943,16 +5388,16 @@ export default class Console extends View {
     const typed = fieldDrawn ? "" : typedText(precisionOwner(here)) ?? "";
     return h_flex().flex_1().min_h_0().gap(14).items_stretch()
       .child(this.conversation("request", [
-        div().text_size(12).font_semibold().text_color("#A9B4FF").child(`${issue.key} · LA DEMANDE`),
+        div().text_size(12).font_semibold().text_color("#B7B8FF").child(`${issue.key} · LA DEMANDE`),
         div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(issue.title),
         h_flex().mt(12).gap(6).child(chip(issue.status)).when(this.projectName(issue.host) !== "", (el) => el.child(chip(this.projectName(issue.host)))),
-        div().mt(12).text_size(15.5).text_color("#D6DAE6").child(TextView.markdown("description", issue.description)),
+        div().mt(12).text_size(15.5).text_color("#EAEDF1").child(TextView.markdown("description", issue.description)),
         ...details.map((detail) => this.bubble(detail)),
-        ...(typed.trim() ? [v_flex().id("precision-kept").mt(14).px(12).py(10).gap(6).rounded(10).border_1().border_color("#8F6B1E").bg("#2A220F")
-          .child(div().text_size(12).font_semibold().text_color("#F2C14E").child("VOTRE PRÉCISION, NON TRANSMISE AU PILOTE"))
+        ...(typed.trim() ? [v_flex().id("precision-kept").mt(14).px(12).py(10).gap(6).rounded(10).border_1().border_color("#6B5218").bg("#2A2112")
+          .child(div().text_size(12).font_semibold().text_color("#F1C25B").child("VOTRE PRÉCISION, NON TRANSMISE AU PILOTE"))
           .child(TextView.markdown("precision-kept-text", fenced(typed)).selectable(true))
-          .child(div().text_size(13).text_color("#D9C9A3").child("Donnez-la au Pilote dans son terminal."))
-          .child(div().id("precision-kept-drop").text_size(13).text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => {
+          .child(div().text_size(13).text_color("#C0C6CF").child("Donnez-la au Pilote dans son terminal."))
+          .child(div().id("precision-kept-drop").text_size(13).text_color("#B7B8FF").cursor_pointer().on_click((_event, cx) => {
             keepTyped(precisionOwner(here), "");
             if (this.requestFor === here) { this.inputs.request?.set_value(""); this.requestFor = undefined; }
             cx.notify();
@@ -4960,14 +5405,14 @@ export default class Console extends View {
       ], composer))
       .child(this.column("LA DEMANDE EN BREF", "brief", [
         div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(issue.key),
-        div().px(10).mt(6).text_size(13.5).text_color("#8C93A6").child("L’issue telle qu’elle est dans le tracker."),
+        div().px(10).mt(6).text_size(13.5).text_color("#9AA2AD").child("L’issue telle qu’elle est dans le tracker."),
         ...(phase === "unsettled" && entry ? [this.label("OUVERTURE NON CONFIRMÉE"),
-          div().px(10).text_size(13).text_color("#8C93A6").child("Regardez la conversation du Pilote : il a pu recevoir ce ticket.")] : []),
+          div().px(10).text_size(13).text_color("#9AA2AD").child("Regardez la conversation du Pilote : il a pu recevoir ce ticket.")] : []),
         this.label("RANGEMENT"),
         this.line("P", `Projet · ${this.projectName(issue.host) || "—"}`, issue.host ?? ""),
         // Each précision kept here can be removed: the engine refuses an opening that carries one today.
         ...(details.length ? [this.label("VOS PRÉCISIONS"), ...details.map((detail, index) => local
-          ? v_flex().child(this.line(String(index + 1), detail)).child(div().id(`precision-drop-${index}`).px(10).text_size(12.5).text_color("#A9B4FF").cursor_pointer()
+          ? v_flex().child(this.line(String(index + 1), detail)).child(div().id(`precision-drop-${index}`).px(10).text_size(12.5).text_color("#B7B8FF").cursor_pointer()
             .on_click((_event, cx) => {
               const now = detailsOf(here);
               if (now[index] === detail) setDetails(here, now.filter((_one, at) => at !== index)); // only the one drawn
@@ -4987,36 +5432,36 @@ export default class Console extends View {
   proposal(proposal: Proposal): NativeElement {
     const old = proposal.state === "old";
     return v_flex().mt(14).px(old ? 16 : 18).py(old ? 14 : 16).rounded(12).border_1()
-      .border_color(proposal.state === "validated" ? "#2E6B56" : "#2A2F40").bg("#161923")
-      .child(div().mb(4).text_size(12).font_semibold().text_color(old ? "#8C93A6" : "#5DE3B8").child(proposal.label.toUpperCase()))
-      .child(old ? div().text_size(15).text_color("#A3AABB").child(proposal.text) : div().text_size(17).font_semibold().text_color("#ffffff").child(proposal.text));
+      .border_color(proposal.state === "validated" ? "#1F5C49" : "#262A33").bg("#20242D")
+      .child(div().mb(4).text_size(12).font_semibold().text_color(old ? "#9AA2AD" : "#4DD4AE").child(proposal.label.toUpperCase()))
+      .child(old ? div().text_size(15).text_color("#B3BAC4").child(proposal.text) : div().text_size(17).font_semibold().text_color("#ffffff").child(proposal.text));
   }
 
   /** Under the open proposal: the button that keeps it, then where to write otherwise. */
   keep(id: string, keep: ((cx: Context) => void) | null): NativeElement {
     const on = keep !== null && !this.busy();
     const button = h_flex().id(id).flex_none().h(38).px(16).items_center().rounded(10).border_1()
-      .border_color(on ? "#2FA37A" : "#2A2F40").bg(on ? "#1F7A5C" : "#1B1F2B").text_size(14.5).font_semibold().text_color(on ? "#ffffff" : "#8C93A6")
+      .border_color(on ? "#4DD4AE" : "#262A33").bg(on ? "#224C43" : "#1C2029").text_size(14.5).font_semibold().text_color(on ? "#ffffff" : "#9AA2AD")
       .child("✓  Valider cette réponse");
     return h_flex().items_center().gap(12).mt(14)
-      .child(on ? button.cursor_pointer().hover((style) => style.bg("#248A68")).on_click((_event, cx) => keep!(cx)) : button)
-      .child(div().text_size(13.5).text_color("#8C93A6").child("ou écrivez autre chose en bas"));
+      .child(on ? button.cursor_pointer().hover((style) => style.bg("#2A5C51")).on_click((_event, cx) => keep!(cx)) : button)
+      .child(div().text_size(13.5).text_color("#9AA2AD").child("ou écrivez autre chose en bas"));
   }
 
   /** What a validated proposal shows in place of its button. */
   kept(extra?: NativeElement): NativeElement {
     return h_flex().items_center().gap(12).mt(12)
-      .child(div().text_size(13.5).font_semibold().text_color("#5DE3B8").child("✓ Réponse validée"))
+      .child(div().text_size(13.5).font_semibold().text_color("#4DD4AE").child("✓ Réponse validée"))
       .when(extra, (el) => el.child(extra!));
   }
 
   /** A message of the agent: its round avatar and its name on the left, then what it says. */
   agentMessage(name: string, body: NativeElement[]): NativeElement {
     return h_flex().items_start().gap(12)
-      .child(h_flex().flex_none().w(34).h(34).rounded_full().border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
-        .text_size(13).font_semibold().text_color("#C9D0FF").child(name.charAt(0).toUpperCase()))
+      .child(h_flex().flex_none().w(34).h(34).rounded_full().border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center()
+        .text_size(13).font_semibold().text_color("#B7B8FF").child(name.charAt(0).toUpperCase()))
       .child(v_flex().flex_1().min_w_0().max_w(760)
-        .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(name))
+        .child(div().mb(6).text_size(12.5).text_color("#9AA2AD").child(name))
         .children(body));
   }
 
@@ -5026,35 +5471,35 @@ export default class Console extends View {
    */
   pilotMessage(time: string, body: NativeElement): NativeElement {
     return h_flex().items_start().gap(12)
-      .child(h_flex().flex_none().w(34).h(34).rounded_full().border_1().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
-        .text_size(13).font_semibold().text_color("#C9D0FF").child("P"))
+      .child(h_flex().flex_none().w(34).h(34).rounded_full().border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center()
+        .text_size(13).font_semibold().text_color("#B7B8FF").child("P"))
       .child(v_flex().flex_1().min_w_0()
-        .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(time ? `Pilote · ${time}` : "Pilote"))
-        .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#2A2F40").bg("#161923")
-          .text_size(15.5).text_color("#E6E9F0").child(body))));
+        .child(div().mb(6).text_size(12.5).text_color("#9AA2AD").child(time ? `Pilote · ${time}` : "Pilote"))
+        .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#262A33").bg("#20242D")
+          .text_size(15.5).text_color("#EAEDF1").child(body))));
   }
 
   /** The page shown at a launch while the console waits for Pilot's terminal. */
   pilotStartPage(): NativeElement {
     const state = shared("console.state") as ConsoleState | undefined;
     const name = state?.pilotName || state?.pilotHost || "";
-    return v_flex().id("console-page").size_full().bg("#12151D").text_color("#E6E9F0").items_center().justify_center().gap(12)
-      .child(h_flex().w(52).h(52).rounded_full().border_2().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
-        .text_size(19).font_semibold().text_color("#C9D0FF").child("P"))
+    return v_flex().id("console-page").size_full().bg("#0F1115").text_color("#EAEDF1").items_center().justify_center().gap(12)
+      .child(h_flex().w(52).h(52).rounded_full().border_2().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center()
+        .text_size(19).font_semibold().text_color("#B7B8FF").child("P"))
       .child(div().text_size(17).font_semibold().text_color("#ffffff").child("Ouverture du Pilote…"))
-      .child(div().text_size(14).text_color("#8C93A6").child(name ? `Connexion à son terminal, sur ${name}.` : "Lecture du projet…"))
-      .child(h_flex().mt(6).gap(6).children([0, 1, 2].map((i) => div().w(7).h(7).rounded_full().bg(i === this.startWaits % 3 ? "#7B8CFF" : "#2A2F40"))));
+      .child(div().text_size(14).text_color("#9AA2AD").child(name ? `Connexion à son terminal, sur ${name}.` : "Lecture du projet…"))
+      .child(h_flex().mt(6).gap(6).children([0, 1, 2].map((i) => div().w(7).h(7).rounded_full().bg(i === this.startWaits % 3 ? "#6B6CF5" : "#262A33"))));
   }
 
   /** A message of the operator: a bubble on the right. */
   myMessage(text: string, sent = false, extra?: NativeElement): NativeElement {
-    const bubble = div().flex_none().max_w(620).px(15).py(11).rounded(16).rounded_br(4).border_1().border_color("#3A4180").bg("#2A2F55")
+    const bubble = div().flex_none().max_w(620).px(15).py(11).rounded(16).rounded_br(4).border_1().border_color("#6B6CF5").bg("#2A2B5E")
       .text_size(15.5).text_color("#ffffff").child(text);
     if (!sent) return h_flex().justify_end().child(bubble);
     // The answer the agent received: said under the bubble, in place of anything to send (`.m .ok`).
     return v_flex().items_end().child(bubble).child(h_flex().items_center().gap(12).mt(8)
       .when(extra, (el) => el.child(extra!))
-      .child(div().text_size(13.5).font_semibold().text_color("#5DE3B8").child("✓ Réponse envoyée")));
+      .child(div().text_size(13.5).font_semibold().text_color("#4DD4AE").child("✓ Réponse envoyée")));
   }
 
   /** The messages of a conversation, each drawn by the caller's `agent` for the agent's ones. */
@@ -5066,7 +5511,7 @@ export default class Console extends View {
   saying(said: AgentSaid): NativeElement[] {
     return [
       ...(said.title ? [div().text_size(21).font_semibold().text_color("#ffffff").child(said.title)] : []),
-      ...(said.context ? [div().mt(6).text_size(15).text_color("#C9CFDB").child(said.context)] : []),
+      ...(said.context ? [div().mt(6).text_size(15).text_color("#C0C6CF").child(said.context)] : []),
       ...(said.proposal ? [this.proposal(said.proposal)] : []),
     ];
   }
@@ -5107,14 +5552,14 @@ export default class Console extends View {
       const to = answerAddressee(one)!;
       const request = requests.find((candidate) => candidate.id === to.id);
       const free = writeState(ledger, key, Date.now()) === "free";
-      return v_flex().id(`answer-hold-${index}`).mx(10).mb(10).px(12).py(10).gap(6).rounded(10).border_1().border_color("#8F6B1E").bg("#2A220F")
-        .child(div().text_size(12).font_semibold().text_color("#F2C14E").child(request ? `VOTRE RÉPONSE À « ${request.text} »` : "VOTRE RÉPONSE À UNE DEMANDE QUI N’EST PLUS DANS LE TICKET"))
-        .child(div().text_size(14.5).text_color("#E6E9F0").child(one.text))
-        .when(writeNotice(ledger, key, Date.now()) !== "", (el) => el.child(div().text_size(13).text_color("#D9C9A3").child(writeNotice(ledger, key, Date.now()))))
+      return v_flex().id(`answer-hold-${index}`).mx(10).mb(10).px(12).py(10).gap(6).rounded(10).border_1().border_color("#6B5218").bg("#2A2112")
+        .child(div().text_size(12).font_semibold().text_color("#F1C25B").child(request ? `VOTRE RÉPONSE À « ${request.text} »` : "VOTRE RÉPONSE À UNE DEMANDE QUI N’EST PLUS DANS LE TICKET"))
+        .child(div().text_size(14.5).text_color("#EAEDF1").child(one.text))
+        .when(writeNotice(ledger, key, Date.now()) !== "", (el) => el.child(div().text_size(13).text_color("#C0C6CF").child(writeNotice(ledger, key, Date.now()))))
         .children(this.answerWayOut(to))
-        .when(request !== undefined && request !== shown, (el) => el.child(div().id(`answer-hold-back-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+        .when(request !== undefined && request !== shown, (el) => el.child(div().id(`answer-hold-back-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { this.asked = to.id; this.askedExplicit = true; this.away = false; this.ticket = ""; cx.notify(); }).child("Revenir à la demande")))
-        .when(free, (el) => el.child(div().id(`answer-hold-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+        .when(free, (el) => el.child(div().id(`answer-hold-drop-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { this.dropAnswer(to); cx.notify(); }).child("Effacer le brouillon")));
     }).concat(this.typedHolds(requests, shown, items.map(({ one }) => one)));
   }
@@ -5129,12 +5574,12 @@ export default class Console extends View {
       const id = owner.slice(prefix.length);
       const request = requests.find((candidate) => candidate.id === id);
       const to: DraftTarget = { ticket: this.here(), kind: "request", id };
-      return v_flex().id(`typed-hold-${index}`).mx(10).mb(10).px(12).py(10).gap(6).rounded(10).border_1().border_color("#3A4052").bg("#161923")
-        .child(div().text_size(12).font_semibold().text_color("#A9B4FF").child(request ? `VOTRE BROUILLON POUR « ${request.text} »` : "VOTRE BROUILLON POUR UNE DEMANDE QUI N’EST PLUS DANS LE TICKET"))
-        .child(div().text_size(14.5).text_color("#E6E9F0").child(text))
-        .when(request !== undefined, (el) => el.child(div().id(`typed-hold-back-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+      return v_flex().id(`typed-hold-${index}`).mx(10).mb(10).px(12).py(10).gap(6).rounded(10).border_1().border_color("#3A4049").bg("#20242D")
+        .child(div().text_size(12).font_semibold().text_color("#B7B8FF").child(request ? `VOTRE BROUILLON POUR « ${request.text} »` : "VOTRE BROUILLON POUR UNE DEMANDE QUI N’EST PLUS DANS LE TICKET"))
+        .child(div().text_size(14.5).text_color("#EAEDF1").child(text))
+        .when(request !== undefined, (el) => el.child(div().id(`typed-hold-back-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { this.clear(); this.asked = id; this.askedExplicit = true; this.away = false; this.ticket = ""; cx.notify(); }).child("Revenir à la demande")))
-        .child(div().id(`typed-hold-drop-${index}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
+        .child(div().id(`typed-hold-drop-${index}`).text_size(13).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { dropTyped(draftOwner(to), text); cx.notify(); }).child("Effacer le brouillon"));
     });
   }
@@ -5156,42 +5601,42 @@ export default class Console extends View {
     const draft = this.drafts[field];
     const to = draft && this.detail ? draftDestination(draft, this.detail) : null;
     const orphan = value !== "" && draft !== undefined && (to === null || target === null || draftOwner(draft) !== draftOwner(target));
-    const frame = v_flex().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#2A2F40");
+    const frame = v_flex().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33");
     if (orphan) {
       // Answered elsewhere: nothing is sent; the text stays to be copied.
       const what = draft!.kind === "request" ? "une demande" : "une question";
       return frame
-        .child(div().mb(10).text_size(13.5).text_color("#F2C14E").child(to
+        .child(div().mb(10).text_size(13.5).text_color("#F1C25B").child(to
           ? `Ce brouillon répond à ${what} qui n’est plus à l’écran : il n’est envoyé qu’à elle.`
           : `Ce brouillon répondait à ${what} qui a reçu une réponse ailleurs : il n’est pas envoyé.`))
-        .when(to !== null, (el) => el.child(h_flex().mb(10).child(div().id("back-to-draft").text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+        .when(to !== null, (el) => el.child(h_flex().mb(10).child(div().id("back-to-draft").text_size(13.5).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => {
             if (draft!.kind === "request") { this.asked = draft!.id; this.askedExplicit = true; this.away = false; this.ticket = ""; } else this.viewing = draft!.id;
             cx.notify();
           }).child(`Revenir à ${what === "une demande" ? "la demande" : "la question"}`))))
-        .child(div().px(14).py(10).rounded(12).border_1().border_color("#8F6B1E").bg("#0F1219").text_size(15).text_color("#E6E9F0").child(value))
+        .child(div().px(14).py(10).rounded(12).border_1().border_color("#6B5218").bg("#0C0E12").text_size(15).text_color("#EAEDF1").child(value))
         // A draft the ledger holds for its addressee: its notice and its ways out stay at hand.
-        .when(writeNotice(writes(), draftKey(draft!), Date.now()) !== "", (el) => el.child(div().mt(10).text_size(13.5).text_color("#F2C14E").child(writeNotice(writes(), draftKey(draft!), Date.now()))))
+        .when(writeNotice(writes(), draftKey(draft!), Date.now()) !== "", (el) => el.child(div().mt(10).text_size(13.5).text_color("#F1C25B").child(writeNotice(writes(), draftKey(draft!), Date.now()))))
         .children(this.answerWayOut(draft!))
-        .when(writeState(writes(), draftKey(draft!), Date.now()) === "free", (el) => el.child(h_flex().mt(10).child(div().id("drop-draft").text_size(13.5).text_color("#A9B4FF").cursor_pointer()
+        .when(writeState(writes(), draftKey(draft!), Date.now()) === "free", (el) => el.child(h_flex().mt(10).child(div().id("drop-draft").text_size(13.5).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => { this.dropAnswer(draft!, input?.value()); input?.set_value(""); delete this.drafts[field]; delete this.fieldFrom[field]; cx.notify(); }).child("Effacer le brouillon"))));
     }
     // An answer the ledger holds (on its way, or its result unknown) keeps its request: no second send to it.
     const held = target !== null && this.held(target);
     const open = send !== null && !this.busy() && !held && input !== undefined;
     const text = open ? value : "";
-    const button = h_flex().id("send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#E6E9F0")
-      .text_size(19).font_bold().text_color("#12151D").opacity(open ? 1 : 0.4).child("↑");
+    const button = h_flex().id("send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#EAEDF1")
+      .text_size(19).font_bold().text_color("#0F1115").opacity(open ? 1 : 0.4).child("↑");
     return frame
-      .when(this.pageNotice() !== "", (el) => el.child(div().mb(10).text_size(13.5).text_color("#F2C14E").child(this.pageNotice())))
+      .when(this.pageNotice() !== "", (el) => el.child(div().mb(10).text_size(13.5).text_color("#F1C25B").child(this.pageNotice())))
       // An answer whose result stays unknown: Relire and, apart from the send button, the operator's own gesture.
       .children(target ? this.answerWayOut(target) : [])
-      .child(v_flex().rounded(18).border_1().border_color(text ? "#4A52A8" : "#3A4052").bg("#0F1219").pt(16).pr(16).pb(12).pl(20)
-        .child(div().min_h(46).text_size(15.5).text_color("#E6E9F0")
-          .child(open ? Input.new(input!) : div().text_color(held && value ? "#E6E9F0" : "#6F7689").child(held && value ? value : off || FIELDS[field])))
+      .child(v_flex().rounded(18).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").pt(16).pr(16).pb(12).pl(20)
+        .child(div().min_h(46).text_size(15.5).text_color("#EAEDF1")
+          .child(open ? Input.new(input!) : div().text_color(held && value ? "#EAEDF1" : "#6F7883").child(held && value ? value : off || FIELDS[field])))
         .child(h_flex().items_center()
           // Drawn and inert: nothing can be attached yet.
-          .child(h_flex().flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#8C93A6").child("+"))
+          .child(h_flex().flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#9AA2AD").child("+"))
           .child(div().flex_1())
           .child(text && to ? button.cursor_pointer().on_click((_event, cx) => {
             // Checked again at the click: the text as the field holds it goes to the target it was typed for, still open,
@@ -5204,10 +5649,10 @@ export default class Console extends View {
   }
 
   waiting(text: string, small = ""): NativeElement {
-    return h_flex().items_center().gap(14).mt(20).px(16).py(14).rounded(12).border_1().border_color("#3A4AB8").bg("#151A38")
-      .child(div().flex_none().w(20).text_size(16).text_color("#A9B4FF").frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
+    return h_flex().items_center().gap(14).mt(20).px(16).py(14).rounded(12).border_1().border_color("#6B6CF5").bg("#24254F")
+      .child(div().flex_none().w(20).text_size(16).text_color("#B7B8FF").frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
       .child(v_flex().child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(text))
-        .when(small, (el) => el.child(div().mt(2).text_size(13.5).text_color("#A9B1D6").child(small))));
+        .when(small, (el) => el.child(div().mt(2).text_size(13.5).text_color("#C0C6CF").child(small))));
   }
 
   tone(question: Question): Tone {
@@ -5226,7 +5671,7 @@ export default class Console extends View {
     const current = questions.find((question) => question.id === this.viewing) ?? questions.find((question) => question.answer === undefined);
     const side = (counter: string, lead: string, rows: NativeElement[]) => this.column("LES QUESTIONS DE PILOT", "questions-list", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(counter),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child(lead),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child(lead),
       ...rows,
     ]);
     // Functions, not values: an element is placed once, and each page builds its own.
@@ -5256,11 +5701,11 @@ export default class Console extends View {
       const where = this.pilotTerminalOf(detail);
       return page([
         ...this.heading("LES QUESTIONS", "Pilot vous pose ses questions", "Il les pose dans sa conversation, quelques-unes à la fois, avec une réponse proposée."),
-        h_flex().mt(22).items_center().gap(8).text_size(11.5).text_color("#6F7689")
-          .child(div().w(7).h(7).rounded_full().bg(where ? "#3DD6B0" : "#4A5066"))
+        h_flex().mt(22).items_center().gap(8).text_size(11.5).text_color("#6F7883")
+          .child(div().w(7).h(7).rounded_full().bg(where ? "#4DD4AE" : "#4A515B"))
           .child(`PILOT · MACHINE DE CONTRÔLE${machine ? ` · ${machine.toUpperCase()}` : ""}`),
-        v_flex().mt(18).gap(14).px(18).py(16).rounded(10).border_1().border_color("#2A2F40").bg("#0C0E14")
-          .font_family("JetBrains Mono").text_size(13.5).text_color("#C9CFDB")
+        v_flex().mt(18).gap(14).px(18).py(16).rounded(10).border_1().border_color("#262A33").bg("#0A0C10")
+          .font_family("JetBrains Mono").text_size(13.5).text_color("#C0C6CF")
           .child(where ? "La conversation avec Pilot se tient dans son terminal : ses questions, vos réponses, puis la spec."
             : "Le terminal de Pilot n’est pas encore connu : il apparaît ici dès que sa machine de contrôle tourne.")
           .when(where !== undefined, (el) => el.child(h_flex().child(this.pilotButton(detail, "open-pilot-card")))),
@@ -5289,7 +5734,7 @@ export default class Console extends View {
     // The proposal on screen goes with the validation: the only recorded answer that says it succeeded.
     const validate = (cx: Context) => this.send("questions.validate", { issueKey: key, ...this.onHost(), questionId: current.id }, cx, undefined, undefined, current.proposals.at(-1));
     // A question reopened from the list: keeping its answer goes back where the operator was.
-    const back = () => settled ? undefined : div().id("keep-answer").text_size(13.5).text_color("#A9B4FF")
+    const back = () => settled ? undefined : div().id("keep-answer").text_size(13.5).text_color("#B7B8FF")
       .when(!this.busy(), (el) => el.cursor_pointer().on_click((_event, cx) => {
         this.viewing = "";
         this.clear();
@@ -5303,7 +5748,7 @@ export default class Console extends View {
       ...(said.proposal?.state === "validated" ? [this.kept(back())] : []),
     ]);
     const content = [
-      div().text_size(12).font_semibold().text_color("#A9B4FF").child(`QUESTION ${questions.indexOf(current) + 1} SUR ${total}`),
+      div().text_size(12).font_semibold().text_color("#B7B8FF").child(`QUESTION ${questions.indexOf(current) + 1} SUR ${total}`),
       this.thread(questionThread(current), agent, back),
     ];
     // Nothing can be sent once the spec is written, once the question has its answer (the runtime takes no second one),
@@ -5317,9 +5762,9 @@ export default class Console extends View {
 
   // ---- the spec (mockups 14 to 16, 25) --------------------------------------
   said(text: string): NativeElement {
-    return v_flex().mt(22).px(18).py(16).rounded(12).border_1().border_color("#2A2F40").bg("#161923")
-      .child(div().mb(4).text_size(12).font_semibold().text_color("#5DE3B8").child("PILOT"))
-      .child(div().text_size(15.5).font_medium().text_color("#E6E9F0").child(text));
+    return v_flex().mt(22).px(18).py(16).rounded(12).border_1().border_color("#262A33").bg("#20242D")
+      .child(div().mb(4).text_size(12).font_semibold().text_color("#4DD4AE").child("PILOT"))
+      .child(div().text_size(15.5).font_medium().text_color("#EAEDF1").child(text));
   }
 
   specBody(detail: MissionDetail): NativeElement {
@@ -5338,7 +5783,7 @@ export default class Console extends View {
     })];
     const column = () => this.column("VOS RÉPONSES", "spec-answers", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(questions.length ? `${count}, 1 page` : "Dans sa conversation"),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child(questions.length ? "La spec est écrite d’après elles. À droite de chaque passage : d’où il vient."
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child(questions.length ? "La spec est écrite d’après elles. À droite de chaque passage : d’où il vient."
         : "Pilot a écrit la spec d’après votre conversation, dans son terminal."),
       ...questions.map((question, index) => this.line(this.badge(question, index), question.text, question.answer ?? "", this.tone(question))),
       ...versions,
@@ -5353,18 +5798,18 @@ export default class Console extends View {
     // A change request waits for its version: version 1 answers none, version 2 the first, and so on.
     const pending = !spec.validated && spec.requests.length >= spec.version;
     const document = v_flex().mt(4).opacity(pending ? 0.45 : 1).children(spec.sections.flatMap((section) => [
-      ...(section.title ? [div().mt(22).mb(6).text_size(11.5).font_semibold().text_color("#8C93A6").child(section.title.toUpperCase())] : [div().mt(22)]),
+      ...(section.title ? [div().mt(22).mb(6).text_size(11.5).font_semibold().text_color("#9AA2AD").child(section.title.toUpperCase())] : [div().mt(22)]),
       ...section.passages.map((passage, index) => h_flex().items_start().gap(11).px(10).py(7).rounded(9).border_1()
-        .border_color(passage.changed ? "#8A6B1F" : CLEAR).bg(passage.changed ? "#241F12" : CLEAR).text_size(15).text_color("#E6E9F0")
-        .when(section.passages.length > 1, (el) => el.child(h_flex().flex_none().min_w(22).h(22).mt(1).rounded(6).bg("#262B3A").items_center().justify_center()
-          .text_size(11).font_bold().text_color("#C9CFDB").child(String(index + 1))))
+        .border_color(passage.changed ? "#6B5218" : CLEAR).bg(passage.changed ? "#2A2112" : CLEAR).text_size(15).text_color("#EAEDF1")
+        .when(section.passages.length > 1, (el) => el.child(h_flex().flex_none().min_w(22).h(22).mt(1).rounded(6).bg("#2C3139").items_center().justify_center()
+          .text_size(11).font_bold().text_color("#C0C6CF").child(String(index + 1))))
         .child(div().flex_1().min_w_0().child(passage.text))
-        .when(passage.changed === true, (el) => el.child(h_flex().flex_none().h(19).px(8).rounded(11).bg("#3A2E12").items_center()
-          .text_size(11.5).font_semibold().text_color("#F2C14E").child(`modifié · v${spec.version}`)))
-        .when(passage.source !== "", (el) => el.child(div().flex_none().mt(3).text_size(12).text_color("#6F7689").child(passage.source)))),
+        .when(passage.changed === true, (el) => el.child(h_flex().flex_none().h(19).px(8).rounded(11).bg("#54461F").items_center()
+          .text_size(11.5).font_semibold().text_color("#F1C25B").child(`modifié · v${spec.version}`)))
+        .when(passage.source !== "", (el) => el.child(div().flex_none().mt(3).text_size(12).text_color("#6F7883").child(passage.source)))),
     ]));
     const content = [
-      div().text_size(12).font_semibold().text_color("#A9B4FF").child(`LA SPEC, ÉCRITE PAR PILOT · VERSION ${spec.version}`),
+      div().text_size(12).font_semibold().text_color("#B7B8FF").child(`LA SPEC, ÉCRITE PAR PILOT · VERSION ${spec.version}`),
       div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(detail.title),
       ...(pending ? [this.bubble(spec.requests[spec.requests.length - 1] ?? "", "VOTRE DEMANDE DE CHANGEMENT"),
         this.waiting("Pilot met la spec à jour", "Il vérifie ce que ça change ailleurs, puis réécrit ce qui doit l’être")] : spec.note ? [this.said(spec.note)] : []),
@@ -5382,48 +5827,48 @@ export default class Console extends View {
   ticketCard(ticket: PlanTicket, plan: Plan): NativeElement {
     const launched = plan.launched === true; // a launched plan shows what happened, not a ticket's detail
     const on = !launched && this.ticket === ticket.id;
-    const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(3).border_t_1().border_color("#2A2F40").text_size(12.5).text_color("#A3AABB")
-      .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7689").child(label)).children(lines);
+    const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(3).border_t_1().border_color("#262A33").text_size(12.5).text_color("#B3BAC4")
+      .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7883").child(label)).children(lines);
     const card = v_flex().id(`ticket-${ticket.id}`).flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1()
-      .border_color(on ? "#E6E9ED" : "#2A2F40").bg("#1B1F2B")
+      .border_color(on ? "#E6E9ED" : "#262A33").bg("#1C2029")
       .when(!launched, (el) => el.cursor_pointer().on_click((_event, cx) => {
         this.ticket = on ? "" : ticket.id;
         cx.notify();
       }));
-    const top = h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#8C93A6")
+    const top = h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#9AA2AD")
       .child(div().font_family("JetBrains Mono").child(ticket.key && ticket.key !== ticket.id ? `${ticket.id} · ${ticket.key}` : ticket.id))
       .child(div().flex_1())
-      .when(fixTarget(ticket, plan.tickets) !== undefined, (el) => el.child(div().text_color("#F2C14E").child(`correctif de ${fixTarget(ticket, plan.tickets)}`)))
-      .when(!fixTarget(ticket, plan.tickets) && ticket.after.length > 0, (el) => el.child(div().text_color("#6F7689").child(`après ${ticket.after.join(", ")}`)));
+      .when(fixTarget(ticket, plan.tickets) !== undefined, (el) => el.child(div().text_color("#F1C25B").child(`correctif de ${fixTarget(ticket, plan.tickets)}`)))
+      .when(!fixTarget(ticket, plan.tickets) && ticket.after.length > 0, (el) => el.child(div().text_color("#6F7883").child(`après ${ticket.after.join(", ")}`)));
     const content = [
       div().text_size(15.5).font_semibold().text_color("#ffffff").child(ticket.title),
-      ...(ticket.change ? [div().text_size(13.5).text_color("#C9CFDB").child(ticket.change)] : []),
+      ...(ticket.change ? [div().text_size(13.5).text_color("#C0C6CF").child(ticket.change)] : []),
       ...(ticket.how ? [section("COMMENT", [div().child(ticket.how)])] : []),
       ...(ticket.covers.length ? [section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6)
-        .child(div().flex_none().text_size(10).text_color("#3DD6B0").child("✓")).child(div().flex_1().min_w_0().child(line))))] : []),
+        .child(div().flex_none().text_size(10).text_color("#4DD4AE").child("✓")).child(div().flex_1().min_w_0().child(line))))] : []),
     ];
     // The card takes the height of the board; its text scrolls.
     return card.child(top).child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6).children(content));
   }
 
   /** Test and validation close the plan: drawn like sub-tasks, with a dashed border (`.cd.vq`). */
-  closingCard(sign: string, title: string, text: string, state = "À venir", color: `#${string}` = "#6F7689"): NativeElement {
-    return v_flex().flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_dashed().border_color("#3A4052").bg("#1B1F2B")
-      .child(div().text_size(11).text_color("#A9B4FF").child(sign))
+  closingCard(sign: string, title: string, text: string, state = "À venir", color: `#${string}` = "#6F7883"): NativeElement {
+    return v_flex().flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_dashed().border_color("#3A4049").bg("#1C2029")
+      .child(div().text_size(11).text_color("#B7B8FF").child(sign))
       .child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(title))
       .child(h_flex().items_center().gap(7).text_size(13).font_semibold().text_color(color)
         .child(div().w(8).h(8).rounded_full().border_1().border_color(color)).child(state))
-      .child(div().text_size(13).text_color("#A3AABB").child(text));
+      .child(div().text_size(13).text_color("#B3BAC4").child(text));
   }
 
   /** Test and Validation, as far as the mission has gone. */
   closings(detail?: MissionDetail): NativeElement[] {
     const waiting = detail?.development?.requests.some((request) => request.answer === undefined) ?? false;
     const qa = detail ? qaStatus(detail.stage, detail.qaRuns ?? [], waiting).state : "none";
-    const [test, testColor]: [string, `#${string}`] = qa === "waiting" ? ["Vous attend", "#F2C14E"] : qa === "running" ? ["En cours", "#A9B4FF"] : qa === "ok" ? ["Réussi", "#5DE3B8"] : qa === "ko" ? ["Échec", "#F2C14E"] : ["À venir", "#6F7689"];
+    const [test, testColor]: [string, `#${string}`] = qa === "waiting" ? ["Vous attend", "#F1C25B"] : qa === "running" ? ["En cours", "#B7B8FF"] : qa === "ok" ? ["Réussi", "#4DD4AE"] : qa === "ko" ? ["Échec", "#F1C25B"] : ["À venir", "#6F7883"];
     const delivery = detail?.delivery;
-    const [validation, validationColor]: [string, `#${string}`] = delivery === "human-review" ? ["À vous", "#A9B4FF"] : delivery === "held" ? ["Retenu", "#F2C14E"]
-      : delivery === "pr-review" ? ["Livré", "#5DE3B8"] : detail?.stage === "validate" ? ["Terminé", "#5DE3B8"] : ["À venir", "#6F7689"];
+    const [validation, validationColor]: [string, `#${string}`] = delivery === "human-review" ? ["À vous", "#B7B8FF"] : delivery === "held" ? ["Retenu", "#F1C25B"]
+      : delivery === "pr-review" ? ["Livré", "#4DD4AE"] : detail?.stage === "validate" ? ["Terminé", "#4DD4AE"] : ["À venir", "#6F7883"];
     return [
       this.closingCard("▶", "Test", "La QA du runtime teste le haut de la pile.", test, testColor),
       this.closingCard("✓", "Validation", "Vous relisez, puis vous livrez en PR.", validation, validationColor),
@@ -5510,11 +5955,11 @@ export default class Console extends View {
 
   /** `.dchip`: one executor at work, and what it builds. */
   executorChip(executor: string, doing = ""): NativeElement {
-    return h_flex().h(30).pl(5).pr(10).gap(7).items_center().rounded(9).border_1().border_color("#2A2F40").bg("#161923").text_size(13)
-      .child(h_flex().flex_none().min_w(26).h(20).px(5).rounded(10).border_1().border_color("#7B8CFF").items_center().justify_center()
-        .text_size(11).font_bold().text_color("#C9D0FF").child("E"))
+    return h_flex().h(30).pl(5).pr(10).gap(7).items_center().rounded(9).border_1().border_color("#262A33").bg("#20242D").text_size(13)
+      .child(h_flex().flex_none().min_w(26).h(20).px(5).rounded(10).border_1().border_color("#6B6CF5").items_center().justify_center()
+        .text_size(11).font_bold().text_color("#B7B8FF").child("E"))
       .child(executor)
-      .when(doing, (el) => el.child(div().text_color("#8C93A6").child(doing)));
+      .when(doing, (el) => el.child(div().text_color("#9AA2AD").child(doing)));
   }
 
   /** A mission without sub-tasks, out of Pilot's split: its problems and the retry, or a plain line. */
@@ -5523,8 +5968,8 @@ export default class Console extends View {
     const problems = detail.problems ?? [];
     const retrying = this.retryHeld();
     const drawn = this.here();
-    const retry = h_flex().id("retry").flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#8F6B1E").bg("#3A2E12")
-      .text_size(14.5).font_semibold().text_color("#F2C14E").child(retrying ? "Nouvel essai demandé…" : "Réessayer");
+    const retry = h_flex().id("retry").flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#6B5218").bg("#54461F")
+      .text_size(14.5).font_semibold().text_color("#F1C25B").child(retrying ? "Nouvel essai demandé…" : "Réessayer");
     const blocked = withoutPlan(detail) === "blocked";
     return h_flex().flex_1().min_h_0().gap(14).items_stretch().child(this.conversation("no-plan", [
       ...this.heading("LES SOUS-TÂCHES", blocked ? "Le ticket est bloqué" : "Aucune sous-tâche en cours",
@@ -5548,11 +5993,11 @@ export default class Console extends View {
       const found = plan?.found ?? [];
       const count = found.length === 0 ? "" : found.length === 1 ? " · 1 sous-tâche trouvée" : ` · ${found.length} sous-tâches trouvées`;
       const card = (label: string, title: string, text: string, foot: string, ghost = false) => {
-        const el = v_flex().flex_1().min_w_0().gap(8).p(14).rounded(10).border_1().border_color("#2A2F40").bg(ghost ? CLEAR : "#1B1F2B")
-          .child(div().font_family("JetBrains Mono").text_size(11).text_color("#8C93A6").child(label))
+        const el = v_flex().flex_1().min_w_0().gap(8).p(14).rounded(10).border_1().border_color("#262A33").bg(ghost ? CLEAR : "#1C2029")
+          .child(div().font_family("JetBrains Mono").text_size(11).text_color("#9AA2AD").child(label))
           .when(title, (el) => el.child(div().text_size(15).font_semibold().text_color("#ffffff").child(title)))
-          .when(text, (el) => el.child(div().text_size(13).text_color("#A3AABB").child(text)))
-          .child(div().mt(8).text_size(12.5).text_color("#C9CFDB").child(foot));
+          .when(text, (el) => el.child(div().text_size(13).text_color("#B3BAC4").child(text)))
+          .child(div().mt(8).text_size(12.5).text_color("#C0C6CF").child(foot));
         return ghost ? el.border_dashed() : el;
       };
       return h_flex().flex_1().min_h_0().gap(14).items_stretch()
@@ -5566,7 +6011,7 @@ export default class Console extends View {
         ], this.footer("vous pouvez quitter cette page, Pilot continue · lui parler se fait dans son terminal", this.pilotButton(detail))))
         .child(this.column("EN CE MOMENT", "plan-now", [
           div().px(10).text_size(20).font_semibold().text_color("#ffffff").child("Pilot découpe la spec"),
-          div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Vous pouvez quitter cette page."),
+          div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Vous pouvez quitter cette page."),
           this.label("CE QU’IL FAIT"),
           this.line("✓", "Lit la spec validée", detail.spec ? `version ${detail.spec.version}` : "", "done"),
           this.line("●", "Découpe en sous-tâches", found.length ? `${found.length === 1 ? "1 sous-tâche trouvée" : `${found.length} sous-tâches trouvées`}, il continue` : ""),
@@ -5579,13 +6024,13 @@ export default class Console extends View {
     const name = (id: string) => tickets.find((ticket) => ticket.id === id)?.key ?? `sous-tâche ${id}`;
     const banner = h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1()
       // Launched is a success: green. Ready, it waits for the operator's word: the accent blue.
-      .border_color(launched ? "#2E8F6C" : "#3A4AB8").bg(launched ? "#132823" : "#151A38")
-      .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(launched ? "#1C3A31" : "#1F2756")
-        .text_color(launched ? "#5DE3B8" : "#A9B4FF").font_bold().child("✓"))
+      .border_color(launched ? "#1F5C49" : "#6B6CF5").bg(launched ? "#10271F" : "#24254F")
+      .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(launched ? "#1F3F35" : "#34357A")
+        .text_color(launched ? "#4DD4AE" : "#B7B8FF").font_bold().child("✓"))
       .child(v_flex().flex_1().min_w_0()
         .child(div().text_size(20).font_semibold().text_color("#ffffff").child(
           launched ? `C’est parti : ${tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`}` : `Le découpage est prêt : ${subtasks(tickets.length)}`))
-        .child(div().mt(4).text_size(14).text_color(launched ? "#A9C9BE" : "#A9B1D6").truncate().child(
+        .child(div().mt(4).text_size(14).text_color(launched ? "#C0C6CF" : "#C0C6CF").truncate().child(
           launched ? "Le découpage est figé · la suite se passe dans Développement" : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
       .when(!launched, (el) => el.child(this.pilotButton(detail)));
 
@@ -5596,10 +6041,10 @@ export default class Console extends View {
       .children([...tickets.map((ticket) => this.ticketCard(ticket, plan)), ...this.closings(detail)]);
 
     const chosen = launched ? undefined : tickets.find((ticket) => ticket.id === this.ticket);
-    const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#E6E9F0").child(value);
+    const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
     const right = launched ? this.column("LANCEMENT", "plan-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child("C’est parti"),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Le découpage est approuvé. Le runtime confie chaque sous-tâche prête à un exécuteur libre."),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Le découpage est approuvé. Le runtime confie chaque sous-tâche prête à un exécuteur libre."),
       this.label("CE QUI VIENT DE SE PASSER"),
       this.line("✓", "Spec et découpage approuvés", "avec Pilot", "done"),
       this.line("✓", tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`,
@@ -5617,13 +6062,13 @@ export default class Console extends View {
       ...(chosen.after.length ? [this.label("ATTEND"), ...chosen.after.map((id) => this.line("→", `La sous-tâche ${id}`, tickets.find((ticket) => ticket.id === id)?.title ?? ""))] : []),
     ]) : this.column("LE DÉCOUPAGE", "plan-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(subtasks(tickets.length)),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Écrites par Pilot d’après la spec. Un clic sur une sous-tâche pour la lire."),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Écrites par Pilot d’après la spec. Un clic sur une sous-tâche pour la lire."),
       ...tickets.map((ticket, index) => this.line(String(index + 1), ticket.title, ticket.after.length ? `après ${ticket.after.join(", ")}` : "")),
       ...(plan.advice ? [this.label("CONSEIL"), text(plan.advice)] : []),
     ]);
 
     return v_flex().flex_1().min_h_0().gap(14).child(banner)
-      .child(body([v_flex().flex_1().min_h_0().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#2A2F40").bg("#1B1F2B").child(teamRow).child(board)], right));
+      .child(body([v_flex().flex_1().min_h_0().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#262A33").bg("#1C2029").child(teamRow).child(board)], right));
   }
 
   // ---- the development (mockup develop, states 1dev-01 to 1dev-17; etats/07) --
@@ -5716,14 +6161,14 @@ export default class Console extends View {
       : active.length ? ["blue", SPIN, `En cours : ${who(active[0]!)} ${target(active[0]!) ? `corrige ${target(active[0]!)}` : `construit ${name(active[0]!)}`}`
         + (active.length > 1 ? ` (+${active.length - 1})` : ""), `${count} · ${next}`, null]
       : ["blue", SPIN, count[0]!.toUpperCase() + count.slice(1), next[0]!.toUpperCase() + next.slice(1), null];
-    const [edge, back, disc, ink, soft] = tone === "blue" ? ["#3A4AB8", "#151A38", "#1F2756", "#A9B4FF", "#A9B1D6"] as const
-      : tone === "amber" ? ["#8F6B1E", "#2A220F", "#3A2E12", "#F2C14E", "#D9C9A3"] as const : ["#2E8F6C", "#132823", "#1C3A31", "#5DE3B8", "#A9C9BE"] as const;
+    const [edge, back, disc, ink, soft] = tone === "blue" ? ["#6B6CF5", "#24254F", "#34357A", "#B7B8FF", "#C0C6CF"] as const
+      : tone === "amber" ? ["#6B5218", "#2A2112", "#54461F", "#F1C25B", "#C0C6CF"] as const : ["#1F5C49", "#10271F", "#1F3F35", "#4DD4AE", "#C0C6CF"] as const;
     // Functions: the board, its banner and its column are built only when shown, never for the conversation of a request.
     const banner = () => h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1().border_color(edge).bg(back)
       .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(disc).text_color(ink).font_bold().child(sign === SPIN ? spinner() : sign))
       .child(v_flex().flex_1().min_w_0()
         .child(div().text_size(20).font_semibold().text_color("#ffffff").truncate().child(title))
-        .child(div().mt(4).text_size(14).text_color(this.pageNotice() ? "#F2C14E" : soft).truncate().child(this.pageNotice() || sub)))
+        .child(div().mt(4).text_size(14).text_color(this.pageNotice() ? "#F1C25B" : soft).truncate().child(this.pageNotice() || sub)))
       .children([...buttons, ...(action && !buttons.length ? [action] : [])].map(([id, label, act]) => h_flex().id(id).flex_none().h(46).px(22).items_center().rounded(10).border_1()
         .border_color(edge).bg(disc).text_size(15).font_semibold().text_color(ink).cursor_pointer().on_click((_event, cx) => act(cx)).child(label)));
 
@@ -5737,9 +6182,9 @@ export default class Console extends View {
         const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
         return this.executorChip(one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
       }))
-      .when(atWork.length === 0, (el) => el.child(div().text_size(13).text_color("#8C93A6").child(nobodyAtWork(detail.team))))
+      .when(atWork.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(nobodyAtWork(detail.team))))
       .child(div().flex_1())
-      .when(time > 0, (el) => el.child(h_flex().id("develop-now").h(30).px(11).items_center().rounded(9).border_1().border_color(this.ticket ? "#2A2F40" : "#7B8CFF").bg("#161923")
+      .when(time > 0, (el) => el.child(h_flex().id("develop-now").h(30).px(11).items_center().rounded(9).border_1().border_color(this.ticket ? "#262A33" : "#6B6CF5").bg("#20242D")
         .font_family("JetBrains Mono").text_size(13).text_color("#ffffff").cursor_pointer().on_click((_event, cx) => pick(this.ticket, cx)).child(duration(time))));
 
     // The steps this machine saw (build or fix, with their times); the sub-task's state is the runtime's status.
@@ -5748,46 +6193,46 @@ export default class Console extends View {
       const running = !step.endedAt;
       const holder = run.executor ?? "Un exécuteur";
       const text = step.kind === "fix" ? (running ? `${holder} corrige` : "Correction") : (running ? `${holder} construit` : "Construction");
-      const [mark, color] = running ? ["●", "#7B8CFF"] as const : ["✓", "#3DD6B0"] as const;
-      return h_flex().items_center().gap(7).text_size(12.5).text_color(running ? "#ffffff" : "#C9CFDB")
+      const [mark, color] = running ? ["●", "#6B6CF5"] as const : ["✓", "#4DD4AE"] as const;
+      return h_flex().items_center().gap(7).text_size(12.5).text_color(running ? "#ffffff" : "#C0C6CF")
         .child(div().flex_none().w(12).text_size(10).text_color(color).child(mark)).child(div().flex_1().min_w_0().truncate().child(text))
-        .when(spent(step) > 0, (el) => el.child(div().flex_none().text_color("#8C93A6").child(duration(spent(step)))));
+        .when(spent(step) > 0, (el) => el.child(div().flex_none().text_color("#9AA2AD").child(duration(spent(step)))));
     };
     const card = (ticket: PlanTicket) => {
       const state = held.get(ticket.id)!;
       const run = runOf(ticket);
       const last = run ? work_(run).at(-1) : undefined;
       const on = this.ticket === ticket.id;
-      const [border, fill]: [`#${string}`, `#${string}`] = state === "waiting" ? ["#8F6B1E", "#2A220F"] : state === "done" ? ["#1F5A47", "#14211E"]
-        : state === "todo" ? ["#2A2F40", "#1B1F2B"] : ["#3A4AB8", "#151A38"];
-      const holder: [string, `#${string}`, `#${string}`] = state === "waiting" ? ["Vous", "#F2C14E", "#3A2E12"]
-        : state === "running" ? ["E", "#A9B4FF", "#1F2756"] : state === "done" ? ["✓", "#3DD6B0", "#163028"] : ["●", "#6F7689", CLEAR];
+      const [border, fill]: [`#${string}`, `#${string}`] = state === "waiting" ? ["#6B5218", "#2A2112"] : state === "done" ? ["#1F5C49", "#10271F"]
+        : state === "todo" ? ["#262A33", "#1C2029"] : ["#6B6CF5", "#24254F"];
+      const holder: [string, `#${string}`, `#${string}`] = state === "waiting" ? ["Vous", "#F1C25B", "#54461F"]
+        : state === "running" ? ["E", "#B7B8FF", "#34357A"] : state === "done" ? ["✓", "#4DD4AE", "#10271F"] : ["●", "#6F7883", CLEAR];
       const total = run ? work_(run).reduce((sum, step) => sum + spent(step), 0) : 0;
       const shown = state === "done" ? total : state === "running" && last ? spent(last) : 0;
-      const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(4).border_t_1().border_color("#2A2F40")
-        .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7689").child(label)).children(lines);
+      const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(4).border_t_1().border_color("#262A33")
+        .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7883").child(label)).children(lines);
       return v_flex().id(`ticket-${ticket.id}`).flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_color(on ? "#E6E9ED" : border).bg(fill)
         .cursor_pointer().on_click((_event, cx) => pick(ticket.id, cx))
-        .child(h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#8C93A6")
+        .child(h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#9AA2AD")
           .child(div().font_family("JetBrains Mono").child(ticket.key && ticket.key !== ticket.id ? `${ticket.id} · ${ticket.key}` : ticket.id)).child(div().flex_1())
-          .when(target(ticket) !== undefined, (el) => el.child(div().text_color("#F2C14E").child(`correctif de ${target(ticket)}`)))
-          .when(!target(ticket) && ticket.after.length > 0 && state === "todo", (el) => el.child(div().text_color("#6F7689").child(`après ${ticket.after.join(", ")}`))))
+          .when(target(ticket) !== undefined, (el) => el.child(div().text_color("#F1C25B").child(`correctif de ${target(ticket)}`)))
+          .when(!target(ticket) && ticket.after.length > 0 && state === "todo", (el) => el.child(div().text_color("#6F7883").child(`après ${ticket.after.join(", ")}`))))
         .child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(ticket.title))
         .child(h_flex().flex_none().items_center().gap(7).text_size(13).font_semibold().text_color(holder[1])
           .child(h_flex().flex_none().min_w(20).h(18).px(5).rounded(9).bg(holder[2]).items_center().justify_center().text_size(10.5).child(holder[0]))
           .child(div().flex_1().child(state === "running" && run?.executor ? `${run.executor} ${target(ticket) ? "corrige" : "construit"}`
             : doing[state].replace(/^./, (first) => first.toUpperCase())))
-          .when(shown > 0, (el) => el.child(div().font_normal().text_color("#8C93A6").child(duration(shown)))))
+          .when(shown > 0, (el) => el.child(div().font_normal().text_color("#9AA2AD").child(duration(shown)))))
         .child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6)
           .when(run !== undefined && work_(run).length > 0, (el) => el.child(section("ÉTAPES", work_(run!).map((step) => stepLine(run!, step)))))
-          .when(ticket.change !== "", (el) => el.child(div().mt(run ? 6 : 0).text_size(13.5).text_color("#C9CFDB").child(ticket.change)))
-          .when(ticket.covers.length > 0, (el) => el.child(section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6).text_size(12.5).text_color("#A3AABB")
-            .child(div().flex_none().text_size(10).text_color("#3DD6B0").child("✓")).child(div().flex_1().min_w_0().child(line)))))));
+          .when(ticket.change !== "", (el) => el.child(div().mt(run ? 6 : 0).text_size(13.5).text_color("#C0C6CF").child(ticket.change)))
+          .when(ticket.covers.length > 0, (el) => el.child(section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6).text_size(12.5).text_color("#B3BAC4")
+            .child(div().flex_none().text_size(10).text_color("#4DD4AE").child("✓")).child(div().flex_1().min_w_0().child(line)))))));
     };
     const board = () => h_flex().id("develop-board").flex_1().min_h_0().overflow_x_scrollbar().items_stretch().gap(12)
       .children([...tickets.map(card), ...this.closings(detail)]);
 
-    const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#E6E9F0").child(value);
+    const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
     const sent = shown !== undefined && writeState(writes(), this.answerKey({ kind: "request", id: shown.id }), Date.now()) === "sending";
     // `typed`: the text comes from the field; a button's choice leaves a draft in place until the engine accepts it.
     const answer = (request: Request, said: string, cx: Context, typed?: DraftTarget) => {
@@ -5802,7 +6247,7 @@ export default class Console extends View {
       const run = runOf(chosen);
       return this.column(`SOUS-TÂCHE ${tickets.indexOf(chosen) + 1} SUR ${tickets.length}`, "develop-side", [
         div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(chosen.title),
-        div().px(10).mt(6).text_size(13.5).text_color("#8C93A6").child([doing[held.get(chosen.id)!], target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
+        div().px(10).mt(6).text_size(13.5).text_color("#9AA2AD").child([doing[held.get(chosen.id)!], target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
         ...(chosen.change ? [this.label("CE QUE ÇA CHANGE"), text(chosen.change)] : []),
         ...(chosen.how ? [this.label("COMMENT"), text(chosen.how)] : []),
         ...(run?.executor ? [this.label("TENUE PAR"), this.line("E", run.executor, "un exécuteur du runtime")] : []),
@@ -5826,7 +6271,7 @@ export default class Console extends View {
       const answered = requests.filter((request) => request.answer !== undefined);
       return this.column("EN CE MOMENT", "develop-side", [
         div().px(10).font_family("JetBrains Mono").text_size(26).font_medium().text_color("#ffffff").child(duration(time)),
-        div().px(10).mt(4).text_size(13.5).text_color("#8C93A6").child(`temps passé · ${count}`),
+        div().px(10).mt(4).text_size(13.5).text_color("#9AA2AD").child(`temps passé · ${count}`),
         ...(detail.problems?.length ? [this.label("BLOCAGES"), ...detail.problems.map((one) =>
           this.line("!", one.text, one.retryAt ? `prochain essai à ${hour(one.retryAt)}` : "aucun nouvel essai prévu", "fixed"))] : []),
         this.label("QUI TRAVAILLE"),
@@ -5836,7 +6281,7 @@ export default class Console extends View {
         }) : detail.team === "unavailable" ? [this.line("!", nobodyAtWork(detail.team), "qui tient chaque sous-tâche n’est pas connu", "fixed")]
         : [this.line("○", nobodyAtWork(detail.team), accepted === tickets.length ? "toutes les sous-tâches sont terminées" : next)]),
         ...(events.length ? [this.label("ACTIVITÉ RÉCENTE"), ...events.map((event) => h_flex().px(10).py(4).gap(12).text_size(13.5)
-          .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#8C93A6").child(hour(event.at))).child(div().flex_1().min_w_0().child(event.text)))] : []),
+          .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#9AA2AD").child(hour(event.at))).child(div().flex_1().min_w_0().child(event.text)))] : []),
         ...(answered.length ? [this.label("VOS RÉPONSES"), ...answered.map((request) => this.line("✓", request.answer!, request.text, "done")
           .id(`answered-${request.id}`).cursor_pointer().on_click((_event, cx) => {
             this.asked = request.id; // read the exchange again as a conversation
@@ -5863,12 +6308,12 @@ export default class Console extends View {
       const others = answered ? [] : shown.choices.slice(1);
       const heldHere = this.held({ kind: "request", id: shown.id }); // an answer to it on its way or unknown: no other
       // Kept from the previous screen, absent from the mockup: the other proposed answers, each chosen in one click.
-      const other = (choice: string, index: number) => v_flex().mt(14).px(16).py(14).rounded(12).border_1().border_color("#2A2F40").bg("#161923")
-        .child(div().mb(4).text_size(12).font_semibold().text_color("#8C93A6").child("AUTRE RÉPONSE POSSIBLE"))
+      const other = (choice: string, index: number) => v_flex().mt(14).px(16).py(14).rounded(12).border_1().border_color("#262A33").bg("#20242D")
+        .child(div().mb(4).text_size(12).font_semibold().text_color("#9AA2AD").child("AUTRE RÉPONSE POSSIBLE"))
         .child(h_flex().items_center().gap(12)
-          .child(div().flex_1().min_w_0().text_size(15).text_color("#E6E9F0").child(choice))
-          .child(h_flex().id(`choice-${index + 1}`).flex_none().h(34).px(13).items_center().rounded(9).border_1().border_color("#363C50")
-            .text_size(14).font_semibold().text_color(this.busy() || heldHere ? "#6F7689" : "#A3AABB")
+          .child(div().flex_1().min_w_0().text_size(15).text_color("#EAEDF1").child(choice))
+          .child(h_flex().id(`choice-${index + 1}`).flex_none().h(34).px(13).items_center().rounded(9).border_1().border_color("#3A4049")
+            .text_size(14).font_semibold().text_color(this.busy() || heldHere ? "#6F7883" : "#B3BAC4")
             .when(!this.busy() && !heldHere, (el) => el.cursor_pointer().on_click((_event, cx) => answer(shown, choice, cx))).child("Choisir")));
       const agent = (said: AgentSaid) => this.agentMessage(NAMES[shown.from], [
         ...this.saying(said),
@@ -5891,11 +6336,11 @@ export default class Console extends View {
       const meanwhile = tickets.filter((candidate) => candidate !== ticket && held.get(candidate.id) !== "todo");
       const list = this.column("LES DEMANDES DES AGENTS", "develop-side", [
         div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(opened.length === 0 ? "Aucune demande ouverte" : opened.length === 1 ? "1 demande ouverte" : `${opened.length} demandes ouvertes`),
-        div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Un exécuteur bloqué vous pose sa question, avec la réponse qu’il recommande. Un clic pour la lire."),
+        div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Un exécuteur bloqué vous pose sa question, avec la réponse qu’il recommande. Un clic pour la lire."),
         ...this.answerHolds(requests, shown),
         // A blocking problem stays at hand from the conversation too.
         ...(problem ? [this.label("BLOCAGE"), this.line("!", problem.text, problem.retryAt ? `prochain essai à ${hour(problem.retryAt)}` : "aucun nouvel essai prévu", "fixed"),
-          ...(retrying || this.busy() ? [] : [div().id("retry-from-conversation").px(10).py(4).text_size(13).text_color("#F2C14E").cursor_pointer()
+          ...(retrying || this.busy() ? [] : [div().id("retry-from-conversation").px(10).py(4).text_size(13).text_color("#F1C25B").cursor_pointer()
             .on_click((_event, cx) => this.retry(key, cx, drawn)).child("Réessayer")]), ...this.retryWayOut()] : []),
         ...opened.map((request, index) => row(request, String(index + 1), "todo")),
         ...(done.length ? [this.label("VOS RÉPONSES"), ...done.map((request) => row(request, "✓", "done"))] : []),
@@ -5904,13 +6349,13 @@ export default class Console extends View {
           return this.line(state === "done" ? "✓" : "●", `${name(candidate)} ${doing[state]}`, state === "done" ? label(candidate) : runOf(candidate)?.executor ?? "",
             state === "done" ? "done" : "todo").id(`meanwhile-${candidate.id}`).cursor_pointer().on_click((_event, cx) => pick(candidate.id, cx));
         })] : []),
-        div().id("see-board").px(10).mt(16).py(4).text_size(13).text_color("#A9B4FF").cursor_pointer()
+        div().id("see-board").px(10).mt(16).py(4).text_size(13).text_color("#B7B8FF").cursor_pointer()
           .on_click((_event, cx) => {
             this.away = true; // the board and the page's column; "Répondre" in the banner brings the conversation back
             this.ticket = "";
             cx.notify();
           }).child(page === "test" ? "Voir le tableau et le rapport de test" : "Voir le tableau des sous-tâches"),
-        div().px(10).mt(8).mb(8).text_size(13).text_color("#8C93A6").child("Votre réponse arrive une seule fois dans le terminal de l’agent."),
+        div().px(10).mt(8).mb(8).text_size(13).text_color("#9AA2AD").child("Votre réponse arrive une seule fois dans le terminal de l’agent."),
       ]);
       // An answered request is read-only: the runtime takes no second answer.
       // A draft still in the field stays shown under a request answered meanwhile (by someone else): never lost.
@@ -5921,7 +6366,7 @@ export default class Console extends View {
         }, sent ? "Envoi de votre réponse…" : "");
       return h_flex().flex_1().min_h_0().gap(14).items_stretch()
         .child(this.conversation("request", [
-          div().text_size(12).font_semibold().text_color("#A9B4FF").child(`DEMANDE ${ASKERS[shown.from].toUpperCase()}${ticket ? ` · ${name(ticket)}` : ""}`),
+          div().text_size(12).font_semibold().text_color("#B7B8FF").child(`DEMANDE ${ASKERS[shown.from].toUpperCase()}${ticket ? ` · ${name(ticket)}` : ""}`),
           this.thread(requestThread(shown), agent),
         ], bottom))
         .child(list);
@@ -5929,16 +6374,16 @@ export default class Console extends View {
 
     // A text of the runtime, shown as it is: never cut into fields.
     const verbatim = (label: string, value: string) => [
-      div().px(10).mt(8).text_size(11.5).font_semibold().text_color("#6F7689").child(label),
-      div().mx(10).mt(4).px(12).py(10).rounded(8).border_1().border_color("#2A2F40").bg("#0C0E14")
-        .font_family("JetBrains Mono").text_size(12.5).text_color("#C9CFDB").child(value),
+      div().px(10).mt(8).text_size(11.5).font_semibold().text_color("#6F7883").child(label),
+      div().mx(10).mt(4).px(12).py(10).rounded(8).border_1().border_color("#262A33").bg("#0A0C10")
+        .font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(value),
     ];
     // The passes, then the fixes: the runtime does not say which pass asked for which fix, so the page does not either.
     const fixes = fixesOf(tickets);
     const testColumn = () => this.column("TEST", "test-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(qa.state === "waiting" ? "Le test attend votre réponse" : qa.state === "running" ? `${ordinal(qa.pass)} passage en cours`
         : qa.state === "ok" ? "Test réussi" : qa.state === "ko" ? "Test en échec" : "Pas encore de test"),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child("Le runtime teste le haut de la pile, passage après passage."),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Le runtime teste le haut de la pile, passage après passage."),
       ...runs.flatMap((pass, index) => [
         this.label(`${ordinal(index + 1).toUpperCase()} PASSAGE · ${pass.verdict === "ok" ? "RÉUSSI" : pass.verdict === "ko" ? "ÉCHEC" : "VERDICT ATTENDU"} · ${hour(pass.at)}`),
         ...(pass.report ? verbatim("CE QUE LA QA A ÉCRIT", pass.report) : []),
@@ -5954,13 +6399,13 @@ export default class Console extends View {
     // The two gestures, apart: reading first, then delivering.
     const gesture = (id: Gesture, text: string, on: boolean) => {
       const button = h_flex().id(`deliver-${id}`).flex_none().h(36).px(16).items_center().rounded(10).border_1().text_size(14).font_semibold()
-        .border_color(on ? "#2FA37A" : "#2A2F40").bg(on ? "#1F7A5C" : "#1B1F2B").text_color(on ? "#ffffff" : "#8C93A6").child(text);
+        .border_color(on ? "#4DD4AE" : "#262A33").bg(on ? "#224C43" : "#1C2029").text_color(on ? "#ffffff" : "#9AA2AD").child(text);
       return on ? button.cursor_pointer().on_click((_event, cx) => this.deliver(id, detail, cx)) : button;
     };
     const validateColumn = () => this.column("VALIDATION", "validate-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(detail.delivery === "held" ? "Retenu" : detail.delivery === "human-review" ? "Prêt à relire"
         : detail.delivery === "pr-review" ? "Livré" : detail.stage === "validate" ? "Terminé" : "Après le test"),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#8C93A6").child(detail.delivery === "held"
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child(detail.delivery === "held"
         ? "Le test a échoué et le runtime ne le relance plus : décidez avec Pilot, dans son terminal."
         : detail.delivery || detail.stage === "validate" ? "Le test est passé. La suite est à vous : relire, livrer, fusionner."
         : "Elle vient quand le test est passé : rien n’est livré sans vous."),
@@ -5976,14 +6421,14 @@ export default class Console extends View {
           .child(gesture("preview", delivery.starting === "preview" ? "Voir…" : "Voir", previewable && !delivery.starting))
           .child(gesture("fetch", delivery.starting === "fetch" ? "Relire…" : "Relire", readable && !delivery.starting))
           .child(gesture("ship", delivery.starting === "ship" ? "Livrer…" : "Livrer", shippable && !delivery.starting)),
-        div().px(10).mt(8).text_size(12.5).text_color(delivery.error ? "#F2C14E" : "#8C93A6").child(delivery.error
+        div().px(10).mt(8).text_size(12.5).text_color(delivery.error ? "#F1C25B" : "#9AA2AD").child(delivery.error
           ?? (shippable ? "Relisez d’abord : « Relire » met les branches dans votre clone. « Livrer » vous demande de confirmer dans le terminal avant de signer."
             : this.freshStage(detail) !== "validate" ? "Le ticket a quitté la validation : rien à livrer pour l’instant."
             : detail.delivery === "held" ? "Ticket retenu : voyez avec Pilot, dans son terminal. Rien ne se livre d’ici."
             : detail.delivery === "pr-review" ? "Déjà livré : les PR attendent votre fusion sur GitHub."
             : "Livrer attend une page à jour : la console relit le ticket.")),
         // The commands the buttons run, to copy when they cannot.
-        div().px(10).mt(4).text_size(12.5).text_color("#8C93A6").child(detail.deliveryCommands.preview
+        div().px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(detail.deliveryCommands.preview
           ? "« Voir » relit, lance le projet sur votre Mac, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance."
           : "« Voir » est grisé : votre clone de ce dépôt n’est pas un projet web (ni index.html, ni framework web), rien à lancer."),
         ...verbatim("LES COMMANDES, À COPIER AU BESOIN", [detail.deliveryCommands.fetch, detail.deliveryCommands.preview, detail.deliveryCommands.ship]
@@ -5992,10 +6437,10 @@ export default class Console extends View {
       this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
       ...implementations.map((ticket) => {
         const pr = runOf(ticket)?.pr;
-        return h_flex().items_center().gap(10).px(10).py(7).text_size(13.5).text_color("#C9CFDB")
+        return h_flex().items_center().gap(10).px(10).py(7).text_size(13.5).text_color("#C0C6CF")
           .child(div().flex_none().font_semibold().text_color("#ffffff").child(name(ticket)))
           .child(div().flex_1().min_w_0().truncate().child(ticket.title))
-          .child(div().flex_none().text_size(12).text_color("#8C93A6").child(pr ? `PR #${pr.number}` : "à livrer"));
+          .child(div().flex_none().text_size(12).text_color("#9AA2AD").child(pr ? `PR #${pr.number}` : "à livrer"));
       }),
     ]);
     const column = () => chosen ? side() : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();
@@ -6005,7 +6450,7 @@ export default class Console extends View {
       // The answers the ledger keeps for this ticket, out of any prompt here: never out of reach.
       .children(this.answerHolds(requests, undefined))
       .child(h_flex().flex_1().min_h_0().gap(14).items_stretch()
-        .child(v_flex().flex_1().min_w_0().h_full().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#2A2F40").bg("#1B1F2B").child(row()).child(board()))
+        .child(v_flex().flex_1().min_w_0().h_full().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#262A33").bg("#1C2029").child(row()).child(board()))
         .child(column()));
   }
 
@@ -6032,21 +6477,21 @@ export default class Console extends View {
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
     const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined), this.closeControl(key, this.requestedHost, issue))
       : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
-    const note = (text: string, color: `#${string}` = "#8C93A6") => this.card().px(24).py(22).child(this.note(text, color));
+    const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
     if (created && tab !== "request") {
       // The questions and the spec are local: they never wait for the tracker.
       const detail = this.detail;
       // A refresh that failed over an older reading: say the page shows the last state known, not the current one.
-      const stale = detail && (this.detailError || detail.stale) ? [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#8F6B1E").bg("#2A220F")
-        .text_size(13.5).text_color("#F2C14E").child(this.detailError ? `Données non actualisées : ${this.detailError} · la page montre le dernier état lu.`
+      const stale = detail && (this.detailError || detail.stale) ? [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
+        .text_size(13.5).text_color("#F1C25B").child(this.detailError ? `Données non actualisées : ${this.detailError} · la page montre le dernier état lu.`
           : "Votre réponse est enregistrée, mais le reste de la page date d’avant elle : la console relit le ticket.")] : [];
-      return [header, this.steps(true, tab), ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F2C14E" : "#8C93A6")
+      return [header, this.steps(true, tab), ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
         // Without sub-tasks (none yet, or all cancelled) the board has nothing to show: the mission says why.
         : (tab === "develop" || tab === "test" || tab === "validate") && !detail.plan?.tickets.length ? this.noPlanBody(detail)
         : tab === "test" || tab === "validate" ? this.developBody(detail, tab)
         : tab === "develop" ? this.developBody(detail) : tab === "plan" ? this.planBody(detail) : tab === "spec" ? this.specBody(detail) : this.questionsBody(detail)];
     }
-    if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F2C14E" : "#8C93A6")];
+    if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F1C25B" : "#9AA2AD")];
     return [header, this.steps(created), this.requestBody(issue, created)];
   }
 
@@ -6059,19 +6504,19 @@ export default class Console extends View {
     const mine = this.closing && this.closing.key === key && this.closing.host === host ? this.closing : null;
     const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
-        .border_color(warn ? "#8F6B1E" : "#2A2F40").bg(warn ? "#3A2E12" : "#161923").text_size(13.5).font_semibold()
-        .text_color(warn ? "#F2C14E" : "#C9CFDB").child(label);
+        .border_color(warn ? "#6B5218" : "#262A33").bg(warn ? "#54461F" : "#20242D").text_size(13.5).font_semibold()
+        .text_color(warn ? "#F1C25B" : "#C0C6CF").child(label);
       return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
     };
     if (mine?.phase === "sending") return h_flex().flex_none().child(button("ticket-close", "Fermeture…", false));
     if (mine?.phase === "confirm") {
       return h_flex().flex_none().items_center().gap(8)
-        .child(div().text_size(13).text_color("#D9C9A3").child(`Clore ${key} ? Il passe à « Annulé », ses branches restent.`))
+        .child(div().text_size(13).text_color("#C0C6CF").child(`Clore ${key} ? Il passe à « Annulé », ses branches restent.`))
         .child(button("ticket-close-confirm", "Oui, clore", true, (cx) => this.closeTicket(key, host, cx)))
         .child(button("ticket-close-keep", "Non", false, (cx) => { this.closing = null; cx.notify(); }));
     }
     return h_flex().flex_none().items_center().gap(10)
-      .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F2C14E").truncate().child(this.closeError)))
+      .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.closeError)))
       .child(button("ticket-close", "Close", false, (cx) => { this.closing = { key, host, phase: "confirm" }; this.closeError = ""; cx.notify(); }));
   }
 
@@ -6107,22 +6552,27 @@ export default class Console extends View {
     if ((this.part === "pilot-chat" || this.part === "pilot-composer") && this.pilotTalk) {
       this.drawnTalk = { host: this.pilotTalk.host ?? "", conversation: this.pilotTalk.conversation ?? null };
     }
-    this.syncFields();
+    // The rail and the side menu only draw what the page copy told: they never touch the ledger nor the texts kept.
+    if (this.part === "rail") {
+      this.adopt();
+      return h_flex().id("console-rail-block").size_full().bg("#0A0C10").text_color("#EAEDF1").child(this.rail());
+    }
     if (this.part === "nav") {
       this.adopt();
-      return h_flex().id("console-nav").size_full().bg("#151821").text_color("#E6E9F0").text_size(14).child(this.sidebar());
+      return h_flex().id("console-nav").size_full().bg("#161920").text_color("#EAEDF1").text_size(14).child(this.sidebar());
     }
-    if (this.part === "tabs") return h_flex().id("console-tabs").size_full().bg("#0F1218").text_color("#E6E9F0").child(this.tabStrip());
+    this.syncFields();
+    if (this.part === "tabs") return h_flex().id("console-tabs").size_full().bg("#0C0E12").text_color("#EAEDF1").child(this.tabStrip());
     if (this.part === "pilot-composer") return this.pilotComposer();
     if (this.part === "pilot-chat") return this.pilotChat();
     if (this.part === "pilot-menu") return this.pilotMenuView();
     if (this.part === "pilot-head") {
       // The header of Pilot's page, as the Issues page's: the square icon, "Pilote", the project and its control machine.
       const state = shared("console.state") as ConsoleState | undefined;
-      return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#12151D").text_color("#E6E9F0").text_size(14)
+      return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#0F1115").text_color("#EAEDF1").text_size(14)
         .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
-    const page = this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage() : this.developmentPage();
+    const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage() : this.developmentPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);
@@ -6131,9 +6581,10 @@ export default class Console extends View {
       // At a launch, while Pilot's terminal is awaited (`console.start`): a waiting page rather than the Issues,
       // which Pilot's page replaces in a few seconds.
       if (shared("console.start") === "pilot") return this.pilotStartPage();
-      return v_flex().id("console-page").size_full().bg("#12151D").text_color("#E6E9F0").text_size(14).child(body);
+      return v_flex().id("console-page").size_full().bg("#0F1115").text_color("#EAEDF1").text_size(14).child(body);
     }
-    return h_flex().id("console").size_full().bg("#12151D").text_color("#E6E9F0").text_size(14)
+    return h_flex().id("console").size_full().bg("#0F1115").text_color("#EAEDF1").text_size(14)
+      .child(this.rail())
       .child(this.sidebar())
       .child(v_flex().flex_1().min_w_0().h_full().child(this.tabStrip()).child(body));
   }

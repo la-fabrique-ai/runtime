@@ -2,7 +2,7 @@
 // types stripped, one layout that shows the Console window and tells
 // it how to run the engine. The layout is then the one the app opens on.
 // Run as a script (launch.sh runs it before each start), or called by forge init.
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,19 +26,21 @@ export function installScreens(home: string): void {
   mkdirSync(join(home, "layouts"), { recursive: true }); // before the first copy: an install is whole or says why
   writeFileSync(join(mod, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "main.ts"), "utf8")));
   copyFileSync(join(source, "mod.json"), join(mod, "mod.json"));
+  cpSync(join(source, "icons"), join(mod, "icons"), { recursive: true }); // the side menu's pictos
   // The bar of the window in which the console shows a terminal (Pilot's, the one that delivers).
   const bar = join(home, "mods", "console-bar");
   mkdirSync(bar, { recursive: true });
   writeFileSync(join(bar, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "bar", "main.ts"), "utf8")));
   copyFileSync(join(source, "bar", "mod.json"), join(bar, "mod.json"));
 
-  // The side menu, the tab strip and the page area, each a copy of the console (`part`). The page area is a stack: the
+  // The servers' rail, the side menu, the tab strip and the page area, each a copy of the console (`part`). The page area is a stack: the
   // console's page, and Pilot's terminal, added by the console itself when the operator opens Pilot's tab. Keep these
   // ids and props as `consoleLayout()` in screen/main.ts builds them: a copy whose props change starts over.
   const engine = join(import.meta.dirname, "engine.sh");
   const block = (id: string, part: string, size?: number) => ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part } } });
   const layout = {
-    id: "root", type: "row", theme: CONSOLE_THEME, background: "#12151D", resizable: false, terminal_padding: [8, 8], children: [
+    id: "root", type: "row", theme: CONSOLE_THEME, background: "#0F1115", resizable: false, terminal_padding: [8, 8], children: [
+      block("console-rail", "rail", 64),
       block("console-nav", "nav", 248),
       { id: "console-main", type: "column", resizable: false, children: [
         block("console-tabs", "tabs", 44),
