@@ -90,6 +90,11 @@ drop out of the mission list until forge reports it in preparation.
 
 ## Follow a ticket
 
+The open ticket is the selected entry of the side menu, under its project.
+The tab strip starts with **PILOT**, always first, then the console's own
+page: its tab shows the open ticket's ID (or **ISSUES**, **DEVELOPMENT**).
+The browsers come after it. Click a tab to switch between the ticket, the Pilot and each browser.
+
 | Step | What you can do |
 |---|---|
 | Request | Open an existing ticket in **Issues**. Read its description and validate the request to hand it to the Pilot. Give the Pilot any extra details in its terminal. |
@@ -130,6 +135,31 @@ by fetch. Return to the console and choose **Livrer** when you are ready
 to sign, push and open the pull requests. This opens a terminal running
 `forge ship <ticket> --host <host>`. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
+
+**See the result.** Before them, **Voir** opens a visible terminal running
+`forge preview <ticket> --host <host>`. It fetches like **Relire**, then puts
+the top of the ticket's stack in a worktree of its own, under
+`~/.local/share/agent-forge/previews/`, so your clone's working tree does not
+move. The terminal opens in a window over the console, and the window goes by
+itself once the server's page is in the browser. The click is your yes: the code
+comes from the agents and runs on your Mac with your rights (run by hand,
+`forge preview` asks first; `--yes` skips the question). It installs the
+dependencies (pnpm, yarn, bun or npm, from the lockfile) and runs the
+project's `dev` script (or `start`). The first local address the server prints
+opens in a tab of the console's browser, which the console then shows. The server runs as long as its
+terminal does. A ticket has one preview at a time: clicking **Voir** again
+ends the previous terminal and its server, then starts afresh on the ticket's
+latest code. Run by hand, `forge preview` stops the previous server
+of the same ticket too (it keeps its process group beside the worktree).
+
+**Voir** is greyed when your clone of the ticket's repository is not a web
+project. A web project has a `dev` or `start` script in its `package.json`
+together with an `index.html` at its root or a web framework, bundler or HTTP
+server among its dependencies (Next, Vite, Nuxt, Astro, SvelteKit, Express and
+the like). An `index.html` without a script counts too: `forge preview` then
+serves the folder as static files on `127.0.0.1`, with no question, since none
+of the project's code runs. The console reads your clone's working tree;
+`forge preview` checks again on the ticket's code.
 
 ## Show the app or a mockup in the browser
 

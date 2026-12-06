@@ -82,6 +82,9 @@ Ship
   fetch [<ticket>] [--json] [--host <name>]
                                     Fetch the agents' branches into this clone and list the sub-tasks (with a
                                     ticket, its stack; --json: its clone and the two commits of its stack)
+  preview <ticket> [--yes] [--host <name>]
+                                    Fetch a ticket, put the top of its stack in a worktree apart from the clone, then,
+                                    after a yes (--yes: no question), run its web project here and show it in the console
   ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
                                     sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
   comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
