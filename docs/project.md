@@ -169,6 +169,171 @@ The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
 to a user of the container and is readable by all (`0644`): you read it, and
 back it up, with the folder.
 
+### Import tasks from Le Studio
+
+A host with Markdown tickets can import tasks from one Studio backlog. The
+orchestrator checks at startup and polls again 20 seconds after each completed
+pass. Each direct child of the selected epic whose type is `tache` and whose
+status category is `todo` or `in_progress` becomes one `todo` ticket. This
+includes existing features and bugs. Tasks under other parents and tasks
+already in the `done` category are skipped silently. Moving or completing a
+task after import leaves its forge ticket at its current status.
+
+The Pilot reads imported titles and descriptions when preparing work. Give
+write access to this backlog to people you trust to supply that material.
+The ticket takes its title and description from Studio and its repository
+from the configuration. Studio priorities 4, 3, 2, 1 map
+to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
+
+1. On your computer, set `host` to the SSH alias shown by `forge hosts`. Use a
+   Studio token with the write scope. Its owner needs permission to read the backlog,
+   comment on tasks and transition their status. A read-only token still imports
+   tasks and leaves publications pending. This example transfers the
+   token over SSH to a private file owned by the forge user on that host.
+   The token directory must also belong to that user and have mode 0700.
+   Keep it outside every directory mounted in a container. On an existing
+   control, its ticket mount must match `project.tickets.base` before activation.
+
+   ```sh
+   host=forge-local
+   ssh "$host" 'set -eu
+     dir="$HOME/.config/studio-example"
+     install -d -m 0700 "$dir"
+     tmp=$(mktemp "$dir/.api-token.XXXXXX")
+     trap '\''rm -f "$tmp"'\'' EXIT
+     cat > "$tmp"
+     chmod 0600 "$tmp"
+     mv -f "$tmp" "$dir/api-token"' < ~/.config/studio-example/api-token
+   ```
+
+2. Edit `~/.config/agent-forge/config.json` as that user on the host. In
+   `project.repositories`, find the local name whose `repo` is
+   `owner/repo`. The example assumes it is `demo`. Add this
+   member inside the existing `project.tickets` object. Keep its `base` and
+   `prefix` if set. This setting requires the Markdown base and is mutually
+   exclusive with `project.tickets.adapter`.
+
+   ```json
+   "studio": {
+     "origin": "https://studio.example",
+     "backlog": "PLAN",
+     "epic": "PLAN-2",
+     "repository": "demo",
+     "credential": "~/.config/studio-example/api-token"
+   }
+   ```
+
+3. From your computer, run `forge team up --host "$host"`. The host needs a
+   version of forge that includes the bridge. Converge installs the token
+   in the control container for `forge-orch` (file 0600, directory 0700).
+   The control must be able to reach the configured origin over HTTPS. The
+   project's strict egress setting applies to its executors.
+
+4. Run `forge tickets --host "$host"` on your computer. Under normal network
+   conditions a task added under `PLAN-2` appears within a minute. Its branch
+   comes from the repository's base on the host. The list also reports
+   identity mismatches, unreadable eligible tasks, access failures, an
+   unavailable base or a Studio quota. A quota diagnostic gives the wait in
+   seconds. After at most one hour the import retries the interrupted request.
+   A scan stops and reports a pagination problem after 1,000 pages if more remain.
+
+To rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
+`studio` member and repeat step 3. This removes the control container's
+credential. Existing Markdown tickets retain their provenance. Back up the
+whole ticket base, including the hidden import receipts. If a receipt is
+missing, forge rebuilds it from the ticket's provenance and preserves local
+edits. If a ticket belongs to a different Studio origin, import stops for the
+whole base. Restore the corresponding origin or select a separate Markdown
+base for the new origin. [Ticket files and provenance](tickets.md#studio-provenance)
+
+#### What appears on the Studio task
+
+Open an imported task in the Studio to follow the Runtime. The background poller adds comments for each phase, request and answer revision it observes in the Markdown ticket.
+The answer names the request and its revision and quotes the question.
+A closing comment says whether the work was delivered or abandoned and lists
+the recorded forge branches and GitHub pull requests that can be shared.
+
+| Forge status | Studio category |
+| --- | --- |
+| `todo` | `todo` |
+| `spec`, `dev`, `qa`, `human-review`, `pr-review` | `in_progress` |
+| `done`, `cancelled` | `done` |
+
+On first observation an open ticket gets a comment with its current phase.
+Runtime preserves the Studio status, even if forge has already moved past
+`todo`. A ticket already `done` or `cancelled` is recorded silently, including
+its questions and answers. This also applies when the journal has been lost.
+On later transitions, Runtime can advance the Studio category from
+`todo` to `in_progress` or `done`, and from `in_progress` to `done`.
+It selects the first status in the destination category in backlog order.
+An equal, earlier or missing category leaves the exact phase in the comment.
+A task-level refusal of a transition (403 forbidden, 409 or 422) also leaves
+the Studio status in place and publishes the phase comment. On an open ticket,
+`forge tickets` shows the refusal until a read finds that Studio has reached or
+passed the requested category. With an empty queue, checks start after 20 seconds
+and the interval doubles up to one hour. A correction in Studio can therefore
+take up to one hour to appear. A read error replaces the refusal until the next
+successful task read. A rate limit also delays the check until `Retry-After`
+has elapsed. A 404 is reported for one publication pass and ends these checks.
+If Studio refuses the closing transition, `forge tickets` reports it for one
+pass and checks stop once the closed ticket’s queue is empty.
+
+The comment heading and final receipt marker protect leading and trailing
+whitespace from Studio's trimming. A comment over 5,000 UTF-16 units ends
+with an excerpt notice. The full text remains in Markdown. Write questions
+and answers for readers of the backlog. Before journaling, Runtime withholds
+text containing the Studio token, recognizable credential formats, private
+keys, authentication headers or secret-looking assignments. The assignment
+rule requires a literal value of at least eight characters. Values containing
+whitespace fall outside this rule. A username in a URL is shared. A password
+in its user information withholds the text. Paths and log lines included in
+questions or answers are shared. A secret written as
+ordinary prose can reach the Studio. The bridge reads no execution logs,
+mission files, general comments or reports for publication.
+Answer in forge or the console. Editing a Studio comment has no effect on a mission.
+
+Publication runs in the background. `forge tickets` reports pending failures
+with code `studio-import`. Check the token's scope and permissions after a 403.
+Restore a deleted or moved task to its original key and epic to resume its queue.
+Retries for a failing ticket start at 20 seconds and double up to one hour.
+A permission refusal on one task affects that ticket. A 401 or a token with
+insufficient scope pauses all publication for 20 seconds initially. That
+delay doubles up to an hour and resets after a successful delivery. Authentication
+failures leave each event’s attempt and refusal counts intact. A rate
+limit pauses both directions for the reported delay.
+Disabling the bridge stops contact with Studio and journal capture.
+An unreadable credential file also pauses capture because the publisher needs
+the current token to filter the local text. Restore the file and its owner and
+permissions, then run `forge team up`. The next pass sees the current Markdown.
+A phase or answer overwritten during the interruption can be lost.
+
+Before posting, Runtime records the SHA-256 hash of the exact comment body.
+A comment with the matching forge heading and final marker acknowledges the
+event. When its body differs from the saved hash, `forge tickets` reports the
+event number and the edit. The journal marks that notice as delivered after
+the handoff to `forge tickets`. An interruption during handoff can repeat
+the notice. The queue continues and a later deletion leaves the event acknowledged. For a restored journal with no saved hash,
+the heading and marker alone establish the receipt.
+After an uncertain send it gives a missing receipt another pass to appear.
+A failed read, including a task detail over 1 MiB, keeps the event pending.
+Three consecutive identical permanent refusals of the comment POST (HTTP
+400, 409, 413 or 422) spanning more than one minute abandon the event. The
+warning in `forge tickets` clears when the next event for that ticket is
+delivered. The Markdown ticket retains the full record.
+
+The Studio v1 comment endpoint has no idempotency key. A first POST that
+commits after the recovery reads can still duplicate a comment, even after a
+later event. Deleting a posted comment or removing its signature before
+the publisher first observes it can also cause a repeat. Studio checks permissions when writing, but a task
+moved between the identity check and the POST may receive the comment under
+its new parent. Runtime reads the backlog statuses first and the current task
+category immediately before the PATCH. Studio offers no conditional status
+update. A human closure in that remaining interval can be overwritten.
+
+Only imported tickets have a destination. Publishing a ticket created in
+Markdown or by the Pilot would require creating its Studio item with
+`Idempotency-Key` and persisting the returned identity with the local ticket.
+
 ### Executors have a `.env`
 
 `"env": "<path on the host>"` on `project.executors` names a dotenv file;
@@ -254,7 +419,8 @@ Both files live on the host and are optional; `forge setup` reads them.
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its
       own, default `~/.local/share/agent-forge/tickets`; forge refuses one that
       holds your home, its config, its mirrors, workspaces or memories) and
-      `prefix` (the tickets' id prefix, default `T`);
+      `prefix` (the tickets' id prefix, default `T`), plus the optional
+      [Studio import](#import-tasks-from-le-studio);
     - `gitIdentity`: `{"name": …, "email": …}`, the commits' identity.
 
     `forge team converge` never deletes a container: lowering `count` leaves

@@ -66,6 +66,61 @@ one executor each. A ticket lists one repository for now: one with several
 gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
 [Get the work back](#get-the-work-back).
 
+### Studio provenance
+
+A ticket imported from Le Studio carries four extra header fields in
+`ticket.md`. `studio-origin` is the canonical HTTPS origin, `studio-id` the
+stable item UUID, and `studio-backlog` and `studio-key` the readable keys at
+import time. The origin and UUID together identify the task across token
+rotations and item renames.
+
+The hidden `.studio-imports/<sha256-of-origin>/<uuid>.md` receipt records the
+allocated forge ticket ID and its initial document. Keep it with the ticket
+base when copying or restoring a host. After an interrupted import, forge
+can finish writing the ticket from the receipt even while Studio is offline.
+When a restored base lacks receipts, forge uses the origin and UUID in each
+ticket to rebuild its receipt with the local document and original ticket
+number. A base containing tickets from another Studio origin suspends the
+entire import until the configuration and base agree.
+An interrupted or competing allocation can leave a gap in the ticket numbers.
+Keep the hidden `.studio-outbox/` directory in the same backup as the ticket
+files and import receipts. Stop the orchestrator or take a consistent filesystem
+snapshot. The journal groups receipts by local ticket, Studio origin and task UUID.
+Its directories inherit the ticket base's shared group access. Restoring newer
+Markdown with an older journal can replay intermediate history or create new
+markers for comments already delivered. Newer journal entries with older
+Markdown can publish stale decisions or a stale closure. Reusing a request
+number after restoration can suppress a new question under the old receipt.
+
+**Before upgrading forge, copy the entire `.studio-outbox/` directory** with
+the matching ticket files and import receipts. Stop the orchestrator or use
+a consistent snapshot for this copy. Journal migration is one-way. An older
+forge version cannot use the migrated journal.
+
+Journal migration skips the prototype layout used by commit `0a339ab`. For
+supported journals that predate text filtering, the first opening filters stored text
+and runs SQLite `VACUUM` to remove old text from free pages. Journals that combined read and
+write failures also have their pending attempt counts reset. New journals
+start in the current format. Pre-upgrade backups contain their original bytes.
+
+If a journal is corrupt, stop the orchestrator and save a copy of the affected journal and ticket files.
+Restore a consistent backup, restart the orchestrator, and check `forge tickets` and the Studio task for gaps or repeats.
+
+Runtime records an initially closed ticket silently. For an open ticket it can
+publish only the phase and exchanges still on disk. A phase or answer
+overwritten between passes can be missed. The publisher orders a phase change
+by the ticket file's modification time and a manual answer without metadata
+by its answer file's modification time. An observation between the answer text
+write and its metadata write can see the new answer under the prior revision
+and then publish it again under the new one.
+
+Publication reads Markdown independently of forge writes. The initial
+scan of the base and the reads for a single ticket are synchronous. A large
+base or slow mount can delay missions and `forge tickets` beyond the time
+budget checked between tickets.
+
+[Configure the Studio bridge](project.md#import-tasks-from-le-studio)
+
 ## Follow your tickets
 
 From your machine, with no session on the host:

@@ -188,6 +188,7 @@ the rest. A problem's `code` is absent from an older host's answer.
 | `agent-crashing` | an agent's session ended three times in a row on the same sub-task: forge no longer restarts it, the executor keeps the mission; read its screen (`hc read <machine>/agent`), then `forge retry <ticket>` restarts it, three more times at most |
 | `ticket-invalid` | the ticket breaks a rule of its stack (a fix of a merged sub-task, every sub-task cancelled, several repositories, a sub-task whose rank comes before the one below it in the stack): fix it with the Pilot |
 | `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then `forge retry` |
+| `studio-import` | the Studio bridge reports an import or publication problem. Read the affected ticket or the line at the end of `forge tickets` for the permission, task identity, receipt or retry delay |
 | `mission-refused` | the host refused a mission; it is tried again at `retryAt`, or at once with `forge retry` |
 | `host-error` | the host's API failed: `forge team status` |
 | `internal` | a bug of forge: report it |
