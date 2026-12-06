@@ -22,7 +22,7 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
   [name: string]: unknown;
   pilotSendOutcome: (reply: unknown) => { kind: string; text: string };
   deliveredIn: (messages: { who: string; at: string; text: string }[], text: string, marker: { who: string; at: string; text: string } | null) => boolean;
@@ -63,6 +63,7 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   deliveryStart: (argv: string[], cwd: string) => string[];
   canShip: (detail: { delivery?: string; deliveryCommands?: unknown; stale?: true }, refreshFailed: boolean, stage: Stage | undefined) => boolean;
   canRead: (detail: { delivery?: string; deliveryCommands?: unknown }, stage: Stage | undefined) => boolean;
+  canPreview: (detail: { delivery?: string; deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[] } }, stage: Stage | undefined) => boolean;
   shownCommand: (argv: string[]) => string;
   windowOpens: (page: string, here: string, launched: string) => boolean;
   isOnScreen: (detail: { issueKey: string; host?: string }, key: string, host: string | undefined) => boolean;
@@ -79,6 +80,7 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   pageArg: (page: string) => string;
   browserTarget: (usable: string[], current: string | undefined) => string | undefined;
   browsersInLayout: (tree: unknown) => string[];
+  consoleTabLabel: (page: string, requested: string) => string;
   tabOf: (value: unknown) => string;
   hostInLayout: (tree: unknown) => string;
   pilotInLayout: (tree: unknown) => string | undefined;
@@ -199,6 +201,8 @@ test("Livrer only for a ticket waiting for review, at the freshest stage known; 
   assert.equal(canShip(review, false, "validate"), true);
   assert.equal(canShip(review, false, "develop"), false); // the list says it is back in development
   assert.equal(canRead(review, "develop"), false);
+  assert.equal(canPreview(review, "validate"), false); // no web project in the clone: Voir is greyed
+  assert.equal(canPreview({ ...review, deliveryCommands: { ...commands, preview: ["/f", "preview", "FG-729"] } }, "validate"), true);
   assert.equal(canShip({ ...review, stale: true }, false, "validate"), false);
   assert.equal(canShip(review, true, "validate"), false); // a failed refresh
   assert.equal(canShip({ delivery: "held", deliveryCommands: commands }, false, "validate"), false); // Pilot decides
@@ -4645,12 +4649,12 @@ test("a line still drawn is not followed once its server left or another was cho
   assert.match(drawn, /forge-a: ne répond pas/);
   assert.match(drawn, /1 issue\b/);
   assert.doesNotMatch(textIn(find(h.draw(page), "issues")), /T-1/);
-  // A ticket opened from every project's list: Development alone is lit, not its project's line too.
+  // A ticket opened from every project's list: neither Development nor its project's line is lit over it.
   page.listsOf("forge-a").issuesError = "";
   page.open("T-9", h.cx, "forge-b");
   const lit = (el: any) => el.bg === "#2A2B5E";
   const shown = h.draw(page);
-  assert.deepEqual([page.page, lit(find(shown, "nav-development")), lit(find(shown, "project-1"))], ["request", true, false]);
+  assert.deepEqual([page.page, lit(find(shown, "nav-development")), lit(find(shown, "project-1"))], ["request", false, false]); // the ticket's own line is
   // The last server left: the lists are empty, not loading for ever, and no project is named over them.
   page.page = "issues"; page.freshHosts = []; page.project = undefined;
   drawn = textIn(h.draw(page));
@@ -4684,4 +4688,10 @@ test("every project's lists: each count waits for its own reading, each failure 
   // A line drawn by an engine without projects, clicked once the hosts are known by their alias: it could be another project's.
   page.open("T-8", h.cx);
   assert.equal(page.page, "issues");
+});
+
+test("the console page's tab names the open ticket, else the list shown", () => {
+  assert.equal(consoleTabLabel("request", "T-2"), "T-2");
+  assert.equal(consoleTabLabel("development", ""), "DEVELOPMENT");
+  assert.equal(consoleTabLabel("issues", ""), "ISSUES");
 });

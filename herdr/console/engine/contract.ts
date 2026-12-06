@@ -194,8 +194,9 @@ export interface MissionDetail extends Mission {
   qaRuns?: QaRun[];
   delivery?: "human-review" | "held" | "pr-review";
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
-   * Run fetch for inspection. Run ship only on a subsequent operator action. */
-  deliveryCommands?: { fetch: string[]; ship: string[] };
+   * Run fetch for inspection. Run ship only on a subsequent operator action. `preview` (fetch, then the web project
+   * run on this machine) only when the ticket's clone holds a web project. */
+  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[] };
   problems?: TicketProblem[];
   /** The team status could not be read. Pilot's session and current executors are unknown. */
   team?: "unavailable";

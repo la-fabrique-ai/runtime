@@ -28,9 +28,10 @@ order:
 1. **Tools**: one table of everything, up to shipping: git, ssh and a key
    GitHub accepts in your SSH agent (seen in the agent, without connecting to
    GitHub), Lima for a VM on this machine, Ansible, Herdr App's `hc`, the
-   GitHub CLI logged in, `gh-stack` (optional), `claude`. What Homebrew can
+   GitHub CLI logged in, `gh-stack` (optional), `claude`, `terminal-browser` (the console's
+   browser). What Homebrew can
    install, it offers in one question that shows the whole command
-   (`brew install lima ansible gh`), run only after a yes. For the rest (Herdr
+   (`brew install lima ansible gh terminal-browser`), run only after a yes. For the rest (Herdr
    App, `ssh-add`, `gh auth login`, the Ubuntu commands), it says what to do,
    waits, and checks again. It never runs anything that needs `sudo`.
 2. **Machine**: a VM on this machine (Lima), or another machine, by its
@@ -101,7 +102,7 @@ Validated on an Apple Silicon Mac. The Ubuntu 24.04 path is
 **macOS:**
 
 ```bash
-brew install lima ansible
+brew install lima ansible terminal-browser
 ```
 
 **Ubuntu 24.04:** Lima runs its VMs with QEMU and KVM. Lima itself comes from

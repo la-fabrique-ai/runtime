@@ -19,6 +19,7 @@ import { cmdRemove } from "./lib/commands/remove.ts";
 import { cmdDestroy } from "./lib/commands/destroy.ts";
 import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
+import { cmdPreview } from "./lib/commands/preview.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
 import { cmdBriefs } from "./lib/commands/briefs.ts";
 import { cmdProject } from "./lib/commands/project.ts";
@@ -106,6 +107,7 @@ function dispatch(
       return cmdFetch(ctx, { host: laptop.host, json: relay.json, ...(a === undefined ? {} : { ticket: a }) });
     }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
+    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
@@ -206,8 +208,8 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if (values.remote !== undefined && cmd !== "install") {
     throw new ForgeError("--remote only goes with install: forge install --remote <address>");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve"].includes(cmd)) {
-    throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve", "preview"].includes(cmd)) {
+    throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, preview, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }
   const pilotMessages = cmd === "pilot" && positionals[1] === "messages";
@@ -245,7 +247,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if (values.json && !pilotMessages && !["team", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch", "answer", "prepare", "tell", "spec", "request-change", "approve", "cancel", "retry"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, pilot messages, sync, project, init, hosts, fetch, answer, cancel, retry and the gestures of a screen: forge team status --json, forge tickets --json");
   }
-  if (values.yes && cmd !== "cancel") throw new ForgeError("--yes only goes with cancel: forge cancel <ticket> --yes");
+  if (values.yes && cmd !== "cancel" && cmd !== "preview") throw new ForgeError("--yes only goes with cancel and preview: forge cancel <ticket> --yes, forge preview <ticket> --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
