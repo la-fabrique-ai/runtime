@@ -120,23 +120,27 @@ The console can show a browser in its page area, to look at the app you are
 building or at an HTML mockup on your machine without leaving the console.
 The browser comes when you ask for it and goes when you close it.
 
-- **Open it.** Click **+** in the tab strip, next to **PILOT**. A
-  **NAVIGATEUR** tab appears with the browser under it. Type an address in
-  the browser's own address bar.
-- **Open it on a page.** From a shell, or from an agent on your machine, at
-  the root of this checkout:
+- **Open one.** Click **+** in the tab strip, after **PILOT**. A
+  **NAVIGATEUR** tab appears with a browser under it. Type an address in the
+  browser's own address bar. **+** stays there: each click opens another
+  browser with its own tab, for example one for the app and one for a mockup.
+- **Open a page.** From a shell, or from an agent on your machine, at the
+  root of this checkout:
 
   ```sh
   ./herdr/console/browse.sh localhost:3000
   ./herdr/console/browse.sh ~/mockups/checkout/index.html
   ```
 
-  The browser starts on that page. If it is already open, the page opens in
-  a new tab of it. The console then shows the browser.
-- **Leave it open.** Click the tab again, or another entry, to see another
-  page of the console. The browser keeps its pages.
-- **Close it.** Click the cross on the tab. The browser stops and the tab
-  goes. Quitting the browser from inside does the same within a few seconds.
+  With no browser open, one starts on that page. Otherwise the page opens in
+  a new tab of the browser you looked at last. The console then shows that
+  browser, unless you moved to another page meanwhile. Several requests in a
+  row each get their tab.
+- **Leave it open.** Click its tab again, or another entry, to see another
+  page of the console. Each browser keeps its pages.
+- **Close one.** Click the cross on its tab. The browser stops, then the tab
+  goes. If the browser does not stop, the tab stays and the strip says so.
+  Quitting a browser from inside removes its tab within a few seconds.
 
 The browser is [terminal-browser](https://terminal-browser.com/), a real
 Chromium drawn in a terminal of your machine. Install it first with
