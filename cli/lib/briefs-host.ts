@@ -3,8 +3,10 @@
 // dossier en lecture seule : l'hôte est le seul à y écrire. Il refait ici
 // toutes les vérifications du canal, écrit, hache, tient les marques du Pilote
 // et les liens, et rend ce que le canal doit répondre.
-import { lstatSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { recordChange } from "./briefs-changes.ts";
 import { ForgeError } from "./context.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, ticketsOf, writeAtomic, writeLinks,
@@ -63,6 +65,70 @@ export function writeBriefOnHost(store: string, set: unknown, path: unknown, tex
     const tickets = ticketsOf(store, storePath);
     for (const t of tickets) writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath ? { path: l.path, hash } : l)));
     return { tickets, bytes };
+  });
+}
+
+export type Synced = {
+  outcome: "written" | "moved" | "same"; hash: string | null;
+  change: { number: number; tickets: { ticket: string; paths: string[] }[] } | null;
+};
+
+// `brief-sync` (spec de la synchro des briefs avec le Studio, §5.4) : ce qu'un
+// document du Studio met dans le jeu, ou retire (`text` null). L'hôte n'écrit
+// que si le fichier a encore le hash `expect` (null : absent) ; sinon
+// `moved`, rien n'est écrit, la passe suivante relit. Le changement est
+// enregistré comme à un dépôt (les tickets qui tiennent le fichier gardent
+// l'avant) ; prévenir l'orchestrateur est l'affaire de l'appelant. Le fichier
+// écrit est marqué comme ceux du Pilote : `forge briefs pull` le rapporte, un
+// dépôt ne l'écrase pas.
+export function syncBriefOnHost(store: string, set: unknown, path: unknown, text: unknown, expect: unknown): Synced {
+  if (!isSetName(set)) throw new ForgeError("brief-sync: set must be a brief set name (lower-case words and dashes)");
+  if (!isBriefPath(path) || !path.endsWith(".md")) {
+    throw new ForgeError(`brief-sync: path must be a path of a brief set ending in .md (at most ${BRIEF_PATH_BYTES} bytes, never under .forge)`);
+  }
+  if (text !== null && (typeof text !== "string" || text.trim() === "")) throw new ForgeError("brief-sync: text must be a non-empty text or null");
+  if (!(expect === null || (typeof expect === "string" && /^[0-9a-f]{64}$/.test(expect)))) throw new ForgeError("brief-sync: expect must be a hash or null");
+  const bytes = text === null ? 0 : Buffer.byteLength(text, "utf8");
+  if (bytes > BRIEF_TEXT_MAX) throw new ForgeError(`brief-sync: text is longer than ${BRIEF_TEXT_MAX} bytes`);
+  const parts = [set, ...path.split("/")];
+  let at = store;
+  for (const [i, name] of parts.entries()) {
+    at = join(at, name);
+    const st = lstatSync(at, { throwIfNoEntry: false });
+    if (st === undefined) break;
+    if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) throw new ForgeError(`brief-sync: ${set}/${path} is not a file of the set`);
+  }
+  const storePath = `${set}/${path}`;
+  const current = hashBrief(store, storePath);
+  if (current !== expect) return { outcome: "moved", hash: current, change: null };
+  const next = text === null ? null : createHash("sha256").update(text as string, "utf8").digest("hex");
+  if (next === current) return { outcome: "same", hash: current, change: null };
+  const target = join(store, set, path);
+  const old = lstatSync(target, { throwIfNoEntry: false });
+  if (text !== null) {
+    const totals = setTotals(store, set);
+    if (totals.files + (old ? 0 : 1) > SET_FILES_MAX || totals.bytes - (old?.size ?? 0) + bytes > SET_BYTES_MAX) {
+      throw new ForgeError(`brief-sync: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
+    }
+  }
+  return readable(() => {
+    // L'avant est gardé avant d'écrire : le dossier du jeu tel qu'il est encore.
+    const record = recordChange(store, set, join(store, set), {
+      changed: current !== null && next !== null ? [path] : [],
+      removed: current !== null && next === null ? [path] : [],
+      added: current === null && next !== null ? [path] : [],
+    }, new Map(next === null ? [] : [[path, next]]));
+    const marks = readPilotMarks(store, set);
+    if (text === null) {
+      unlinkSync(target);
+      delete marks[path];
+    } else {
+      mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
+      writeAtomic(target, text as string);
+      marks[path] = next!;
+    }
+    writePilotMarks(store, set, marks);
+    return { outcome: "written" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
   });
 }
 

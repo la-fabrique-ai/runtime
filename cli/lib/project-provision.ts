@@ -725,7 +725,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
 
 type OrchFile = { dest: string; content: string };
 
-function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
+function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectConfig["briefs"]): OrchFile[] {
   const cli = join(repoRoot(), "cli");
   const read = (rel: string): OrchFile => {
     try {
@@ -738,6 +738,8 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
     .map((f) => read(`lib/${d}/${f}`)));
   const studio = tickets.studio ? [{ dest: `${ORCH_DIR}/studio.json`, content: JSON.stringify({
     ...tickets.studio, credential: studioCredentialPath(tickets.studio.origin),
+    // Le dossier des spécifications tenu au pas d'un jeu (synchro des briefs).
+    ...(briefs?.studio && { briefs: briefs.studio }),
   }) }] : [];
   return [read("orchestrator.ts"), ...libs, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
 }
@@ -750,7 +752,7 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
 export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<boolean> {
   const p = requireProject(cfg);
   // Tout est lu avant le moindre appel : un fichier manquant ne casse rien.
-  const files = orchestratorFiles(p.tickets);
+  const files = orchestratorFiles(p.tickets, p.briefs);
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;

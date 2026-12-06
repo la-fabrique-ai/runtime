@@ -30,7 +30,7 @@ import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type Project
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
 import { briefsDir, readStoreFile } from "../briefs.ts";
-import { setLinksOnHost, writeBriefOnHost } from "../briefs-host.ts";
+import { setLinksOnHost, syncBriefOnHost, writeBriefOnHost } from "../briefs-host.ts";
 import { printable } from "../printable.ts";
 import { briefFile } from "../orchestrator/links.ts";
 import { ensureRunning } from "../session.ts";
@@ -80,20 +80,23 @@ export type MissionRequest =
   // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
   // brief du Pilote, et les liens d'un ticket.
   | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
-  | { op: "brief-links"; ticket: unknown; briefs: unknown };
+  | { op: "brief-links"; ticket: unknown; briefs: unknown }
+  // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
+  | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links"],
+  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
   stack: ["branches"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  "brief-sync": ["set", "path", "text", "expect"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -353,6 +356,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-write", set: json.set, path: json.path, text: json.text };
     case "brief-links":
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
+    case "brief-sync":
+      return { op: "brief-sync", set: json.set, path: json.path, text: json.text, expect: json.expect };
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -494,6 +499,9 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
 const briefSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
   typeof r.set === "string" && typeof r.path === "string" && typeof r.text === "string"
     ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${Buffer.byteLength(r.text, "utf8")} bytes` : null;
+const syncSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
+  typeof r.set === "string" && typeof r.path === "string"
+    ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${typeof r.text === "string" ? `${Buffer.byteLength(r.text, "utf8")} bytes from the Studio` : "removed by the Studio"}` : null;
 const linksSummary = (r: { ticket: unknown; briefs: unknown }): string | null =>
   typeof r.ticket === "string" && Array.isArray(r.briefs) ? `${r.ticket.slice(0, 40)}: ${r.briefs.length} brief files` : null;
 
@@ -506,7 +514,7 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
+    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -576,6 +584,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "brief-write": {
       const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
       return { reply: () => ({ ok: true, tickets: r.tickets, bytes: r.bytes }) };
+    }
+    case "brief-sync": {
+      const r = syncBriefOnHost(briefsDir(p), req.set, req.path, req.text, req.expect);
+      return { reply: () => ({ ok: true, ...r }) };
     }
     case "brief-links": {
       const links = setLinksOnHost(briefsDir(p), req.ticket, req.briefs);

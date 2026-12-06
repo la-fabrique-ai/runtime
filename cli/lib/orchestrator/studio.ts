@@ -1,5 +1,7 @@
 import { createStudioPublish } from "./studio-publish.ts";
 import { exportToStudio } from "./studio-export.ts";
+import { createBriefSync } from "./studio-briefs.ts";
+import { briefChanged } from "./channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
@@ -164,27 +166,41 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
 
 // Le réseau du Studio a sa propre boucle. Une attente de quota ou de réponse
 // n’interrompt ni le canal de lecture du contrôle ni les missions en cours.
+// `briefs` : de quoi tenir un dossier des spécifications au pas d'un jeu,
+// quand la config le demande (spec de la synchro des briefs avec le Studio).
+export type StudioBriefsDeps = { store: string; stateFile: string; host: Pick<HostApi, "syncBrief"> };
+
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
-  publish: (problems: string[]) => void, send = fetch): Promise<void> {
+  publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps): Promise<void> {
   let run: ReturnType<typeof createStudioImport> | undefined;
   while (!signal.aborted) {
     try {
       if (!run) {
         try {
           const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
-          const bridges = [createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send)];
-          const due = [0, 0], issues: string[][] = [[], []];
+          const bridges: ((signal?: AbortSignal) => Promise<ImportResult>)[] = [createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send)];
+          if (settings.briefs && briefs) {
+            const sync = createBriefSync({
+              settings: { ...settings, briefs: settings.briefs }, store: briefs.store, stateFile: briefs.stateFile, host: briefs.host, send,
+              noteChange: async (ticket, change, paths) => {
+                await briefChanged({ tickets: db, log: line => console.log(`[orchestrator] studio briefs: ${line}`) }, ticket, change, paths);
+              },
+            });
+            bridges.push(sync);
+          }
+          const due = bridges.map(() => 0), issues: string[][] = bridges.map(() => []);
           let first = 0;
           run = async signal => {
             let afterReport: ImportResult["afterReport"];
-            for (const i of [first, 1 - first]) {
+            // Après un quota, le pont suivant passe d'abord : chacun son tour.
+            for (const i of bridges.map((_, k) => (first + k) % bridges.length)) {
               if (signal?.aborted || due[i] > Date.now()) continue;
               const pass = await bridges[i](signal);
               issues[i] = pass.problems;
               if (pass.afterReport) afterReport = pass.afterReport;
               due[i] = Date.now() + pass.retryAfterMs;
               if (pass.quota) {
-                first = 1 - i;
+                first = (i + 1) % bridges.length;
                 return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs, afterReport };
               }
             }

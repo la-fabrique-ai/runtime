@@ -124,7 +124,7 @@ async function main(): Promise<number> {
           const previous = new Set(studioProblems.map(problemText));
           studioProblems = lines.map(line => asProblem(line, "studio-import"));
           for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
-        })
+        }, fetch, args.briefs === null ? undefined : { store: args.briefs, stateFile: join(args.state, "studio-briefs.json"), host })
       : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
     // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
