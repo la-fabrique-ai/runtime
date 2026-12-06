@@ -24,6 +24,13 @@ the root of this checkout:
 For another location, export `CONSOLE_INSTALL` before running `forge init`
 or the launcher.
 
+While the console it starts is open, the launcher runs `forge sync --watch`
+in the background for each host that `forge hosts` lists. A pull request
+merged on GitHub then moves its ticket without a manual `forge sync`. Each
+sync uses the launcher's SSH agent, writes to `sync-<host>.log` in the
+installation, and stops when the app closes. A console that was already open
+starts no sync.
+
 At each start, the launcher runs the installer (`herdr/console/install.ts`)
 first, so the screens follow this checkout. The installer strips the
 TypeScript from the screen and its terminal bar. It writes `main.js` and
