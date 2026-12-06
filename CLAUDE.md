@@ -111,7 +111,7 @@ profil `agent-super`) n'existe que dans la v1, sur `main`.
 ### Documentation
 - Le produit s'appelle Runtime (La Fabrique Runtime) dans tout texte destiné à un lecteur : README, pages de `docs/`, `CONTRIBUTING.md`, `SECURITY.md`. `agent-forge` ne reste que dans les identifiants, qui ne changent pas : le projet et le profil Incus, les chemins (`~/.config/agent-forge`, `~/.local/share/agent-forge`, `/opt/agent-forge`), `config.d/agent-forge.config`, le nom du paquet. La commande reste `forge`.
 - `README.md` est en français, `README.en.md` en est la version anglaise : tout changement de l'un se fait dans l'autre, dans le même commit, avec les mêmes sections dans le même ordre. Les pages de `docs/` et `ansible/README.md` sont en anglais seulement.
-- Les schémas du README sont dans `docs/assets/` : `architecture.svg`, écrit à la main, et l'animation `steps.svg` / `steps.fr.svg`, générée par `node docs/assets/steps.mjs` (on modifie le script, jamais les deux fichiers générés). Une boîte ou un flux qui change se change dans les deux schémas, et dans la liste numérotée des deux README.
+- Le schéma du README est l'animation `docs/assets/steps.svg` / `steps.fr.svg`, générée par `node docs/assets/steps.mjs` (on modifie le script, jamais les deux fichiers générés). `docs/assets/architecture.svg`, écrit à la main, n'est plus dans le README : il se tient à jour avec l'animation s'il y revient.
 
 ### Scripts
 - Bash strict mode : `set -e` obligatoire
