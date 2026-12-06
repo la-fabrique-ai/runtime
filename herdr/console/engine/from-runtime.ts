@@ -32,8 +32,9 @@ function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "h
  */
 export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "awaits">>): string | undefined {
   if (line.held) return "held";
-  if (typeof line.awaits === "string" && line.awaits) return line.awaits;
-  if (line.awaits === null) return undefined;
+  // forge's precedence (`waitsFor`): a reason of the preparation or a newer word as it is; the answers, the review
+  // and the merge are read from the answers awaited and the status, whatever `awaits` says of them.
+  if (typeof line.awaits === "string" && line.awaits && !["answer", "review", "merge"].includes(line.awaits)) return line.awaits;
   if (line.waiting) return "answer";
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }

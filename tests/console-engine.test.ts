@@ -1105,13 +1105,27 @@ test("what a ticket waits for is forge's own word: held first, then `awaits`; an
   assert.equal(waitsOf({ status: "in-dev", held: true, awaits: "answer" }), "held");
   assert.equal(waitsOf({ status: "spec", awaits: "spec-approval" }), "spec-approval");
   assert.equal(waitsOf({ status: "in-dev", awaits: "a-newer-word" }), "a-newer-word"); // kept as it is
-  assert.equal(waitsOf({ status: "human-review", awaits: null }), undefined); // forge said: nothing
+  // forge's precedence when its fields disagree: the answers awaited, then the status, whatever `awaits` says of them.
+  assert.equal(waitsOf({ status: "human-review", awaits: null }), "review");
+  assert.equal(waitsOf({ status: "human-review", waiting: 1, awaits: "review" }), "answer");
+  assert.equal(waitsOf({ status: "in-dev", waiting: 0, awaits: "answer" }), undefined);
   assert.equal(waitsOf({ status: "in-dev", waiting: 2 }), "answer");
   assert.equal(waitsOf({ status: "human-review" }), "review");
   assert.equal(waitsOf({ status: "pr-review" }), "merge");
   assert.equal(waitsOf({ status: "in-dev", waiting: 0 }), undefined);
-  const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", waiting: 1, awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
   const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.equal("waits" in quiet || "waitingSince" in quiet, false);
+});
+
+test("the detail of a ticket says what it waits for as its list does", async (t) => {
+  const r = runtime(t);
+  const since = "2026-12-01T09:00:00.000Z";
+  r.put("tickets", { version: 1, problems: [], tickets: [{ ...line("T-3", "spec"), awaits: "spec-approval", waitingSince: since }] });
+  r.put("T-3", { ...whole("spec"), awaits: "spec-approval", waitingSince: since });
+  const { data: [listed] } = await r.action("issues.list", {});
+  const { data: shown } = await r.action("issues.show", { key: "T-3" });
+  assert.deepEqual([listed.waits, listed.waitingSince], ["spec-approval", since]);
+  assert.deepEqual([shown.waits, shown.waitingSince], ["spec-approval", since]);
 });

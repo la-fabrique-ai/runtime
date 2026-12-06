@@ -438,6 +438,13 @@ function currentBrowser(): string | undefined {
   return typeof current === "string" && current !== "" ? current : undefined;
 }
 
+/** The gestures the side menu and the rail sent, the oldest first (a single one, from a copy of an older build). */
+function commandsSent(): NavCommand[] {
+  const sent = shared("console.command") as NavCommand[] | NavCommand | undefined;
+  return Array.isArray(sent) ? sent : sent ? [sent] : [];
+}
+const lastCommand = (): number => commandsSent().at(-1)?.seq ?? 0;
+
 /** The width of the servers' rail, as V4's. */
 export const RAIL_WIDTH = 64;
 
@@ -1581,6 +1588,7 @@ export interface ConsoleState {
   issuesByHost?: Record<string, Pick<IssueSummary, "key" | "title" | "missionStage">[]>;
   /** The server chosen on the rail (a host), null for all of them. */
   server?: string | null;
+  opened?: string[] | null;
   /** The hosts of the last fresh inventory: the servers the rail offers. */
   servers?: string[];
   /** The tickets that wait for the operator on every server: the rail and the side menu count them. */
@@ -1588,7 +1596,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -1924,6 +1932,8 @@ export default class Console extends View {
   project: string | undefined = undefined;
   /** The server chosen on the rail; null: all of them. It narrows the Inbox and the projects of the side menu. */
   server: string | null = null;
+  /** The projects whose menu the operator left unfolded; null: untouched, the one on screen. */
+  opened: string[] | null = null;
   /** The hosts of the last fresh inventory (none yet: every known one): the servers offered. Older aliases are still read. */
   freshHosts: string[] | null = null;
   /** The Inbox as the page copy told it (the rail and the side menu). */
@@ -2097,8 +2107,8 @@ export default class Console extends View {
       });
       return;
     }
-    if (this.part === "nav" || this.part === "pilot-head") return;
-    this.handled = (shared("console.command") as NavCommand | undefined)?.seq ?? 0; // never replay an older gesture
+    if (this.part === "nav" || this.part === "rail" || this.part === "pilot-head") return;
+    this.handled = lastCommand(); // never replay an older gesture
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -2378,11 +2388,13 @@ export default class Console extends View {
       if ("data" in projects && !this.projectsStale) {
         this.freshHosts = projects.data.map((project) => project.host);
         if (this.server !== null && !this.freshHosts.includes(this.server)) this.server = null;
-        if (this.project !== undefined && !this.freshHosts.includes(this.project) && projects.data.length) {
-          if (this.page === "request" && this.requestedHost === this.project) this.page = "issues";
-          this.project = projects.data.find((project) => project.reachable)?.host ?? projects.data[0]!.host;
-        }
+        // The ticket on screen and the project on screen are checked each on its own: a ticket of another server than
+        // the project's may be open (from the Inbox of all), and the last server may leave.
+        if (this.page === "request" && this.requestedHost !== undefined && !this.freshHosts.includes(this.requestedHost)) this.page = "issues";
+        if (this.project !== undefined && !this.freshHosts.includes(this.project)) this.project = projects.data.find((project) => project.reachable)?.host ?? projects.data[0]?.host;
       }
+      // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
+      if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
         for (const host of this.hosts()) this.readIssues(host, cx);
         this.relist(cx);
@@ -2415,6 +2427,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("issues.list", host ? { host } : {});
       this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
       lists.up = !("error" in reply);
       lists.issuesError = "error" in reply ? reply.error.message : "";
@@ -2440,6 +2453,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("missions.list", host ? { host } : {});
       this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
       lists.up = !("error" in reply);
       lists.missionsError = "error" in reply ? reply.error.message : "";
@@ -2493,6 +2507,11 @@ export default class Console extends View {
   /** A host the last fresh inventory lists (or any, before one): what the window offers and counts. */
   offered(host: string | undefined): boolean {
     return this.freshHosts === null || !host || this.freshHosts.includes(host);
+  }
+
+  /** The projects whose menu is unfolded: the one on screen until the operator folds or unfolds one. */
+  openedNow(): string[] {
+    return this.opened ?? (this.project ? [this.project] : []);
   }
 
   /** The servers the rail and the side menu offer: the known projects the last fresh inventory listed. */
@@ -3213,7 +3232,8 @@ export default class Console extends View {
     // The rail's server narrows the projects; each keeps its place in the whole list (its colour, its id).
     const projects = all.map((project, index) => ({ project, index })).filter(({ project }) => onServer(server, project.host));
     const state = projectsState(this.projects, this.projectsError);
-    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host }, cx);
+    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, fold: true }, cx);
+    const opened = this.openedNow();
     const waiting = this.waitingItems();
     return v_flex().w(248).flex_none().h_full().bg("#161920").border_r_1().border_color("#262A33").text_size(14).text_color("#EAEDF1")
       // The name, in two colours as Le Studio's: the article in the title's white, the name in the accent.
@@ -3237,6 +3257,7 @@ export default class Console extends View {
         const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
         const issues = this.issueCount(project.host);
         const missionsError = Boolean(this.hostLists.get(project.host)?.missionsError);
+        const unfolded = all.length === 1 || opened.includes(project.host);
         return [
           h_flex().id(`project-${index}`).flex_none().w_full().items_center().gap(10).px(10).py(8).rounded(10).border_1().border_color(on ? "#6B6CF5" : CLEAR)
             .when(on, (el) => el.bg("#2A2B5E"))
@@ -3249,11 +3270,11 @@ export default class Console extends View {
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
-          // The chosen project's own menu, as V4's: its issues and its developments, each with its count; the
-          // developments in progress follow, under it.
-          ...(on ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError ? undefined : mine.length]] as const)
+          // An unfolded project's own menu, as V4's: its issues and its developments, each with its count; the
+          // developments in progress follow, under it. Folded, a project shows its line only.
+          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError ? undefined : mine.length]] as const)
             .map(([page, picto, label, count]) => {
-              const lit = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
+              const lit = on && !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
               return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
                 .when(lit, (el) => el.font_semibold().bg("#20242D")).when(!lit, (el) => el.hover((style) => style.bg("#20242D")))
                 .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "project", host: project.host, page }, cx))
@@ -3262,7 +3283,7 @@ export default class Console extends View {
             }))] : []),
           // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
           // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
-          ...mine.map((mission) => {
+          ...(unfolded ? mine : []).map((mission) => {
             const current = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
             return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().justify_between().items_center().gap(6).pl(48).pr(10).py(4).rounded(8).text_size(12.5)
               .text_color(current ? "#ffffff" : "#C0C6CF").when(current, (el) => el.font_semibold())
@@ -3291,16 +3312,19 @@ export default class Console extends View {
   /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
   navigate(command: NavGesture, cx: Context) {
     if (this.part !== "nav" && this.part !== "rail") return this.carryOut(command, cx);
-    setShared("console.command", { ...command, seq: Date.now() });
+    // The last gestures, in order: one sent before the page copy took the previous one does not replace it.
+    const sent = commandsSent();
+    setShared("console.command", [...sent.slice(-7), { ...command, seq: Math.max(Date.now(), (sent.at(-1)?.seq ?? 0) + 1) }]);
     if (command.kind !== "pilot") this.showConsoleTab();
     run("console.sync");
   }
 
   takeCommand(cx: Context) {
-    const command = shared("console.command") as NavCommand | undefined;
-    if (!command || command.seq <= this.handled) return;
-    this.handled = command.seq;
-    this.carryOut(command, cx);
+    for (const command of commandsSent()) {
+      if (command.seq <= this.handled) continue;
+      this.handled = command.seq;
+      this.carryOut(command, cx);
+    }
   }
 
   carryOut(command: NavGesture, cx: Context) {
@@ -3322,12 +3346,21 @@ export default class Console extends View {
       }
       cx.notify();
     } else if (command.kind === "project") {
+      if (command.host && !this.servers().some((project) => project.host === command.host)) return; // sent by a menu drawn before the server left
+      // The project's own line folds and unfolds its menu: it stays open until clicked again. Opening it shows it.
+      if (command.fold) {
+        const opened = new Set(this.openedNow());
+        const was = opened.delete(command.host);
+        if (!was) opened.add(command.host);
+        this.opened = [...opened];
+        if (was) return void cx.notify();
+      } else if (!this.openedNow().includes(command.host)) this.opened = [...this.openedNow(), command.host];
       this.project = command.host || undefined;
       if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
       else if (this.page === "request") this.page = "issues";
       this.refresh(cx);
       cx.notify();
-    } else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
+    } else if (this.offered(command.host) && !(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
   }
 
   /** What the side menu and the tab strip draw from, told once each time it changes. */
@@ -3336,7 +3369,7 @@ export default class Console extends View {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
       hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError }]),
-      server: this.server, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
+      server: this.server, opened: this.opened, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
       issuesByHost: Object.fromEntries([...this.hostLists].filter(([host, lists]) => host !== "" && lists.issues).map(([host, lists]) =>
@@ -3361,6 +3394,7 @@ export default class Console extends View {
     this.requestedHost = state.requestedHost;
     this.missions = state.missions;
     this.server = state.server ?? null;
+    this.opened = state.opened ?? null;
     this.freshHosts = state.servers ?? null;
     this.inboxTold = state.inbox ?? [];
     this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
@@ -3419,7 +3453,7 @@ export default class Console extends View {
 
   /** What the operator did last: a late return shows a browser only if this has not changed since it was asked. */
   navMark(): string {
-    return `${navCount()}|${(shared("console.command") as NavCommand | undefined)?.seq ?? 0}`;
+    return `${navCount()}|${lastCommand()}`;
   }
 
   /**
@@ -4891,10 +4925,10 @@ export default class Console extends View {
   }
 
   /** One ticket of the Inbox (V4's row): its project and key, what it waits for and since when, then the ways to it. Nothing is answered here. */
-  inboxRow(item: InboxItem, first: boolean): NativeElement {
+  inboxRow(item: InboxItem, first: boolean, open: ReturnType<typeof terminals>): NativeElement {
     const index = Math.max(0, this.servers().findIndex((project) => project.host === (item.host ?? "")));
     const name = this.projectName(item.host);
-    const address = pilotAddress(terminals(), pilotOfHost(item.host));
+    const address = pilotAddress(open, pilotOfHost(item.host));
     const since = item.since ? sinceLine(item.since, Date.now()) : "";
     const button = (id: string, label: string, accent: boolean, act: (cx: Context) => void) => h_flex().id(id).flex_none().items_center().h(30).px(12).rounded(8).border_1()
       .border_color(accent ? "#6B6CF5" : "#3A4049").bg(accent ? "#2A2B5E" : "#23272D").text_size(13).text_color(accent ? "#ffffff" : "#EAEDF1").when(accent, (el) => el.font_semibold())
@@ -4925,6 +4959,7 @@ export default class Console extends View {
   inboxPage(): NativeElement[] {
     const server = this.serverNow();
     const items = this.inbox().filter((item) => onServer(server, item.host));
+    const open = terminals(); // read once for every row
     const lists = this.hosts().filter((host) => onServer(server, host) && this.offered(host)).map((host) => [host ?? "", this.hostLists.get(host ?? "")] as const);
     const said = [
       ...(this.projects === null && this.projectsError && !withoutInventory(this.projectsError) ? [`Projets illisibles : ${this.projectsError}`] : []),
@@ -4939,7 +4974,7 @@ export default class Console extends View {
         .child(loading ? "Chargement…" : "Aucun ticket ne demande votre attention.")] : [])];
     }
     return [head, ...notes, v_flex().id("inbox").flex_1().min_h_0().overflow_y_scrollbar()
-      .child(v_flex().flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029").children(items.map((item, index) => this.inboxRow(item, index === 0))))
+      .child(v_flex().flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029").children(items.map((item, index) => this.inboxRow(item, index === 0, open))))
       .when(loading, (el) => el.child(div().flex_none().px(16).py(10).text_size(12.5).text_color("#9AA2AD").child("Chargement…")))];
   }
 
