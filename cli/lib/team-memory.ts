@@ -38,6 +38,13 @@ export async function hostReserveBytes(ctx: Context): Promise<number> {
 
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 
+// What takes the profile's limit, said only for a limit the config does not set (#191).
+function profileNote(executors: string | null, control: string | null, profile: string): string {
+  const unset = [executors === null ? "an executor without project.executors.memory" : null,
+    control === null ? "the control container without project.control.memory" : null].filter((x) => x !== null);
+  return unset.length === 0 ? "" : `${unset.join(", and ")} ${unset.length === 1 ? "gets" : "get"} the profile's limit (limits.memory, ${profile}): `;
+}
+
 // The warning, or null when the limits fit. Every container of the project
 // counts: an executor has `project.executors.memory`, or the profile's limit
 // (limits.memory) like the control container.
@@ -51,7 +58,6 @@ export function memoryWarning(cfg: ForgeConfig, reserveBytes: number, ramBytes: 
   if (promised <= room) return null;
   return `WARNING: the ${all.length} containers' memory limits add up to ${gib(promised)}, more than the ${gib(room)} this host ` +
     `has for them (${gib(ramBytes)} of RAM, ${gib(reserveBytes)} kept for the host). Containers that all fill their limit ` +
-    `at once leave the host out of memory. Without project.executors.memory, an executor gets the profile's limit ` +
-    `(limits.memory, ${cfg.limits.memory}), and so does the control container without project.control.memory: ` +
+    `at once leave the host out of memory. ${profileNote(p.executors.memory, p.control.memory, cfg.limits.memory)}` +
     `lower one of them, lower executors.count, or use a bigger host.`;
 }

@@ -289,9 +289,9 @@ Lima and Ansible, which may use them for other things.
 ### The local VM day to day
 
 - `limactl stop forge-local` / `limactl start forge-local`. Agents stop with
-  the VM; after a start, `forge team up` starts the containers again, and the
-  orchestrator hands the missions out again (a lost session is resumed on its
-  branch).
+  the VM; after a start, the containers start again by themselves, the
+  orchestrator with them, and it hands the missions out again (a lost session
+  is resumed on its branch). `forge team up` is not needed for that.
 - To start over: fetch every branch you want first (workspaces live in the
   VM), then `limactl delete forge-local`. The next `forge install` offers to
   forget the old VM and installs a new one.

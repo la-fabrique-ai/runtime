@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  isRepoName,
   ConnectorError,
   isBranchBase,
   isSubtaskId,
@@ -63,4 +64,8 @@ test("parseSubtask relit fixes et branch avec les mêmes règles", () => {
   assert.throws(() => parseSubtask({ ...ok, fixes: "../x" }), ConnectorError);
   assert.throws(() => parseSubtask({ ...ok, branch: "stack:T-2" }), ConnectorError);
   assert.throws(() => parseSubtask({ ...ok, branch: "a..b" }), ConnectorError);
+});
+
+test("a repository name is the host's (#190): lower case, digits and dashes", () => {
+  assert.deepEqual(["web", "api-2", "Web", "web.app", "web_app", "-web", "2web"].map(isRepoName), [true, true, false, false, false, false, false]);
 });

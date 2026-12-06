@@ -3,7 +3,7 @@
 // le reste de la config : une faute de frappe arrête forge avec le fichier et la clé.
 import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.ts";
 import { validateRepo } from "./validate.ts";
-import { isGitRef, isTicketId } from "./tickets/model.ts";
+import { isGitRef, isTicketId, REPO_NAME } from "./tickets/model.ts";
 
 export type ProjectConfig = {
   // `specDir` : le dossier du dépôt où `forge ship` copie la spec d'un ticket
@@ -27,7 +27,7 @@ export type ProjectConfig = {
 // Le nom d'un dépôt du projet : des mots [a-z0-9] séparés d'un tiret, le
 // premier commençant par une lettre ; ni tiret final ni double tiret. Le même
 // motif pour la config, l'API (missions.ts) et `forge upload-pack`.
-export const REPO_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+export { REPO_NAME };
 export const DEFAULT_TICKETS_BASE = "~/.local/share/agent-forge/tickets";
 export const DEFAULT_BRIEFS_DIR = "~/.local/share/agent-forge/briefs";
 

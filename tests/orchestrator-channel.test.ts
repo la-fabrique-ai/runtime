@@ -175,10 +175,10 @@ test("Review Focus 4: a repository the ticket does not declare is refused before
   assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
 });
 
-test("answer-request writes the answer", async () => {
+test("answer-request writes the answer, ending with a newline (#197)", async () => {
   const { d, tickets } = await setup();
   assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: "1", text: "50" }), { ok: true });
-  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0].answer, "50");
+  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0].answer, "50\n");
   assert.equal((await ask(d, { op: "answer-request", id: "T-1", request: "1", text: "60" })).ok, false);
 });
 
@@ -929,4 +929,12 @@ test("shipped sent again after its status write failed: still one [forge ship] n
   assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge ship] ")).length, 1);
+});
+
+test("a mission file written without a final newline ends with one (#197)", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec" }), { ok: true });
+  assert.equal((await tickets.readMission({ ticket: id })).spec, "# Spec\n");
 });

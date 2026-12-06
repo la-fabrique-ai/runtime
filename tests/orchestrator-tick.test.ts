@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
-import { HostError } from "../cli/lib/orchestrator/host.ts";
+import { HostError, HostTimeout } from "../cli/lib/orchestrator/host.ts";
 import type { ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
 import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../cli/lib/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
@@ -44,12 +44,14 @@ class FakeHost implements HostApi {
     const err = this.failAssign?.(mission, to);
     if (err) throw err;
     const e = this.executors.find((x) => x.name === to)!;
-    if (e.mission) throw new HostError(`${to} is busy`);
+    if (e.mission && (e.mission.subtask !== mission.subtask || e.mission.kind !== mission.kind || e.mission.base !== mission.base)) {
+      throw new HostError(`${to} is busy`);
+    }
     const { instruction: _i, files: _f, ...held } = mission;
     e.mission = held;
     e.session = "working";
     this.assigned.push({ to, mission });
-    if (this.loseReply?.(mission)) throw new HostError("hôte, assign : délai de 30000 ms dépassé");
+    if (this.loseReply?.(mission)) throw new HostTimeout("hôte, assign : délai de 30000 ms dépassé");
   }
   async release(to: string): Promise<void> {
     this.calls.push(`release ${to}`);
@@ -244,7 +246,11 @@ test("une reprise dont l'assign échoue n'est pas retentée dans le même tour",
   assert.deepEqual(r.recovered, []);
   assert.deepEqual(r.assigned, []);
   assert.equal(host.calls.filter((c) => c.startsWith("assign")).length, 1);
-  assert.equal(await status(tickets, "T-1.1"), "ready");
+  // Point 5 (#190) : la reprise refusée ne libère pas b, qui tient toujours la
+  // mission : la sous-tâche reste in-dev, à lui.
+  assert.equal(await status(tickets, "T-1.1"), "in-dev");
+  assert.equal(host.executors[1].mission?.subtask, "T-1.1");
+  assert.ok(!host.calls.includes("release b"), host.calls.join(", "));
 });
 
 test("un exécuteur qui refuse tout assign ne bloque pas la distribution aux suivants", async () => {
@@ -395,7 +401,7 @@ test("une sous-tâche in-dev tenue par personne revient à ready et est redistri
   assert.equal(await status(tickets, "T-1.1"), "in-dev");
 });
 
-test("une mission tenue dont la session est perdue est libérée puis relancée en reprise", async () => {
+test("une mission tenue dont la session est perdue est relancée en reprise sur le même exécuteur, sans être libérée d'abord (point 5)", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b"]);
   const cursor = memCursor();
@@ -405,7 +411,7 @@ test("une mission tenue dont la session est perdue est libérée puis relancée 
   const r = await turn({ tickets, host, cursor });
   assert.deepEqual(r.recovered, ["T-1.1"]);
   assert.deepEqual(r.assigned, []);
-  assert.deepEqual(host.calls.filter((c) => c !== "status" && !c.startsWith("events")), ["release b", "assign b T-1.1"]);
+  assert.deepEqual(host.calls.filter((c) => c !== "status" && !c.startsWith("events")), ["assign b T-1.1"]);
   assert.match(host.assigned.at(-1)!.mission.instruction, /This mission resumes/);
 });
 
@@ -1441,6 +1447,41 @@ test("an assign whose reply was lost gets its run when the next turn finds the s
   assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.1", "a", "dev", null]]);
 });
 
+test("an assign whose reply never came may have been accepted: its executor is not offered to the next candidate in the same turn (#190)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.loseReply = (m) => m.subtask === "T-2.1";
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign a T-2.1"]);
+  assert.deepEqual(r.assigned, []);
+});
+
+test("a QA assign whose reply never came: its executor is not offered the next dev candidate in the same turn (#190)", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.executors[0].mission = null;
+  host.executors[0].session = "idle";
+  host.loseReply = (m) => m.kind === "qa";
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign a T-2.2"]);
+});
+
+test("a resumed assign whose reply never came, after a release: the executor is not offered anything else in the same turn (#190)", async () => {
+  const { tickets } = await setup();
+  const t3 = await tickets.createTicket({ title: "t3", description: "d", priority: 3, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t3.id, status: "dev" });
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  // b tient T-1.1 sur une autre base : la reprise libère d'abord.
+  host.executors[1].mission = { ...host.executors[1].mission!, base: "origin/other" };
+  host.executors[1].session = "lost";
+  host.loseReply = (m) => m.subtask === "T-1.1";
+  host.calls = [];
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign")), ["assign b T-1.1"]);
+});
+
 // Relecture de la #245, point 1 : une sous-tâche n'a qu'une mission à la fois.
 test("a QA released by the human and taken again by another executor: the first run closes released", async () => {
   const { tickets } = await setup();
@@ -1452,4 +1493,60 @@ test("a QA released by the human and taken again by another executor: the first 
   // forge team release a, without the orchestrator; the QA goes to b.
   await turn({ tickets, host: new FakeHost(["b"]), cursor });
   assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "released"], ["T-2.2", "b", "qa", null]]);
+});
+
+test("point 12 (#190): three restarts of the same sub-task, then none: the mission stays held, a problem agent-crashing; forge retry starts again", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const restarts = new Map<string, number>();
+  await turn({ tickets, host, cursor, restarts });
+  for (let i = 0; i < 3; i++) {
+    host.executors[1].session = "lost"; // b tient T-1.1
+    assert.deepEqual((await turn({ tickets, host, cursor, restarts })).recovered, ["T-1.1"], `restart ${i + 1}`);
+  }
+  host.executors[1].session = "lost";
+  host.calls = [];
+  const r = await turn({ tickets, host, cursor, restarts });
+  assert.deepEqual(r.recovered, []);
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign") || c.startsWith("release")), []);
+  assert.equal(host.executors[1].mission?.subtask, "T-1.1");
+  const p = r.problems.find((x) => x.code === "agent-crashing");
+  assert.deepEqual([p?.ticket, p?.subtask], ["T-1", "T-1.1"], JSON.stringify(r.problems));
+  assert.match(p!.text, /forge retry T-1/);
+  // forge retry T-1 : le compte repart de zéro, la reprise revient.
+  assert.ok(clearWaits(new Map(), new Map(), "T-1", restarts) >= 1);
+  assert.deepEqual((await turn({ tickets, host, cursor, restarts })).recovered, ["T-1.1"]);
+});
+
+test("point 13 (#190): a sub-task whose rank comes before the one below it in the stack is a ticket-invalid problem, and nothing is assigned", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-tick-"));
+  const tickets = openMarkdownBase(dir);
+  const t = await tickets.createTicket({ title: "t", description: "d", priority: 1, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 2, kind: "implementation", title: "Below", text: "s1" });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 2, rank: 1, kind: "implementation", title: "Above", text: "s2" });
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.deepEqual(host.assigned, []);
+  const p = r.problems.find((x) => x.code === "ticket-invalid");
+  assert.match(p?.text ?? "", /T-1: T-1\.2 .*T-1\.1.* not done/, JSON.stringify(r.problems));
+});
+
+test("a resume the host keeps refusing stays a refusal: it opens no run, never counts as a crash (#190, points 5 and 12)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const restarts = new Map<string, number>();
+  await turn({ tickets, host, cursor, restarts });
+  const before = (await runsOf(tickets, "T-1")).length;
+  host.failAssign = (m) => (m.subtask === "T-1.1" ? new HostError("the clone diverged") : null);
+  for (let i = 0; i < 5; i++) {
+    host.executors[1].session = "lost";
+    const r = await turn({ tickets, host, cursor, restarts });
+    assert.deepEqual(r.problems.map((p) => p.code).filter((c) => c !== "notice"), ["mission-refused"], `turn ${i + 1}`);
+  }
+  assert.equal((await runsOf(tickets, "T-1")).length, before);
+  assert.equal(await status(tickets, "T-1.1"), "in-dev");
+  assert.equal(restarts.get("T-1.1"), undefined);
 });

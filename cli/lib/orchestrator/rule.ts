@@ -72,6 +72,12 @@ export function activeSubtask(subtasks: Subtask[]): Subtask | null {
 export function missionBase(ticket: Ticket, subtasks: Subtask[], s: Subtask, merged: Set<string> = new Set()): string {
   if (s.kind === "fix") return missionBase(ticket, subtasks, fixedBy(subtasks, s, merged), merged);
   const below = stackOf(subtasks, s.repository, merged).filter((x) => x.position < s.position).at(-1);
+  // Une sous-tâche se pose sur celle d'en dessous une fois finie : un rang qui
+  // passe avant la position la poserait sur un travail pas fini, que l'hôte
+  // refuserait sans dire pourquoi (#190, point 13).
+  if (below !== undefined && below.status !== "done") {
+    throw new RuleError(`${s.id} comes before ${below.id} by its rank, but sits above it in the stack, and ${below.id} is not done: fix their ranks or positions`);
+  }
   if (below !== undefined) return `agent/${below.id}`;
   const repo = ticket.repositories.find((r) => r.name === s.repository);
   if (!repo) throw new RuleError(`repository ${s.repository} is not declared on the ticket`);

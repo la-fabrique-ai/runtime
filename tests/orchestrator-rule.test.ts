@@ -45,7 +45,9 @@ test("missionBase", () => {
   const t = ticket("T-1");
   const subs = [sub("T-1", 1), sub("T-1", 2)];
   assert.equal(missionBase(t, subs, subs[0]), "origin/main");
-  assert.equal(missionBase(t, subs, subs[1]), "agent/T-1.1");
+  // T-1.2 se pose sur T-1.1 finie ; pas finie, c'est une faute du ticket (#190, point 13).
+  assert.equal(missionBase(t, [sub("T-1", 1, { status: "done" }), subs[1]], subs[1]), "agent/T-1.1");
+  assert.throws(() => missionBase(t, subs, subs[1]), /T-1\.1 is not done/);
   assert.throws(() => missionBase(ticket("T-1", 2, "stack:T-2"), subs, subs[0]), RuleError);
   // Nothing live below (a gap, or every one below cancelled): the ticket's base.
   assert.equal(missionBase(t, [subs[1]], subs[1]), "origin/main");

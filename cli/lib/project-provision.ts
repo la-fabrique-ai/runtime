@@ -361,6 +361,8 @@ async function ensureRepos(ctx: Context, p: ProjectConfig, name: string): Promis
     const dir = cloneDir(repo);
     if ((await execAsAgentArgv(ctx, name, ["test", "-d", `${dir}/.git`])).code !== 0) {
       await cloneRepo(ctx, name, repo, ownerRepo, lfs);
+    } else {
+      await noteLfsChange(ctx, name, repo, lfs);
     }
     if ((await execAsAgentArgv(ctx, name, ["git", "-C", dir, "remote", "get-url", "team"])).code !== 0) {
       await mustSucceed(`add the team remote of ${repo}`, execAsAgentArgv(ctx, name, ["git", "-C", dir, "remote", "add", "team", team]));
@@ -371,6 +373,18 @@ async function ensureRepos(ctx: Context, p: ProjectConfig, name: string): Promis
     const excludes = EXCLUDED.map((x) => `{ grep -qxF '${x}' .git/info/exclude || echo '${x}' >> .git/info/exclude; }`).join(" && ");
     await mustSucceed("clone excludes", execAsAgent(ctx, name, `cd ${dir} && ${excludes}`));
   }
+}
+
+// Un clone garde le réglage LFS de son premier clone (`--skip-smudge` sans
+// `lfs`) : un dépôt dont `lfs` a changé depuis le garde tel quel, il peut porter
+// du travail. converge le dit (#190, point 9). Un réglage illisible : rien.
+async function noteLfsChange(ctx: Context, name: string, repo: string, lfs: boolean): Promise<void> {
+  const r = await execAsAgentArgv(ctx, name, ["git", "-C", cloneDir(repo), "config", "--local", "--get", "filter.lfs.smudge"]);
+  if (r.code !== 0 || !r.stdout.includes("git-lfs smudge")) return;
+  const skips = r.stdout.includes("--skip");
+  if (skips !== lfs) return;
+  ctx.out(`NOTE: ${name}: the clone of ${repo} was made with lfs ${!lfs}, and the project now says lfs ${lfs}: ` +
+    `the clone stays as it is (it may hold work); remove ${cloneDir(repo)} once nothing works in it, then converge again to clone it anew.`);
 }
 
 async function cloneRepo(ctx: Context, name: string, repo: string, ownerRepo: string, lfs: boolean): Promise<void> {
@@ -694,11 +708,12 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: Pro
   for (const f of files) {
     await mustSucceed(`push ${f.dest}`, pushText(ctx, m.name, f.dest, f.content, { uid: 0, gid: 0, mode: "644" }));
   }
-  // Le manifeste en dernier : une pose interrompue se refait au prochain converge.
-  await mustSucceed("push the orchestrator manifest", pushText(ctx, m.name, ORCH_MANIFEST, manifest, { uid: 0, gid: 0, mode: "644" }));
   await svc("daemon-reload");
   await svc("enable", ORCH_SERVICE);
   await svc("restart", ORCH_SERVICE);
+  // Le manifeste en dernier, après le redémarrage réussi : une pose ou un
+  // redémarrage interrompus se refont au prochain converge (#190, point 6).
+  await mustSucceed("push the orchestrator manifest", pushText(ctx, m.name, ORCH_MANIFEST, manifest, { uid: 0, gid: 0, mode: "644" }));
   return true;
 }
 
