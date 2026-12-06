@@ -51,7 +51,7 @@ test("the first fetch adds the forge remote, says so, and lists the tasks", asyn
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "config", `remote.${C}.url`), `forge-local:team-${T}`);
   assert.deepEqual(ctx.out_lines, [
-    `Added remote ${C} (forge-local:team-${T}) to this clone.`,
+    `Added remote ${C} (the agents' mirror of ${T} on forge-local) to this clone.`,
     `Fetching ${C}…`,
     "Fetching origin…",
     "agent/docs  1 commit on origin/main",
@@ -162,7 +162,7 @@ test("the host of the clone's forge remote is used without asking", async () => 
   const ssh = ctx.calls.find((c) => c[0] === "ssh");
   assert.ok(ssh?.includes("forge-b"));
   // A remote added by hand lacks uploadpack and tagOpt: fixed, and said.
-  assert.equal(ctx.out_lines[0], `Fixed remote ${C} (forge-b:team-${T}) in this clone.`);
+  assert.equal(ctx.out_lines[0], `Fixed remote ${C} (the agents' mirror of ${T} on forge-b) in this clone.`);
   assert.equal(listing(ctx).length, 1);
 });
 
@@ -186,7 +186,7 @@ test("--host wins over the clone's remote, which is repointed", async () => {
   assert.equal(await cmdFetch(ctx, { host: "forge-b", cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "config", `remote.${C}.url`), `forge-b:team-${T}`);
   assert.ok(ctx.calls.find((c) => c[0] === "ssh")?.includes("forge-b"));
-  assert.ok(ctx.out_lines.includes(`Fixed remote ${C} (forge-b:team-${T}) in this clone.`));
+  assert.ok(ctx.out_lines.includes(`Fixed remote ${C} (the agents' mirror of ${T} on forge-b) in this clone.`));
 });
 
 test("a remote host that hosts.json does not list falls back to the only host", async () => {
