@@ -2581,10 +2581,20 @@ export default class Console extends View {
    * its readings name different projects, when its project is not among those known by alias, or when no host is
    * known on an engine that has an inventory; `undefined` only for an engine without one.
    */
+  firstHost: string | undefined = undefined;
+
+  /** Whether a button drawn on a ticket may still act: the same ticket is on screen, for the project it was drawn for. */
+  stillOn(key: string | null, project: string | undefined | false): boolean {
+    return project !== false && this.page === "request" && this.requested === key && this.ticketProject() === project;
+  }
+
   ticketProject(): string | undefined | false {
-    const seen = [...new Set([this.requestedHost, this.detail?.host, this.issue?.host].filter((host): host is string => !!host))];
+    // The first project a reading named since the ticket was opened is kept: a later reading that replaces it by
+    // another one (a ticket of the same key elsewhere) contradicts it, even once the first reading is gone.
+    const seen = [...new Set([this.firstHost, this.requestedHost, this.detail?.host, this.issue?.host].filter((host): host is string => !!host))];
     if (seen.length > 1) return false;
     const host = seen[0];
+    this.firstHost = host;
     if (!host) return this.projects === null && withoutInventory(this.projectsError) ? undefined : false;
     const named = (this.projects ?? []).filter((project) => project.host);
     return named.length && !named.some((project) => project.host === host) ? false : host;
@@ -2594,6 +2604,7 @@ export default class Console extends View {
     if (!this.within(host)) { this.refused = true; return void cx.notify(); } // a line drawn before its server left or another was chosen
     const turn = ++this.opens;
     this.page = "request";
+    this.firstHost = undefined;
     this.requested = key;
     this.requestedHost = host;
     this.issue = null;
@@ -5308,11 +5319,12 @@ export default class Console extends View {
    */
   pilotButton(detail: MissionDetail, id = "open-pilot"): NativeElement {
     const address = this.pilotTerminalOf(detail);
+    const [drawnKey, drawnFor] = [this.requested, this.ticketProject()];
     if (!address) return div().flex_none().text_size(13.5).text_color("#9AA2AD").child("Terminal de Pilot pas encore disponible");
     return h_flex().id(id).flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#4DD4AE").bg("#224C43")
       .text_size(14.5).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#2A5C51"))
       .on_click(() => {
-        if (!this.within(detail.host) || this.ticketProject() === false) return; // drawn before its server left or another was chosen
+        if (!this.within(detail.host) || !this.stillOn(drawnKey, drawnFor)) return; // drawn before its server left or another was chosen
         this.openPilot(address, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
         this.leavePilot(); // never a ticket's Pilot under another project's name
       }).child("Ouvrir le terminal de Pilot");
@@ -6168,9 +6180,10 @@ export default class Console extends View {
     const shippable = canShip(detail, this.detailError !== "", this.freshStage(detail));
     const readable = canRead(detail, this.freshStage(detail));
     const previewable = canPreview(detail, this.freshStage(detail));
+    const [drawnKey, drawnFor] = [this.requested, this.ticketProject()];
     const validateBanner = (): Banner => detail.delivery === "held" ? ["amber", "!", "Retenu : le test a échoué",
         "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => {
-          if (!this.within(detail.host) || this.ticketProject() === false) return; // drawn before its server left or another was chosen
+          if (!this.within(detail.host) || !this.stillOn(drawnKey, drawnFor)) return; // drawn before its server left or another was chosen
           this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
           this.leavePilot();
         }] : null]

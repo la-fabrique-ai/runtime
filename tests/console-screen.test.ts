@@ -4832,11 +4832,40 @@ test("no gesture on a ticket whose readings name two projects, whose project is 
   assert.equal(view.ticketProject(), "forge-a");
   view.projects = [{ host: "forge-b", name: "B", reachable: true }]; // an inventory from the cache, B alone
   assert.equal(view.ticketProject(), false);
-  view.issue = null; view.detail = null;
+  view.issue = null; view.detail = null; view.firstHost = undefined; // a ticket no reading ever named a project for
   view.projects = []; view.projectsError = "";
   assert.equal(view.ticketProject(), false); // an engine with an inventory, empty: never a cancel without a host
   view.projects = null; view.projectsError = "timeout";
   assert.equal(view.ticketProject(), false);
   view.projectsError = "Action inconnue.";
   assert.equal(view.ticketProject(), undefined); // the older engine keeps its Close
+});
+
+test("the first project named for an open ticket stays: a later reading of another one voids Close and the Pilot buttons already drawn", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-2", h.cx);
+  view.issue = { issueKey: "T-2" }; // an older ticket, without an alias
+  view.detail = { issueKey: "T-2", host: "forge-a" };
+  const drawn = view.ticketProject();
+  assert.equal(drawn, "forge-a");
+  assert.equal(view.stillOn("T-2", drawn), true);
+  view.detail = { issueKey: "T-2", host: "forge-b" }; // the periodic reading brought B's ticket of the same key
+  assert.equal(view.ticketProject(), false);
+  assert.equal(view.stillOn("T-2", drawn), false);
+  view.closing = { key: "T-2", host: "forge-b", phase: "confirm" };
+  view.closeTicket("T-2", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
+  // Back on a list: a button drawn for the ticket no longer acts, whatever was read since.
+  view.detail = { issueKey: "T-2", host: "forge-a" };
+  view.page = "issues";
+  assert.equal(view.stillOn("T-2", drawn), false);
+  // Opening the ticket again starts from its new readings.
+  view.page = "request";
+  view.open("T-2", h.cx);
+  view.detail = { issueKey: "T-2", host: "forge-b" };
+  assert.equal(view.ticketProject(), "forge-b");
 });
