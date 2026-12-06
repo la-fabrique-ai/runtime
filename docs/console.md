@@ -124,6 +124,46 @@ to sign, push and open the pull requests. This opens a terminal running
 `forge ship <ticket> --host <host>`. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
 
+## Show the app or a mockup in the browser
+
+The console can show a browser in its page area, to look at the app you are
+building or at an HTML mockup on your machine without leaving the console.
+The browser comes when you ask for it and goes when you close it.
+
+- **Open one.** Click **+** in the tab strip, after **PILOT**. A
+  **NAVIGATEUR** tab appears with a browser under it. Type an address in the
+  browser's own address bar. **+** stays there: each click opens another
+  browser with its own tab, for example one for the app and one for a mockup.
+- **Open a page.** From a shell, or from an agent on your machine, at the
+  root of this checkout:
+
+  ```sh
+  ./herdr/console/browse.sh 3000
+  ./herdr/console/browse.sh ~/mockups/checkout/index.html
+  ```
+
+  With no browser open, one starts on that page. Otherwise the page opens in
+  a new tab of the browser you looked at last. The console then shows that
+  browser, unless you moved to another page meanwhile. Several requests in a
+  row each get their tab.
+- **Leave it open.** Click its tab again, or another entry, to see another
+  page of the console. Each browser keeps its pages.
+- **Close one.** Click the cross on its tab. The browser stops, then the tab
+  goes. If the browser does not stop, the tab stays and the strip says so.
+  Quitting a browser from inside removes its tab within a few seconds.
+
+The browser is [terminal-browser](https://terminal-browser.com/), a real
+Chromium drawn in a terminal of your machine. Install it first with
+`brew install terminal-browser`. Without it, the strip says
+« terminal-browser introuvable ». terminal-browser collects usage data by default. Turn that off
+with `terminal-browser config set telemetry.usage off`.
+
+An agent can drive the page with `terminal-browser action`. From a terminal
+outside the console, source the installation's `env.sh` first, find the
+browser's key with `terminal-browser ls --all`, and name it:
+`terminal-browser action --browser <key> -- snapshot`. Without the key, the
+command targets the browser of the terminal tab it runs in.
+
 ## Work on the console
 
 The screen calls the local engine through `engine.sh`. Their shared action

@@ -5,7 +5,7 @@
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
+import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
 import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "issues" | "request" | "development";
@@ -328,12 +328,122 @@ export function projectsState(projects: readonly Pick<Project, "host">[] | null,
 /** Which part of the window a copy of the console draws: the side menu, the tab strip, or the page (all three, alone). */
 export type Part = "nav" | "tabs" | "page" | "pilot-head" | "pilot-composer" | "pilot-menu" | "pilot-chat" | undefined;
 
+/** How many times a tab was chosen (`console.nav`): with the side menu's last gesture, what the operator did last. */
+function navCount(): number {
+  const count = shared("console.nav");
+  return typeof count === "number" ? count : 0;
+}
+
+/** What the page area shows: the console's page, Pilot's, or the browser's. */
+export type ConsoleTab = "console" | "pilot" | "browser";
+
+/** The tab the shared state names (`console.tab`); anything else is the console's page. */
+export function tabOf(value: unknown): ConsoleTab {
+  return value === "pilot" || value === "browser" ? value : "console";
+}
+
+// terminal-browser is looked for where Homebrew and its own installer put it too: a program started by the app does not
+// always carry the login shell's PATH. Its last line is the path found.
+export const BROWSER_FIND = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"; command -v terminal-browser';
+
+/** The folder of the app home in which `browse.sh` leaves each page it asks for, a file a request, before it sends `console.browser`. */
+export const BROWSER_PAGES_DIR = "console-browser-pages";
+
+// Prints the requests waiting in that folder, oldest first, and removes each one it printed. A request is a whole file
+// from its first moment (browse.sh moves it there), so none is read half-written and none is lost to a late write.
+const BROWSER_TAKE = 'for f in "$1"/*; do [ -f "$f" ] && cat "$f" && rm -f "$f"; done; exit 0';
+
+/** What the strip is asked to do with a browser: each is carried out whole, in the order asked, never two at once. */
+export type BrowserJob = { kind: "new"; mark: string } | { kind: "pages"; pages: string[]; mark: string } | { kind: "close"; address: string };
+
+/** The browser that takes a page asked from a shell: the one shown last when it still runs, else the newest, else none (one is started). */
+export function browserTarget(usable: readonly string[], current: string | undefined): string | undefined {
+  return current !== undefined && usable.includes(current) ? current : usable.at(-1);
+}
+
+/** The ticks (2 s each) a browser's terminal may stay out of Herdr's list (just started, or a late inventory) before it counts as gone. */
+export const BROWSER_MISSED_TICKS = 5;
+
+/** What a browser asked without a page opens on: an empty page, never terminal-browser's own site. */
+export const BROWSER_BLANK = "about:blank";
+
+/** A page as one argument of terminal-browser: one that starts with a dash is made a path, never an option. */
+export function pageArg(page: string): string {
+  return page.startsWith("-") ? `./${page}` : page;
+}
+
+/**
+ * The `hc` arguments that start the browser (terminal-browser at `bin`, a real browser drawn in a terminal) in a
+ * terminal of this machine, from `cwd`, on `page` (an address, a localhost port or the path of an HTML file), else on
+ * an empty page. No shell: the page is one argument.
+ */
+export function browserStart(bin: string, cwd: string, page?: string): string[] {
+  return ["run", "--json", "--bg", "--no-parent", "--cwd", cwd, "--", bin, "open", page ? pageArg(page) : BROWSER_BLANK];
+}
+
+/**
+ * What Herdr says of the browser's terminal kept in `console.browser`: none kept, live, ended (listed, its program
+ * finished), or not listed (a terminal just started, or an inventory that came late: never taken for an end at once).
+ */
+export type BrowserState = "none" | "live" | "ended" | "unlisted";
+export function browserState(list: readonly Record<string, unknown>[], kept: unknown): BrowserState {
+  if (typeof kept !== "string" || kept === "") return "none";
+  const one = list.find((terminal) => terminal.address === kept);
+  return !one ? "unlisted" : one.state === "live" ? "live" : "ended";
+}
+
+/** One tick of the watch: an ended browser is forgotten at once, an unlisted one after BROWSER_MISSED_TICKS in a row. */
+export function browserWatch(state: BrowserState, missed: number): { missed: number; drop: boolean } {
+  if (state === "live" || state === "none") return { missed: 0, drop: false };
+  if (state === "ended") return { missed: 0, drop: true };
+  return missed + 1 >= BROWSER_MISSED_TICKS ? { missed: 0, drop: true } : { missed: missed + 1, drop: false };
+}
+
+/** The key of the browser drawn on that tty, in the output of `terminal-browser ls --all --json`: the console's own, never another terminal's. */
+export function browserKey(listing: string, tty: string): string | undefined {
+  if (!tty || tty === "??") return undefined;
+  try {
+    const browsers = (JSON.parse(listing) as { browsers?: unknown }).browsers;
+    const found = (Array.isArray(browsers) ? browsers : []).find((one) => isRecord(one) && one.tty === `/dev/${tty}`) as { key?: unknown } | undefined;
+    return typeof found?.key === "string" ? found.key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The pages `browse.sh` asked for, one a line, oldest first. */
+export function pagesAsked(text: string | null): string[] {
+  return (text ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+/** The browsers' terminals the shown layout holds, in its order. */
+export function browsersInLayout(tree: unknown): string[] {
+  const node = tree as { id?: unknown; content?: { terminal?: unknown }; children?: unknown[] } | null;
+  if (!node || typeof node !== "object") return [];
+  if (typeof node.id === "string" && node.id.startsWith("console-browser-term") && typeof node.content?.terminal === "string") return [node.content.terminal];
+  return (node.children ?? []).flatMap((child) => browsersInLayout(child));
+}
+
+/** The browsers' terminals the console keeps (`console.browsers`), oldest first. */
+function keptBrowsers(): string[] {
+  const kept = shared("console.browsers");
+  if (Array.isArray(kept)) return kept.filter((one): one is string => typeof one === "string" && one !== "");
+  const only = shared("console.browser"); // a console that kept a single browser before it kept several
+  return typeof only === "string" && only !== "" ? [only] : [];
+}
+
+/** The browser whose page was shown last (`console.browser`), if any. */
+function currentBrowser(): string | undefined {
+  const current = shared("console.browser");
+  return typeof current === "string" && current !== "" ? current : undefined;
+}
+
 /**
  * The console's layout: the side menu, then the tab strip above the page area. The page area is a stack: the console's
  * page, and Pilot's live terminal once known (a layout terminal block: a mod cannot draw a terminal in its own view).
  * Each copy keeps its mod and props across a change of the tree, so the page keeps its state (same ticket, same drafts).
  */
-export function consoleLayout(engine: string, pilot: string | undefined, active: "console" | "pilot", mode: PilotMode = "terminal", fallback = false, host?: string): Record<string, unknown> {
+export function consoleLayout(engine: string, pilot: string | undefined, active: ConsoleTab, mode: PilotMode = "terminal", fallback = false, host?: string, browsers: readonly string[] = [], current?: string): Record<string, unknown> {
   const block = (id: string, part: Exclude<Part, undefined>, size?: number, more: Record<string, unknown> = {}) =>
     ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part, ...more } } });
   // Chat is a conversation drawn by the console, without the terminal; when the conversation cannot be read
@@ -347,7 +457,7 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
       block("console-nav", "nav", 248),
       { id: "console-main", type: "column", resizable: false, children: [
         block("console-tabs", "tabs", 44),
-        { id: "console-page", type: "stack", active: pilot && active === "pilot" ? "console-pilot" : "console-content", children: [
+        { id: "console-page", type: "stack", active: active === "browser" && current && browsers.includes(current) ? `console-browser-${current}` : pilot && active === "pilot" ? "console-pilot" : "console-content", children: [
           block("console-content", "page"),
           // Pilot's page, drawn like the others (as V4's Pilot page): a head block (the page header, "Pilote"), then the
           // terminal in a card. A terminal block has no pane frame (that is for tab blocks): the layout's own paint
@@ -363,6 +473,13 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
             // Chat without its conversation: the console's prompt under the terminal; what is sent is typed into Pilot's terminal.
             ...(drawing === "terminal-and-prompt" ? [block("console-pilot-composer", "pilot-composer", 150, { host: host ?? "" })] : []),
           ] }] : []),
+          // A page per browser: a terminal of this machine that runs terminal-browser (it draws its own tabs and address
+          // bar), framed as Pilot's terminal. All kept in the tree across Pilot's changes: each browser keeps its pages.
+          ...browsers.map((browser) => ({ id: `console-browser-${browser}`, type: "column", background: "#12151D", padding: [10, 24], resizable: false, children: [
+            { id: `console-browser-card-${browser}`, type: "column", background: "#1B1F2B", border: { width: 1, color: "#2A2F40" }, radius: 12, padding: 8, resizable: false, children: [
+              { id: `console-browser-term-${browser}`, type: "block", min: 180, content: { terminal: browser } },
+            ] },
+          ] })),
         ] },
       ] },
     ],
@@ -1857,7 +1974,19 @@ export default class Console extends View {
       this.watch("brief", this.briefName);
       return;
     }
-    if (this.part === "nav" || this.part === "tabs" || this.part === "pilot-head") return;
+    if (this.part === "tabs") {
+      // The strip is on screen under every page, and a command reaches only the copies on screen: it alone owns the
+      // browser (its start, its end, its error), whether asked by a click or from a shell (`console.browser`).
+      cx.timer.every(2000, (cx) => this.watchBrowser(cx));
+      cx.spawn(async (cx) => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "browser") await this.browserAsked(cx).catch(() => { /* the next command is still listened to */ });
+        }
+      });
+      return;
+    }
+    if (this.part === "nav" || this.part === "pilot-head") return;
     this.handled = (shared("console.command") as NavCommand | undefined)?.seq ?? 0; // never replay an older gesture
     cx.spawn(async (cx) => {
       for (;;) {
@@ -2864,8 +2993,9 @@ export default class Console extends View {
   sidebar(): NativeElement {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
+    const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
     const item = (page: "issues" | "development", label: string) => {
-      const on = !pilotShown && (this.page === page || (page === "development" && this.page === "request"));
+      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
       return h_flex().id(`nav-${page}`).h(34).items_center().px(10).rounded(8).border_1()
         .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
         .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx)).child(label);
@@ -3020,16 +3150,220 @@ export default class Console extends View {
     // The layout holds one Pilot terminal: set it again only when the terminal (a restarted session) or the drawing changed.
     const shown = layout();
     if (pilotInLayout(shown) !== address || modeInLayout(shown) !== mode || (mode === "chat" && fallbackInLayout(shown) !== fallback) || hostInLayout(shown) !== (host ?? "")) {
-      run("layout.set", { layout: consoleLayout(engine, address, "pilot", mode, fallback, host) });
+      run("layout.set", { layout: consoleLayout(engine, address, "pilot", mode, fallback, host, browsersInLayout(shown), currentBrowser()) });
     }
     else run("layout.select", { stack: "console-page", child: "console-pilot" });
     setShared("console.tab", "pilot");
+    setShared("console.nav", navCount() + 1);
   }
 
   showConsoleTab() {
     if (!this.part) return;
     run("layout.select", { stack: "console-page", child: "console-content" });
     setShared("console.tab", "console");
+    setShared("console.nav", navCount() + 1);
+  }
+
+  browserJobs: BrowserJob[] = []; // asked, waiting their turn
+  browserJob: BrowserJob | undefined; // the one being carried out
+  browserCancelled = false; // the start being carried out was crossed
+  browserError = "";
+  browserMissed = new Map<string, number>();
+  browserBin = "";
+
+  /** What the operator did last: a late return shows a browser only if this has not changed since it was asked. */
+  navMark(): string {
+    return `${navCount()}|${(shared("console.command") as NavCommand | undefined)?.seq ?? 0}`;
+  }
+
+  /**
+   * Asks for one thing ("+", pages, a cross). Whoever asks while nothing runs carries the queue out, one job after the
+   * other; a job asked meanwhile waits its turn: no click is lost, and no job sees another half done.
+   */
+  async browserRun(cx: Pick<Context, "notify">, job: BrowserJob) {
+    if (this.part !== "tabs") return;
+    this.browserJobs.push(job);
+    cx.notify();
+    if (this.browserJob) return;
+    while ((this.browserJob = this.browserJobs.shift())) {
+      const now = this.browserJob;
+      this.browserCancelled = false;
+      try {
+        if (now.kind === "close") await this.closeJob(now.address);
+        else if (now.kind === "new") {
+          const address = await this.startBrowser(cx);
+          if (address && this.navMark() === now.mark) this.showBrowser(address);
+        }
+        else await this.pagesJob(cx, now.pages, now.mark);
+      } catch {
+        this.browserError = "Impossible de terminer l’action";
+      }
+      cx.notify();
+    }
+  }
+
+  /** `console.browser`: the pages `browse.sh` left, in a browser. A notice whose pages were already taken does nothing. */
+  async browserAsked(cx: Pick<Context, "notify">) {
+    const mark = this.navMark(); // before the reading: what the operator does meanwhile counts
+    const taken = await exec("/bin/sh", ["-c", BROWSER_TAKE, "sh", `${appHome()}/${BROWSER_PAGES_DIR}`]);
+    const pages = pagesAsked(taken.stdout);
+    if (pages.length) await this.browserRun(cx, { kind: "pages", pages, mark });
+  }
+
+  async findBrowser(): Promise<string> {
+    if (this.browserBin) return this.browserBin;
+    const found = await exec("/bin/sh", ["-c", BROWSER_FIND]);
+    const bin = found.code === 0 ? found.stdout.trim().split("\n").at(-1) ?? "" : "";
+    return (this.browserBin = bin.startsWith("/") ? bin : "");
+  }
+
+  /**
+   * Starts a browser, on `page` or on an empty page, and keeps its terminal. Crossed while it started, its terminal is
+   * ended and nothing is kept; if it does not end, it is kept after all, with its tab and its cross to try again.
+   */
+  async startBrowser(cx: Pick<Context, "notify">, page?: string): Promise<string | undefined> {
+    this.browserError = "";
+    cx.notify();
+    const bin = await this.findBrowser();
+    if (!bin) return void (this.browserError = "terminal-browser introuvable");
+    const started = await hc(browserStart(bin, home(), page));
+    const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+    if (typeof address !== "string" || address === "") return void (this.browserError = "Impossible de démarrer le navigateur");
+    if (this.browserCancelled) {
+      if (await this.endTerminal(address)) return undefined;
+      this.browserError = "Impossible de fermer le navigateur";
+    }
+    setShared("console.browsers", [...keptBrowsers().filter((one) => one !== address), address]);
+    return address;
+  }
+
+  /**
+   * Pages asked from a shell: in the browser shown last (else the newest; one just started and not listed yet counts),
+   * started when there is none. A browser found ended when its turn comes (quit from inside, Herdr's list late) is
+   * forgotten and another takes the pages. The browser takes the screen only if the operator has not moved since.
+   */
+  async pagesJob(cx: Pick<Context, "notify">, pages: readonly string[], asked: string) {
+    let rest = [...pages];
+    let mark = asked;
+    const show = (address: string) => {
+      if (this.navMark() !== mark) return;
+      this.showBrowser(address);
+      mark = this.navMark(); // this showing is not a move of the operator
+    };
+    for (let round = 0; round < 3 && rest.length; round++) {
+      const list = terminals();
+      let target = browserTarget(keptBrowsers().filter((one) => browserState(list, one) !== "ended"), currentBrowser());
+      if (!target) {
+        target = await this.startBrowser(cx, rest[0]);
+        if (!target) return;
+        rest = rest.slice(1);
+      }
+      show(target);
+      const outcome = await this.sendPages(target, rest);
+      if (outcome === "sent") return;
+      if (outcome === "failed") return void (this.browserError = "Impossible d’ouvrir la page");
+      this.dropBrowser(target);
+    }
+    if (rest.length) this.browserError = "Impossible d’ouvrir la page";
+  }
+
+  /** Opens pages as tabs of that browser of the console: the one drawn on its terminal's tty, found by its key. */
+  async sendPages(address: string, pages: readonly string[]): Promise<"sent" | "failed" | "ended"> {
+    if (!pages.length) return "sent";
+    const bin = await this.findBrowser();
+    if (!bin) return "failed";
+    let key: string | undefined;
+    // A browser just started takes a moment to register itself.
+    for (let attempt = 0; !key && attempt < 12; attempt++) {
+      if (attempt) await exec("/bin/sleep", ["0.5"]);
+      if (!keptBrowsers().includes(address)) return "ended"; // the watch forgot it meanwhile: another takes the pages
+      const pid = terminals().find((terminal) => terminal.address === address)?.pid;
+      // Herdr's list can be a few seconds late: a program that is gone has ended, whatever the list still says.
+      const process = typeof pid === "number" ? await exec("/bin/ps", ["-o", "tty=", "-p", String(pid)]) : undefined;
+      if (browserState(terminals(), address) === "ended" || (process !== undefined && process.code !== 0)) return "ended";
+      if (!process) continue;
+      const listing = await exec(bin, ["ls", "--all", "--json"]);
+      key = listing.code === 0 ? browserKey(listing.stdout, process.stdout.trim()) : undefined;
+    }
+    if (!key) return keptBrowsers().includes(address) ? "failed" : "ended"; // forgotten during the last look: nothing was sent yet
+    let sent = true;
+    for (const page of pages) sent = (await exec(bin, ["new-tab", "--browser", key, pageArg(page)])).code === 0 && sent;
+    return sent ? "sent" : "failed";
+  }
+
+  /** Shows a kept browser's page; the layout is set again only when it does not hold the kept browsers, Pilot's page kept as it is drawn. */
+  showBrowser(address: string) {
+    const shown = layout();
+    const kept = keptBrowsers();
+    setShared("console.browser", address);
+    if (browsersInLayout(shown).join("\n") !== kept.join("\n")) {
+      const engine = (props() as { engine: string }).engine;
+      run("layout.set", { layout: consoleLayout(engine, pilotInLayout(shown), "browser", modeInLayout(shown), fallbackInLayout(shown), hostInLayout(shown) || undefined, kept, address) });
+    }
+    else run("layout.select", { stack: "console-page", child: `console-browser-${address}` });
+    setShared("console.tab", "browser");
+    setShared("console.nav", navCount() + 1);
+  }
+
+  /** A cross: that browser's terminal is ended, and only then its tab and its page go. One that does not end keeps both, and the strip says so. */
+  async closeJob(address: string) {
+    if (!keptBrowsers().includes(address)) return;
+    this.browserError = "";
+    if (await this.endTerminal(address)) this.dropBrowser(address);
+    else this.browserError = "Impossible de fermer le navigateur";
+  }
+
+  /** Ends a terminal and removes it. True only when its end is known: the kill was taken, or Herdr lists it ended. */
+  async endTerminal(address: string): Promise<boolean> {
+    let killed = false;
+    try {
+      killed = (await hc(["kill", address])).code === 0;
+    } catch { /* judged below */ }
+    if (!killed && browserState(terminals(), address) !== "ended") return false;
+    try {
+      await hc(["rm", address]); // a finished terminal is only tidied away: its failure changes nothing
+    } catch { /* tidying only */ }
+    return true;
+  }
+
+  /** Whether a cross was clicked on that browser and is waiting or being carried out. */
+  browserClosing(address: string): boolean {
+    return [this.browserJob, ...this.browserJobs].some((job) => job?.kind === "close" && job.address === address);
+  }
+
+  /** The cross of a browser that has not started yet: taken out of the queue, or, already starting, ended when it returns. */
+  cancelBrowserStart(cx: Pick<Context, "notify">, queued: BrowserJob | undefined) {
+    if (queued) this.browserJobs = this.browserJobs.filter((job) => job !== queued);
+    else this.browserCancelled = true;
+    cx.notify();
+  }
+
+  /** Forgets a browser: its page out of the layout (the others and Pilot's kept as drawn), the console's page back if it was the one shown. */
+  dropBrowser(address: string) {
+    const shown = layout();
+    const tab = tabOf(shared("console.tab"));
+    const rest = keptBrowsers().filter((one) => one !== address);
+    const leaving = tab === "browser" && currentBrowser() === address;
+    setShared("console.browsers", rest);
+    this.browserMissed.delete(address);
+    if (currentBrowser() === address) setShared("console.browser", rest.at(-1) ?? "");
+    if (leaving) setShared("console.tab", "console");
+    if (!browsersInLayout(shown).includes(address)) return;
+    const engine = (props() as { engine: string }).engine;
+    run("layout.set", { layout: consoleLayout(engine, pilotInLayout(shown), leaving ? "console" : tab, modeInLayout(shown), fallbackInLayout(shown), hostInLayout(shown) || undefined, rest, currentBrowser()) });
+  }
+
+  /** Every 2 s: a browser whose terminal has ended (quit from inside) gives its tab and its page back. */
+  watchBrowser(cx: Pick<Context, "notify">) {
+    const list = terminals();
+    for (const address of keptBrowsers()) {
+      if (this.browserClosing(address)) continue;
+      const next = browserWatch(browserState(list, address), this.browserMissed.get(address) ?? 0);
+      this.browserMissed.set(address, next.missed);
+      if (!next.drop) continue;
+      this.dropBrowser(address);
+      cx.notify();
+    }
   }
 
   /**
@@ -3037,7 +3371,8 @@ export default class Console extends View {
    * while selected, the console's page; the side menu also brings the console's page back.
    */
   tabStrip(): NativeElement {
-    const tab = shared("console.tab") === "pilot" && this.part ? "pilot" : "console";
+    const shownTab = this.part ? tabOf(shared("console.tab")) : "console";
+    const tab = shownTab === "pilot" ? "pilot" : "console";
     const state = shared("console.state") as ConsoleState | undefined;
     const host = this.part ? state?.pilotHost : this.hostOnScreen();
     const name = this.part ? state?.pilotName ?? "" : this.projectName(host);
@@ -3056,6 +3391,46 @@ export default class Console extends View {
         .when(!address, (el) => el.child(div().text_size(11.5).text_color("#8C93A6").child("terminal de Pilot non connecté"))))
       // The selected tab's accent line, at the bottom.
       .child(div().flex_none().h(2).w_full().bg(on ? "#7B8CFF" : CLEAR));
+    // Browsers come when asked and go when closed: a tab each, drawn as PILOT, with a cross that ends it, then "+",
+    // always there, which starts another. A tab is the selected one only while the page area really shows its terminal.
+    // The tabs shrink when they are many: "+" keeps its place in the window.
+    const list = terminals();
+    const kept = keptBrowsers();
+    const inTree = browsersInLayout(layout());
+    const current = currentBrowser();
+    const browserTab = (id: string, label: string, live: boolean, on: boolean, note: string, close: ((cx: Context) => void) | undefined, click: (cx: Context) => void) =>
+      v_flex().id(`browser-tab-${id}`).h_full().min_w(56).border_r_1().border_color("#2A2F40").bg(on ? "#12151D" : CLEAR)
+        .text_size(12.5).text_color(on ? "#ffffff" : "#C9CFDB")
+        .child(h_flex().flex_1().min_w_0().items_center().gap(8).pl(18).pr(10)
+          .child(div().w(7).h(7).flex_none().rounded_full().bg(live ? "#3DD6B0" : "#4A5066"))
+          .child(div().min_w_0().truncate().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child(label))
+          .when(note !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#8C93A6").child(note)))
+          .when(close !== undefined, (el) => el.child(h_flex().id(`browser-close-${id}`).w(20).h(20).flex_none().items_center().justify_center().rounded(5).text_size(13).text_color("#8C93A6")
+            .cursor_pointer().hover((style) => style.bg("#2A2F40").text_color("#ffffff"))
+            .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .on_click((_event, cx) => { cx.stop_propagation(); close!(cx); }).child("×"))))
+        .child(div().flex_none().h(2).w_full().bg(on ? "#7B8CFF" : CLEAR))
+        .cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => click(cx));
+    const browserTabs = kept.map((address, index) => {
+      const on = shownTab === "browser" && current === address && inTree.includes(address);
+      const closing = this.browserClosing(address);
+      return browserTab(address, kept.length > 1 ? `NAVIGATEUR ${index + 1}` : "NAVIGATEUR", browserState(list, address) === "live", on, closing ? "fermeture…" : "",
+        closing ? undefined : (cx) => cx.spawn(async (cx) => this.browserRun(cx, { kind: "close", address })),
+        (cx) => { if (on) this.showConsoleTab(); else { this.showBrowser(address); cx.notify(); } });
+    });
+    // One more tab per browser asked by "+" and not there yet: the one starting, then those waiting their turn.
+    const starting = this.browserJob?.kind === "new" && !this.browserCancelled ? [undefined] : [];
+    [...starting, ...this.browserJobs.filter((job) => job.kind === "new")].forEach((queued, index) => {
+      browserTabs.push(browserTab(`starting-${index}`, "NAVIGATEUR", false, false, "ouverture…", (cx) => this.cancelBrowserStart(cx, queued), () => {}));
+    });
+    const plus = h_flex().h_full().flex_none().items_center().gap(10).px(10)
+      .child(h_flex().id("browser-open").w(26).h(26).flex_none().items_center().justify_center().rounded(6).text_size(15).text_color("#8C93A6")
+        .cursor_pointer().hover((style) => style.bg("#161923").text_color("#ffffff"))
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => { const mark = this.navMark(); cx.spawn(async (cx) => this.browserRun(cx, { kind: "new", mark })); }).child("+"))
+      .when(this.browserError !== "", (el) => el.child(div().text_size(11.5).text_color("#F2C14E").truncate().child(this.browserError)));
     // No "+": it had no function, and a dead control is left out.
     return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0F1218").border_b_1().border_color("#2A2F40")
       .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
@@ -3068,7 +3443,8 @@ export default class Console extends View {
           if (now !== host || pilotAddress(terminals(), pilotOfHost(now)) !== address) return void cx.notify();
           this.openPilot(address!, `Pilot · ${name || host || ""}`);
         })
-        : pilot.opacity(0.55));
+        : pilot.opacity(0.55))
+      .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(browserTabs)).child(plus));
   }
 
   /** Pilot's terminal for a mission: the one the engine names, else the one of its host. */
@@ -3114,7 +3490,7 @@ export default class Console extends View {
     setShared("console.pilotModes", withPilotMode(shared("console.pilotModes") as PilotModes | undefined, host, mode));
     // Pilot's page on screen: drawn again for that mode, on Pilot's live terminal (a new conversation may have replaced it).
     const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
-    if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host) });
+    if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host, browsersInLayout(layout()), currentBrowser()) });
   }
 
   /**
@@ -3523,8 +3899,8 @@ export default class Console extends View {
     const live = pilotAddress(terminals(), pilotOfHost(host));
     if (!held || !live || live === held || !this.part) return;
     const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
-    const active = shared("console.tab") === "pilot" ? "pilot" : "console";
-    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, live, active, mode, pilotFallback(host), host) });
+    const active = tabOf(shared("console.tab"));
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, live, active, mode, pilotFallback(host), host, browsersInLayout(shown), currentBrowser()) });
   }
 
   /** A project's Chat without (or back with) its conversation: the layout is drawn again when Pilot's page holds it. */
@@ -3538,8 +3914,8 @@ export default class Console extends View {
     const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
     const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
     if (!address || !this.part || mode !== "chat") return;
-    const active = shared("console.tab") === "pilot" ? "pilot" : "console";
-    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, active, mode, on, host) });
+    const active = tabOf(shared("console.tab"));
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, active, mode, on, host, browsersInLayout(layout()), currentBrowser()) });
   }
 
   /** In the fallback: try the conversation again now and then; once it reads, Chat is the conversation again. */
