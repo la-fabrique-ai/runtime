@@ -97,11 +97,19 @@ export function canShip(detail: Pick<MissionDetail, "delivery" | "deliveryComman
 }
 
 /** Relire: for a ticket waiting for review or already delivered, while the freshest stage known is still Valider. */
+/** Voir: Relire, then the ticket's web project run on this machine; only when the engine found a web project in its clone. */
+export function canPreview(detail: Pick<MissionDetail, "delivery" | "deliveryCommands">, stage: Stage | undefined): boolean {
+  return canRead(detail, stage) && detail.deliveryCommands?.preview !== undefined;
+}
+
+/** The delivery gestures, each run in a terminal the operator sees. */
+type Gesture = "fetch" | "preview" | "ship";
+
 export function canRead(detail: Pick<MissionDetail, "delivery" | "deliveryCommands">, stage: Stage | undefined): boolean {
   return (detail.delivery === "human-review" || detail.delivery === "pr-review") && detail.deliveryCommands !== undefined && stage === "validate";
 }
 
-/** A delivery terminal opens its window only over the ticket that launched it; otherwise its button reopens it there. */
+/** A delivery terminal opens its window only over the ticket that launched it; otherwise its button does the gesture again there. */
 export function windowOpens(page: string, here: string, launched: string): boolean {
   return page === "request" && here === launched;
 }
@@ -336,6 +344,11 @@ function navCount(): number {
 
 /** What the page area shows: the console's page, Pilot's, or the browser's. */
 export type ConsoleTab = "console" | "pilot" | "browser";
+
+/** The console page's tab: the open ticket's key, else the list shown. */
+export function consoleTabLabel(page: string, requested: string): string {
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : "ISSUES";
+}
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
 export function tabOf(value: unknown): ConsoleTab {
@@ -1846,7 +1859,9 @@ export default class Console extends View {
    * The delivery of each ticket (host and key): the gesture starting, its error, its terminals, the reading under way
    * (its stack state and mark file) and the stack state whose reading ended well. Nothing of it leaks to another ticket.
    */
-  deliveries = new Map<string, { starting?: "fetch" | "ship"; error?: string; terminals: { fetch?: string; ship?: string } }>();
+  /** The window of the last Voir, open until the server's page reaches the browser. */
+  previewWindow: string | undefined;
+  deliveries = new Map<string, { starting?: Gesture; error?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
   /** The host of the ticket on screen, as its list gave it; none with a single host. */
   requestedHost: string | undefined = undefined;
   /** The agent's request the operator chose to look at; none: the first one still open. */
@@ -2995,7 +3010,8 @@ export default class Console extends View {
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
     const item = (page: "issues" | "development", label: string) => {
-      const on = !pilotShown && !browserShown && (this.page === page || (page === "development" && this.page === "request"));
+      // An open ticket is selected itself, under its project: Development is not selected over it.
+      const on = !pilotShown && !browserShown && this.page === page;
       return h_flex().id(`nav-${page}`).h(34).items_center().px(10).rounded(8).border_1()
         .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
         .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx)).child(label);
@@ -3028,11 +3044,17 @@ export default class Console extends View {
           // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
           // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
           ...mine.map((mission) => {
-            const current = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
-            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).justify_between().pl(42).pr(10).py(4).rounded(6).text_size(13)
-              .text_color(current ? "#ffffff" : "#A3AABB").when(current, (el) => el.font_semibold())
+            const open = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
+            // Selected (as Development or Pilote are) while its page is the one shown; only bold under Pilot or a browser.
+            const current = open && !pilotShown && !browserShown;
+            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).justify_between().pl(42).pr(10).py(4).rounded(6).text_size(13).border_1()
+              .border_color(current ? "#3A4180" : CLEAR).bg(current ? "#1F2440" : CLEAR)
+              .text_color(open ? "#ffffff" : "#A3AABB").when(open, (el) => el.font_semibold())
               .cursor_pointer().hover((style) => style.bg("#1B1F2B").text_color("#ffffff"))
-              .on_click((_event, cx) => { if (!current) this.navigate({ kind: "open", key: mission.issueKey, host: mission.host }, cx); }) // the open one keeps its drafts
+              .on_click((_event, cx) => {
+                if (!open) this.navigate({ kind: "open", key: mission.issueKey, host: mission.host }, cx);
+                else if (!current) this.showConsoleTab(); // its page is under Pilot or a browser: back to it, drafts kept
+              })
               .child(mission.issueKey).child(stageName(mission.stage));
           }),
         ];
@@ -3260,7 +3282,7 @@ export default class Console extends View {
       }
       show(target);
       const outcome = await this.sendPages(target, rest);
-      if (outcome === "sent") return;
+      if (outcome === "sent") return void this.closePreviewWindow();
       if (outcome === "failed") return void (this.browserError = "Impossible d’ouvrir la page");
       this.dropBrowser(target);
     }
@@ -3347,10 +3369,17 @@ export default class Console extends View {
     setShared("console.browsers", rest);
     this.browserMissed.delete(address);
     if (currentBrowser() === address) setShared("console.browser", rest.at(-1) ?? "");
-    if (leaving) setShared("console.tab", "console");
-    if (!browsersInLayout(shown).includes(address)) return;
-    const engine = (props() as { engine: string }).engine;
-    run("layout.set", { layout: consoleLayout(engine, pilotInLayout(shown), leaving ? "console" : tab, modeInLayout(shown), fallbackInLayout(shown), hostInLayout(shown) || undefined, rest, currentBrowser()) });
+    if (browsersInLayout(shown).includes(address)) {
+      const engine = (props() as { engine: string }).engine;
+      run("layout.set", { layout: consoleLayout(engine, pilotInLayout(shown), leaving ? "console" : tab, modeInLayout(shown), fallbackInLayout(shown), hostInLayout(shown) || undefined, rest, currentBrowser()) });
+    }
+    // The console's page comes back as a click on its tab brings it: once on screen, then told (a page told while still
+    // hidden behind the browser was drawn empty).
+    if (leaving) {
+      run("layout.select", { stack: "console-page", child: "console-content" });
+      setShared("console.tab", "console");
+      setShared("console.nav", navCount() + 1);
+    }
   }
 
   /** Every 2 s: a browser whose terminal has ended (quit from inside) gives its tab and its page back. */
@@ -3432,6 +3461,19 @@ export default class Console extends View {
         .on_click((_event, cx) => { const mark = this.navMark(); cx.spawn(async (cx) => this.browserRun(cx, { kind: "new", mark })); }).child("+"))
       .when(this.browserError !== "", (el) => el.child(div().text_size(11.5).text_color("#F2C14E").truncate().child(this.browserError)));
     // No "+": it had no function, and a dead control is left out.
+    // The console's own page, as a tab after PILOT (always first): the ticket open (or the list shown), selected while the page area
+    // shows it; clicked, it brings the page back from Pilot or a browser.
+    const page = this.part ? state?.page ?? "issues" : this.page;
+    const requested = this.part ? state?.requested ?? "" : this.requested;
+    const consoleOn = shownTab === "console";
+    const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#2A2F40").bg(consoleOn ? "#12151D" : CLEAR)
+      .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C9CFDB")
+      .child(h_flex().flex_1().items_center().px(18)
+        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested))))
+      .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#7B8CFF" : CLEAR))
+      .cursor_pointer().hover((style) => style.bg(consoleOn ? "#12151D" : "#161923").text_color("#ffffff"))
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_click(() => { if (!consoleOn) this.showConsoleTab(); });
     return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0F1218").border_b_1().border_color("#2A2F40")
       .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#12151D" : "#161923").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -3444,6 +3486,7 @@ export default class Console extends View {
           this.openPilot(address!, `Pilot · ${name || host || ""}`);
         })
         : pilot.opacity(0.55))
+      .child(consoleTab)
       .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(browserTabs)).child(plus));
   }
 
@@ -5395,12 +5438,14 @@ export default class Console extends View {
   }
 
   /**
-   * The two gestures of the delivery, each in a terminal the operator sees, in a window over the console:
-   * "Relire" runs `fetch` (the branches arrive in the operator's clone), "Livrer" runs `ship`, which asks for
+   * The gestures of the delivery, each in a terminal the operator sees, in a window over the console:
+   * "Relire" runs `fetch` (the branches arrive in the operator's clone), "Voir" runs `preview` (fetch, then the web
+   * project run on this machine after a yes, shown in the console's browser), "Livrer" runs `ship`, which asks for
    * confirmation in its terminal before signing. Both only for the ticket on screen; a window that starts once another
-   * ticket is shown stays closed, its button reopens it.
+   * ticket is shown stays closed. Clicked again, Voir and Relire start afresh in place of the previous terminal; Livrer
+   * shows its terminal again while it lives.
    */
-  deliver(gesture: "fetch" | "ship", detail: MissionDetail, cx: Context) {
+  deliver(gesture: Gesture, detail: MissionDetail, cx: Context) {
     const argv = detail.deliveryCommands?.[gesture];
     const id = ticketId(detail.host, detail.issueKey);
     const delivery = this.deliveryOf(id);
@@ -5411,19 +5456,32 @@ export default class Console extends View {
       return;
     }
     const stage = this.freshStage(detail);
-    if (gesture === "ship" ? !canShip(detail, this.detailError !== "", stage) : !canRead(detail, stage)) return; // never over a stale page
+    const allowed = gesture === "ship" ? canShip(detail, this.detailError !== "", stage) : gesture === "preview" ? canPreview(detail, stage) : canRead(detail, stage);
+    if (!allowed) return; // never over a stale page
+    // Livrer again while its terminal lives: that terminal comes back, never a second ship beside one that may be signing.
+    const shipping = gesture === "ship" ? delivery.terminals.ship : undefined;
+    if (shipping !== undefined && browserState(terminals(), shipping) === "live") return void this.showTerminal(shipping, this.deliveryTitle("ship", detail));
     delivery.starting = gesture;
     delivery.error = undefined;
     cx.notify();
     cx.spawn(async (cx) => {
-      const failed = gesture === "fetch" ? "Le terminal de relecture n’a pas démarré : copiez les commandes ci-dessous." : "Le terminal de livraison n’a pas démarré : copiez les commandes ci-dessous.";
+      const failed = gesture === "fetch" ? "Le terminal de relecture n’a pas démarré : copiez les commandes ci-dessous."
+        : gesture === "preview" ? "Le terminal de l’aperçu n’a pas démarré : copiez les commandes ci-dessous."
+        : "Le terminal de livraison n’a pas démarré : copiez les commandes ci-dessous.";
       try {
+        // Voir and Relire start afresh: the previous terminal of the same gesture is ended first (a preview's server with it).
+        const previous = gesture === "ship" ? undefined : delivery.terminals[gesture];
+        if (previous !== undefined && await this.endTerminal(previous)) delivery.terminals[gesture] = undefined;
         // A terminal of this machine's core, from the home folder, started without a parent: hc gives its address.
         const started = await hc(deliveryStart(argv, home()));
         const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
         if (typeof address === "string") {
           delivery.terminals[gesture] = address;
-          if (windowOpens(this.page, this.here(), id)) this.showTerminal(address, this.deliveryTitle(gesture, detail));
+          if (windowOpens(this.page, this.here(), id)) {
+            const overlay = this.showTerminal(address, this.deliveryTitle(gesture, detail));
+            // Voir: its window goes by itself once the server's page reaches the browser (pagesJob).
+            if (gesture === "preview") this.previewWindow = overlay;
+          }
         } else delivery.error = failed;
       } catch {
         delivery.error = failed;
@@ -5433,13 +5491,21 @@ export default class Console extends View {
     });
   }
 
-  deliveryTitle(gesture: "fetch" | "ship", detail: MissionDetail): string {
-    return `${gesture === "fetch" ? "Relire" : "Livrer"} · ${detail.issueKey}${detail.host ? ` · ${detail.host}` : ""}`;
+  deliveryTitle(gesture: Gesture, detail: MissionDetail): string {
+    return `${gesture === "fetch" ? "Relire" : gesture === "preview" ? "Voir" : "Livrer"} · ${detail.issueKey}${detail.host ? ` · ${detail.host}` : ""}`;
   }
 
-  /** Shows a live terminal in a window over the console; the window's bar brings the operator back. */
-  showTerminal(address: string, title: string) {
-    openOverlay(terminalWindow(address, title));
+  /** Shows a live terminal in a window over the console; the window's bar brings the operator back. Gives the window's id. */
+  showTerminal(address: string, title: string): string {
+    return openOverlay(terminalWindow(address, title));
+  }
+
+  /** Closes Voir's window, once: the page it waited for is in the browser now. One already closed by the operator is no matter. */
+  closePreviewWindow() {
+    const overlay = this.previewWindow;
+    this.previewWindow = undefined;
+    if (overlay === undefined) return;
+    try { closeOverlay(overlay); } catch { /* already closed */ }
   }
 
   /** `.dchip`: one executor at work, and what it builds. */
@@ -5618,6 +5684,7 @@ export default class Console extends View {
     const delivery = this.deliveryOf(ticketId(detail.host, detail.issueKey));
     const shippable = canShip(detail, this.detailError !== "", this.freshStage(detail));
     const readable = canRead(detail, this.freshStage(detail));
+    const previewable = canPreview(detail, this.freshStage(detail));
     const validateBanner = (): Banner => detail.delivery === "held" ? ["amber", "!", "Retenu : le test a échoué",
         "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)] : null]
       : detail.delivery === "human-review" ? ["blue", "✓", "À vous : relisez, puis livrez",
@@ -5885,13 +5952,11 @@ export default class Console extends View {
       })] : []),
     ]);
     // The two gestures, apart: reading first, then delivering.
-    const gesture = (id: "fetch" | "ship", text: string, on: boolean) => {
+    const gesture = (id: Gesture, text: string, on: boolean) => {
       const button = h_flex().id(`deliver-${id}`).flex_none().h(36).px(16).items_center().rounded(10).border_1().text_size(14).font_semibold()
         .border_color(on ? "#2FA37A" : "#2A2F40").bg(on ? "#1F7A5C" : "#1B1F2B").text_color(on ? "#ffffff" : "#8C93A6").child(text);
       return on ? button.cursor_pointer().on_click((_event, cx) => this.deliver(id, detail, cx)) : button;
     };
-    const reopen = (id: "fetch" | "ship") => delivery.terminals[id] ? [div().id(`reopen-${id}`).text_size(13).text_color("#A9B4FF").cursor_pointer()
-      .on_click(() => this.showTerminal(delivery.terminals[id]!, this.deliveryTitle(id, detail))).child(id === "fetch" ? "rouvrir la relecture" : "rouvrir la livraison")] : [];
     const validateColumn = () => this.column("VALIDATION", "validate-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(detail.delivery === "held" ? "Retenu" : detail.delivery === "human-review" ? "Prêt à relire"
         : detail.delivery === "pr-review" ? "Livré" : detail.stage === "validate" ? "Terminé" : "Après le test"),
@@ -5907,9 +5972,10 @@ export default class Console extends View {
       // The commands the button runs, to copy when it cannot.
       ...(detail.deliveryCommands ? [
         h_flex().px(10).mt(12).gap(10).items_center()
+          // Voir first: it fetches too. No « rouvrir » link: each button again does its gesture (see deliver).
+          .child(gesture("preview", delivery.starting === "preview" ? "Voir…" : "Voir", previewable && !delivery.starting))
           .child(gesture("fetch", delivery.starting === "fetch" ? "Relire…" : "Relire", readable && !delivery.starting))
-          .child(gesture("ship", delivery.starting === "ship" ? "Livrer…" : "Livrer", shippable && !delivery.starting))
-          .children([...reopen("fetch"), ...reopen("ship")]),
+          .child(gesture("ship", delivery.starting === "ship" ? "Livrer…" : "Livrer", shippable && !delivery.starting)),
         div().px(10).mt(8).text_size(12.5).text_color(delivery.error ? "#F2C14E" : "#8C93A6").child(delivery.error
           ?? (shippable ? "Relisez d’abord : « Relire » met les branches dans votre clone. « Livrer » vous demande de confirmer dans le terminal avant de signer."
             : this.freshStage(detail) !== "validate" ? "Le ticket a quitté la validation : rien à livrer pour l’instant."
@@ -5917,7 +5983,11 @@ export default class Console extends View {
             : detail.delivery === "pr-review" ? "Déjà livré : les PR attendent votre fusion sur GitHub."
             : "Livrer attend une page à jour : la console relit le ticket.")),
         // The commands the buttons run, to copy when they cannot.
-        ...verbatim("LES COMMANDES, À COPIER AU BESOIN", `${shownCommand(detail.deliveryCommands.fetch)}\n${shownCommand(detail.deliveryCommands.ship)}`),
+        div().px(10).mt(4).text_size(12.5).text_color("#8C93A6").child(detail.deliveryCommands.preview
+          ? "« Voir » relit, lance le projet sur votre Mac, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance."
+          : "« Voir » est grisé : votre clone de ce dépôt n’est pas un projet web (ni index.html, ni framework web), rien à lancer."),
+        ...verbatim("LES COMMANDES, À COPIER AU BESOIN", [detail.deliveryCommands.fetch, detail.deliveryCommands.preview, detail.deliveryCommands.ship]
+          .flatMap((argv) => argv ? [shownCommand(argv)] : []).join("\n")),
       ] : []),
       this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
       ...implementations.map((ticket) => {

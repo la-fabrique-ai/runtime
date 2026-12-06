@@ -43,10 +43,11 @@ The agents write the specs, the code and the QA.
   agents' token;
 - an SSH key that GitHub accepts, loaded in your SSH agent (`ssh-add -L`
   shows it);
-- Node.js 24 or newer, and git:
+- Node.js 24 or newer, git, and [terminal-browser](https://terminal-browser.com/),
+  the console's browser:
 
 ```bash
-brew install node git
+brew install node git terminal-browser
 ```
 
 **Install**
@@ -58,7 +59,7 @@ cd runtime
 ```
 
 `forge init` checks your tools, offers to install the missing ones with
-Homebrew (Lima, Ansible, the GitHub CLI, to log in with `gh auth login`), then
+Homebrew (Lima, Ansible, terminal-browser, the GitHub CLI, to log in with `gh auth login`), then
 guides you to your first brief. Allow about an hour.
 [Every step](docs/install.md).
 
