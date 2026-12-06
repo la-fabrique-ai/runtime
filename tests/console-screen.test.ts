@@ -4869,3 +4869,20 @@ test("the first project named for an open ticket stays: a later reading of anoth
   view.detail = { issueKey: "T-2", host: "forge-b" };
   assert.equal(view.ticketProject(), "forge-b");
 });
+
+test("the first project is kept when its reading is accepted, on a tab that never asks for it: B's later reading voids Close", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-18", h.cx);
+  view.issue = { issueKey: "T-18" }; // an older ticket, without an alias
+  view.read({ issueKey: "T-18", host: "forge-a", stage: "request" }); // nothing drawn asks for the project meanwhile
+  view.read({ issueKey: "T-18", host: "forge-b", stage: "request" }); // the periodic reading brings B's ticket of the same key
+  assert.equal(view.firstHost, "forge-a");
+  assert.equal(view.ticketProject(), false);
+  view.closing = { key: "T-18", host: "forge-b", phase: "confirm" };
+  view.closeTicket("T-18", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
+});

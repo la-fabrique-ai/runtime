@@ -2652,7 +2652,7 @@ export default class Console extends View {
         if (!this.issue && !this.issueError) this.readIssue(turn, key, host, cx);
         return void cx.notify();
       }
-      if ("data" in reply) this.issue = reply.data;
+      if ("data" in reply) { this.issue = reply.data; this.ticketProject(); }
       else this.issueError = reply.error.message;
       this.follow(cx); // a mission that already left the list is known from its issue's stage
       cx.notify();
@@ -2763,6 +2763,7 @@ export default class Console extends View {
       }
     }
     this.detail = detail;
+    this.ticketProject(); // the first project named is kept as soon as a reading is accepted, whatever tab draws next
   }
 
   /**
@@ -4754,7 +4755,7 @@ export default class Console extends View {
       const why = verdict === "unreadable" ? `${openingUnknownLine(entry.object)} Le ticket n’a pas pu être relu : ${"error" in again ? again.error.message : ""}` : openingUnknownLine(entry.object);
       editWrites((ledger) => patchWrite(ledger, key, attempt, { why }));
     }
-    if (fresh && "data" in again && this.page === "request" && this.here() === ticketId(entry.host, entry.object)) this.issue = again.data;
+    if (fresh && "data" in again && this.page === "request" && this.here() === ticketId(entry.host, entry.object)) { this.issue = again.data; this.ticketProject(); }
   }
 
   /** Relire, after an unconfirmed opening: the openings drawn unknown, each for its own attempt. */
