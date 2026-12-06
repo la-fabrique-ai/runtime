@@ -2,6 +2,9 @@
 // the SSH alias: git identity, Claude login (or a cloud host's Claude token),
 // `forge setup`, `agent-base` image; and a cloud host's relay credentials, as
 // the admin.
+import { closeSync, constants, createReadStream, mkdtempSync, openSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ForgeError, mustSucceed } from "../context.ts";
 import type { Context } from "../context.ts";
 import { adminAttach, adminExec, answered, HostUnreachable, remoteAttach, remoteExec as rawRemoteExec } from "./remote.ts";
@@ -56,13 +59,21 @@ export async function ensureGitIdentity(ctx: Context, host: LaptopHost): Promise
 export const CLAUDE_TOKEN_FILE = ".config/agent-forge/claude-token";
 const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 
-// Pasted at a prompt that does not echo it, then written on the host through
-// ssh's stdin: never in an argv, a printed line or a file on this machine.
-// An error never quotes it.
-export async function ensureClaudeToken(ctx: Context, host: LaptopHost): Promise<"stored" | "already"> {
+// Got by `claude setup-token`, run here by forge (it signs in through the
+// browser), or pasted at a prompt that does not echo it; then written on the
+// host through ssh's stdin: never in an argv, a printed line or a file on this
+// machine. An error never quotes it.
+export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture: (ctx: Context) => Promise<string | null> = captureSetupToken): Promise<"stored" | "already"> {
   if ((await remoteExec(ctx, host, ["test", "-s", CLAUDE_TOKEN_FILE])).code === 0) return "already";
-  ctx.out(`Claude Code on ${host.name} needs a token: run claude setup-token on this machine, then paste the token it prints.`);
-  const token = ((await ctx.prompt.askSecret("Claude token")) ?? "").trim();
+  const how = await ctx.prompt.pick(`Claude Code on ${host.name} needs a token (claude setup-token: one year, model requests only)`, [
+    "get one now: forge runs claude setup-token here, which opens your browser",
+    "paste one I already have",
+    "stop here",
+  ]);
+  if (how === null || how === 3) throw new ForgeError("no Claude token given: run forge install again, or paste the token claude setup-token prints");
+  let token = how === 1 ? await capture(ctx) : null;
+  if (how === 1 && token === null) ctx.out("forge did not find the token in what claude setup-token printed: paste it.");
+  token ??= ((await ctx.prompt.askSecret("Claude token")) ?? "").trim();
   if (!token) throw new ForgeError("no Claude token given: paste the token claude setup-token prints");
   if (!TOKEN.test(token)) {
     throw new ForgeError("that is not a Claude token (letters, digits and . _ ~ + / = - only, no spaces): paste only what claude setup-token prints");
@@ -72,6 +83,63 @@ export async function ensureClaudeToken(ctx: Context, host: LaptopHost): Promise
     ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${CLAUDE_TOKEN_FILE} && chmod 600 ${CLAUDE_TOKEN_FILE}`],
     `${token}\n`));
   return "stored";
+}
+
+// claude setup-token needs a terminal (its screen, the code pasted back from the
+// browser): it runs under script(1), in the operator's terminal, and script
+// copies what it prints into a named pipe that forge reads in memory. The pipe
+// sits in a private directory and holds nothing on disk; it is removed after.
+export async function captureSetupToken(ctx: Context): Promise<string | null> {
+  const dir = mkdtempSync(join(tmpdir(), "forge-setup-token-"));
+  try {
+    const fifo = join(dir, "out");
+    if ((await ctx.exec(["mkfifo", "-m", "600", fifo])).code !== 0) return null;
+    // forge holds a write end of its own while script runs: the reader opens at
+    // once and ends only once both are closed, even if script never opens the pipe.
+    const probe = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    const own = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+    const chunks: Buffer[] = [];
+    const stream = createReadStream(fifo);
+    stream.on("data", (c) => chunks.push(typeof c === "string" ? Buffer.from(c) : c));
+    const read = new Promise<void>((resolve) => { stream.on("error", () => resolve()); stream.on("close", () => resolve()); });
+    await new Promise<void>((resolve) => { stream.once("open", () => resolve()); stream.once("error", () => resolve()); });
+    closeSync(probe);
+    // -F (macOS) and -f (Linux) flush each write into the pipe.
+    const argv = process.platform === "darwin"
+      ? ["script", "-q", "-F", fifo, "claude", "setup-token"]
+      : ["script", "-q", "-f", "-c", "claude setup-token", fifo];
+    await ctx.attach(argv);
+    closeSync(own);
+    await read;
+    return tokenFromTranscript(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The token in what claude setup-token printed: its terminal sequences removed,
+// the last sk-ant-oat01-… and the lines it wraps onto (only token characters).
+export function tokenFromTranscript(text: string): string | null {
+  const plain = text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "") // OSC (titles, links)
+    .replace(/\x1b\[\d*[CG]/g, " ") // cursor forward or to a column: a gap
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "") // other CSI
+    .replace(/\x1b[@-_]/g, "")
+    .replace(/\r/g, "");
+  const lines = plain.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /sk-ant-oat01-[A-Za-z0-9_-]*/.exec(lines[i]);
+    if (!m) continue;
+    let token = m[0];
+    // Only a token that runs to the end of its line goes on onto the next ones.
+    if (lines[i].slice(m.index + token.length).trim() === "") {
+      for (let j = i + 1; j < lines.length && /^[A-Za-z0-9_-]+$/.test(lines[j].trim()); j++) token += lines[j].trim();
+    }
+    return token.length >= 40 && TOKEN.test(token) ? token : null;
+  }
+  return null;
 }
 
 // The bot's GitHub token on the relay (cli/lib/relay/paths.ts). Like
