@@ -271,8 +271,10 @@ the metadata service afterwards.
 
 ### The Claude credential
 
-The agent needs a Claude login. `forge cloud create` asks you to run
-`claude setup-token` on your machine and paste the token it prints. forge sends
+The agent needs a Claude login. `forge cloud create` offers to run
+`claude setup-token` on your machine and read the token it prints (in memory,
+through a named pipe in a private temporary directory), or asks you to paste
+one. forge sends
 it over ssh's standard input and stores it on the VM at
 `~/.config/agent-forge/claude-token`, mode 0600. The `forge-contributor`
 launcher exports it as `CLAUDE_CODE_OAUTH_TOKEN`. The VM's managed settings
@@ -281,7 +283,8 @@ file and on `/proc/*/environ`. This is defense in depth only: the same user can
 read both by other means, so do not count on it.
 
 In a narrow terminal, `claude setup-token` prints the token over two lines,
-the second one indented. Paste it as one line, without the line break or the
+the second one indented; forge joins them when it reads the token. If you
+paste it yourself, paste it as one line, without the line break or the
 spaces: the prompt reads one line, and a token cut there makes the agent's
 requests fail with `401 OAuth access token is invalid`.
 

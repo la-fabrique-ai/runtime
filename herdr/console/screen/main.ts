@@ -1366,7 +1366,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "show"; page: "issues" | "development" } | { kind: "project"; host: string } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "show"; page: "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -1755,6 +1755,8 @@ export default class Console extends View {
   } = { state: "idle", text: "", files: [] };
   /** The set name of a brief whose folder name is not one: proposed, editable before the deposit. */
   briefName: InputState | null = null;
+  /** What the Pilot prompt was last drawn for, while its arrow sends: Enter in the field sends for that. */
+  pilotDrawn: { host: string | undefined; conversation: unknown } | undefined;
   /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
   confirmFresh = "";
   /** What the Pilot field last held as this copy knows it (typed, or put back by the screen); undefined: not known. */
@@ -1892,6 +1894,7 @@ export default class Console extends View {
       this.typed(field);
       cx.notify();
     });
+    if (field === "pilot") input.on("submit", (_event, cx) => { if (this.pilotDrawn) this.sendPilotField(this.pilotDrawn, cx); });
   }
 
   /**
@@ -2848,8 +2851,10 @@ export default class Console extends View {
 
   // ---- frame: left menu, pinned PILOT tab, page header ---------------------
   sidebar(): NativeElement {
+    // Pilot's page shown: its entry is the selected one, not the console page under it.
+    const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const item = (page: "issues" | "development", label: string) => {
-      const on = this.page === page || (page === "development" && this.page === "request");
+      const on = !pilotShown && (this.page === page || (page === "development" && this.page === "request"));
       return h_flex().id(`nav-${page}`).h(34).items_center().px(10).rounded(8).border_1()
         .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
         .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "show", page }, cx)).child(label);
@@ -2860,6 +2865,7 @@ export default class Console extends View {
     return v_flex().w(248).flex_none().h_full().bg("#151821").border_r_1().border_color("#232838").px(14).py(18).gap(4)
       .text_size(14).text_color("#C9CFDB")
       .child(div().mx(6).mb(14).text_size(15).font_bold().text_color("#ffffff").child("Console"))
+      .child(this.pilotEntry(pilotShown))
       .child(item("issues", "☰  Issues"))
       .child(item("development", "‹/›  Development"))
       .child(div().mt(16).mx(10).mb(6).text_size(11.5).text_color("#6F7689").child("PROJETS"))
@@ -2892,11 +2898,28 @@ export default class Console extends View {
       }))
   }
 
+  /**
+   * Pilot at the top of the side menu, as the PILOT tab: it shows Pilot's page, and is the selected entry while that page
+   * is on screen. Drawn inert while Pilot's terminal is not connected.
+   */
+  pilotEntry(on: boolean): NativeElement {
+    const state = shared("console.state") as ConsoleState | undefined;
+    const host = this.part ? state?.pilotHost : this.hostOnScreen();
+    const address = pilotAddress(terminals(), pilotOfHost(host));
+    const entry = h_flex().id("nav-pilot").h(34).items_center().gap(8).px(10).rounded(8).border_1()
+      .border_color(on ? "#3A4180" : CLEAR).bg(on ? "#1F2440" : CLEAR).text_color(on ? "#ffffff" : "#C9CFDB")
+      .child(div().w(7).h(7).rounded_full().bg(address ? "#3DD6B0" : "#4A5066"))
+      .child("Pilote");
+    if (!address && !on) return entry.opacity(0.55);
+    // The page copy opens it, for the project it shows then: never one this drawing named before a project changed.
+    return entry.cursor_pointer().on_click((_event, cx) => { if (!on) this.navigate({ kind: "pilot" }, cx); });
+  }
+
   /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
   navigate(command: NavGesture, cx: Context) {
     if (this.part !== "nav") return this.carryOut(command, cx);
     setShared("console.command", { ...command, seq: Date.now() });
-    this.showConsoleTab();
+    if (command.kind !== "pilot") this.showConsoleTab();
     run("console.sync");
   }
 
@@ -2908,6 +2931,13 @@ export default class Console extends View {
   }
 
   carryOut(command: NavGesture, cx: Context) {
+    if (command.kind === "pilot") {
+      // Pilot's page of the project on screen, when its terminal is connected; else the menu is drawn again.
+      const host = this.hostOnScreen();
+      const address = pilotAddress(terminals(), pilotOfHost(host));
+      if (address) this.openPilot(address, `Pilot · ${this.projectName(host) || host || ""}`);
+      return void cx.notify();
+    }
     if (command.kind === "show") this.show(command.page, cx);
     else if (command.kind === "project") {
       this.project = command.host || undefined;
@@ -3147,6 +3177,9 @@ export default class Console extends View {
     // What this drawing shows: the host and the conversation the arrow is drawn for.
     const drawnHost = this.pilotTarget();
     const drawnConversation = this.latestConversation(drawnHost);
+    const drawn = { host: drawnHost, conversation: drawnConversation };
+    // Enter in the field sends as the arrow does, only while the arrow is drawn as send.
+    this.pilotDrawn = action === "send" ? drawn : undefined;
     const recheck = h_flex().id("pilot-recheck").flex_none().h(38).px(16).rounded_full().items_center().border_1().border_color("#4A52A8")
       .text_size(14).font_semibold().text_color("#A9B4FF").cursor_pointer().on_click((_event, cx) => this.recheckPilot(cx)).child("Relire");
     return v_flex()
@@ -3164,21 +3197,7 @@ export default class Console extends View {
       .child(h_flex().items_center()
         .child(this.pilotPlus())
         .child(div().flex_1())
-        .child(action === "recheck" ? recheck : action === "send" ? button.cursor_pointer().on_click((_event, cx) => {
-          // The field as it is now, for the host and conversation drawn: a reading since that names another one, or a
-          // text erased, sends nothing; the text stays, and the next drawing says why.
-          const live = this.inputs.pilot?.value() ?? "";
-          if (!live.trim() || this.pilotTarget() !== drawnHost || this.latestConversation(drawnHost) !== drawnConversation) return void cx.notify();
-          // A copy without alias that has read another host since this drawing: its next drawing shows that one, nothing goes.
-          if (!(props() as { host?: string }).host && this.pilotTalk && (this.pilotTalk.host ?? "") !== drawnHost) return void cx.notify();
-          // Sent or corrected from another copy since: this field is behind the store, nothing goes; the drawing catches up.
-          if (!this.pilotFieldLive()) {
-            if (this.heldPending() !== undefined) this.requestError = TWO_DRAFTS;
-            this.syncFields();
-            return void cx.notify();
-          }
-          this.sendToPilot(live, cx);
-        }) : button)))
+        .child(action === "recheck" ? recheck : action === "send" ? button.cursor_pointer().on_click((_event, cx) => this.sendPilotField(drawn, cx)) : button)))
       // The operator's own gesture, apart from the prompt's button, while the result stays unknown.
       .children(phase === "unsettled" ? (() => {
         const key = this.pilotKey();
@@ -3938,6 +3957,24 @@ export default class Console extends View {
    * the text comes back with the engine's words, in every copy. Not confirmed: no other send to that host until a
    * reading proves it arrived, or the operator's own gesture gives it up.
    */
+  /**
+   * The arrow, or Enter in the field: the field as it is now, for the host and conversation drawn. A reading since that
+   * names another one, or a text erased, sends nothing; the text stays, and the next drawing says why.
+   */
+  sendPilotField(drawn: { host: string | undefined; conversation: unknown }, cx: Context) {
+    const live = this.inputs.pilot?.value() ?? "";
+    if (!live.trim() || this.pilotTarget() !== drawn.host || this.latestConversation(drawn.host) !== drawn.conversation) return void cx.notify();
+    // A copy without alias that has read another host since this drawing: its next drawing shows that one, nothing goes.
+    if (!(props() as { host?: string }).host && this.pilotTalk && (this.pilotTalk.host ?? "") !== drawn.host) return void cx.notify();
+    // Sent or corrected from another copy since: this field is behind the store, nothing goes; the drawing catches up.
+    if (!this.pilotFieldLive()) {
+      if (this.heldPending() !== undefined) this.requestError = TWO_DRAFTS;
+      this.syncFields();
+      return void cx.notify();
+    }
+    this.sendToPilot(live, cx);
+  }
+
   sendToPilot(typed: string, cx: Context, prior?: { reading: Reply<"pilot.messages">; fresh: boolean }) {
     // Normalized once: the text sent, the text the ledger keeps and the text compared to the readings are this one.
     const text = sentText(typed);
@@ -5088,13 +5125,14 @@ export default class Console extends View {
     const atWork = executorsAtWork(detail.development?.tickets ?? []);
     const name = (id: string) => tickets.find((ticket) => ticket.id === id)?.key ?? `sous-tâche ${id}`;
     const banner = h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1()
-      .border_color(launched ? "#3A4AB8" : "#2E8F6C").bg(launched ? "#151A38" : "#132823")
-      .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(launched ? "#1F2756" : "#1C3A31")
-        .text_color(launched ? "#A9B4FF" : "#5DE3B8").font_bold().child("✓"))
+      // Launched is a success: green. Ready, it waits for the operator's word: the accent blue.
+      .border_color(launched ? "#2E8F6C" : "#3A4AB8").bg(launched ? "#132823" : "#151A38")
+      .child(h_flex().flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg(launched ? "#1C3A31" : "#1F2756")
+        .text_color(launched ? "#5DE3B8" : "#A9B4FF").font_bold().child("✓"))
       .child(v_flex().flex_1().min_w_0()
         .child(div().text_size(20).font_semibold().text_color("#ffffff").child(
           launched ? `C’est parti : ${tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`}` : `Le découpage est prêt : ${subtasks(tickets.length)}`))
-        .child(div().mt(4).text_size(14).text_color(launched ? "#A9B1D6" : "#A9C9BE").truncate().child(
+        .child(div().mt(4).text_size(14).text_color(launched ? "#A9C9BE" : "#A9B1D6").truncate().child(
           launched ? "Le découpage est figé · la suite se passe dans Développement" : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
       .when(!launched, (el) => el.child(this.pilotButton(detail)));
 

@@ -672,15 +672,17 @@ type Engine = (action: string, payload: any) => unknown;
 const failed = { error: { code: "failed", message: "Hôte injoignable." } };
 const unknownOutcome = { error: { code: "outcome_unknown", message: "Forge n’a pas confirmé." } };
 
-/** A field as the view uses it; `type`: a keystroke or a paste, whose change handlers Herdr calls before any drawing. */
+/** A field as the view uses it; `type`: a keystroke or a paste, whose change handlers Herdr calls before any drawing; `enter`: Enter, its submit handlers. */
 function field(value = "") {
   let text = value;
-  const handlers: ((event: unknown, cx: unknown) => void)[] = [];
+  const handlers: { event: string; handler: (event: unknown, cx: unknown) => void }[] = [];
+  const fire = (event: string, cx: unknown) => { for (const h of handlers) if (h.event === event) h.handler({}, cx); };
   return {
     value: () => text,
     set_value: (next: string) => { text = next; },
-    on: (_event: string, handler: (event: unknown, cx: unknown) => void) => { handlers.push(handler); },
-    type: (next: string, cx: unknown) => { text = next; for (const handler of handlers) handler({}, cx); },
+    on: (event: string, handler: (event: unknown, cx: unknown) => void) => { handlers.push({ event, handler }); },
+    type: (next: string, cx: unknown) => { text = next; fire("change", cx); },
+    enter: (cx: unknown) => fire("submit", cx),
   };
 }
 
@@ -2986,6 +2988,23 @@ test("relecture 13 (9): the chat's arrow sends what the field holds now: nothing
   assert.deepEqual(h.writes().map((call) => call.payload.text), ["B"]);
 });
 
+test("Enter in Pilot's field sends as the arrow does, and nothing while the arrow does not send", async () => {
+  const h = harness();
+  h.state.engine = (action) => action === "pilot.messages" ? conversation("a", []) : { data: null };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  h.draw(chat); // empty: the arrow does not send
+  h.act(chat, () => (chat.inputs.pilot as any).enter(h.cx));
+  await flush();
+  assert.equal(h.writes().length, 0);
+  h.type(chat, "pilot", "Bonjour");
+  h.draw(chat);
+  h.act(chat, () => (chat.inputs.pilot as any).enter(h.cx));
+  await flush();
+  assert.deepEqual(h.writes().map((call) => call.payload.text), ["Bonjour"]);
+});
+
 test("relecture 13 (10): a bubble « envoyé · en attente » of T-1 never shows in T-2's conversation", async () => {
   const h = harness();
   let fresh = false;
@@ -4120,6 +4139,21 @@ test("relecture 16 (1): the PILOT tab drawn for A, clicked once the page publish
   for (const layout of sets) assert.equal(pilotInLayout(layout)?.startsWith(`${hostInLayout(layout)}-control/`), true, "le terminal et l’en-tête sont du même projet");
   assert.deepEqual(sets, [], "rien n’est installé depuis un onglet dessiné pour un autre projet");
   assert.match(textIn(h.draw(tabs)), /Bravo/);
+});
+
+test("Pilote in the side menu: the page opens the Pilot of the project it shows, whatever the menu drew before", async () => {
+  const h = harness();
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
+  const sets: any[] = [];
+  H.terminals = () => [{ address: "a-control/t1", name: "agent", state: "live" }, { address: "b-control/t1", name: "agent", state: "live" }];
+  H.run = (action: string, payload: { layout?: unknown }) => { if (action === "layout.set") sets.push(payload.layout); return null; };
+  h.store.set("console.state", { pilotHost: "a", pilotName: "Alpha", projects: [{}, {}] }); // what the menu drew from
+  const page = h.view({ part: "page" });
+  page.project = "b";
+  h.act(page, () => page.carryOut({ kind: "pilot" }, h.cx));
+  assert.equal(sets.length, 1);
+  assert.equal(pilotInLayout(sets[0]), "b-control/t1");
+  assert.equal(h.store.get("console.tab"), "pilot");
 });
 
 /** Relecture 16: a chat whose reading before a send fails; `move` runs while that reading is on its way. */

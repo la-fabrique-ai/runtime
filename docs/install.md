@@ -152,9 +152,12 @@ It asks little:
   of that file kept; a refusal is asked again on every run);
 - while Herdr App runs, whether to copy the layout it shows, when the app ships
   that layout and it has no forge bar (a refusal is asked again on every run);
-- the Claude token, once: run `claude setup-token` on your machine and paste
-  the token it prints (it is not echoed). The token lasts a year, covers model
-  requests only and is revocable in claude.ai.
+- the Claude token, once: either forge runs `claude setup-token` in your
+  terminal (it opens your browser to sign in) and reads the token it prints,
+  in memory, never in a file; or you paste one you already have (it is not
+  echoed). If forge finds no token in what it printed, it asks you to paste
+  it. The token lasts a year, covers model requests only and is revocable in
+  claude.ai.
 
 In between it does, in order:
 

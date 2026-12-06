@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createContext, ForgeError } from "../cli/lib/context.ts";
 import type { Context } from "../cli/lib/context.ts";
 import {
-  ensureClaudeToken, ensureGitIdentity, ensureImage, ensureRelayCredentials, imageDecision, runSetup,
+  ensureClaudeToken, ensureGitIdentity, ensureImage, ensureRelayCredentials, imageDecision, runSetup, tokenFromTranscript,
 } from "../cli/lib/laptop/host-steps.ts";
 import type { LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext } from "./lib/fake-context.ts";
@@ -75,6 +75,7 @@ test("the same identity asks nothing", async () => {
 });
 
 // A host's Claude credential: a setup-token, pasted on the laptop.
+const noCapture = async (): Promise<string | null> => null;
 const TOKEN_PROBE = "'test' '-s' '.config/agent-forge/claude-token'";
 
 test("a stored Claude token is kept and nothing is asked", async () => {
@@ -85,10 +86,10 @@ test("a stored Claude token is kept and nothing is asked", async () => {
 });
 
 test("the pasted Claude token is trimmed and written over ssh's stdin into a private file", async () => {
-  const ctx = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers: ["  tok-abc \n"] });
-  assert.equal(await ensureClaudeToken(ctx, host), "stored");
+  const ctx = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers: [2, "  tok-abc \n"] });
+  assert.equal(await ensureClaudeToken(ctx, host, noCapture), "stored");
   // At a prompt that does not echo (the fake's askSecret logs "label: ", ask "label> ").
-  assert.deepEqual(ctx.err_lines, ["Claude token: "]);
+  assert.equal(ctx.err_lines[1], "Claude token: ");
   // chmod too: umask does not narrow a file that already exists.
   assert.deepEqual(ctx.calls[1], ["ssh", "-o", "BatchMode=yes", "-o", "ForwardAgent=no", "forge-acme", "--",
     "'sh' '-c' 'umask 077 && mkdir -p .config/agent-forge && cat > .config/agent-forge/claude-token && chmod 600 .config/agent-forge/claude-token'"]);
@@ -97,11 +98,37 @@ test("the pasted Claude token is trimmed and written over ssh's stdin into a pri
 
 test("an empty or malformed Claude token is refused, without quoting it, and nothing is written", async () => {
   for (const answer of ["", null, "s3cr3t abc", "s3cr3t'x"]) {
-    const ctx = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers: [answer] });
-    await assert.rejects(ensureClaudeToken(ctx, host), (e: Error) =>
+    const ctx = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers: [2, answer] });
+    await assert.rejects(ensureClaudeToken(ctx, host, noCapture), (e: Error) =>
       e instanceof ForgeError && !e.message.includes("s3cr3t"), String(answer));
     assert.equal(ctx.calls.length, 1, String(answer));
   }
+});
+
+test("forge gets the token from claude setup-token, or asks for it when none is found; stop writes nothing", async () => {
+  const got = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers: [1] });
+  assert.equal(await ensureClaudeToken(got, host, async () => "sk-ant-oat01-abc"), "stored");
+  assert.deepEqual(got.execOptions[1], { input: "sk-ant-oat01-abc\n" });
+  assert.ok(!got.err_lines.includes("Claude token: "));
+  const missed = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers: [1, "tok-abc"] });
+  assert.equal(await ensureClaudeToken(missed, host, noCapture), "stored");
+  assert.deepEqual(missed.execOptions[1], { input: "tok-abc\n" });
+  for (const answers of [[3], []]) {
+    const stop = fakeContext({ rules: [{ match: TOKEN_PROBE, code: 1 }], answers });
+    await assert.rejects(ensureClaudeToken(stop, host, noCapture), ForgeError);
+    assert.equal(stop.calls.length, 1);
+  }
+});
+
+test("the token is read in what claude setup-token printed: colours and cursor moves removed, its wrapped lines joined", () => {
+  const head = "sk-ant-oat01-AAAAbbbbCCCCdddd1111";
+  const tail = "2222eeeeFFFF_gggg-hhhh33334444iiii";
+  const screen = `\x1b]0;claude\x07\x1b[1mYour OAuth token:\x1b[0m\r\n\r\n\x1b[32m${head}\r\n  ${tail}\r\n\x1b[0m\r\n\x1b[2GStore\x1b[8Gthis\x1b[13Gtoken\r\n`;
+  assert.equal(tokenFromTranscript(screen), head + tail);
+  // Text right after it on its line: the token stops there.
+  assert.equal(tokenFromTranscript(`${head}${tail} (keep it)\nDone\n`), head + tail);
+  assert.equal(tokenFromTranscript("Paste code here if prompted >\n"), null);
+  assert.equal(tokenFromTranscript("sk-ant-oat01-\n"), null);
 });
 
 // A fine-grained token cannot fork for the bot nor be scoped as the relay

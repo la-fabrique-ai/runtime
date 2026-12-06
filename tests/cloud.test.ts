@@ -150,9 +150,9 @@ test("rebuild: refused without confirmation, nothing touched", async () => {
 test("rebuild: replaces the instance, forgets both host keys, installs again", async () => {
   install();
   appendFileSync(knownHostsPath(), "forge-dev ssh-ed25519 AAAA\n");
-  // Confirm, accept the SSH Include, the Claude token, keep the bot's token,
+  // Confirm, accept the SSH Include, the Claude token (pasted), keep the bot's token,
   // decline the link and Herdr App's telemetry.
-  const ctx = laptop({ answers: [1, 1, "tok-abc", 1, 2, 2] });
+  const ctx = laptop({ answers: [1, 1, 2, "tok-abc", 1, 2, 2] });
   // The variables of the replacing apply, read as it runs: the install's own apply rewrites them.
   let replacing: unknown[] = [];
   const attach = ctx.attach;
@@ -178,8 +178,8 @@ test("rebuild: replaces the instance, forgets both host keys, installs again", a
 // rebuild's own apply, whose cloud-init needs the metadata service.
 test("rebuild of a host with no relay yet creates the relay with its metadata service on", async () => {
   install(host({ done: ["vm", "inventory", "playbook", "ssh", "claude"], relayAddress: undefined }));
-  // Confirm, accept the SSH Include, the Claude token, the bot's token, decline the link and Herdr App's telemetry.
-  const ctx = laptop({ answers: [1, 1, "tok-abc", BOT_TOKEN, 2, 2], rules: [{ match: "'sudo' 'test' '-s' '/etc/forge-relay/github-token'", code: 1 }] });
+  // Confirm, accept the SSH Include, the Claude token (pasted), the bot's token, decline the link and Herdr App's telemetry.
+  const ctx = laptop({ answers: [1, 1, 2, "tok-abc", BOT_TOKEN, 2, 2], rules: [{ match: "'sudo' 'test' '-s' '/etc/forge-relay/github-token'", code: 1 }] });
   let replacing: unknown[] = [];
   const attach = ctx.attach;
   ctx.attach = async (argv, o) => {

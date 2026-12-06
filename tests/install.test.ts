@@ -138,7 +138,7 @@ async function finishedLocal(world: World): Promise<void> {
 
 test("a first local install runs every step in order", async () => {
   const world: World = { vm: null };
-  const ctx = laptop(world, { rules: [NO_TOKEN], answers: [1, "tok-123", 1] });
+  const ctx = laptop(world, { rules: [NO_TOKEN], answers: [1, 2, "tok-123", 1] });
   assert.equal(await cmdInstall(ctx, OPTS), 0);
 
   const collections = join(home, ".local/share/agent-forge/collections");
@@ -185,7 +185,7 @@ test("a first local install runs every step in order", async () => {
   assert.equal(statSync(join(home, ".ssh/config")).mode & 0o777, 0o600);
   assert.equal(readlinkSync(join(home, ".local/bin/forge")), `${CHECKOUT}/cli/forge`);
   assert.ok(ctx.out_lines.includes('export PATH="$HOME/.local/bin:$PATH"'), ctx.out_lines.join("\n"));
-  assert.deepEqual(asked(ctx), [INCLUDE, LINK, TELEMETRY()]);
+  assert.deepEqual(asked(ctx), [INCLUDE, "Claude Code on forge-local needs a token (claude setup-token: one year, model requests only)", LINK, TELEMETRY()]);
   // The summary: the host, then one line per step.
   assert.ok(ctx.out_lines.includes("forge-local:"), ctx.out_lines.join("\n"));
   assert.ok(ctx.out_lines.includes("  VM: done"), ctx.out_lines.join("\n"));
@@ -223,7 +223,7 @@ function tokenInput(ctx: FakeContext): string | undefined {
 
 test("a host is asked for the Claude token, never for claude auth login", async () => {
   {
-    const ctx = laptop({ vm: null }, { rules: [NO_TOKEN], answers: [1, "tok-123", 1] });
+    const ctx = laptop({ vm: null }, { rules: [NO_TOKEN], answers: [1, 2, "tok-123", 1] });
     assert.equal(await cmdInstall(ctx, OPTS), 0);
     // The token goes over ssh's stdin, and only there.
     assert.equal(tokenInput(ctx), "tok-123\n");
@@ -237,7 +237,7 @@ test("a finished host without a token file is asked for it on the next install",
   await finishedLocal(world);
   // Recorded done by a version that logged in with claude auth login.
   assert.ok(loadHosts()[0].done.includes("claude"));
-  const ctx = laptop(world, { rules: [NO_TOKEN], answers: ["tok-456", 1, 1] });
+  const ctx = laptop(world, { rules: [NO_TOKEN], answers: [2, "tok-456", 1, 1] });
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.equal(tokenInput(ctx), "tok-456\n");
 });
@@ -1080,7 +1080,7 @@ const playbooks = () => [
 // the Include accepted, both tokens pasted, the link and Herdr App's
 // telemetry declined.
 async function newCloud(): Promise<FakeContext> {
-  const ctx = cloudLaptop({ answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, TOKEN, BOT_TOKEN, 2, 2] });
+  const ctx = cloudLaptop({ answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2] });
   assert.equal(await cmdInstall(ctx, { checkout: CHECKOUT, cloud: true, sleep: noWait }), 0);
   return ctx;
 }
@@ -1148,7 +1148,7 @@ test("the relay's first connection happens while its key is unknown", async () =
 // after a failure at the relay step replays both playbooks, then the step.
 test("a resume after a relay failure with the relay's inventory edited since re-runs both playbooks", async () => {
   const first = cloudLaptop({
-    answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, TOKEN, BOT_TOKEN, 2, 2],
+    answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2],
     rules: [{ match: "github-token.new", code: 1 }],
   });
   await assert.rejects(cmdInstall(first, { checkout: CHECKOUT, cloud: true, sleep: noWait }));
@@ -1403,6 +1403,6 @@ test("a remote host too small for one executor of 2 GiB is told so after its fir
 // pour un hôte distant seulement ; un hôte cloud a sa taille par OpenTofu.
 test("a cloud host is never refused for its memory at its first connection", async () => {
   const small: ExecRule[] = [{ match: "'/proc/meminfo'", stdout: "MemTotal:        3900000 kB\n" }, { match: "'nproc'", stdout: "2\n" }];
-  const ctx = cloudLaptop({ rules: small, answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, TOKEN, BOT_TOKEN, 2, 2] });
+  const ctx = cloudLaptop({ rules: small, answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2] });
   assert.equal(await cmdInstall(ctx, { checkout: CHECKOUT, cloud: true, sleep: noWait }), 0);
 });
