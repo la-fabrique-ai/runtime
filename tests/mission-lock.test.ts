@@ -2,10 +2,10 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withMissionLock } from "../cli/lib/api/mission-lock.ts";
+import { missionChangeTarget, withMissionLock } from "../cli/lib/api/mission-lock.ts";
 
 let dir: string;
 let lock: string;
@@ -25,7 +25,7 @@ const left = () => readdirSync(join(dir, "api")).filter((n) => !n.includes(".tak
 
 test("the lock holds this process's pid and token while the change runs, and is gone after, even on a refusal", async () => {
   const seen = await withMissionLock(async () => readFileSync(join(lock, "owner"), "utf8"), { path: lock });
-  assert.match(seen, new RegExp(`^${process.pid} [0-9a-f-]{36}\\n$`));
+  assert.match(seen, new RegExp(`^${process.pid} [0-9a-f-]{36} [0-9a-f-]{36} [0-9]+\\n$`));
   assert.equal(existsSync(lock), false);
   await assert.rejects(withMissionLock(async () => { throw new Error("refused"); }, { path: lock }), /refused/);
   assert.deepEqual(left(), []);
@@ -140,4 +140,106 @@ test("an owner write that fails leaves no lock behind", async () => {
   await assert.rejects(withMissionLock(async () => { ran = true; }, { path: lock, beforeOwnerWrite }));
   assert.equal(ran, false);
   assert.deepEqual(left(), []);
+});
+
+// #190, points 3 et 7 : un verrou laissé par un arrêt brutal.
+const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+const startOf = (pid: number) => readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19]!;
+
+test("a lock written before the host restarted is taken over at once, even when its pid lives again", async () => {
+  heldBy(process.pid, `${process.pid} ${randomUUID()} 00000000-0000-4000-8000-000000000000 ${startOf(process.pid)}\n`);
+  let waited = 0;
+  await withMissionLock(async () => {}, { path: lock, sleep: async () => { waited++; } });
+  assert.equal(waited, 0);
+});
+
+test("a lock whose pid now belongs to another process (another start time) is taken over at once", async () => {
+  const other = spawn("sleep", ["30"]);
+  try {
+    heldBy(other.pid!, `${other.pid} ${randomUUID()} ${bootId} 1\n`);
+    let waited = 0;
+    await withMissionLock(async () => {}, { path: lock, sleep: async () => { waited++; } });
+    assert.equal(waited, 0);
+  } finally {
+    other.kill();
+  }
+});
+
+test("a takeover marker left by a process that died while taking over is removed once old, and the lock is taken", async () => {
+  const dead = `${deadPid()} ${randomUUID()}\n`;
+  heldBy(0, dead);
+  const marker = `${lock}.takeover-${dead.split(" ")[1]!.trim()}`;
+  mkdirSync(marker);
+  utimesSync(marker, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  let waited = 0;
+  const ran = await withMissionLock(async () => "ran", { path: lock, waitMs: 1_000, sleep: async () => { waited++; } });
+  assert.equal(ran, "ran");
+  assert.ok(waited <= 1, String(waited));
+});
+
+test("the executor whose mission changes is read from the lock while a live process holds it (#190, point 11)", async () => {
+  assert.equal(missionChangeTarget(lock), null);
+  const seen = await withMissionLock(async () => missionChangeTarget(lock), { path: lock, target: "agent-executor-2" });
+  assert.equal(seen, "agent-executor-2");
+  heldBy(deadPid());
+  writeFileSync(join(lock, "target"), "agent-executor-1");
+  assert.equal(missionChangeTarget(lock), null, "a dead holder changes nothing");
+});
+
+test("a takeover marker whose claimer still lives is never removed, however old: the lock is refused after the wait", async () => {
+  const other = spawn("sleep", ["30"]);
+  try {
+    const dead = `${deadPid()} ${randomUUID()}\n`;
+    heldBy(0, dead);
+    const marker = `${lock}.takeover-${dead.split(" ")[1]!.trim()}`;
+    mkdirSync(marker);
+    writeFileSync(join(marker, "owner"), `${other.pid} ${randomUUID()}\n`);
+    utimesSync(marker, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    let t = 0;
+    await assert.rejects(withMissionLock(async () => {}, { path: lock, waitMs: 1_000, now: () => t, sleep: async () => { t += 300; } }), /busy/);
+    assert.ok(existsSync(marker));
+  } finally {
+    other.kill();
+  }
+});
+
+test("a late caller that read a dead holder never takes over the live lock that followed, even once the dead claimer's marker is old", async () => {
+  // D et B lisent le détenteur mort X, puis traînent. A reprend, finit et sort
+  // (sa marque reste, son auteur est mort) ; C, vivant, tient le verrou.
+  const c = spawn("sleep", ["30"]);
+  try {
+    const x = `${deadPid()} ${randomUUID()}\n`;
+    heldBy(0, x);
+    const marker = `${lock}.takeover-${x.split(" ")[1]!.trim()}`;
+    const cOwner = `${c.pid} ${randomUUID()}\n`;
+    let read = 0;
+    let bothRead!: () => void;
+    const reached = new Promise<void>((r) => { bothRead = r; });
+    let goB!: () => void;
+    let goD!: () => void;
+    const gateB = new Promise<void>((r) => { goB = r; });
+    const gateD = new Promise<void>((r) => { goD = r; });
+    const call = (gate: Promise<void>) => {
+      let t = 0;
+      let first = true;
+      return withMissionLock(async () => "ran", {
+        path: lock, waitMs: 1_000, now: () => t, sleep: async () => { t += 300; },
+        beforeTakeover: async () => { if (first) { first = false; if (++read === 2) bothRead(); await gate; } },
+      });
+    };
+    const b = call(gateB);
+    const d = call(gateD);
+    await reached;
+    rmSync(lock, { recursive: true });
+    mkdirSync(marker);
+    writeFileSync(join(marker, "owner"), `${deadPid()} ${randomUUID()}\n`);
+    heldBy(c.pid!, cOwner);
+    goB();
+    await assert.rejects(b, /busy/);
+    goD();
+    await assert.rejects(d, /busy/);
+    assert.equal(readFileSync(join(lock, "owner"), "utf8"), cOwner);
+  } finally {
+    c.kill();
+  }
 });

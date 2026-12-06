@@ -19,8 +19,8 @@ import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
-import { clearMessages, hcArgv, sessionState, startSession, stopSession } from "../hc-session.ts";
-import { configGet, configSet, configUnset, execAsAgentArgv, incus, listInstances, pushText } from "../incus.ts";
+import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
+import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
@@ -40,7 +40,7 @@ import { validateGitRef } from "../validate.ts";
 import type { ForgeConfig } from "../config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, INSTRUCTION_MAX, REQUEST_MAX } from "./protocol.ts";
-import { withMissionLock } from "./mission-lock.ts";
+import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
@@ -533,18 +533,18 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         throw new ForgeError(`repository ${req.mission.repository} is not declared in the project`);
       }
       const { to, mission } = req;
-      await exclusive(() => withMissionLock(() => assign(d.ctx, p, to, mission)));
+      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), p, to, mission), { target: to }));
       return { reply: () => ({ ok: true }) };
     }
     case "release": {
       requireExecutor(req.to);
       const { to } = req;
-      await exclusive(() => withMissionLock(() => release(d.ctx, to)));
+      await exclusive(() => withMissionLock(() => release(bounded(d.ctx), to), { target: to }));
       return { reply: () => ({ ok: true }) };
     }
     case "status":
       if (caller.kind === "executor") {
-        const mine = readHeld(await configGet(d.ctx, caller.name, MISSION_KEY));
+        const mine = readHeld(await configRead(d.ctx, caller.name, MISSION_KEY, { timeoutMs: STATUS_MS }));
         if (mine === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
         return { reply: () => ({ ok: true, mission: mine }), quiet: true };
       }
@@ -595,7 +595,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "done":
     case "ask": {
       const r = req;
-      return exclusive(() => withMissionLock(() => handBack(d, caller, r)));
+      return exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
     }
   }
 }
@@ -638,14 +638,14 @@ export async function humanAssign(
     if (!Object.hasOwn(p.repositories, mission.repository)) {
       throw new ForgeError(`repository ${mission.repository} is not declared in the project`);
     }
-    await withMissionLock(() => assign(ctx, p, to, mission));
+    await withMissionLock(() => assign(bounded(ctx), p, to, mission), { target: to });
   });
 }
 
 export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Journal, to: string): Promise<void> {
   await asHuman(journal, { op: "release", to, task: null, summary: null, text: null }, async () => {
     requireHumanTarget(p, to);
-    await withMissionLock(() => release(ctx, to));
+    await withMissionLock(() => release(bounded(ctx), to), { target: to });
   });
 }
 
@@ -654,7 +654,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
 async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec): Promise<void> {
-  const instances = await listInstances(ctx);
+  const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
   const mine = readHeld(target.config[MISSION_KEY]);
@@ -669,7 +669,10 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   for (const other of executors(p)) {
     if (other.name === to) continue;
     const theirs = readHeld(instances.find((i) => i.name === other.name)?.config[MISSION_KEY]);
-    if (theirs !== null && theirs !== "unreadable" && theirs.subtask === m.subtask) {
+    // Une clé abîmée (éditée à la main) cache la sous-tâche qu'il tient : la
+    // donner à un autre ferait écrire la même branche depuis deux clones (#190).
+    if (theirs === "unreadable") throw new ForgeError(`${other.name} has an unreadable mission key: release it before any assign`);
+    if (theirs !== null && theirs.subtask === m.subtask) {
       throw new ForgeError(`${m.subtask} is held by ${other.name}`);
     }
   }
@@ -712,12 +715,22 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
 // incus et hc de la file (démarrer le container, la clé, la session) ont le
 // leur, INCUS_MS ; ceux de `status`, que l'orchestrateur lit toutes les
 // quelques secondes, un plus court, STATUS_MS.
+// Tout appel de la file lancé sans délai à lui en reçoit un, INCUS_MS (#190) :
+// la lecture des instances et de la clé, les étapes d'egress, le démarrage du
+// proxy. Un seul appel muet ne bloque plus toutes les attributions, ni les
+// commandes de l'humain qui attendent le verrou.
+function bounded(ctx: Context): Context {
+  return { ...ctx, exec: (argv, opts) => ctx.exec(argv, opts?.timeoutMs === undefined ? { ...opts, timeoutMs: INCUS_MS } : opts) };
+}
 const FETCH_MS = 60_000;
 const SWITCH_MS = 60_000;
 const GIT_MS = 20_000;
 const MIRROR_MS = 120_000;
 const INCUS_MS = 30_000;
 const STATUS_MS = 8_000;
+// La liste des instances de `status` : un hôte chargé la sert lentement, et le
+// reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.
+const LIST_MS = 20_000;
 // Ce qu'un clone a rendu de chaque branche, au dernier rendu qui l'a copiée.
 const PUBLISHED = "refs/forge/published";
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -869,7 +882,7 @@ async function prepareQa(ctx: Context, to: string, m: MissionSpec): Promise<void
 // Libérer un exécuteur libre ne change rien et n'est pas un refus. Un échec de
 // l'arrêt de la session ne défait pas la libération.
 async function release(ctx: Context, to: string): Promise<void> {
-  if ((await configGet(ctx, to, MISSION_KEY)) !== "") {
+  if ((await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })) !== "") {
     await mustSucceed("clear the mission",
       inTime(`clearing the mission of ${to}`, INCUS_MS, configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })));
   }
@@ -899,12 +912,29 @@ async function release(ctx: Context, to: string): Promise<void> {
 // reprend. Un exécuteur libre dont un clone a des changements suivis (ou ne
 // répond pas) est `unknown` : il refuserait toute mission, l'orchestrateur ne
 // lui en donne pas, et `forge team status` le dit à l'humain.
+// `hc ls` répond `{"hidden_finished": n, "terminals": [...]}` (vu sur hc, le
+// 5 décembre 2026) : vrai si le terminal de l'agent y est, par son nom ; null
+// pour une réponse d'une autre forme, qu'on ne tranche pas.
+function agentListed(stdout: string): boolean | null {
+  try {
+    const v = JSON.parse(stdout) as { terminals?: unknown };
+    if (!Array.isArray(v.terminals)) return null;
+    return v.terminals.some((t) => typeof t === "object" && t !== null &&
+      ((t as { name?: unknown }).name === SESSION || (t as { id?: unknown }).id === SESSION));
+  } catch {
+    return null;
+  }
+}
+
 async function executorSession(ctx: Context, p: ProjectConfig, name: string, running: boolean, holds: boolean): Promise<SessionState> {
   if (!running) return "unknown";
   let state = await sessionState(ctx, name, { timeoutMs: STATUS_MS });
   if (state === "none") {
     const ls = await ctx.exec(hcArgv(name, ["ls"]), { timeoutMs: STATUS_MS });
     if (ls.timedOut || ls.code !== 0) return "unknown";
+    // Le terminal de l'agent encore listé : un `hc get` en échec passager,
+    // jamais une session perdue (#190, point 10).
+    if (agentListed(ls.stdout) !== false) return "unknown";
     state = holds ? "lost" : "none";
   }
   if (holds || state === "unknown") return state;
@@ -914,8 +944,13 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
 
 // Les exécuteurs en parallèle : le délai de l'orchestrateur (30 s) borne la
 // réponse entière, pas celle d'un seul.
+// Une liste en échec est un refus : jamais « tous libres » (#190, point 4).
+// L'exécuteur dont la mission change en ce moment (le verrou le nomme) est
+// `unknown` : sa session est en train d'être remplacée, rien ne doit la
+// reprendre (#190, point 11).
 async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]> {
-  const instances = await listInstances(ctx);
+  const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
+  const changing = missionChangeTarget();
   return Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
     const inst = instances.find((i) => i.name === m.name);
     const mission = readHeld(inst?.config[MISSION_KEY]);
@@ -924,6 +959,7 @@ async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]>
       ctx.err(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
       return { name: m.name, mission: null, session: "unknown" };
     }
+    if (m.name === changing) return { name: m.name, mission, session: "unknown" };
     return { name: m.name, mission, session: await executorSession(ctx, p, m.name, inst?.status === "Running", mission !== null) };
   }));
 }
@@ -1052,7 +1088,7 @@ async function handBack(
 ): Promise<Outcome> {
   const { ctx } = d;
   const again = req.op === "done" ? "report done again" : "ask again";
-  const m = readHeld(await configGet(ctx, caller.name, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  const m = readHeld(await configRead(ctx, caller.name, MISSION_KEY, { timeoutMs: INCUS_MS }));
   if (m === null) {
     throw new ForgeError(`${caller.name} holds no mission: there is nothing to ${req.op === "done" ? "report done" : "ask about"}`);
   }

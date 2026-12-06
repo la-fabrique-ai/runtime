@@ -21,6 +21,16 @@
 // reste en place, pour qu'un retardataire qui aurait lu le même détenteur ne
 // le réclame pas une seconde fois ; les marqueurs de plus d'une heure sont
 // retirés à la prise suivante. L'attente est bornée.
+//
+// Un arrêt brutal (#190, points 3 et 7) : le dossier du verrou survit au
+// redémarrage de l'hôte, et un pid se réutilise. `owner` porte donc aussi
+// l'identifiant du démarrage de l'hôte et l'heure de début du processus : un
+// détenteur d'un autre démarrage, ou dont le pid vit sous un autre processus,
+// est mort. Un marqueur de reprise laissé par un processus mort pendant sa
+// reprise (entre le marqueur et le renommage) bloquerait tout : plus vieux que
+// MARKER_STALE_MS, et le verrou toujours au même détenteur mort, il est retiré.
+// `target`, écrit avec `owner`, nomme l'exécuteur dont la mission change :
+// `status` le lit (#190, point 11).
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -30,6 +40,8 @@ import { apiDataDir } from "../paths.ts";
 export const LOCK_WAIT_MS = 150_000;
 const STEP_MS = 200;
 const MARKER_TTL_MS = 3_600_000;
+const MARKER_STALE_MS = 10_000;
+const BOOT_ID = "/proc/sys/kernel/random/boot_id";
 
 export const missionLockPath = (): string => join(apiDataDir(), "mission.lock");
 
@@ -40,7 +52,28 @@ export type LockOptions = {
   // juste avant d'écrire `owner` dans le dossier préparé (une écriture qui échoue).
   beforeTakeover?: () => void | Promise<void>;
   beforeOwnerWrite?: (dir: string) => void;
+  // L'exécuteur dont la mission change, lu par `status` pendant le changement.
+  target?: string;
 };
+
+// L'identifiant du démarrage de l'hôte ; null hors de Linux.
+function bootId(): string | null {
+  try {
+    return readFileSync(BOOT_ID, "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+// L'heure de début d'un processus (champ 22 de /proc/<pid>/stat, après le nom
+// entre parenthèses, qui peut contenir des espaces) ; null si illisible.
+function startOf(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function alive(pid: number): boolean {
   try {
@@ -52,7 +85,8 @@ function alive(pid: number): boolean {
   }
 }
 
-const OWNER = /^([1-9][0-9]*) ([0-9a-f-]{36})\n?$/;
+// « <pid> <jeton> <démarrage> <début> » ; l'ancienne forme, « <pid> <jeton> », se lit encore.
+const OWNER = /^([1-9][0-9]*) ([0-9a-f-]{36})(?: ([0-9a-f-]{36}) ([0-9]+))?\n?$/;
 
 // Le détenteur du verrou en place : son jeton s'il est mort, `held` s'il vit,
 // `unowned` si son `owner` est absent, illisible ou malformé (ou si le verrou
@@ -66,7 +100,30 @@ function holder(path: string): { dead: string } | "held" | "unowned" {
   }
   const m = OWNER.exec(content);
   if (!m) return "unowned";
-  return alive(Number(m[1])) ? "held" : { dead: m[2] };
+  const pid = Number(m[1]);
+  const dead = { dead: m[2]! };
+  if (m[3] !== undefined) {
+    const boot = bootId();
+    if (boot !== null && boot !== m[3]) return dead;
+  }
+  if (!alive(pid)) return dead;
+  if (m[4] !== undefined) {
+    const start = startOf(pid);
+    if (start !== null && start !== m[4]) return dead;
+  }
+  return "held";
+}
+
+// L'exécuteur dont la mission change en ce moment : celui du verrou, tenu par un
+// processus vivant ; null sinon.
+export function missionChangeTarget(path: string = missionLockPath()): string | null {
+  if (holder(path) !== "held") return null;
+  try {
+    const t = readFileSync(join(path, "target"), "utf8").trim();
+    return /^[A-Za-z0-9._-]{1,64}$/.test(t) ? t : null;
+  } catch {
+    return null;
+  }
 }
 
 // Au mieux : retirer les marqueurs de reprise de plus d'une heure.
@@ -88,6 +145,44 @@ function cleanMarkers(path: string): void {
   }
 }
 
+// Un autre a réclamé ce détenteur-là : il le reprend, on attend. Sauf si ce
+// réclamant est mort pendant sa reprise (ou, pour un marqueur d'avant, sans
+// détenteur, s'il est vieux) et que le verrou montre encore ce même détenteur
+// mort : son marqueur part, et on retente. Un verrou qui a changé dit que la
+// reprise a eu lieu : le marqueur reste, pour qu'un retardataire qui a lu le
+// même détenteur mort ne reprenne pas le verrou vivant qui a suivi. Jamais
+// l'âge seul d'un réclamant vivant, même lent. Le retrait est un renommage, qu'un seul
+// gagne ; s'il a emporté le marqueur frais d'un vivant (un autre attendant l'a
+// remplacé entre-temps), il le remet en place.
+function dropAbandonedMarker(marker: string, token: string, path: string, dead: string): boolean {
+  let claimer: ReturnType<typeof holder>;
+  try {
+    claimer = holder(marker);
+    if (claimer === "held") return false;
+    if (claimer === "unowned" && Date.now() - statSync(marker).mtimeMs <= MARKER_STALE_MS) return false;
+  } catch {
+    return true; // Déjà retiré : on retente.
+  }
+  const now = holder(path);
+  if (typeof now !== "object" || now.dead !== dead) return false;
+  const gone = `${marker}.gone-${token.split(" ")[1]}`;
+  try {
+    renameSync(marker, gone);
+  } catch {
+    return true;
+  }
+  if (holder(gone) === "held") {
+    try {
+      renameSync(gone, marker);
+    } catch {
+      // Sa place est reprise : il a déjà réclamé, il n'en a plus besoin.
+    }
+    return false;
+  }
+  rmSync(gone, { recursive: true, force: true });
+  return true;
+}
+
 // Une tentative de prise : vrai si le verrou est à ce processus.
 function tryAcquire(path: string, token: string, opts: LockOptions): boolean {
   const tmp = `${path}.new-${randomUUID()}`;
@@ -95,6 +190,7 @@ function tryAcquire(path: string, token: string, opts: LockOptions): boolean {
     mkdirSync(tmp, { mode: 0o700 });
     opts.beforeOwnerWrite?.(tmp);
     writeFileSync(join(tmp, "owner"), token, { mode: 0o600 });
+    if (opts.target !== undefined) writeFileSync(join(tmp, "target"), opts.target, { mode: 0o600 });
     // Un ancien dossier `mission.lock` vide est remplacé par le renommage même.
     renameSync(tmp, path);
     return true;
@@ -113,7 +209,9 @@ export async function withMissionLock<T>(fn: () => Promise<T>, opts: LockOptions
   const now = opts.now ?? Date.now;
   const deadline = now() + waitMs;
   const uuid = randomUUID();
-  const token = `${process.pid} ${uuid}\n`;
+  const boot = bootId();
+  const start = startOf(process.pid);
+  const token = boot !== null && start !== null ? `${process.pid} ${uuid} ${boot} ${start}\n` : `${process.pid} ${uuid}\n`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   for (;;) {
     if (tryAcquire(path, token, opts)) break;
@@ -121,14 +219,10 @@ export async function withMissionLock<T>(fn: () => Promise<T>, opts: LockOptions
     if (typeof h === "object") {
       const dead = h.dead;
       await opts.beforeTakeover?.();
-      let claimed = false;
-      try {
-        mkdirSync(`${path}.takeover-${dead}`, { mode: 0o700 });
-        claimed = true;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-        // Un autre a réclamé ce détenteur-là : il le reprend, on attend.
-      }
+      const marker = `${path}.takeover-${dead}`;
+      // La réclamation porte son détenteur, posée d'un coup comme le verrou.
+      const claimed = tryAcquire(marker, token, {});
+      if (!claimed && dropAbandonedMarker(marker, token, path, dead)) continue;
       if (claimed) {
         try {
           renameSync(path, `${path}.dead-${dead}`);
