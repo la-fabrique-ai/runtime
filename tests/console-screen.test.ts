@@ -4571,14 +4571,30 @@ test("the Pilot on screen of a server that left: the Pilot of the project now sh
   h.act(page, () => page.loadProjects(h.cx));
   await flush();
   assert.deepEqual([pilotInLayout(tree), page.hostOnScreen(), h.store.get("console.tab")], ["forge-b-control/t1", "forge-b", "pilot"]);
-  h.act(page, () => h.draw(page));
+  // The name over Pilot's page changed with its terminal, before any drawing of the page: never B's terminal under A's name.
   assert.deepEqual([(h.store.get("console.state") as any).pilotHost, (h.store.get("console.state") as any).pilotName], ["forge-b", "B"]);
+  // The mode switch still drawn for A, clicked now: A's terminal is not mounted again.
+  const head = h.view({ part: "pilot-head" }) as any;
+  h.act(head, () => head.setPilotMode("forge-a", "terminal"));
+  assert.equal(pilotInLayout(tree), "forge-b-control/t1");
+  // « Pilote » for B then a line of A's old menu, before the page took either: A is refused and Pilot stays in front.
+  const nav = h.view({ part: "nav" }) as any;
+  h.act(nav, () => { nav.navigate({ kind: "pilot" }, h.cx); nav.navigate({ kind: "project", host: "forge-a", page: "issues" }, h.cx); });
+  selects.length = 0;
+  h.act(page, () => page.takeCommand(h.cx));
+  assert.deepEqual([page.project, h.store.get("console.tab"), selects.some((one) => one.child === "console-content")], ["forge-b", "pilot", false]);
   // The last server leaves: the console's page comes back, no Pilot stays in front.
   h.state.engine = (action: string) => action === "projects.list" ? { data: [] } : new Promise(() => {});
   h.act(page, () => page.loadProjects(h.cx));
   await flush();
   assert.equal(h.store.get("console.tab"), "console");
   assert.equal(selects.at(-1)?.child, "console-content");
+  // No server is left: the tab strip names no project, and the old switch brings no Pilot back in front.
+  h.act(page, () => h.draw(page));
+  assert.deepEqual([(h.store.get("console.state") as any).pilotHost, (h.store.get("console.state") as any).pilotName], [undefined, ""]);
+  const before = tree;
+  h.act(head, () => head.setPilotMode("forge-b", "chat"));
+  assert.equal(tree, before);
 });
 
 test("Pilote then Inbox, sent before the page took either: the Inbox is the page and the console is the tab in front", () => {
@@ -4640,4 +4656,32 @@ test("a line still drawn is not followed once its server left or another was cho
   drawn = textIn(h.draw(page));
   assert.match(drawn, /Aucune issue ouverte/);
   assert.doesNotMatch(drawn, /Chargement…|· 0 issues|^A /);
+});
+
+test("every project's lists: each count waits for its own reading, each failure is said by its alias; a line without an alias is not followed once the aliases are known", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.missions = null;
+  page.listsOf("forge-b").missions = [{ issueKey: "T-9", host: "forge-b", title: "Neuf", stage: "develop" }];
+  page.listsOf("forge-a").issues = null; // still read; both lists of missions answered
+  page.page = "development";
+  let drawn = textIn(h.draw(page));
+  assert.match(drawn, /1 mission en cours/);
+  assert.doesNotMatch(textIn(find(h.draw(page), "missions")), /Chargement…/);
+  // The other way: the issues answered, a list of missions still read.
+  page.listsOf("forge-a").issues = []; page.listsOf("forge-a").missions = null;
+  page.page = "issues";
+  drawn = textIn(h.draw(page));
+  assert.match(drawn, /1 issue ·[\s\S]*missions en cours : lecture en cours/);
+  assert.doesNotMatch(textIn(find(h.draw(page), "issues")), /Chargement…/);
+  // Each server failed on another list, the other readings on their way: A's failure is said, not « hôte injoignable ».
+  page.listsOf("forge-a").issues = null; page.listsOf("forge-a").issuesError = "panne A"; page.listsOf("forge-a").up = false;
+  page.listsOf("forge-b").issues = null; page.listsOf("forge-b").missions = null; page.listsOf("forge-b").missionsError = "panne B"; page.listsOf("forge-b").up = false;
+  drawn = textIn(find(h.draw(page), "issues"));
+  assert.match(drawn, /forge-a: panne A[\s\S]*Chargement…/);
+  assert.doesNotMatch(drawn, /injoignable/);
+  // A line drawn by an engine without projects, clicked once the hosts are known by their alias: it could be another project's.
+  page.open("T-8", h.cx);
+  assert.equal(page.page, "issues");
 });

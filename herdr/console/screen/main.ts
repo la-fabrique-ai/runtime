@@ -1937,6 +1937,8 @@ export default class Console extends View {
   opened: string[] | null = null;
   /** What Issues and Development list: every project's (the general entries), or the one on screen's (its own menu). */
   scope: "all" | "project" = "all";
+  /** The last gesture carried out led nowhere: its server left, or is not the one chosen on the rail. */
+  refused = false;
   /** The hosts of the last fresh inventory (none yet: every known one): the servers offered. Older aliases are still read. */
   freshHosts: string[] | null = null;
   /** The Inbox as the page copy told it (the rail and the side menu). */
@@ -2491,7 +2493,7 @@ export default class Console extends View {
 
   /** A project's name; with a single host and no project known, nothing. */
   projectName(host: string | undefined): string {
-    return this.projects?.find((project) => project.host === host)?.name ?? host ?? this.projects?.[0]?.name ?? "";
+    return this.projects?.find((project) => project.host === host)?.name ?? host ?? this.servers()[0]?.name ?? "";
   }
 
   /** The freshest stage known for a mission: the list's when the list read it after the detail, else the detail's. */
@@ -2550,11 +2552,13 @@ export default class Console extends View {
 
   /** Whether a line still drawn may be followed: its server is still offered, and is the one chosen on the rail if any. */
   within(host: string | undefined): boolean {
-    return !host || (this.offered(host) && onServer(this.serverNow(), host));
+    // Without an alias: only while the lists are read without one (an engine that has no projects).
+    if (!host) return this.projects === null || this.hosts().some((one) => !one);
+    return this.offered(host) && onServer(this.serverNow(), host);
   }
 
   open(key: string, cx: Context, host?: string) {
-    if (!this.within(host)) return void cx.notify(); // a line drawn before its server left or another was chosen
+    if (!this.within(host)) { this.refused = true; return void cx.notify(); } // a line drawn before its server left or another was chosen
     const turn = ++this.opens;
     this.page = "request";
     this.requested = key;
@@ -3344,10 +3348,12 @@ export default class Console extends View {
     for (const command of commandsSent()) {
       if (command.seq <= this.handled) continue;
       this.handled = command.seq;
+      this.refused = false;
       this.carryOut(command, cx);
-      // The tab on screen follows the order too: a console page asked after Pilot's shows the console.
+      // The tab on screen follows the order too: a console page asked after Pilot's shows the console; a gesture
+      // refused (its server left) leads nowhere and leaves Pilot in front.
       if (command.kind === "pilot") pilot = true;
-      else if (pilot) { pilot = false; this.showConsoleTab(); }
+      else if (pilot && !this.refused) { pilot = false; this.showConsoleTab(); }
     }
   }
 
@@ -3374,8 +3380,7 @@ export default class Console extends View {
       cx.notify();
     } else if (command.kind === "project") {
       // Sent by a menu drawn before the server left, or before another was chosen on the rail: nothing.
-      if (command.host && !this.servers().some((project) => project.host === command.host)) return;
-      if (!onServer(this.serverNow(), command.host)) return;
+      if ((command.host && !this.servers().some((project) => project.host === command.host)) || !onServer(this.serverNow(), command.host)) return void (this.refused = true);
       // The project's own line folds and unfolds its menu: it stays open until clicked again. Opening it shows it.
       if (command.fold) {
         const opened = new Set(this.openedNow());
@@ -3438,7 +3443,10 @@ export default class Console extends View {
   openPilotAtStart(cx: Pick<Context, "notify">) {
     if (shared("console.start") !== "pilot") { this.startWaits = 0; return; }
     const state = shared("console.state") as ConsoleState | undefined;
-    const address = pilotAddress(terminals(), pilotOfHost(state?.pilotHost));
+    // The page copy aims at the project it shows now, as `openPilot` does: never at one an older publication named.
+    const host = this.part === "page" ? this.hostOnScreen() : state?.pilotHost;
+    const name = this.part === "page" ? this.projectName(host) : state?.pilotName;
+    const address = pilotAddress(terminals(), pilotOfHost(host));
     if (!openPilotAtStart(shared("console.start"), address)) {
       // A Pilot that never shows (its session down, the host unreachable): the waiting page gives way to the Issues.
       if (++this.startWaits >= PILOT_START_WAITS) { this.startWaits = 0; setShared("console.start", ""); }
@@ -3447,7 +3455,7 @@ export default class Console extends View {
     }
     this.startWaits = 0;
     setShared("console.start", "");
-    this.openPilot(address!, `Pilot · ${state?.pilotName || state?.pilotHost || ""}`);
+    this.openPilot(address!, `Pilot · ${name || host || ""}`);
   }
 
   /** Pilot's tab: its live terminal in the page area, beside the side menu, under the tab strip. */
@@ -3472,6 +3480,8 @@ export default class Console extends View {
 
   openPilot(address: string, title: string) {
     if (!this.part) return this.showTerminal(address, title); // the console alone in its layout: a window over it
+    // The name over Pilot's page, its terminal and where its prompt goes change together: told before it is mounted.
+    if (this.part === "page") this.tell();
     const engine = (props() as { engine: string }).engine;
     const state = shared("console.state") as ConsoleState | undefined;
     const host = this.part === "page" ? this.hostOnScreen() : state?.pilotHost;
@@ -3818,6 +3828,9 @@ export default class Console extends View {
   /** Remembers the mode of a project's Pilot page. */
   setPilotMode(host: string | undefined, mode: PilotMode) {
     setShared("console.pilotModes", withPilotMode(shared("console.pilotModes") as PilotModes | undefined, host, mode));
+    // A switch drawn for a project that is no longer the one of Pilot's page, or while that page is not in front: the
+    // mode is remembered, nothing is mounted.
+    if (this.part && (((shared("console.state") as ConsoleState | undefined)?.pilotHost ?? "") !== (host ?? "") || shared("console.tab") !== "pilot")) return;
     // Pilot's page on screen: drawn again for that mode, on Pilot's live terminal (a new conversation may have replaced it).
     const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
     if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host, browsersInLayout(layout()), currentBrowser()) });
@@ -4971,7 +4984,7 @@ export default class Console extends View {
    * The lists a page shows, and whether their host is up: the chosen project's, or every shown project's together
    * (read as soon as one answered; a server that could not be read is said with the list's problems, by its alias).
    */
-  chosenLists(): { lists: HostLists | undefined; up: boolean; pending?: boolean } {
+  chosenLists(): { lists: HostLists | undefined; up: boolean; pending?: { issues: boolean; missions: boolean } } {
     // The inventory is known and offers no server any more: nothing to list, and nothing being read.
     if (this.projects?.length && !this.servers().length) return { up: true, lists: { issues: [], issuesError: "", issuesProblems: [], missions: [], missionsError: "", missionsProblems: [] } };
     if (!this.everyProject()) {
@@ -4991,7 +5004,8 @@ export default class Console extends View {
     const { rows: missions, waiting: missionsWaiting } = rows((one) => one.missions, (one) => one.missionsError);
     const failed = (kind: "issuesError" | "missionsError") => each.flatMap(([host, one]) => one?.[kind] ? [`${host}: ${one[kind]}`] : []);
     const whole = (kind: "issuesError" | "missionsError") => each.length > 0 && each.every(([, one]) => one?.[kind]) ? failed(kind).join(" · ") : "";
-    return { up: shown.some((project) => this.hostUp(project)), pending: issuesWaiting || missionsWaiting, lists: {
+    // Each server's failure is said by its alias with the list: never the one line of a single host that does not answer.
+    return { up: true, pending: { issues: issuesWaiting, missions: missionsWaiting }, lists: {
       issues, missions, issuesError: whole("issuesError"), missionsError: whole("missionsError"),
       issuesProblems: [...(whole("issuesError") ? [] : failed("issuesError")), ...each.flatMap(([, one]) => one?.issuesProblems ?? [])],
       missionsProblems: [...(whole("missionsError") ? [] : failed("missionsError")), ...each.flatMap(([, one]) => one?.missionsProblems ?? [])],
@@ -5077,9 +5091,9 @@ export default class Console extends View {
     // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
-      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending ? null : issues, list.error, "issue", "issues"), countLine(pending ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
       this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
-        list.error, "Aucune issue ouverte", newTicket, list.problems, pending),
+        list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
     ];
   }
 
@@ -5088,9 +5102,9 @@ export default class Console extends View {
     const list = projectList(lists, "missions", up);
     const missions = list.rows;
     return [
-      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(pending ? null : missions, list.error, "mission en cours", "missions en cours")]))),
+      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(pending?.missions ? null : missions, list.error, "mission en cours", "missions en cours")]))),
       this.list("missions", "", missions?.map((mission) =>
-        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems, pending),
+        this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems, pending?.missions),
     ];
   }
 
