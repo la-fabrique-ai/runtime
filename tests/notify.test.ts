@@ -33,7 +33,7 @@ function setup(session: string) {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", DEV, { status: "Running" });
   fake.addInstance("agent-forge", "forge-proxy", { status: "Running" });
-  return fakeContext({ incus: fake, rules: [{ match: "-- hc get agent", stdout: session }, { match: "-- hc send", stdout: '{"turn":2}' }] });
+  return fakeContext({ incus: fake, rules: [{ match: "-- hc get agent", stdout: session }, { match: " hc send", stdout: '{"turn":2}' }] });
 }
 const sends = (ctx: { calls: string[][] }) => ctx.calls.filter((c) => c.includes("send"));
 
@@ -53,9 +53,16 @@ test("notify does nothing, without an error, for a session that is not live", as
     assert.equal(sends(ctx).length, 0);
     assert.ok(!existsSync(journal()));
   }
-  const none = fakeContext({ incus: FakeIncus.withRuntime(), rules: [{ match: "-- hc get agent", code: 1 }] });
+  const none = fakeContext({ incus: FakeIncus.withRuntime(), rules: [{ match: "-- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }] });
   assert.equal(await cmdNotify(none, DEV, "memory-kill", OPTS), 0);
   assert.equal(sends(none).length, 0);
+});
+
+test("notify checks the Claude child before sending a memory notice to the control", async () => {
+  const ctx = setup(JSON.stringify({ state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "done" } }));
+  assert.equal(await cmdNotify(ctx, "agent-control", "memory-kill", OPTS), 0);
+  assert.deepEqual(sends(ctx), []);
+  assert.ok(!existsSync(journal()));
 });
 
 test("notify only serves the project's containers, never forge-proxy", async () => {
@@ -89,4 +96,22 @@ test("notify refuses what it cannot read", async () => {
   const ctx = setup(LIVE);
   await assert.rejects(() => cmdNotify(ctx, DEV, "memory-kill", { ...OPTS, pid: "12; ls" }), /--pid must be a whole number/);
   await assert.rejects(() => cmdNotify(ctx, DEV, "other", OPTS), /Usage/);
+});
+
+test("a Pilot memory notice waits for the operator's draft and journals the receipt", async () => {
+  const ctx = setup(JSON.stringify({ state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } }));
+  const exec = ctx.exec;
+  ctx.exec = (argv, opts) => {
+    if (argv.includes("--input-type=module-typescript")) {
+      return Promise.resolve({ code: 0, stdout: '"00000000-0000-4000-8000-000000000001"', stderr: "" });
+    }
+    if (argv.includes("send") && (argv.includes("timeout") || opts?.timeoutMs !== undefined)) {
+      return Promise.resolve({ code: 124, timedOut: true, stdout: "", stderr: "" });
+    }
+    return exec(argv, opts);
+  };
+  assert.equal(await cmdNotify(ctx, "agent-control", "memory-kill", OPTS), 0);
+  assert.equal(sends(ctx).length, 1);
+  const entry = JSON.parse(readFileSync(journal(), "utf8").trim());
+  assert.deepEqual([entry.op, entry.to, entry.outcome], ["notify", "agent-control", "ok"]);
 });

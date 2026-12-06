@@ -23,7 +23,8 @@ import { hostPath } from "../host-paths.ts";
 import type { HeldMission } from "../orchestrator/host.ts";
 import { configPath } from "../paths.ts";
 import { printableText } from "../printable.ts";
-import { ensurePilot } from "../pilot.ts";
+import { noticeReceipt, PEER_COMMENT_BATCH, type PilotDelivery } from "../pilot-notice.ts";
+import { ensurePilot, tellPilot } from "../pilot.ts";
 import { refreshPilotClones } from "./pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
@@ -207,7 +208,7 @@ async function briefsReceive(ctx: Context, p: ProjectConfig, set: string | undef
 // Un changement des briefs d'un ticket (briefs-changes.ts), dit à
 // l'orchestrateur ticket par ticket par le canal réservé, puis au Pilote par
 // une ligne : le jeu et un nombre, jamais un chemin ni un texte.
-async function tellChange(ctx: Context, store: string, n: number): Promise<{ tickets: { ticket: string; outcome: string }[]; pilot: string }> {
+async function tellChange(ctx: Context, store: string, n: number): Promise<{ tickets: { ticket: string; outcome: string }[]; pilot: string; pilotDelivery?: PilotDelivery }> {
   const file = join(store, ".forge", "changes", String(n), "change.json");
   let record: { set: string; tickets: { ticket: string; paths: { path: string }[] }[] };
   try {
@@ -230,16 +231,9 @@ async function tellChange(ctx: Context, store: string, n: number): Promise<{ tic
   const untold = tickets.filter((t) => t.outcome === "not told").map((t) => t.ticket);
   if (untold.length > 0) ctx.err(`the orchestrator was not told of ${untold.join(", ")}: forge team briefs-changed ${n} sends it again`);
   const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted").length;
-  let pilot = "nothing";
-  if (touched > 0) {
-    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-      pilot = "not running";
-    } else {
-      await typeNotice(ctx, CONTROL, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
-      pilot = "told";
-    }
-  }
-  return { tickets, pilot };
+  if (touched === 0) return { tickets, pilot: "nothing" };
+  const delivery = await tellPilot(ctx, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
+  return { tickets, ...noticeReceipt(delivery) };
 }
 
 // `forge team briefs-changed <n>` : le même changement, dit de nouveau.
@@ -1081,8 +1075,8 @@ const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
 // `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
 // stdin, gardés par le canal réservé ; puis, s'il y en a de nouveaux, une ligne
 // dans la session du Pilote, le geste de l'humain (décision 31) : l'id du
-// ticket et un nombre, jamais un texte, un nom ni une URL. Une ligne JSON :
-// {"added", "pilot": "told" | "not running" | "nothing new"}.
+// ticket et un nombre, jamais le texte des commentaires. Le reçu distingue
+// le nombre enregistré, l’accusé historique (pilot) et celui du lot (pilotDelivery).
 async function peerCommentsCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
   const id = requireTicketId(raw);
   let comments: unknown;
@@ -1103,15 +1097,13 @@ async function peerCommentsCommand(ctx: Context, raw: string | undefined, stdin:
     ctx.err("the reserved channel answered something unreadable");
     return 2;
   }
-  let pilot = "nothing new";
-  if (added > 0) {
-    if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-      pilot = "not running";
-    } else {
-      await typeNotice(ctx, CONTROL, `[forge] ticket ${id}: ${added} new peer comment${added === 1 ? "" : "s"} on its pull requests (forge-team ticket ${id})`);
-      pilot = "told";
-    }
+  if (added === 0) {
+    ctx.out(JSON.stringify({ added, pilot: "nothing new" }));
+    return 0;
   }
-  ctx.out(JSON.stringify({ added, pilot }));
+  const delivery = await tellPilot(ctx, `[forge] ticket ${id}: ${added} new peer comment${added === 1 ? "" : "s"}. Read all peer comments on this ticket (forge-team ticket ${id})`);
+  // Only a short batch is known to be the last one on a 509182f workstation.
+  // Its notice covers every stored comment, including earlier batches.
+  ctx.out(JSON.stringify({ added, ...noticeReceipt(delivery, comments.length < PEER_COMMENT_BATCH) }));
   return 0;
 }

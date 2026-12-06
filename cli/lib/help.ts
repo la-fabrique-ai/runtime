@@ -35,6 +35,9 @@ Work
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session); without a ticket, start the Pilot on none
                                     when its session is not running
+  pilot send [--conversation <uuid>] [--host <name>]  Send chat text from stdin, optionally only to the named Pilot conversation
+  pilot messages [--json] [--host <name>]
+                                    Read the current Pilot session and its recent messages
   tickets [<status>…] [--json] [--host <name>]
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]

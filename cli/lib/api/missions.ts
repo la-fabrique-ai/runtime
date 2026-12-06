@@ -892,8 +892,8 @@ async function release(ctx: Context, to: string): Promise<void> {
 
 // Le contrat de `session` (orchestrator/host.ts) : `none` seulement pour un
 // container démarré dont hc répond, sans terminal ; arrêté, ou hc injoignable,
-// c'est `unknown`. sessionState rend `none` pour tout échec de `hc get` :
-// seul un `hc ls` qui répond tranche « aucun terminal » ; sans lui, ou passé le
+// c'est `unknown`. après un not_found, `hc ls` confirme que le core
+// répond toujours avant de déclarer l’exécuteur libre ou perdu ; passé le
 // délai, `unknown`, jamais `lost` (une panne passagère ne déclenche pas de
 // reprise). Une mission tenue sans terminal est `lost`, que l'orchestrateur
 // reprend. Un exécuteur libre dont un clone a des changements suivis (ou ne

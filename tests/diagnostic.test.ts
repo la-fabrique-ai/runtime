@@ -53,3 +53,16 @@ test("the real binary: a usage error with --json is a diagnostic, exit 1", () =>
   assert.equal(line.error.code, "usage");
   assert.match(line.error.message, /--yes only goes with cancel/);
 });
+
+test("pilot messages rejects startup options as JSON usage errors", () => {
+  for (const option of [["--brief", "product/a.md"], ["--fresh"]]) {
+    const r = spawnSync("node", [resolve("cli/forge.ts"), "pilot", "messages", "--json", ...option], {
+      encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" }, input: "",
+    });
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    const diagnostic = JSON.parse(r.stderr.trim());
+    assert.equal(diagnostic.error.code, "usage");
+    assert.match(diagnostic.error.message, /pilot messages/);
+  }
+});
