@@ -171,7 +171,8 @@ back it up, with the folder.
 
 ### Import tasks from Le Studio
 
-A host with Markdown tickets can import tasks from one Studio backlog. The
+A host with Markdown tickets can import tasks from one Studio backlog, and
+send its own tickets there ([local tickets](#local-tickets-go-to-the-studio-too)). The
 orchestrator checks at startup and polls again 20 seconds after each completed
 pass. Each direct child of the selected epic whose type is `tache` and whose
 status category is `todo` or `in_progress` becomes one `todo` ticket. This
@@ -367,9 +368,30 @@ its new parent. Runtime reads the backlog statuses first and the current task
 category immediately before the PATCH. Studio offers no conditional status
 update. A human closure in that remaining interval can be overwritten.
 
-Only imported tickets have a destination. Publishing a ticket created in
-Markdown or by the Pilot would require creating its Studio item with
-`Idempotency-Key` and persisting the returned identity with the local ticket.
+#### Local tickets go to the Studio too
+
+A ticket created in Runtime (by the Pilot, from a screen with
+`forge ticket new`, or by hand) whose repository is the bridge's repository,
+and which is neither `done` nor `cancelled`, becomes a `tache` under the epic.
+Tickets of other repositories stay local. Before each read of the epic, the
+orchestrator creates up to 20 such tasks: the title (200 characters at most),
+the description (20,000 at most, through the same secret filter as the
+comments), the priority (forge 1 to 4 is Studio 4 to 1) and the first status
+of the matching category (`todo` for a `todo` ticket, `in_progress` for one
+already under way). The returned identity joins `ticket.md` as for an
+imported ticket, and phases, questions and answers are then published the
+same way.
+
+The creation command, with its `Idempotency-Key`, is saved in the hidden
+`.studio-exports/` folder before it is sent. After a lost answer the same
+command goes again and the Studio returns the same task; the epic is not read
+until then, so the new task is never imported as another ticket. A definite
+refusal (400, 403, 404, 413 or 422) creates nothing: the saved command goes
+and `forge tickets` reports it, with code `studio-import`, and the next pass
+tries again. A token without the write scope stops the exports of the pass at
+the first refusal. A 409 means the first task of that command was deleted:
+remove its file from `.studio-exports/` to create a new one. Keep
+`.studio-exports/` in the same backup as the ticket files.
 
 ### Executors have a `.env`
 

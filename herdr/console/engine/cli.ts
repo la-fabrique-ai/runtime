@@ -157,6 +157,11 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         await act(forge, ["retry", id(issueKey)]);
         return { data: null };
       },
+      // Le geste de l'humain, confirmé sur l'écran : forge cancel --yes ne redemande rien.
+      "tickets.cancel": async ({ issueKey }) => {
+        await act(forge, ["cancel", id(issueKey), "--yes"]);
+        return { data: null };
+      },
       "missions.list": async () => {
         const list = await tickets(forge);
         const data = list.tickets.flatMap((line) => {

@@ -1,4 +1,5 @@
 import { createStudioPublish } from "./studio-publish.ts";
+import { exportToStudio } from "./studio-export.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
@@ -45,12 +46,24 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
     try {
       const imports = db.scanStudioImports(origin);
       recovery = imports.problems;
+      const fresh = scan === null;
       scan ??= { epic: null, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
       let token: string;
       try {
         token = readStudioCredential(settings.credential);
       } catch {
         throw new StudioError("cannot read the private token file. Check its ownership and run forge team up.");
+      }
+      // Les tickets locaux partent avant chaque lecture de l'epic : un item
+      // tout juste créé y est déjà rattaché à son ticket.
+      if (fresh) {
+        const exported = await exportToStudio(settings, db, token, send, signal);
+        scan.problems.push(...exported.problems);
+        if (exported.blocked) {
+          const problems = [...recovery, ...scan.problems];
+          scan = null;
+          return { problems, retryAfterMs: POLL_MS };
+        }
       }
       const read = (url: URL) => studioRequest(url, token, send, signal);
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
