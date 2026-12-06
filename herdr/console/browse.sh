@@ -17,21 +17,29 @@ fi
 page="$1"
 # A name that starts with a dash is a path, never an option.
 case "$page" in -*) page="./$page" ;; esac
-# A file is named by its full path: the browser starts from another folder.
 if [ -f "$page" ]; then
+  # A file is named by its full path: the browser starts from another folder.
   page="$(cd "$(dirname -- "$page")" && pwd)/$(basename -- "$page")"
+else
+  # A bare port is this machine's.
+  case "$page" in *[!0-9]*) ;; *) page="localhost:$page" ;; esac
 fi
 . "$install/env.sh"
 if [ ! -S "$HERDR_APP_HOME/herdr-app.sock" ]; then
   echo "The console is not open: start it with herdr/console/launch.sh." >&2
   exit 1
 fi
-# The console owns its browser: it alone knows which one is its own. The page
-# joins the pages asked (one a line, each request appended), and the console is
-# told to take them.
-printf '%s\n' "$page" >>"$HERDR_APP_HOME/console-browser-page"
+# The console owns its browsers: it alone knows which one takes the page. Each
+# request is a file of its own, whole from its first moment (written beside,
+# then moved in), named so that the oldest is read first.
+asked="$HERDR_APP_HOME/console-browser-pages"
+mkdir -p "$asked"
+request="$(date +%s)-$$"
+printf '%s\n' "$page" >"$asked/.$request"
+mv "$asked/.$request" "$asked/$request"
 if ! "$app" do console.browser >/dev/null; then
-  echo "The console did not take the request: the page stays asked, and opens with the next one." >&2
+  rm -f "$asked/$request"
+  echo "The console did not take the request." >&2
   exit 1
 fi
 echo "Asked in the console's browser: $page"

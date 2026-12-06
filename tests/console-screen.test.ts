@@ -22,7 +22,7 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
   [name: string]: unknown;
   pilotSendOutcome: (reply: unknown) => { kind: string; text: string };
   deliveredIn: (messages: { who: string; at: string; text: string }[], text: string, marker: { who: string; at: string; text: string } | null) => boolean;
@@ -77,6 +77,7 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   browserKey: (listing: string, tty: string) => string | undefined;
   pagesAsked: (text: string | null) => string[];
   pageArg: (page: string) => string;
+  browserTarget: (usable: string[], current: string | undefined) => string | undefined;
   browsersInLayout: (tree: unknown) => string[];
   tabOf: (value: unknown) => string;
   hostInLayout: (tree: unknown) => string;
@@ -491,6 +492,13 @@ test("a page goes to the console's own browser, the one on its terminal's tty, n
   assert.deepEqual(pagesAsked("localhost:3000\nlocalhost:4000\n"), ["localhost:3000", "localhost:4000"]);
   assert.deepEqual(pagesAsked(""), []);
   assert.deepEqual(pagesAsked(null), []);
+  // Among the console's browsers: the one looked at last while it runs, else the newest; none starts one.
+  assert.equal(browserTarget(["t7", "t9"], "t7"), "t7");
+  assert.equal(browserTarget(["t7", "t9"], "t8"), "t9"); // the one shown last has ended
+  assert.equal(browserTarget(["t7", "t9"], undefined), "t9");
+  assert.equal(browserTarget([], "t7"), undefined);
+  // A page kept by a console that knew a single browser is still found in its layout, to be taken out of it.
+  assert.deepEqual(browsersInLayout({ id: "root", children: [{ id: "console-browser-term", content: { terminal: "t3" } }] }), ["t3"]);
 });
 
 test("the strip has no CONSOLE tab: PILOT clicked again while selected brings the console's page back", () => {

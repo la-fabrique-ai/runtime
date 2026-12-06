@@ -128,7 +128,7 @@ The browser comes when you ask for it and goes when you close it.
   root of this checkout:
 
   ```sh
-  ./herdr/console/browse.sh localhost:3000
+  ./herdr/console/browse.sh 3000
   ./herdr/console/browse.sh ~/mockups/checkout/index.html
   ```
 
