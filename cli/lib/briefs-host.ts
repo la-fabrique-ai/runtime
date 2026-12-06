@@ -132,6 +132,17 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
   });
 }
 
+// La ligne que l'hôte tape au Pilote quand le Studio a écrit dans un jeu : une
+// forme fixe, le jeu et le chemin (déjà vérifiés : lettres, chiffres, espace,
+// `.`, `_`, `-`), jamais le texte du Studio. Les tickets arrêtés se lisent dans
+// le dossier du changement, comme après un dépôt.
+export function studioNotice(set: string, path: string, what: "arrived" | "changed" | "removed", change: Synced["change"]): string {
+  const where = what === "removed" ? "" : ` (/workspace/briefs/${set}/${path})`;
+  const verb = what === "arrived" ? "arrived from the Studio" : what === "changed" ? "changed in the Studio" : "removed in the Studio";
+  const touched = change === null ? "" : `; ${change.tickets.length} tickets touched (/workspace/briefs/.forge/changes/${change.number}/)`;
+  return `[forge] briefs ${set}: ${path} ${verb}${where}${touched}`;
+}
+
 // `link-briefs` et les liens d'une importation : les liens d'un ticket, 0 à 50
 // fichiers du dossier des briefs, avec leurs hashes de maintenant. Un chemin
 // qui n'en est pas un refuse toute la liste.

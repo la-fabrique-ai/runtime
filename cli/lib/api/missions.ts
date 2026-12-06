@@ -30,7 +30,8 @@ import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type Project
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
 import { briefsDir, readStoreFile } from "../briefs.ts";
-import { setLinksOnHost, syncBriefOnHost, writeBriefOnHost } from "../briefs-host.ts";
+import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../briefs-host.ts";
+import { tellPilot } from "../pilot.ts";
 import { printable } from "../printable.ts";
 import { briefFile } from "../orchestrator/links.ts";
 import { ensureRunning } from "../session.ts";
@@ -525,6 +526,13 @@ function entryFields(
   };
 }
 
+// Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
+// tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
+let pilotNotices: Promise<unknown> = Promise.resolve();
+function notifyPilot(ctx: Context, line: string): void {
+  pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
+}
+
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
 type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean };
@@ -587,6 +595,12 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     }
     case "brief-sync": {
       const r = syncBriefOnHost(briefsDir(p), req.set, req.path, req.text, req.expect);
+      // Le Pilote apprend qu'un brief est arrivé du Studio, après la réponse :
+      // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
+      if (r.outcome === "written") {
+        const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
+        notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+      }
       return { reply: () => ({ ok: true, ...r }) };
     }
     case "brief-links": {

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { setLinksOnHost, syncBriefOnHost } from "../cli/lib/briefs-host.ts";
+import { setLinksOnHost, studioNotice, syncBriefOnHost } from "../cli/lib/briefs-host.ts";
 import { readPilotMarks } from "../cli/lib/orchestrator/links.ts";
 import { createBriefSync, SETTLE_MS } from "../cli/lib/orchestrator/studio-briefs.ts";
 
@@ -83,7 +83,7 @@ class FakeStudio {
   };
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, opts: { lag?: number; dated?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "studio-briefs-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const credential = join(dir, ".credential");
@@ -99,7 +99,14 @@ function fixture(t: TestContext) {
     // L'hôte, ses vraies fonctions sur ce dossier, à la place de l'API.
     host: { syncBrief: async (set, path, text, expect) => syncBriefOnHost(store, set, path, text, expect) },
     noteChange: async (ticket, change, paths) => { notified.push({ ticket, change, paths }); },
-    send: studio.send, now: () => studio.clock,
+    // `dated` : le Studio date ses réponses (en-tête Date) ; `lag` : l'horloge de l'hôte retarde d'autant.
+    send: opts.dated ? async (input, init) => {
+      const r = await studio.send(input, init);
+      const headers = new Headers(r.headers);
+      headers.set("date", new Date(studio.clock).toUTCString());
+      return new Response(r.body, { status: r.status, headers });
+    } : studio.send,
+    now: () => studio.clock - (opts.lag ?? 0),
   });
   const file = (path: string) => join(store, "checkout", path);
   const read = (path: string) => existsSync(file(path)) ? readFileSync(file(path), "utf8") : null;
@@ -180,4 +187,21 @@ test("brief-sync writes only over the hash the caller read", (t) => {
   assert.equal(syncBriefOnHost(store, "checkout", "PRD.md", "studio\n", first.hash).outcome, "moved");
   assert.equal(readFileSync(join(store, "checkout", "PRD.md"), "utf8"), "pushed\n");
   assert.throws(() => syncBriefOnHost(store, "checkout", "../x.md", "t", null), /path must be/);
+});
+
+test("the settle delay is counted on the Studio's clock, not on a host clock left behind", async (t) => {
+  const { studio, brief, run, read } = fixture(t, { lag: 56 * 60_000, dated: true });
+  studio.add("document", "Epic 3", brief.id, "# Epic 3\n");
+  await run();
+  assert.equal(read("Epic 3.md"), null);
+  studio.clock += SETTLE_MS;
+  await run();
+  assert.equal(read("Epic 3.md"), "# Epic 3\n", "a host an hour behind still sees the document settle");
+});
+
+test("the Pilot's line names the set and the file, never the Studio's text", () => {
+  assert.equal(studioNotice("presences", "epic-3-partager.md", "arrived", null),
+    "[forge] briefs presences: epic-3-partager.md arrived from the Studio (/workspace/briefs/presences/epic-3-partager.md)");
+  assert.equal(studioNotice("presences", "PRD.md", "changed", { number: 4, tickets: [{ ticket: "T-1", paths: ["presences/PRD.md"] }] }),
+    "[forge] briefs presences: PRD.md changed in the Studio (/workspace/briefs/presences/PRD.md); 1 tickets touched (/workspace/briefs/.forge/changes/4/)");
 });

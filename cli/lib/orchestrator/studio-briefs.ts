@@ -169,6 +169,17 @@ export function createBriefSync(d: BriefSyncDeps) {
 
   return async (signal?: AbortSignal): Promise<BriefSyncResult> => {
     const problems: string[] = [];
+    // L'heure du Studio (l'en-tête Date de sa dernière réponse) : « posé depuis
+    // cinq minutes » se compte sur son horloge, celle qui date ses documents,
+    // pas sur celle de l'hôte, qu'une VM mise en veille peut laisser en retard.
+    let studioNow: { at: number; local: number } | null = null;
+    const clock = () => studioNow === null ? now() : studioNow.at + (now() - studioNow.local);
+    const dated: typeof fetch = async (input, init) => {
+      const response = await send(input, init);
+      const at = Date.parse(response.headers.get("date") ?? "");
+      if (!Number.isNaN(at)) studioNow = { at, local: now() };
+      return response;
+    };
     try {
       if (!isSetName(set)) throw new StudioError("the brief set name is invalid. Check project.briefs.studio.");
       let token: string;
@@ -178,8 +189,8 @@ export function createBriefSync(d: BriefSyncDeps) {
         throw new StudioError("cannot read the private token file. Check its ownership and run forge team up.");
       }
       const api = (path: string, write?: Parameters<typeof studioRequest>[4], key?: string) => {
-        const withKey: typeof fetch = key === undefined ? send
-          : (input, init) => send(input, { ...init, headers: { ...(init?.headers as Record<string, string>), "idempotency-key": key } });
+        const withKey: typeof fetch = key === undefined ? dated
+          : (input, init) => dated(input, { ...init, headers: { ...(init?.headers as Record<string, string>), "idempotency-key": key } });
         return studioRequest(new URL(`/api/v1/${path}`, origin), token, withKey, signal, write, "Brief sync");
       };
       const state = loadState(d.stateFile, scope);
@@ -220,7 +231,7 @@ export function createBriefSync(d: BriefSyncDeps) {
       if (folderId === undefined) throw new StudioError(`folder "${folder}" not found in ${backlog}'s specifications. Check project.briefs.studio.`);
       const docs = documentsUnder(nodes, folderId, problems);
       const files = listMarkdown(d.store, set);
-      const settled = (doc: Doc) => now() - Date.parse(doc.updatedAt) >= SETTLE_MS;
+      const settled = (doc: Doc) => clock() - Date.parse(doc.updatedAt) >= SETTLE_MS;
       const conflict = (path: string) => report(problems,
         `Studio brief ${set}/${path}: changed in the Studio and in the set since the last sync. Make both texts equal to sync it again.`);
       const readLocal = (path: string) => readFileSync(briefFile(d.store, `${set}/${path}`)!.file, "utf8");
@@ -352,7 +363,7 @@ export function createBriefSync(d: BriefSyncDeps) {
           const r = object((await api(`backlogs/${backlog}/specs`, { method: "POST", data: { kind: "folder", title, parentId } }, randomUUID())).node);
           if (!studioId(r.id)) throw new StudioError("unreadable created folder.");
           id = r.id;
-          nodes.push({ id, parentId, kind: "folder", title, updatedAt: new Date(now()).toISOString() });
+          nodes.push({ id, parentId, kind: "folder", title, updatedAt: new Date(clock()).toISOString() });
         }
         folders.set(dir, id);
         return id;
