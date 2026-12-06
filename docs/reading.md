@@ -539,8 +539,9 @@ in one call, and prints
 {"version": 1, "steps": [{"id": "tools", "done": true, "detail": "12 present"}, {"id": "machine", "done": false, "detail": "none yet"}]}
 ```
 
-The seven steps in order, `tools`, `machine`, `size`, `install`, `project`,
-`team`, `brief`, each with whether it is done and what was found. Nothing is
+The steps in order, `tools`, `machine`, `size`, `install`, `project`,
+`team`, `console` (on macOS only), `brief`, each with whether it is done and
+what was found. Nothing is
 asked and nothing is run; without a terminal, `forge init` prints the same
 line.
 

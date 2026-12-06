@@ -48,12 +48,20 @@ order:
 5. **Project**: `forge project`'s first run (see
    [Set up a project](project.md#set-up-a-project)).
 6. **Team**: what `forge team up` does.
-7. **What to build**: when the project has a briefs folder, a few lines typed
-   there (ended by a line holding only a dot) become your first brief,
-   written to the folder (`first-brief.md`, never over a file), deposited
-   (`forge briefs push`) and named to the Pilot. Either way the Pilot's session
-   is started, and the guide says where: `Open Herdr App, machine
-   <host>-control, terminal agent.`
+7. **Console** (macOS): after a yes, the [console](console.md) is set up in
+   a separate Herdr App (`~/.mc1`, a copy of your `Herdr.app`; yours is not
+   touched), then opened on the Pilot: you tell it there what you want to
+   build, and step 8 is not asked. Asked again at the next run while it is not
+   set up; once set up, `forge init` only opens it.
+8. **What to build**, without the console: when the project has a briefs
+   folder, a few lines typed there (ended by a line holding only a dot) become
+   your first brief, written to the folder (`first-brief.md`, never over a
+   file), deposited (`forge briefs push`) and named to the Pilot. The guide
+   then says where the Pilot is: `Open Herdr App, machine <host>-control,
+   terminal agent.`
+
+The Pilot's session is started by step 6 (`forge team up`); `forge init` only
+checks that it runs.
 
 `forge init --json`, or `forge init` without a terminal, asks nothing and
 prints each step's state (see [Reading the tickets from your machine](reading.md#forge-init---json)).
