@@ -340,8 +340,10 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
   // (`fallback`), the terminal comes back with the prompt under it. Terminal: the terminal alone.
   const drawing = chatDrawing(mode, !fallback);
   const chat = drawing === "conversation";
+  // The console is drawn dark: its theme is set here, never left to settings.json (a light system gives paper,
+  // whose dark text a Markdown view would draw on the console's dark cards).
   return {
-    id: "root", type: "row", background: "#12151D", resizable: false, terminal_padding: [8, 8], children: [
+    id: "root", type: "row", theme: CONSOLE_THEME, background: "#12151D", resizable: false, terminal_padding: [8, 8], children: [
       block("console-nav", "nav", 248),
       { id: "console-main", type: "column", resizable: false, children: [
         block("console-tabs", "tabs", 44),
@@ -1306,6 +1308,21 @@ export function pilotInLayout(tree: unknown): string | undefined {
   return undefined;
 }
 
+/** The console's theme, on its layout (consoleLayout, install.ts). */
+export const CONSOLE_THEME = "graphite";
+
+/**
+ * The page the console opens on: install.ts leaves `console.start: "pilot"` at each launch (launch.sh sends the
+ * command `console.pilot` to a console already open), and Pilot's page opens once its terminal is known; the
+ * request is then cleared, so the operator's own tab clicks are never undone.
+ */
+export function openPilotAtStart(start: unknown, address: string | undefined): boolean {
+  return start === "pilot" && address !== undefined;
+}
+
+/** The ticks (3 s each) the console waits for Pilot's terminal at a launch before it gives the Issues page back. */
+export const PILOT_START_WAITS = 10;
+
 /** A click on PILOT: back to the console's page when it is selected, else Pilot's page when its terminal is known. */
 export function pilotTabClick(tab: "console" | "pilot", known: boolean): "console" | "pilot" | "none" {
   return tab === "pilot" ? "console" : known ? "pilot" : "none";
@@ -1833,7 +1850,10 @@ export default class Console extends View {
     this.handled = (shared("console.command") as NavCommand | undefined)?.seq ?? 0; // never replay an older gesture
     cx.spawn(async (cx) => {
       for (;;) {
-        if ((await nextCommand()) === "sync") this.takeCommand(cx);
+        const command = await nextCommand();
+        if (command === "sync") this.takeCommand(cx);
+        // `console.pilot` (launch.sh, to a console already open): Pilot's page, now or once its terminal is known.
+        if (command === "pilot") { setShared("console.start", "pilot"); this.openPilotAtStart(cx); }
       }
     });
     for (const field of Object.keys(FIELDS) as Field[]) {
@@ -1844,6 +1864,7 @@ export default class Console extends View {
     // Pilot answers in its own time, and the missions move on by themselves: the window reads both again
     // at each tick, so whatever the order of the engine's answers, what is shown is at most one tick late.
     cx.timer.every(3000, (cx) => {
+      this.openPilotAtStart(cx);
       this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden
       if (this.page === "request" && this.detail?.development) cx.notify(); // the time spent goes on
       this.follow(cx);
@@ -2928,6 +2949,25 @@ export default class Console extends View {
     this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
   }
 
+  /** The ticks spent waiting for Pilot's terminal at a launch (`console.start`). */
+  startWaits = 0;
+
+  /** At a launch, Pilot's page first (`console.start`), once the project and its Pilot's terminal are known. */
+  openPilotAtStart(cx: Pick<Context, "notify">) {
+    if (shared("console.start") !== "pilot") { this.startWaits = 0; return; }
+    const state = shared("console.state") as ConsoleState | undefined;
+    const address = pilotAddress(terminals(), pilotOfHost(state?.pilotHost));
+    if (!openPilotAtStart(shared("console.start"), address)) {
+      // A Pilot that never shows (its session down, the host unreachable): the waiting page gives way to the Issues.
+      if (++this.startWaits >= PILOT_START_WAITS) { this.startWaits = 0; setShared("console.start", ""); }
+      cx.notify(); // the waiting page's dots move on
+      return;
+    }
+    this.startWaits = 0;
+    setShared("console.start", "");
+    this.openPilot(address!, `Pilot · ${state?.pilotName || state?.pilotHost || ""}`);
+  }
+
   /** Pilot's tab: its live terminal in the page area, beside the side menu, under the tab strip. */
   openPilot(address: string, title: string) {
     if (!this.part) return this.showTerminal(address, title); // the console alone in its layout: a window over it
@@ -3519,7 +3559,9 @@ export default class Console extends View {
       .cursor_pointer().hover((style) => style.bg("#1F2440").text_color("#ffffff"))
       // A menu over the composer, at the pointer (mockup etats/11), drawn by a copy of the console.
       .on_click(() => openOverlay({ mod: "console", props: { engine: (props() as { engine: string }).engine, part: "pilot-menu", ...(opener ? { host: opener } : {}) }, kind: "popup",
-        width: 360, height: Math.min(640, 300 + 38 * Math.max(1, count) + 38 * Math.max(1, all)) }))
+        // The fixed part (the title, the brief and its three lines, both headings, the new conversation's two lines),
+        // then a line per ticket in each list; past 640 px, the menu scrolls.
+        width: 360, height: Math.min(640, 380 + 38 * Math.max(1, count) + 38 * Math.max(1, all)) }))
       .child("+");
   }
 
@@ -3575,7 +3617,9 @@ export default class Console extends View {
       .child(div().flex_1().min_w_0().truncate().child(title));
     const briefLine = this.brief.text || (briefs[0] ? writeNotice(writes(), briefs[0][0], Date.now()) : "");
     const notice = this.menuNotice();
-    return v_flex().id("console-pilot-menu").size_full().px(6).py(10).bg("#161923").text_color("#E6E9F0")
+    // The menu scrolls as a whole when the popup is shorter than it (a low window): its lists keep their height, never
+    // squeezed under the next section.
+    return v_flex().id("console-pilot-menu").size_full().overflow_y_scrollbar().px(6).py(10).bg("#161923").text_color("#E6E9F0")
       .child(div().px(12).pb(8).text_size(12).text_color("#6F7689").child("Ajouter"))
       // A brief: a folder of this machine, picked with the system's folder picker, deposited on the project's host.
       .child(v_flex().id("pilot-menu-brief").px(12).py(6).rounded(8)
@@ -3627,13 +3671,13 @@ export default class Console extends View {
         .child(this.recheckLink("pilot-menu-recheck-brief", "Relire le jeu", this.inflight.has("brief"), (cx) => this.recheckBrief(unsettledBriefs.map(([key, one]) => [key, one.attempt]), cx)))
         .child(this.abandonLink(unsettledBriefs[0]![0], unsettledBriefs[0]![1].attempt, "brief")))
       .child(div().px(12).pt(8).pb(4).text_size(14.5).text_color("#E6E9F0").child("⚑  Un ticket à ouvrir"))
-      .child(v_flex().id("pilot-menu-tickets").flex_1().min_h_0().overflow_y_scrollbar().pl(14).children(tickets.length
+      .child(v_flex().id("pilot-menu-tickets").flex_none().pl(14).children(tickets.length
         ? tickets.map((ticket) => entry(ticket.key, ticket.title))
         : [div().px(12).py(8).text_size(13.5).text_color("#8C93A6").child("Aucun ticket à ouvrir dans ce projet.")]))
       // A new conversation: on a ticket of the project, handed to Pilot or not, after one confirmation.
       .child(div().px(12).pt(8).text_size(14.5).text_color("#E6E9F0").child("↺  Nouvelle conversation"))
       .child(div().px(12).pb(4).text_size(12.5).text_color("#6F7689").child("Pilote repart de zéro sur le ticket choisi ; la conversation en cours s’arrête."))
-      .child(v_flex().id("pilot-menu-fresh").flex_1().min_h_0().overflow_y_scrollbar().pl(14).children(openings.some(([, one]) => one.detail?.fresh)
+      .child(v_flex().id("pilot-menu-fresh").flex_none().pl(14).children(openings.some(([, one]) => one.detail?.fresh)
         ? [div().px(12).py(8).text_size(13.5).text_color("#F2C14E").child("Une nouvelle conversation démarre : attendez que son résultat soit connu avant d’en lancer une autre.")]
         : freshTickets(issues).map((ticket) =>
         this.confirmFresh === ticket.key
@@ -4521,6 +4565,18 @@ export default class Console extends View {
         .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(time ? `Pilote · ${time}` : "Pilote"))
         .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#2A2F40").bg("#161923")
           .text_size(15.5).text_color("#E6E9F0").child(body))));
+  }
+
+  /** The page shown at a launch while the console waits for Pilot's terminal. */
+  pilotStartPage(): NativeElement {
+    const state = shared("console.state") as ConsoleState | undefined;
+    const name = state?.pilotName || state?.pilotHost || "";
+    return v_flex().id("console-page").size_full().bg("#12151D").text_color("#E6E9F0").items_center().justify_center().gap(12)
+      .child(h_flex().w(52).h(52).rounded_full().border_2().border_color("#5563D8").bg("#1C2040").items_center().justify_center()
+        .text_size(19).font_semibold().text_color("#C9D0FF").child("P"))
+      .child(div().text_size(17).font_semibold().text_color("#ffffff").child("Ouverture du Pilote…"))
+      .child(div().text_size(14).text_color("#8C93A6").child(name ? `Connexion à son terminal, sur ${name}.` : "Lecture du projet…"))
+      .child(h_flex().mt(6).gap(6).children([0, 1, 2].map((i) => div().w(7).h(7).rounded_full().bg(i === this.startWaits % 3 ? "#7B8CFF" : "#2A2F40"))));
   }
 
   /** A message of the operator: a bubble on the right. */
@@ -5532,6 +5588,9 @@ export default class Console extends View {
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);
     if (this.part === "page") {
       this.tell();
+      // At a launch, while Pilot's terminal is awaited (`console.start`): a waiting page rather than the Issues,
+      // which Pilot's page replaces in a few seconds.
+      if (shared("console.start") === "pilot") return this.pilotStartPage();
       return v_flex().id("console-page").size_full().bg("#12151D").text_color("#E6E9F0").text_size(14).child(body);
     }
     return h_flex().id("console").size_full().bg("#12151D").text_color("#E6E9F0").text_size(14)

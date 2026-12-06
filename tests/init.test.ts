@@ -35,9 +35,9 @@ const LOCAL: LaptopHost = {
 };
 
 // Une machine qui avance à mesure que les fausses étapes tournent.
-function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null }> = {}) {
+function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null }> = {}) {
   const ran: string[] = [];
-  const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[] };
+  const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[], console: false };
   const deps: InitDeps = {
     machine: () => ({ memoryBytes: 32 * GIB, cpus: 10 }),
     prerequisites: async () => over.tools ?? [tool("git"), tool("lima")],
@@ -59,6 +59,10 @@ function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmB
     briefsPush: async () => { ran.push("push"); return 0; },
     pilot: async (_c, _h, brief) => { ran.push(`pilot ${brief ?? "-"}`); state.pilot.push(brief ?? null); return 0; },
     typeText: async () => "",
+    consoleReady: () => state.console,
+    herdrApp: () => (over.herdrApp === undefined ? "/Applications/Herdr.app" : over.herdrApp),
+    setUpConsole: async (_c, source) => { ran.push(`console ${source}`); state.console = true; },
+    openConsole: () => { ran.push("open console"); return "/c/console.log"; },
   };
   return { ran, state, deps };
 }
@@ -77,11 +81,12 @@ test("a second run prints the steps already done and asks nothing but the last q
   saveHost(LOCAL);
   state.project = true;
   state.team = true;
+  state.console = true;
   const ctx = fakeContext({ answers: [] });
   assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
   const done = ctx.out_lines.filter((l) => /: already done \(/.test(l));
-  assert.equal(done.length, 6, ctx.out_lines.join("\n"));
-  assert.deepEqual(ran, ["pilot -"]);
+  assert.equal(done.length, 7, ctx.out_lines.join("\n"));
+  assert.deepEqual(ran, ["pilot -", "open console"]);
   assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0, ctx.err_lines.join("\n"));
 });
 
@@ -146,7 +151,7 @@ test("--json prints the steps and asks nothing, runs nothing", async () => {
   assert.equal(await cmdInit(ctx, { json: true, deps, platform: "darwin" }), 0);
   const r = JSON.parse(ctx.out_lines.at(-1)!);
   assert.equal(r.version, 1);
-  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["tools", "machine", "size", "install", "project", "team", "brief"]);
+  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["tools", "machine", "size", "install", "project", "team", "console", "brief"]);
   assert.equal(r.steps[0].done, true);
   assert.equal(r.steps[1].done, false);
   assert.deepEqual(ran, []);
@@ -278,5 +283,36 @@ test("a ticketless opening with an expired deadline stops before SSH from init a
   } finally {
     if (prior === undefined) delete process.env.FORGE_PILOT_DEADLINE_MS;
     else process.env.FORGE_PILOT_DEADLINE_MS = prior;
+  }
+});
+
+// The console, on macOS: set up once after a yes, then opened on its layout.
+test("forge init ends by setting up the console after a yes, then opens it on the Pilot without asking what to build; once set up, it only opens it", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  const ctx = fakeContext({ answers: [1] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.deepEqual(ran, ["console /Applications/Herdr.app", "pilot -", "open console"]);
+  assert.match(ctx.err_lines.join("\n"), /Set up the console, a separate Herdr App in .*\.mc1/);
+  assert.doesNotMatch(ctx.out_lines.join("\n"), /What do you want to build\?/);
+  ran.length = 0;
+  const again = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(again, { tty: true, deps, platform: "darwin" }), 0);
+  assert.deepEqual(ran, ["pilot -", "open console"]);
+  assert.match(again.out_lines.join("\n"), /Console: already done/);
+});
+
+test("without Herdr App, or after a no, forge init sends to Herdr App and opens nothing", async () => {
+  for (const [herdrApp, answers] of [[null, []], ["/Applications/Herdr.app", [2]]] as const) {
+    const { ran, deps, state } = world({ vmBytes: 8 * GIB, herdrApp });
+    saveHost(LOCAL);
+    state.project = true;
+    state.team = true;
+    const ctx = fakeContext({ answers: [...answers] });
+    assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+    assert.deepEqual(ran, ["pilot -"]);
+    assert.match(ctx.out_lines.join("\n"), /Open Herdr App, machine forge-local-control, terminal agent\./);
   }
 });
