@@ -61,7 +61,7 @@ function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmB
     typeText: async () => "",
     consoleReady: () => state.console,
     herdrApp: () => (over.herdrApp === undefined ? "/Applications/Herdr.app" : over.herdrApp),
-    setUpConsole: async (_c, source) => { ran.push(`console ${source}`); state.console = true; },
+    setUpConsole: () => { ran.push("console"); state.console = true; },
     openConsole: () => { ran.push("open console"); return "/c/console.log"; },
   };
   return { ran, state, deps };
@@ -294,8 +294,8 @@ test("forge init ends by setting up the console after a yes, then opens it on th
   state.team = true;
   const ctx = fakeContext({ answers: [1] });
   assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
-  assert.deepEqual(ran, ["console /Applications/Herdr.app", "pilot -", "open console"]);
-  assert.match(ctx.err_lines.join("\n"), /Set up the console, a separate Herdr App in .*\.mc1/);
+  assert.deepEqual(ran, ["console", "pilot -", "open console"]);
+  assert.match(ctx.err_lines.join("\n"), /Add the console to your Herdr App \(a layout named console/);
   assert.doesNotMatch(ctx.out_lines.join("\n"), /What do you want to build\?/);
   ran.length = 0;
   const again = fakeContext({ answers: [] });

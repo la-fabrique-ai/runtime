@@ -1,34 +1,52 @@
-// Copies the screens into the Herdr App home of the separate installation:
-// types stripped, one layout that shows the Console window and tells
-// it how to run the engine. The layout is then the one the app opens on.
-// Run as a script (launch.sh runs it before each start), or called by forge init.
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Adds the console to the human's own Herdr App, next to their layouts and
+// mods: the screens, types stripped (mods/console, mods/console-bar), and one
+// layout, layouts/console.json, that shows the Console window and tells it how
+// to run the engine. Nothing else of the app is touched but the layout it opens
+// on. Run as a script (launch.sh runs it before each start), or called by forge init.
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MARKER = ".mission-control";
+// Inside each mod folder the console writes: what tells its folders from a mod of the same name that is not ours.
+export const MARKER = ".forge-console";
 export const LAYOUT = "console";
 // The console's theme, as CONSOLE_THEME in screen/main.ts (the screen does not load in Node).
 const CONSOLE_THEME = "graphite";
 
-// One rule: the screens are written only into a home that holds our marker,
-// a plain file named .mission-control. Every other home is someone's own Herdr App.
-export function isConsoleHome(home: string | undefined): home is string {
-  return !!home && lstatSync(join(home, MARKER), { throwIfNoEntry: false })?.isFile() === true;
+// The app's home, as the app reads it: $HERDR_APP_HOME, else ~/.config/herdr-app.
+export function herdrAppHome(): string {
+  return process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
 }
 
-export function installScreens(home: string): void {
-  if (!isConsoleHome(home)) throw new Error(`${home} holds no ${MARKER} file: it is not the console's separate installation`);
-  const source = join(import.meta.dirname, "screen");
+// Installed: the layout is there and the console mod is ours.
+export function consoleInstalled(home = herdrAppHome()): boolean {
+  return existsSync(join(home, "layouts", `${LAYOUT}.json`)) && ours(join(home, "mods", "console"));
+}
+
+const ours = (dir: string): boolean => lstatSync(join(dir, MARKER), { throwIfNoEntry: false })?.isFile() === true;
+
+// One rule: a mods/console or mods/console-bar folder that is not ours, or a
+// console layout that does not come with our mod, is someone else's: nothing is written.
+export function installScreens(home = herdrAppHome()): void {
   const mod = join(home, "mods", "console");
+  const bar = join(home, "mods", "console-bar");
+  for (const dir of [mod, bar]) {
+    if (existsSync(dir) && !ours(dir)) throw new Error(`${dir} is not the console's (no ${MARKER} file in it): move it away to add the console`);
+  }
+  if (existsSync(join(home, "layouts", `${LAYOUT}.json`)) && !ours(mod)) {
+    throw new Error(`${join(home, "layouts", `${LAYOUT}.json`)} is not the console's: move it away to add the console`);
+  }
+  const source = join(import.meta.dirname, "screen");
   mkdirSync(mod, { recursive: true });
+  writeFileSync(join(mod, MARKER), "");
   mkdirSync(join(home, "layouts"), { recursive: true }); // before the first copy: an install is whole or says why
   writeFileSync(join(mod, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "main.ts"), "utf8")));
   copyFileSync(join(source, "mod.json"), join(mod, "mod.json"));
   // The bar of the window in which the console shows a terminal (Pilot's, the one that delivers).
-  const bar = join(home, "mods", "console-bar");
   mkdirSync(bar, { recursive: true });
+  writeFileSync(join(bar, MARKER), "");
   writeFileSync(join(bar, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "bar", "main.ts"), "utf8")));
   copyFileSync(join(source, "bar", "mod.json"), join(bar, "mod.json"));
 
@@ -71,11 +89,12 @@ export function selectConsoleLayout(home: string): boolean {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const home = process.env.HERDR_APP_HOME;
-  if (!isConsoleHome(home)) {
-    console.error(`HERDR_APP_HOME must name the separate installation (the home that holds a ${MARKER} file). Source its env.sh first.`);
+  const home = herdrAppHome();
+  try {
+    installScreens(home);
+  } catch (e) {
+    console.error((e as Error).message);
     process.exit(1);
   }
-  installScreens(home);
-  console.log(`Screens installed in ${home}`);
+  console.log(`Console installed in ${home}`);
 }

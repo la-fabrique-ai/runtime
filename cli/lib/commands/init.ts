@@ -15,7 +15,7 @@ import { ForgeError, type Context } from "../context.ts";
 import { SIZE } from "../config-fields.ts";
 import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../sizing.ts";
 import { limaInstance, LIMA_NAME, resizeLimaVm, type LimaSize } from "../laptop/lima.ts";
-import { consoleDir, consoleReady as realConsoleReady, herdrAppSource, openConsole as realOpenConsole, setUpConsole as realSetUpConsole } from "../laptop/console.ts";
+import { consoleReady as realConsoleReady, herdrApp, herdrAppHome, openConsole as realOpenConsole, setUpConsole as realSetUpConsole } from "../laptop/console.ts";
 import { machineName } from "../laptop/machines.ts";
 import { installMissing as realInstallMissing, printPrerequisites } from "../laptop/prereqs-install.ts";
 import { allPrerequisites, type HostKind, type Prerequisite } from "../laptop/prereqs.ts";
@@ -45,11 +45,11 @@ export type InitDeps = {
   pilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number>;
   // Le texte tapé, jusqu'à une ligne « . » ou la fin de l'entrée.
   typeText(ctx: Context): Promise<string>;
-  // La console : prête, le Herdr.app à copier, sa préparation, son ouverture
-  // (rend le journal de l'app).
+  // La console : prête, le Herdr.app de l'humain, son ajout à cette app, son
+  // ouverture (rend le journal du lanceur).
   consoleReady(): boolean;
   herdrApp(): string | null;
-  setUpConsole(ctx: Context, source: string): Promise<void>;
+  setUpConsole(): void;
   openConsole(): string;
 };
 
@@ -87,8 +87,8 @@ const realDeps: InitDeps = {
     return text === "" ? "" : `${text}\n`;
   },
   consoleReady: () => realConsoleReady(),
-  herdrApp: () => herdrAppSource(),
-  setUpConsole: (ctx, source) => realSetUpConsole(ctx, source),
+  herdrApp: () => herdrApp(),
+  setUpConsole: () => realSetUpConsole(),
   openConsole: () => realOpenConsole(),
 };
 
@@ -184,7 +184,7 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   steps.push({ id: "team", label: "Team", done: team, detail: team ? "every container is up" : "not up" });
   if (platform === "darwin") {
     const ready = deps.consoleReady();
-    steps.push({ id: "console", label: "Console", done: ready, detail: ready ? `set up in ${consoleDir()}, opened on the Pilot at the end` : `a separate Herdr App in ${consoleDir()}, asked at the end` });
+    steps.push({ id: "console", label: "Console", done: ready, detail: ready ? `the console layout of your Herdr App, opened on the Pilot at the end` : `a layout added to your Herdr App, asked at the end` });
   }
   steps.push({ id: "brief", label: "What to build", done: false, detail: platform === "darwin" ? "told to the Pilot in the console, or asked at the end without it" : "asked at the end" });
   return steps;
@@ -325,13 +325,12 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
   const byHand = `Open Herdr App, machine ${machineName(host.name, "agent-control")}, terminal agent.`;
   let withConsole = false;
   if (platform === "darwin") {
-    if (deps.consoleReady()) { already("Console", `set up in ${consoleDir()}`); withConsole = true; }
+    if (deps.consoleReady()) { already("Console", "the console layout of your Herdr App"); withConsole = true; }
     else {
-      const source = deps.herdrApp();
-      if (source === null) ctx.out("The console needs Herdr App in /Applications or ~/Applications (https://herdr.dev): run forge init again once it is there.");
-      else if ((await ctx.prompt.pick(`Set up the console, a separate Herdr App in ${consoleDir()} (a copy of ${source}; yours is not touched)?`, ["yes", "no"])) === 1) {
-        await deps.setUpConsole(ctx, source).catch((e: unknown) => stop(e instanceof Error && !(e instanceof ForgeError) ? new ForgeError(e.message) : e));
-        ctx.out(`Console: set up in ${consoleDir()}`);
+      if (deps.herdrApp() === null) ctx.out("The console needs Herdr App in /Applications or ~/Applications (https://herdr.dev): run forge init again once it is there.");
+      else if ((await ctx.prompt.pick(`Add the console to your Herdr App (a layout named console, and its mods, in ${herdrAppHome()})?`, ["yes", "no"])) === 1) {
+        try { deps.setUpConsole(); } catch (e) { stop(e instanceof Error && !(e instanceof ForgeError) ? new ForgeError(e.message) : e); }
+        ctx.out(`Console: added to ${herdrAppHome()}`);
         withConsole = true;
       }
     }

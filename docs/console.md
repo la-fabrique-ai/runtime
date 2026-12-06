@@ -7,38 +7,42 @@ console reads it through the forge CLI on your machine.
 ## Install and open the console
 
 Start with Node.js 24 or newer, an installed forge host and Herdr App on
-your Mac. `forge init` sets the console up at its end, after a yes, and opens
-it: a separate Herdr App installation, `~/.mc1` by default, with a copy of
-your `Herdr.app`, an `env.sh` that sets `HERDR_APP_HOME` to its `home`
-folder, and a regular file named `.mission-control` in that home, which
-identifies the separate installation (the installer writes nowhere else). Your
-own Herdr App is never touched. To come back to it later, after closing
-everything, run `forge start`: it starts the VM, the team and the Pilot when
-they are not running, then opens the console. To open only the console, from
-the root of this checkout:
+your Mac, in `/Applications` or `~/Applications` (`HERDR_APP` names another).
+`forge init` adds the console to your own Herdr App at its end, after a yes,
+and opens it: a layout named `console`, next to your other layouts, with its
+two mods, `mods/console/` and `mods/console-bar/`, in the app's home
+(`~/.config/herdr-app`, or `$HERDR_APP_HOME`). Each of those mod folders holds
+a `.forge-console` file: the installer writes into no other mod folder, and
+leaves a `console` mod or layout that is not its own alone. To come back to it
+later, after closing everything, run `forge start`: it starts the VM, the team
+and the Pilot when they are not running, then opens the console. To open only
+the console, from the root of this checkout:
 
 ```sh
 ./herdr/console/launch.sh
 ```
 
-For another location, export `CONSOLE_INSTALL` before running `forge init`
-or the launcher.
-
 At each start, the launcher runs the installer (`herdr/console/install.ts`)
 first, so the screens follow this checkout. The installer strips the
 TypeScript from the screen and its terminal bar. It writes `main.js` and
-`mod.json` into each of `mods/console/` and `mods/console-bar/` under the app
-home. It also writes `layouts/console.json`, whose theme is set (dark,
-whatever the system's appearance), and points to `herdr/console/engine.sh` in
-this checkout: keep the checkout in place. It then makes `console` the layout
-Herdr opens on (`layout` in the home's `shared.json`, the other keys kept) and
-asks the console to open on the Pilot's page (`console.start`, cleared once the
-Pilot's terminal is known): until then the page says it is opening the Pilot,
-and gives the Issues back after 30 seconds without its terminal. When the
-console is already open, the launcher tells it through its socket instead
+`mod.json` into each of the two mod folders. It also writes
+`layouts/console.json`, whose theme is set (dark, whatever the system's
+appearance), and points to `herdr/console/engine.sh` in this checkout: keep
+the checkout in place. It then makes `console` the layout Herdr opens on
+(`layout` in the home's `shared.json`, the other keys kept) and asks the
+console to open on the Pilot's page (`console.start`, cleared once the Pilot's
+terminal is known): until then the page says it is opening the Pilot, and
+gives the Issues back after 30 seconds without its terminal. When Herdr App is
+already open, the launcher tells it through its socket instead
 (`layout.switch`, then the command `console.pilot`), since the running app
-writes its own state over the installer's. The standard `forge install` command installs the
-forge status bar.
+writes its own state over the installer's. To go back to your own work, pick
+another layout in Herdr App. The output of a launch from forge goes to
+`console.log`, with forge's data on your machine
+(`~/.local/share/agent-forge`). The standard `forge install` command installs
+the forge status bar.
+
+To remove the console, delete `mods/console/`, `mods/console-bar/` and
+`layouts/console.json` from the app's home.
 
 ## Settings and hosts
 
