@@ -31,13 +31,27 @@ export function incus(...args: string[]): string[] {
 }
 
 // `incus list -f json` est analysé par JSON.parse : le CLI n'a pas besoin de
-// jq sur l'hôte.
-export async function listInstances(ctx: Context): Promise<Instance[]> {
-  const r = await ctx.exec(incus("list", "-f", "json"));
-  if (r.code !== 0) return [];
+// jq sur l'hôte. Une sonde : [] en cas d'échec.
+export async function listInstances(ctx: Context, opts: { timeoutMs?: number } = {}): Promise<Instance[]> {
+  return (await readInstances(ctx, opts)) ?? [];
+}
+
+// Les instances, ou un refus : une liste en échec, hors délai ou illisible ne
+// se lit jamais comme « aucune instance » (#190, point 4). Pour ce qui décide
+// d'une mission : qui est libre, qui tient quoi.
+export async function listInstancesOrFail(ctx: Context, opts: { timeoutMs?: number } = {}): Promise<Instance[]> {
+  const found = await readInstances(ctx, opts);
+  if (found === null) throw new ForgeError("incus list failed or answered something unreadable: try again in a moment");
+  return found;
+}
+
+async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promise<Instance[] | null> {
+  const argv = incus("list", "-f", "json");
+  const r = opts.timeoutMs === undefined ? await ctx.exec(argv) : await ctx.exec(argv, { timeoutMs: opts.timeoutMs });
+  if (r.timedOut || r.code !== 0) return null;
   try {
     const parsed: unknown = JSON.parse(r.stdout);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return null;
     type Raw = {
       name: string; status: string; config?: Record<string, string>;
       devices?: Record<string, Record<string, string>>;
@@ -61,7 +75,7 @@ export async function listInstances(ctx: Context): Promise<Instance[]> {
           .map((a) => a.address as string),
       }));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -103,6 +117,16 @@ export async function configGet(ctx: Context, name: string, key: string, opts: {
   const r = opts.timeoutMs === undefined ? await ctx.exec(argv) : await ctx.exec(argv, { timeoutMs: opts.timeoutMs });
   if (r.timedOut) throw new ForgeError(`incus config get ${key} of ${name} timed out after ${(opts.timeoutMs ?? 0) / 1000} s`);
   return r.code === 0 ? r.stdout.trim() : "";
+}
+
+// Comme configGet, mais un échec est un refus, jamais une valeur vide : une
+// clé de mission illisible ne se lit pas « aucune mission » (#190, point 4).
+export async function configRead(ctx: Context, name: string, key: string, opts: { timeoutMs?: number } = {}): Promise<string> {
+  const argv = incus("config", "get", name, key);
+  const r = opts.timeoutMs === undefined ? await ctx.exec(argv) : await ctx.exec(argv, { timeoutMs: opts.timeoutMs });
+  if (r.timedOut) throw new ForgeError(`incus config get ${key} of ${name} timed out after ${(opts.timeoutMs ?? 0) / 1000} s`);
+  if (r.code !== 0) throw new ForgeError(`incus config get ${key} of ${name} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  return r.stdout.trim();
 }
 
 // Sonde : les noms des devices de l'instance, [] en cas d'échec.
