@@ -544,6 +544,16 @@ test("retry targets the selected ticket once, even before a mission exists", asy
   assert.match((await r.action("tickets.retry")).error.message, /refusé/);
 });
 
+test("Close cancels the selected ticket once with forge cancel --yes, the screen having asked", async (t) => {
+  const r = runtime(t);
+  assert.match((await r.action("tickets.cancel", { issueKey: "../x" })).error.message, /Ticket inconnu/);
+  const start = r.calls().length;
+  assert.deepEqual(await r.action("tickets.cancel", { issueKey: "T-7", host: "forge-dev" }), { data: null });
+  assert.deepEqual(r.calls().slice(start), [{ args: ["cancel", "T-7", "--yes", "--host", "forge-dev"], stdin: "" }]);
+  writeFileSync(r.path("refuse-cancel"), "");
+  assert.match((await r.action("tickets.cancel", { issueKey: "T-7", host: "forge-dev" })).error.message, /refusé/);
+});
+
 test("the mission locates Pilot and matches each active sub-task to its current executor", async (t) => {
   const r = runtime(t, "forge-local");
   r.put("T-3", whole("dev", { subtasks: [
