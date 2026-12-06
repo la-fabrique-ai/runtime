@@ -10,7 +10,7 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), checking = () => true;"
+  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), readTextFile = none('readTextFile'), writeTextFile = none('writeTextFile'), checking = () => true;"
   + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, ScrollHandle = {};";
 registerHooks({
   resolve(specifier, context, next) {
@@ -71,7 +71,7 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   pilotAddress: (list: Record<string, unknown>[], where: MissionDetail["pilotTerminal"]) => string | undefined;
   pilotOfHost: (host: string | undefined) => MissionDetail["pilotTerminal"];
   consoleLayout: (engine: string, pilot: string | undefined, active: "console" | "pilot" | "browser", mode?: "chat" | "terminal", fallback?: boolean, host?: string, browser?: string) => Record<string, unknown>;
-  browserStart: (cwd: string, page?: string) => string[];
+  browserStart: (bin: string, cwd: string, page?: string) => string[];
   browserAddress: (list: Record<string, unknown>[], kept: unknown) => string | undefined;
   browserInLayout: (tree: unknown) => string | undefined;
   tabOf: (value: unknown) => string;
@@ -440,12 +440,10 @@ test("the browser is a third page of the stack: a terminal that runs terminal-br
 });
 
 test("the browser starts in a terminal of this machine, and starts again once that terminal has ended", () => {
-  const start = browserStart("/home/me");
-  assert.deepEqual(start.slice(0, 9), ["run", "--json", "--bg", "--no-parent", "--cwd", "/home/me", "--", "/bin/sh", "-c"]);
-  assert.ok(start[9]!.endsWith('exec terminal-browser open "$@"'));
-  assert.deepEqual(start.slice(10), ["sh"]);
-  // A page is one argument, never joined into the shell line.
-  assert.deepEqual(browserStart("/home/me", "/tmp/a b/index.html; echo x").slice(10), ["sh", "/tmp/a b/index.html; echo x"]);
+  // No shell: the program found, then its arguments, the page as one of them.
+  assert.deepEqual(browserStart("/opt/bin/terminal-browser", "/home/me"), ["run", "--json", "--bg", "--no-parent", "--cwd", "/home/me", "--", "/opt/bin/terminal-browser", "open"]);
+  assert.deepEqual(browserStart("/opt/bin/terminal-browser", "/home/me", "/tmp/a b/index.html; echo x").slice(8), ["open", "/tmp/a b/index.html; echo x"]);
+  assert.deepEqual(browserStart("/opt/bin/terminal-browser", "/home/me", "--ssh").slice(8), ["open", "./--ssh"]); // a path, never an option
   const list = [{ address: "t7", state: "live" }, { address: "t8", state: "dead" }];
   assert.equal(browserAddress(list, "t7"), "t7");
   assert.equal(browserAddress(list, "t8"), undefined); // ended: the next click starts another
