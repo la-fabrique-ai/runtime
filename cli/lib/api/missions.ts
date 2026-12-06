@@ -1071,7 +1071,15 @@ async function handBack(
       const fix = m.kind === "qa" ? "discard them" : "commit or discard them";
       throw new ForgeError(`${caller.name}: ${cloneDir(c.repository)} has uncommitted changes: ${fix}, then ${again}`);
     }
-    if (c.state === "unreadable") throw new ForgeError(`${caller.name}: git status in ${cloneDir(c.repository)} did not answer: try ${req.op} again`);
+    if (c.state === "unreadable") {
+      // Un dépôt ajouté à la config sans converge : son clone n'existe pas (#190).
+      const there = await execAsAgentArgv(ctx, caller.name, ["test", "-d", `${cloneDir(c.repository)}/.git`], { timeoutMs: STATUS_MS });
+      if (!there.timedOut && there.code === 1) {
+        throw new ForgeError(`${caller.name}: the project declares ${c.repository}, but ${cloneDir(c.repository)} does not exist: ` +
+          `it comes with forge team converge, on the host; ${again} once it is there`);
+      }
+      throw new ForgeError(`${caller.name}: git status in ${cloneDir(c.repository)} did not answer: try ${req.op} again`);
+    }
   }
   if (m.kind === "qa") {
     // Une QA ne commite rien : ni son done ni son ask ne copient quoi que ce soit.

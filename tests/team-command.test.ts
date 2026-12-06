@@ -1026,3 +1026,15 @@ test("team ticket-read says why a ticket is held: a ko without a named defect", 
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual([out.held, out.heldReason], [true, "no-defect"]);
 });
+
+test("converge says when the instructions of an executor that holds a mission change: its session keeps the old ones (#190, point 9)", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
+  fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.role": "executor" } });
+  const { ctx } = project(fake, [LIVE_IDLE]);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  const notes = ctx.out_lines.filter((l) => l.startsWith("NOTE: agent-executor"));
+  assert.deepEqual(notes.map((l) => l.split(":")[1]!.trim().split(" ")[0]), ["agent-executor-1"], ctx.out_lines.join("\n"));
+  assert.match(notes[0]!, /T-1\.2/);
+});

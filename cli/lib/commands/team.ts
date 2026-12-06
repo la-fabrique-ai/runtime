@@ -393,6 +393,11 @@ async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig, team: 
     ctx.out(`Updating ${m.name}...`);
     const r = await (m.kind === "control" ? convergeControl : convergeExecutor)(ctx, cfg, m);
     if (m.kind === "control") control = { changed: r.instructionsChanged };
+    // Une session lancée ne relit pas ses instructions (#190, point 9).
+    const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
+    if (r.instructionsChanged && holding !== null && holding !== "unreadable") {
+      ctx.out(`NOTE: ${m.name}: its instructions changed; its session on ${holding.subtask} keeps the old ones until its next mission.`);
+    }
   }
   // Le service ne connaît que les membres de la config qu'il a lue au démarrage.
   await restartApiService(ctx);
