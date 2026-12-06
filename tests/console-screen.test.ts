@@ -4794,8 +4794,29 @@ test("A's terminal, alone connected and in terminal mode, does not stay under B 
   h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
   old.open("T-8", h.cx);
   old.detail = { issueKey: "T-8", host: "forge-a" };
-  old.closing = { key: "T-8", host: undefined, phase: "confirm" };
+  old.closing = { key: "T-8", host: "forge-a", phase: "confirm" }; // what the first click keeps: the detail's host
   old.closeTicket("T-8", undefined, h.cx);
   await flush();
   assert.deepEqual(sent, [{ issueKey: "T-8", host: "forge-a" }]);
+});
+
+test("Close stays with the project of its first click: void when a later reading names another, refused without any host unless the engine has no inventory", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-8", h.cx);
+  view.detail = { issueKey: "T-8", host: "forge-a" };
+  view.closing = { key: "T-8", host: "forge-a", phase: "confirm" }; // the first click, on A
+  view.detail = { issueKey: "T-8", host: "forge-b" }; // a reading without an alias brought B's meanwhile
+  view.closeTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual([sent, view.closing], [[], null]);
+  // No host known and the inventory merely failed (not an engine without one): nothing is sent.
+  view.detail = null; view.issue = null;
+  view.projects = null; view.projectsError = "timeout";
+  view.closing = { key: "T-8", host: undefined, phase: "confirm" };
+  view.closeTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
 });

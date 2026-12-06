@@ -6155,7 +6155,11 @@ export default class Console extends View {
     const readable = canRead(detail, this.freshStage(detail));
     const previewable = canPreview(detail, this.freshStage(detail));
     const validateBanner = (): Banner => detail.delivery === "held" ? ["amber", "!", "Retenu : le test a échoué",
-        "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)] : null]
+        "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => {
+          if (!this.within(detail.host)) return; // drawn before its server left or another was chosen
+          this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
+          this.leavePilot();
+        }] : null]
       : detail.delivery === "human-review" ? ["blue", "✓", "À vous : relisez, puis livrez",
         `Test réussi${qa.pass > 1 ? ` au ${ordinal(qa.pass)} passage` : ""} · ${branches === 1 ? "1 branche prête" : `${branches} branches prêtes`} · rien n’est poussé sans vous`,
         readable ? ["fetch", "Relire", (cx) => this.deliver("fetch", detail, cx)] : null]
@@ -6525,7 +6529,7 @@ export default class Console extends View {
    */
   closeControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
     if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
-    const mine = this.closing && this.closing.key === key && this.closing.host === host ? this.closing : null;
+    const mine = this.closing && this.closing.key === key && (host === undefined || this.closing.host === host) ? this.closing : null;
     const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
         .border_color(warn ? "#6B5218" : "#262A33").bg(warn ? "#54461F" : "#20242D").text_size(13.5).font_semibold()
@@ -6541,7 +6545,7 @@ export default class Console extends View {
     }
     return h_flex().flex_none().items_center().gap(10)
       .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.closeError)))
-      .child(button("ticket-close", "Close", false, (cx) => { this.closing = { key, host, phase: "confirm" }; this.closeError = ""; cx.notify(); }));
+      .child(button("ticket-close", "Close", false, (cx) => { this.closing = { key, host: host ?? (this.pageHost() || undefined), phase: "confirm" }; this.closeError = ""; cx.notify(); }));
   }
 
   /** The confirmed Close: forge cancel, then the ticket read again, whatever the answer. */
@@ -6550,9 +6554,12 @@ export default class Console extends View {
     // The ticket is cancelled where it was read: a page opened without an alias names the host its detail gave, so the
     // engine never picks another project's ticket of the same key; with no host known at all, only while the lists
     // themselves are read without one.
-    const target = host ?? (this.pageHost() || undefined);
-    if (!target && !this.within(undefined)) { this.closing = null; return void cx.notify(); }
-    this.closing = { key, host, phase: "sending" };
+    // The project is the one of the first click: a reading that names another one since makes the confirmation void.
+    const target = this.closing.host;
+    const now = host ?? (this.pageHost() || undefined);
+    const implicit = this.hosts().length === 1 && this.hosts()[0] === undefined; // an engine without an inventory
+    if (target !== now || (!target && !implicit)) { this.closing = null; return void cx.notify(); }
+    this.closing = { key, host: target, phase: "sending" };
     this.closeError = "";
     cx.notify();
     const turn = this.opens;
@@ -6563,7 +6570,7 @@ export default class Console extends View {
       const outcome = gestureOutcome(reply);
       if (outcome === "unknown") this.closeError = "Forge n’a pas confirmé la fermeture : la console relit le ticket.";
       else if ("error" in reply) this.closeError = reply.error.message;
-      this.readIssue(turn, key, host, cx);
+      this.readIssue(turn, key, target, cx);
       cx.notify();
     });
   }
