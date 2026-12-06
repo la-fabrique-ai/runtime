@@ -43,6 +43,12 @@ test("with Homebrew, two missing formulae are one question showing the command; 
   assert.ok(!ctx.calls.some((c) => c[0] === "brew" && c[1] === "install"));
 });
 
+test("a missing terminal-browser is offered through Homebrew", async () => {
+  const ctx = fakeContext({ rules: [{ match: "brew --version", stdout: "Homebrew 4.6.0\n" }, ...missing("command -v terminal-browser")], answers: [2] });
+  await installMissing(ctx, await allPrerequisites(ctx, "lima", "darwin"), "lima", "darwin");
+  assert.match(questions(ctx.err_lines).join("\n"), /brew install terminal-browser/);
+});
+
 test("a yes runs brew install with the formulae, then checks again", async () => {
   let installed = false;
   const rules: ExecRule[] = [

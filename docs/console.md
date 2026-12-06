@@ -160,8 +160,8 @@ The browser comes when you ask for it and goes when you close it.
   Quitting a browser from inside removes its tab within a few seconds.
 
 The browser is [terminal-browser](https://terminal-browser.com/), a real
-Chromium drawn in a terminal of your machine. Install it first with
-`brew install terminal-browser`. Without it, the strip says
+Chromium drawn in a terminal of your machine. `forge init` checks for it and
+offers `brew install terminal-browser` when it is missing. Without it, the strip says
 « terminal-browser introuvable ». terminal-browser collects usage data by default. Turn that off
 with `terminal-browser config set telemetry.usage off`.
 
