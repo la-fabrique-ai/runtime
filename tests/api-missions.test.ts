@@ -184,9 +184,13 @@ test("assign of a first sub-task: git switch -c from origin/main in /workspace/w
 // Les réglages des agents (agent-settings.ts) : une mission d'un ticket réglé en
 // Codex lance codex avec son modèle ; sans connexion Codex sur l'hôte, refusée
 // avant de rien toucher.
-test("a ticket set to Codex: its mission runs codex with its model; without a Codex login on the host, refused first", async () => {
+test("a ticket set to Codex: its mission runs codex with its model; without a Codex login on the host, refused first", async (t) => {
   const configDir = join(home, ".config", "agent-forge");
   mkdirSync(configDir, { recursive: true });
+  // The settings sit next to the config: in the test's home, whatever the runner's XDG_CONFIG_HOME.
+  const xdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(home, ".config");
+  t.after(() => { if (xdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = xdg; });
   writeAgentSettings(applyChange(defaultSettings(), parseTarget("T-1/dev"), { agent: "codex", model: "gpt-6.2-sol", effort: null }), agentSettingsPath());
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
