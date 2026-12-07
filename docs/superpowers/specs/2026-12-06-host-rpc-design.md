@@ -132,7 +132,8 @@ forge user):
 | `connector` | the ticket base, or the adapter of another ticket manager, failed |
 | `control-unreachable` | the control container or the orchestrator does not answer |
 | `timeout` | the verb's budget ran out on the host |
-| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each; `pilot-agent-credential` (the Pilot's tool has no login on the host, the message names the `forge add` to run) and `pilot-agent-settings` (the agents' settings cannot be read), where the Pilot's session cannot start; plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
+| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each; `pilot-agent-credential` (the Pilot's tool has no login on the host, the message names the `forge add` to run), where the Pilot's session cannot start; plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
+| `agent-settings` | the agents' settings cannot be read: the Pilot's session cannot start, `agents.read` and `agents.write` cannot answer |
 | `internal` | a bug |
 
 A verb lists which of these it can return.
@@ -142,7 +143,7 @@ A verb lists which of these it can return.
 - `ok: true`: applied. A gesture sent twice answers `ok: true` with
   `data.already: true`, as today: a replay is a success, not a refusal.
 - `usage`, `unknown-verb`, `version`, `phase`, `stale`, `not-found`,
-  `refused` and the other `pilot-*` refusals: nothing was written.
+  `refused`, `agent-settings` and the other `pilot-*` refusals: nothing was written.
 - `timeout`, `connector`, `control-unreachable`, `internal`,
   `pilot-send-unconfirmed`, `pilot-start-unconfirmed` (its message says
   which: the session may have been replaced, or the brief may not have
@@ -218,6 +219,8 @@ so it can become a package of its own in the next piece of work. Names are `<thi
 | `pilot.send` | `pilot send` | write | hc, pilot lock |
 | `pilot.start` | `pilot` (no ticket), `pilot --brief <set>/<path>` | write | hc |
 | `pilot.open` | `pilot <ticket> [--fresh]` | write | mirror fetch, hc |
+| `agents.read` | `team agents-read [models]` | read | agents' settings, incus, hc (models) |
+| `agents.write` | `team agents-write` | write | agents' settings |
 
 - `forge team gesture` already is this idea for seven verbs (a JSON request
   on stdin, a versioned answer, refusal codes): `forge rpc` generalises it,
@@ -241,7 +244,8 @@ so it can become a package of its own in the next piece of work. Names are `<thi
   plain answer sends no revision): making them work is a consequence of
   this verb, to be checked at acceptance, not a separate feature.
 - `pilot.start` starts the Pilot's session on no ticket when it is not
-  running, optionally on a brief (`brief`, what `forge init` uses); it
+  running, optionally on a brief (`brief`, what `forge init` uses), or anew
+  even when one runs (`fresh`, the console's "restart the Pilot"); it
   answers `data.running: true` when a session was already there, which is
   what the exit code 3 says today. It needs no agent forwarding and works
   on a cloud host.
@@ -249,6 +253,10 @@ so it can become a package of its own in the next piece of work. Names are `<thi
   starts that one verb with `ssh -A -o ControlPath=none`, as
   `remoteAttachForwarding` does today, and refuses it for a cloud host;
   every other verb forces `ForwardAgent=no`.
+- `agents.read` and `agents.write` are the console's Agents page (the
+  tool, model and effort of each role and ticket): added in step 2 with the
+  engine (`docs/superpowers/plans/2026-12-07-host-rpc-part-2-engine.md`),
+  and their `forge team` verbs removed in step 3 like the others.
 - The list of hosts is not a verb: it is the laptop's `hosts.json`. The
   engine calls `status` on each host itself, in parallel, where `forge team
   summary` goes one after the other.
@@ -305,7 +313,8 @@ state machine out again.
 
 **The host.** `forge rpc` is a host command (`forge help host`). The `team`
 verbs it replaces (`gesture`, `tickets-read`, `ticket-read`,
-`revision-read`, `brief-read`, `answer`, `retry`) are removed at the end of
+`revision-read`, `brief-read`, `answer`, `retry`, and `agents-read` and
+`agents-write` once step 2 has replaced them) are removed at the end of
 the migration (§7).
 
 ## 6. Security
