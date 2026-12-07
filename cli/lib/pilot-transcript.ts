@@ -135,14 +135,31 @@ function visible(line: string, id: string): PilotMessage | undefined {
 // Codex's journal: what the human typed (`user_message`) and what Codex answered
 // (`agent_message`); the instructions it sends the model, tool calls and their
 // output are other records.
-function visibleCodex(line: string): PilotMessage | undefined {
+// What one Codex record says, in either journal format: `user_message` and
+// `agent_message` events (older Codex), or `item_completed` events whose item is
+// a UserMessage or an AgentMessage, its text in content parts (Codex 0.174).
+function codexSaid(p: unknown): { human: boolean; text: string } | undefined {
+  if (typeof p !== "object" || p === null) return;
+  const payload = p as { type?: unknown; message?: unknown; item?: { type?: unknown; content?: unknown } };
+  if (payload.type === "user_message" || payload.type === "agent_message") {
+    return typeof payload.message === "string" ? { human: payload.type === "user_message", text: payload.message } : undefined;
+  }
+  const item = payload.type === "item_completed" ? payload.item : undefined;
+  if (!item || (item.type !== "UserMessage" && item.type !== "AgentMessage") || !Array.isArray(item.content)) return;
+  const text = item.content
+    .map((part: { type?: unknown; text?: unknown }) => (typeof part?.text === "string" && (part.type === "text" || part.type === "Text") ? part.text : ""))
+    .filter(Boolean).join("\n");
+  return { human: item.type === "UserMessage", text };
+}
+
+export function visibleCodex(line: string): PilotMessage | undefined {
   let r;
   try { r = JSON.parse(line); } catch { return; }
   if (r?.type !== "event_msg" || typeof r.timestamp !== "string" || !Number.isFinite(Date.parse(r.timestamp))) return;
-  const kind = r.payload?.type;
-  if ((kind !== "user_message" && kind !== "agent_message") || typeof r.payload.message !== "string") return;
-  const human = kind === "user_message";
-  let text: string = r.payload.message;
+  const said = codexSaid(r.payload);
+  if (!said) return;
+  const { human } = said;
+  let text = said.text;
   if (!text.trim() || (human && !isConversationText(text))) return;
   const chars = [...text.slice(0, MAX_CHARS * 2 + 1)];
   if (chars.length > MAX_CHARS) text = chars.slice(0, MAX_CHARS - 1).join("") + "…";
