@@ -21,7 +21,7 @@ import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
 import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../agent-settings.ts";
-import { requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../commands/provision.ts";
+import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../commands/provision.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
@@ -712,7 +712,7 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
   requireAgentCredential(profile.agent);
   if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
-  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress();
+  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -1234,9 +1234,12 @@ function requireCodexEgress(): void {
 }
 
 // De même pour OpenCode : les hôtes des fournisseurs de sa connexion que forge
-// connaît (allowlist.ts) ; un autre fournisseur n'est pas vérifié.
-function requireOpencodeEgress(): void {
-  requireEgress("OpenCode", opencodeHosts(readLogin(requireOpencodeAuth())));
+// connaît (allowlist.ts) ; un autre fournisseur n'est pas vérifié. Sans
+// connexion, ou avec un modèle opencode/… (les gratuits), opencode.ai.
+function requireOpencodeEgress(model: string | null): void {
+  const hosts = hostHasCredential("opencode") ? opencodeHosts(readLogin(requireOpencodeAuth())) : [];
+  if (!hostHasCredential("opencode") || model?.startsWith("opencode/")) hosts.push("opencode.ai");
+  requireEgress("OpenCode", [...new Set(hosts)]);
 }
 
 function readLogin(path: string): unknown {

@@ -5328,7 +5328,8 @@ export default class Console extends View {
     const tools: NativeElement[] = [];
     if (inherited) tools.push(this.agentChip(`agents-${id}-role`, `Comme le rôle (${TOOL_NAMES[inherited.agent]})`, profile === undefined, set(null)));
     for (const tool of ["claude", "codex", "opencode"] as const) {
-      const can = view.credentials[tool];
+      // OpenCode tourne sans connexion, avec ses modèles gratuits.
+      const can = tool === "opencode" || view.credentials[tool];
       const next = profile ? nextProfile(view, profile, { agent: tool }) : { agent: tool, model: inherited?.agent === tool ? inherited.model : null, effort: inherited?.effort && EFFORTS_OF[tool].includes(inherited.effort) ? inherited.effort : null };
       tools.push(this.agentChip(`agents-${id}-${tool}`, TOOL_NAMES[tool], profile?.agent === tool, can ? set(next) : undefined,
         can ? undefined : NO_LOGIN[tool]));
@@ -5387,7 +5388,7 @@ export default class Console extends View {
         .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
     }
     if (!view.credentials.codex) out.push(this.note("Codex n’a pas de connexion sur cet hôte : lancez forge add codex depuis votre poste pour le proposer."));
-    if (!view.credentials.opencode) out.push(this.note("OpenCode n’a pas de connexion sur cet hôte : lancez forge add opencode depuis votre poste pour le proposer."));
+    if (!view.credentials.opencode) out.push(this.note("OpenCode n’a pas de connexion sur cet hôte : il ne tourne qu’avec ses modèles gratuits (opencode/…). Lancez forge add opencode depuis votre poste pour vos fournisseurs."));
 
     // The three roles.
     const roles: NativeElement[] = (["pilot", "dev", "qa"] as const).map((role) => this.agentCard(`agents-role-${role}`, ROLE_NAMES[role],

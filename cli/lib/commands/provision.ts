@@ -75,7 +75,7 @@ export function requireCodexAuth(): string {
 }
 
 // La connexion OpenCode de l'hôte (son auth.json, les fournisseurs de
-// `opencode auth login`, forge add opencode) : exigée avant de lancer OpenCode.
+// `opencode auth login`, forge add opencode), quand on la lit : facultative.
 export function requireOpencodeAuth(): string {
   const authFile = join(forgeHome(), OPENCODE_AUTH_FILE);
   if (!existsSync(authFile) || statSync(authFile).size === 0) {
@@ -97,10 +97,12 @@ export function requireSomeAgentCredential(): void {
     "run 'forge add claude', 'forge add codex' or 'forge add opencode' from your machine.");
 }
 
+// OpenCode n'exige rien : sans connexion, il a ses modèles gratuits
+// (opencode/big-pickle, opencode/…-free) ; un autre modèle sans connexion
+// s'arrête dans sa session en le disant.
 export function requireAgentCredential(kind: AgentKind): void {
   if (kind === "codex") requireCodexAuth();
-  else if (kind === "opencode") requireOpencodeAuth();
-  else requireClaudeToken();
+  else if (kind === "claude") requireClaudeToken();
 }
 
 // Le auth.json de Codex dans le container, à aiuser, mode 600 : Codex y

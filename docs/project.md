@@ -506,9 +506,11 @@ Code, the container is the boundary. Codex has no plugins and no sub-agents
 (their descriptions are in `~/.codex/forge-agents`, for the agent to follow
 itself). This is experimental.
 
-OpenCode works the same way. Sign in on your machine with `opencode auth login`
-(one provider or several: an API key, or an OAuth login), then run
-`forge add opencode`: it copies OpenCode's `auth.json`
+OpenCode needs no login: without one, it runs only its free models
+(`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them
+when no model is set. For your own providers, sign in on your machine with
+`opencode auth login` (one provider or several: an API key, or an OAuth
+login), then run `forge add opencode`: it copies OpenCode's `auth.json`
 (`~/.local/share/opencode/auth.json`, or under `$XDG_DATA_HOME`) to the host
 (`~/.config/agent-forge/opencode-auth.json`, mode 600), and converge copies it
 into each container that has none. An OpenCode model is written
@@ -531,7 +533,8 @@ sub-agents in `~/.config/opencode/agents`; OpenCode reads the skills from
 `~/.claude/skills` itself. The Pilot's chat reads its conversation in
 OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
 executors, a mission set to OpenCode is refused until the allowlist reaches
-the providers of its login that forge knows (`api.anthropic.com`, the OpenAI
+the providers of its login that forge knows, and `opencode.ai` without a
+login or for an `opencode/…` model (`api.anthropic.com`, the OpenAI
 hosts above, `opencode.ai`, `openrouter.ai`, `api.githubcopilot.com`: all but
 the first commented out in the default list). This is experimental.
 

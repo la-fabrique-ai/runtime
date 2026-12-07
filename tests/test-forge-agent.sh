@@ -78,7 +78,7 @@ if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add codex'; then
 fi
 # OpenCode : une mission tourne en `opencode run`, sa variante et --auto ;
 # le Pilote à l'écran, son instruction en --prompt et son effort dans la
-# config ; sans connexion OpenCode, un refus qui nomme forge add opencode.
+# config ; sans connexion OpenCode, il tourne quand même (ses modèles gratuits).
 mkdir "$TMP/bin5" "$TMP/data" "$TMP/data/opencode"
 cat > "$TMP/bin5/opencode" <<'FAKE'
 #!/bin/bash
@@ -98,10 +98,10 @@ if [ "$out" != '|{"agent":{"build":{"variant":"max"}}}|--prompt Fais X' ]; then
   echo "FAIL: le Pilote opencode a son écran, l'instruction en --prompt (sortie='$out')"
   FAIL=1
 fi
-rc=0
-out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a --forge-agent opencode 2>&1) || rc=$?
-if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add opencode'; then
-  echo "FAIL: sans connexion OpenCode, le lanceur doit refuser en nommant forge add opencode (rc=$rc)"
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a --instruction-file "$TMP/instr" \
+  --forge-agent opencode --forge-model opencode/big-pickle --forge-mission --permission-mode bypassPermissions 2>&1) || true
+if [ "$out" != '||run --model opencode/big-pickle --auto Fais X' ]; then
+  echo "FAIL: sans connexion OpenCode, une mission tourne avec un modèle gratuit (sortie='$out')"
   FAIL=1
 fi
 rc=0

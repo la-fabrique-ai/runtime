@@ -23,7 +23,7 @@
 # <niveau>`, après --instruction-file. claude par défaut. Pour codex et
 # opencode, forge-agent traduit les arguments de claude que forge passe
 # (--permission-mode) ; codex lit sa connexion dans ~/.codex/auth.json, opencode
-# dans ~/.local/share/opencode/auth.json (pas de token exporté).
+# dans ~/.local/share/opencode/auth.json s'il y en a une (pas de token exporté).
 # `--forge-mission` : la session est une mission d'exécuteur, que l'outil fait
 # sans écran quand il le peut (opencode run) ; sans elle, c'est le Pilote, à
 # son écran. Les autres outils l'ignorent.
@@ -90,10 +90,8 @@ if [ "$AGENT" = claude ]; then
   if [ -n "$EFFORT" ]; then extra+=(--effort "$EFFORT"); fi
   set -- "${extra[@]}" "$@"
 elif [ "$AGENT" = opencode ]; then
-  if [ ! -s "${XDG_DATA_HOME:-/home/aiuser/.local/share}/opencode/auth.json" ]; then
-    echo "forge-agent: connexion OpenCode introuvable (~/.local/share/opencode/auth.json). Lance forge add opencode depuis ta machine, puis forge team up." >&2
-    exit 1
-  fi
+  # Sans connexion (forge add opencode), OpenCode n'a que ses modèles gratuits
+  # (opencode/…) : rien à refuser ici, un autre modèle s'arrête en le disant.
   # Une mission : `opencode run`, qui fait le travail sans écran puis s'arrête
   # (l'exécuteur rend sa mission par forge-team done avant). Le Pilote : l'écran
   # d'opencode, son instruction en --prompt (son argument est un dossier).

@@ -104,7 +104,8 @@ export async function agentsRead(ctx: Context, withModels: boolean): Promise<Age
     out.models = {
       claude: CLAUDE_MODELS.map((name) => ({ name, efforts: [...EFFORTS] })),
       codex: out.credentials.codex ? await codexModels(ctx) : [],
-      opencode: out.credentials.opencode ? await opencodeModels(ctx) : [],
+      // Sans connexion, ses modèles gratuits (opencode/…).
+      opencode: await opencodeModels(ctx),
     };
   }
   return out;
@@ -185,7 +186,7 @@ function printSettings(ctx: Context, read: AgentsRead): void {
     for (const [name, p] of running) ctx.out(`${name}: ${describeProfile(p)}`);
   }
   if (read.credentials && !read.credentials.codex) ctx.out("\nNo Codex login on the host: forge add codex stores yours.");
-  if (read.credentials && !read.credentials.opencode) ctx.out("\nNo OpenCode login on the host: forge add opencode stores yours.");
+  if (read.credentials && !read.credentials.opencode) ctx.out("\nNo OpenCode login on the host: OpenCode runs its free models only (opencode/...); forge add opencode stores yours.");
   if (read.credentials && !read.credentials.claude) ctx.out("\nNo Claude token on the host: forge add claude stores one.");
 }
 
