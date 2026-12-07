@@ -78,6 +78,7 @@
           - "unit_provisioned | reject('match', 'forge_users : ') | reject('equalto', 'Run the handlers of the deployment') | list == []"
           - "'forge_users : Switch current to this release' in unit_provisioned"
           - "'forge_users : Make a scratch directory on the controller' in unit_provisioned"
+          - "'forge_users : Add the runtime dependencies on the controller' in unit_provisioned"
           - "'forge_users : Enable and start forge-api' in unit_provisioned"
           - "'forge_users : Create the forge user' in unit_provisioned"
           # #229 : le flush implicite de fin de play est tagué always, que
