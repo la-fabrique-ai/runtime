@@ -81,7 +81,7 @@ export interface Spec {
   validated?: boolean;
 }
 
-export type Tool = "claude" | "codex";
+export type Tool = "claude" | "codex" | "opencode";
 
 /** The agents' settings of a host (`forge agents`): which tool, model and effort each role and ticket runs. */
 export type AgentRole = "pilot" | "dev" | "qa";

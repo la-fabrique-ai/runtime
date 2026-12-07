@@ -1896,10 +1896,15 @@ function isReply(value: unknown): boolean {
 }
 
 // ---- the agents' settings (forge agents) ---------------------------------------
-export const TOOL_NAMES: Record<AgentProfile["agent"], string> = { claude: "Claude Code", codex: "Codex" };
+export const TOOL_NAMES: Record<AgentProfile["agent"], string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 export const AGENT_EFFORTS: AgentEffort[] = ["low", "medium", "high", "xhigh", "max"];
-/** Each tool's efforts: Codex's model_reasoning_effort stops at xhigh. */
-const EFFORTS_OF: Record<AgentProfile["agent"], AgentEffort[]> = { claude: AGENT_EFFORTS, codex: ["low", "medium", "high", "xhigh"] };
+/** Each tool's efforts: Codex's model_reasoning_effort stops at xhigh; OpenCode's are its models' variants. */
+const EFFORTS_OF: Record<AgentProfile["agent"], AgentEffort[]> = { claude: AGENT_EFFORTS, codex: ["low", "medium", "high", "xhigh"], opencode: AGENT_EFFORTS };
+const NO_LOGIN: Record<AgentProfile["agent"], string> = {
+  claude: "Pas de token Claude sur l’hôte : forge add claude",
+  codex: "Pas de connexion Codex sur l’hôte : forge add codex",
+  opencode: "Pas de connexion OpenCode sur l’hôte : forge add opencode",
+};
 const EFFORT_NAMES: Record<AgentEffort, string> = { low: "bas", medium: "moyen", high: "haut", xhigh: "très haut", max: "max" };
 export const ROLE_NAMES: Record<AgentRole, string> = { pilot: "Pilote", dev: "Développement", qa: "QA" };
 
@@ -5322,11 +5327,11 @@ export default class Console extends View {
     const set = (next: AgentProfile | null) => idle ? (cx: Context) => this.setAgent(host, target, next, cx) : undefined;
     const tools: NativeElement[] = [];
     if (inherited) tools.push(this.agentChip(`agents-${id}-role`, `Comme le rôle (${TOOL_NAMES[inherited.agent]})`, profile === undefined, set(null)));
-    for (const tool of ["claude", "codex"] as const) {
+    for (const tool of ["claude", "codex", "opencode"] as const) {
       const can = view.credentials[tool];
       const next = profile ? nextProfile(view, profile, { agent: tool }) : { agent: tool, model: inherited?.agent === tool ? inherited.model : null, effort: inherited?.effort && EFFORTS_OF[tool].includes(inherited.effort) ? inherited.effort : null };
       tools.push(this.agentChip(`agents-${id}-${tool}`, TOOL_NAMES[tool], profile?.agent === tool, can ? set(next) : undefined,
-        can ? undefined : tool === "codex" ? "Pas de connexion Codex sur l’hôte : forge add codex" : "Pas de token Claude sur l’hôte : forge add claude"));
+        can ? undefined : NO_LOGIN[tool]));
     }
     const lines = [this.agentLine("Outil", tools)];
     if (profile) {
@@ -5382,6 +5387,7 @@ export default class Console extends View {
         .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
     }
     if (!view.credentials.codex) out.push(this.note("Codex n’a pas de connexion sur cet hôte : lancez forge add codex depuis votre poste pour le proposer."));
+    if (!view.credentials.opencode) out.push(this.note("OpenCode n’a pas de connexion sur cet hôte : lancez forge add opencode depuis votre poste pour le proposer."));
 
     // The three roles.
     const roles: NativeElement[] = (["pilot", "dev", "qa"] as const).map((role) => this.agentCard(`agents-role-${role}`, ROLE_NAMES[role],
