@@ -55,7 +55,7 @@ test("new on a base the origin mirror does not have is refused with its sentence
   const { d, tickets } = setup(empty);
   const r = await human(d, NEW);
   assert.equal(r.ok, false);
-  assert.equal(r.code, undefined);
+  assert.equal(r.code, "refused");
   assert.match(r.error!, /web has no commit yet: push a first commit to it, then run forge sync from your machine$/);
   assert.equal((await tickets.listTickets({})).tickets.length, 0);
 });

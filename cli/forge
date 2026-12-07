@@ -13,6 +13,13 @@ if ! [ "$major" -ge 24 ] 2>/dev/null; then
   echo "forge requires Node 24+ (found $version)" >&2
   exit 1
 fi
+# forge a des dépendances (zod) : un checkout sans elles dit quoi lancer, au lieu
+# d'une erreur de module introuvable. Une release les porte (le contrôleur les ajoute).
+root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+if [ ! -d "$root/node_modules/zod" ]; then
+  echo "forge needs its dependencies: run 'pnpm install' in $root" >&2
+  exit 1
+fi
 # Chemin d'invocation stable pour herdr (il le tape dans ses onglets), contrairement
 # au chemin résolu par readlink, qui change à chaque release.
 export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"

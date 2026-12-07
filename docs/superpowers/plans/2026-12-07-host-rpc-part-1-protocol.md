@@ -490,7 +490,7 @@ test("ticket.tell: the text travels in the request, unchanged, and the Pilot is 
   const body = `He said: "no".\n-- two lines, a leading dash --`;
   const f = project(inControl({ human: { ok: true, already: false, phase: "interview", wake: true } }));
   const a = await rpc(f, { v: 1, verb: "ticket.tell", params: { id: "T-1", text: body, gesture: "g-1" }, by: "Ada" });
-  assert.deepEqual(a.data, { ticket: "T-1", already: false, phase: "interview", pilot: "told" });
+  assert.deepEqual(a.data, { ticket: "T-1", already: false, phase: "interview", wake: true, pilot: "told" });
   assert.deepEqual(f.humanRequests[0], { op: "tell", id: "T-1", text: body, gesture: "g-1", by: "Ada" });
   assert.ok(f.ctx.calls.every((argv) => !argv.join(" ").includes("two lines")), "the text is never in an argv");
 });

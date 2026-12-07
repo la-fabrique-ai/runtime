@@ -60,9 +60,9 @@ test("ticket returns the ticket, its sub-tasks and its requests; an unknown tick
 
 test("not JSON, an unknown verb, an extra field: refused", async () => {
   const { d } = await setup();
-  assert.deepEqual(await handleChannel(d, "nope"), { ok: false, error: "the request is not valid JSON" });
-  assert.deepEqual(await ask(d, { op: "drop-table" }), { ok: false, error: "drop-table is not a verb of the channel" });
-  assert.deepEqual(await ask(d, { op: "ticket", id: "T-1", extra: 1 }), { ok: false, error: "ticket: unknown field extra" });
+  assert.deepEqual(await handleChannel(d, "nope"), { ok: false, error: "the request is not valid JSON", code: "refused" });
+  assert.deepEqual(await ask(d, { op: "drop-table" }), { ok: false, error: "drop-table is not a verb of the channel", code: "refused" });
+  assert.deepEqual(await ask(d, { op: "ticket", id: "T-1", extra: 1 }), { ok: false, error: "ticket: unknown field extra", code: "refused" });
 });
 
 test("a connector that throws a plain Error gives internal error, never its message", async () => {
@@ -105,7 +105,7 @@ test("open moves a todo ticket to spec and refuses a dev one; each write logs a 
   assert.deepEqual(await ask(d, { op: "open", id }), { ok: true });
   assert.equal((await tickets.getTicket({ id })).status, "spec");
   assert.deepEqual(await ask(d, { op: "open", id }), { ok: true });
-  assert.deepEqual(await ask(d, { op: "open", id: "T-1" }), { ok: false, error: "T-1 is dev: only a todo ticket is opened" });
+  assert.deepEqual(await ask(d, { op: "open", id: "T-1" }), { ok: false, error: "T-1 is dev: only a todo ticket is opened", code: "refused" });
   await ask(d, { op: "write-mission", id, file: "spec", text: "SECRET-LOOKING TEXT" });
   assert.ok(logs.length >= 2 && logs.every((l) => !l.includes("SECRET-LOOKING")), logs.join("\n"));
 });
@@ -171,7 +171,7 @@ test("Review Focus 4: a repository the ticket does not declare is refused before
   const id = await fresh(tickets);
   await ask(d, { op: "open", id });
   const r = await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", title: "T a", text: "a" }, { repository: "docs", title: "T b", text: "b" }] });
-  assert.deepEqual(r, { ok: false, error: `create-stack: ${id} does not declare the repository docs` });
+  assert.deepEqual(r, { ok: false, error: `create-stack: ${id} does not declare the repository docs`, code: "refused" });
   assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
 });
 
@@ -216,11 +216,11 @@ test("create-fixes: a fix of A and a new sub-task, the ticket to dev; sent again
 test("create-fixes: refused on a ticket not in review, and as a whole when one item names another ticket's sub-task", async () => {
   const { d, tickets } = await inReview();
   assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: "T-1.1", title: "T x", text: "x" }, { fixes: "T-9.1", title: "T y", text: "y" }] }),
-    { ok: false, error: "create-fixes: fix 2 names T-9.1, which is not a sub-task of T-1" });
+    { ok: false, error: "create-fixes: fix 2 names T-9.1, which is not a sub-task of T-1", code: "refused" });
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] }),
-    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review, or stopped by a changed brief" });
+    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review, or stopped by a changed brief", code: "refused" });
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
@@ -232,7 +232,7 @@ test("create-ticket: a todo ticket with the repositories of its origin, its text
   assert.deepEqual([t.status, t.priority, t.title, t.description, t.repositories], ["todo", 0, "Spinner", text, [{ name: "web", base: "main" }]]);
   assert.deepEqual(logs, ["create-ticket T-2 from T-1"]);
   assert.deepEqual(await ask(d, { op: "create-ticket", from: "T-1", title: "two\nlines", text: "x" }),
-    { ok: false, error: "create-ticket: title must be one line of at most 200 bytes" });
+    { ok: false, error: "create-ticket: title must be one line of at most 200 bytes", code: "refused" });
 });
 
 test("tickets gives each ticket the number of its requests without an answer", async () => {
@@ -284,7 +284,7 @@ test("shipped on a ticket in dev, or with a sub-task of another ticket: refused,
   const { d, tickets } = await reviewed();
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }),
-    { ok: false, error: "T-1 is dev: only a reviewed ticket is shipped" });
+    { ok: false, error: "T-1 is dev: only a reviewed ticket is shipped", code: "refused" });
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
   const r = await human(d, { op: "shipped", id: "T-1", prs: [PRS[0], { subtask: "T-2.1", url: "https://github.com/o/web/pull/9" }] });
   assert.equal(r.ok, false);
@@ -295,7 +295,7 @@ test("shipped on a ticket in dev, or with a sub-task of another ticket: refused,
 test("merged: a ticket in pr-review is done; one in human-review is refused", async () => {
   const { d, tickets } = await reviewed();
   assert.deepEqual(await human(d, { op: "merged", id: "T-1" }),
-    { ok: false, error: "T-1 is human-review: only a ticket in pr-review is merged" });
+    { ok: false, error: "T-1 is human-review: only a ticket in pr-review is merged", code: "refused" });
   await human(d, { op: "shipped", id: "T-1", prs: PRS });
   assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: true });
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
@@ -304,10 +304,10 @@ test("merged: a ticket in pr-review is done; one in human-review is refused", as
 
 test("the two channels keep their verbs apart: shipped on the Pilot's, create-fixes on the reserved one", async () => {
   const { d } = await reviewed();
-  assert.deepEqual(await ask(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: false, error: "shipped is not a verb of the channel" });
-  assert.deepEqual(await ask(d, { op: "merged", id: "T-1" }), { ok: false, error: "merged is not a verb of the channel" });
-  assert.deepEqual(await human(d, { op: "create-fixes", id: "T-1", fixes: [] }), { ok: false, error: "create-fixes is not a verb of the channel" });
-  assert.deepEqual(await human(d, { op: "tickets" }), { ok: false, error: "tickets is not a verb of the channel" });
+  assert.deepEqual(await ask(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: false, error: "shipped is not a verb of the channel", code: "refused" });
+  assert.deepEqual(await ask(d, { op: "merged", id: "T-1" }), { ok: false, error: "merged is not a verb of the channel", code: "refused" });
+  assert.deepEqual(await human(d, { op: "create-fixes", id: "T-1", fixes: [] }), { ok: false, error: "create-fixes is not a verb of the channel", code: "refused" });
+  assert.deepEqual(await human(d, { op: "tickets" }), { ok: false, error: "tickets is not a verb of the channel", code: "refused" });
 });
 
 test("serveChannel for the reserved verbs leaves its socket in mode 600", async () => {
@@ -415,7 +415,7 @@ test("peer-comments refuses a key with a newline, an author with a space, a sub-
   await tickets.setTicketStatus({ id: "T-1", status: "done" });
   assert.equal((await human(d, { op: "peer-comments", id: "T-1", comments: [PEER(1)] })).ok, false);
   assert.deepEqual(await ask(d, { op: "peer-comments", id: "T-1", comments: [PEER(1)] }),
-    { ok: false, error: "peer-comments is not a verb of the channel" });
+    { ok: false, error: "peer-comments is not a verb of the channel", code: "refused" });
 });
 
 // Recette de la PR 206 : le commentaire de l'humain lui-même arrive sans login.
@@ -505,14 +505,14 @@ test("create-tickets: a list whose second item names a folder is refused and no 
   useStore(d, briefStore());
   const bad = [TWO[0], { ...TWO[1], briefs: ["shop/stories"] }];
   const r = await ask(d, { op: "create-tickets", tickets: bad });
-  assert.deepEqual(r, { ok: false, error: "create-tickets: ticket 2: shop/stories is not a file of the brief store" });
+  assert.deepEqual(r, { ok: false, error: "create-tickets: ticket 2: shop/stories is not a file of the brief store", code: "refused" });
   assert.equal((await tickets.listTickets({})).tickets.length, before);
   for (const wrong of [[], [{ ...TWO[0], briefs: [] }], [{ ...TWO[0], title: "two\nlines" }], [{ ...TWO[0], base: "stack:T-1" }]]) {
     assert.equal((await ask(d, { op: "create-tickets", tickets: wrong })).ok, false, JSON.stringify(wrong));
   }
   d.briefs = null;
   d.host = null;
-  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: false, error: "no brief store" });
+  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: false, error: "no brief store", code: "refused" });
 });
 
 test("link-briefs replaces a ticket's links; ticket returns them", async () => {
@@ -632,7 +632,7 @@ test("on a ticket in dev stopped by a changed brief, write-mission and create-fi
 test("on a ticket in dev with no brief-change request, write-mission and create-fixes are refused as today", async () => {
   const { d } = await setup();
   const w = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
-  assert.deepEqual(w, { ok: false, error: "T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief" });
+  assert.deepEqual(w, { ok: false, error: "T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief", code: "refused" });
   const f = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] });
   assert.equal(f.ok, false);
   assert.match((f as { error: string }).error, /or stopped by a changed brief/);
@@ -664,7 +664,7 @@ test("cancel-subtasks on a ticket that is not stopped by a changed brief is refu
   d.host = null;
   const { d: s } = await stopped();
   s.host = null;
-  assert.deepEqual(await ask(s, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] }), { ok: false, error: "the host does not answer" });
+  assert.deepEqual(await ask(s, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] }), { ok: false, error: "the host does not answer", code: "refused" });
 });
 
 // Plan c des briefs, tâche 5 : l'humain annule un ticket (canal réservé).
@@ -698,7 +698,7 @@ test("write-brief, create-tickets and link-briefs without the host answer that i
   d.host = null;
   const before = (await tickets.listTickets({})).tickets.length;
   for (const req of [{ op: "write-brief", set: "notes", path: "a.md", text: "x" }, { op: "create-tickets", tickets: TWO }, { op: "link-briefs", id: "T-1", briefs: [] }]) {
-    assert.deepEqual(await ask(d, req), { ok: false, error: "the host does not answer" }, req.op);
+    assert.deepEqual(await ask(d, req), { ok: false, error: "the host does not answer", code: "refused" }, req.op);
   }
   assert.equal((await tickets.listTickets({})).tickets.length, before);
   assert.ok(!existsSync(join(store, "notes")));
@@ -731,7 +731,7 @@ test("answer on the reserved channel answers an open request; one already answer
   assert.equal(again.ok, false);
   assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, "100 per page");
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "99", text: "x" })).ok, false);
-  assert.deepEqual(await ask(d, { op: "answer", id: "T-1", request: r!.id, text: "x" }), { ok: false, error: "answer is not a verb of the channel" });
+  assert.deepEqual(await ask(d, { op: "answer", id: "T-1", request: r!.id, text: "x" }), { ok: false, error: "answer is not a verb of the channel", code: "refused" });
 });
 
 // Conflits et rafraîchissement, tâche 3 : les PR fusionnées d'un ticket, par le canal réservé.
@@ -755,7 +755,7 @@ test("pr-states records a merged sub-task once, refuses an id not of the ticket,
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1", s2.id] }), { ok: true, done: true });
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: [s2.id] }), { ok: true, done: true });
-  assert.deepEqual(await ask(d, { op: "pr-states", id: "T-1", merged: [] }), { ok: false, error: "pr-states is not a verb of the channel" });
+  assert.deepEqual(await ask(d, { op: "pr-states", id: "T-1", merged: [] }), { ok: false, error: "pr-states is not a verb of the channel", code: "refused" });
 });
 
 // Première installation, plan 1, tâche 2 : ni ticket ni pile sur une base absente.
@@ -771,7 +771,7 @@ test("create-tickets: a ticket without a base gets its repository's default bran
   const before = (await tickets.listTickets({})).tickets.length;
   d.host = basesHost({ web: null }, [], d.host as object);
   assert.deepEqual(await ask(d, { op: "create-tickets", tickets: [{ title: "Two", text: "t", repository: "web", briefs: ["shop/stories/s1.md"] }] }),
-    { ok: false, error: "web has no commit yet: push a first commit to it, then run forge sync from your machine" });
+    { ok: false, error: "web has no commit yet: push a first commit to it, then run forge sync from your machine", code: "refused" });
   assert.equal((await tickets.listTickets({})).tickets.length, before);
 });
 
@@ -781,7 +781,7 @@ test("create-stack on a ticket whose base is not in the origin mirror is refused
   await ask(d, { op: "open", id });
   d.host = basesHost({}, ["main"]);
   assert.deepEqual(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", title: "T a", text: "a" }] }),
-    { ok: false, error: "web has no branch main: push it, then run forge sync from your machine" });
+    { ok: false, error: "web has no branch main: push it, then run forge sync from your machine", code: "refused" });
   assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
   assert.equal((await tickets.getTicket({ id })).status, "spec");
 });
@@ -820,7 +820,7 @@ test("a refusal of the host reaches the Pilot as it is said, not as an internal 
   await ask(d, { op: "open", id });
   d.host = { base: async () => { throw new HostError("repository web is not declared in the project"); } } as unknown as HostApi;
   assert.deepEqual(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", title: "T a", text: "a" }] }),
-    { ok: false, error: "repository web is not declared in the project" });
+    { ok: false, error: "repository web is not declared in the project", code: "refused" });
 });
 
 
@@ -937,4 +937,24 @@ test("a mission file written without a final newline ends with one (#197)", asyn
   await ask(d, { op: "open", id });
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec" }), { ok: true });
   assert.equal((await tickets.readMission({ ticket: id })).spec, "# Spec\n");
+});
+
+// Le protocole d'un écran (host RPC, partie 1) : chaque refus du canal dit son code.
+test("a refusal says its code: not-found, refused, phase", async () => {
+  const { d, tickets } = await setup();
+  const [r] = await tickets.listRequests({ ticket: "T-1", open: true });
+  assert.equal((await human(d, { op: "cancel", id: "T-404" })).code, "not-found");
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: "99", text: "x" })).code, "not-found");
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: r!.id, text: "first" })).ok, true);
+  assert.equal((await human(d, { op: "answer", id: "T-1", request: r!.id, text: "again" })).code, "refused");
+  assert.equal((await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 })).code, "phase");
+});
+
+test("a failure of the base is connector, not refused", async () => {
+  const { d, tickets } = await setup();
+  const [r] = await tickets.listRequests({ ticket: "T-1", open: true });
+  const failing = new Proxy(tickets, {
+    get: (t, k) => (k === "answerRequest" ? async () => { throw new ConnectorError("adapter x: disk full"); } : Reflect.get(t, k)),
+  });
+  assert.equal((await human({ ...d, tickets: failing }, { op: "answer", id: "T-1", request: r!.id, text: "x" })).code, "connector");
 });

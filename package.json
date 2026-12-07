@@ -16,7 +16,10 @@
     "secrets:triage": "bash .github/scripts/triage-secrets.sh"
   },
   "devDependencies": {
-    "typescript": "^5.7.0",
-    "@types/node": "^24.0.0"
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }
