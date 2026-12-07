@@ -2319,6 +2319,8 @@ export default class Console extends View {
   chatArrival: { when: number; seen: Record<string, Seen>; away: number | undefined } | null = null;
   /** When a reading sent the thread to the line of a return (ms), 0 once `moveChat` has done its second step. */
   chatToLine = 0;
+  /** When the thread was last sent to its end (ms). */
+  chatEndAt = 0;
   /** The reading just applied is the one that decided it (the thread is not laid out at its end yet). */
   chatLineFresh = false;
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
@@ -4059,6 +4061,7 @@ export default class Console extends View {
           const delta = event.delta.y / this.zoom();
           if (delta > 0) this.chatWheelUpAt = Date.now();
           this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
+          if (delta < 0 && this.chatAway <= AWAY_PX) this.chatWheelUpAt = 0; // back at the end: the chat follows it again
           if (was !== this.chatAway > AWAY_PX) cx.notify();
         })
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
@@ -4085,7 +4088,7 @@ export default class Console extends View {
         .when(reading, (el) => el.child(h_flex().absolute().bottom(12).right(28)
           .child(h_flex().id("pilot-chat-newest").w(36).h(36).rounded_full().border_1().border_color("#8E9BFF").bg("#5563D8")
             .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
-            .on_click((_event, cx) => { this.toNewest(); cx.notify(); }).child("↓")))))
+            .on_click((_event, cx) => { this.chatWheelUpAt = 0; this.toNewest(); cx.notify(); }).child("↓")))))
       .child(v_flex().px(12).pb(10)
         .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
           .child(div().flex_1().min_w_0().child(line.text))
@@ -4953,7 +4956,9 @@ export default class Console extends View {
               // The operator's own bubble comes on screen, unless they went up to read while it was on its way.
               const click = this.sendClick;
               const away = distanceFromEnd(this.chatScroll);
-              const wentUp = this.chatWheelUpAt >= (click?.at ?? Date.now()) || (away !== undefined && away > (click?.away ?? 0) + AWAY_PX);
+              // From where they were at the press, or from the end when a reading sent the thread there since.
+              const from = click && this.chatEndAt < click.at ? click.away ?? 0 : 0;
+              const wentUp = this.chatWheelUpAt >= (click?.at ?? Date.now()) || (away !== undefined && away > from + AWAY_PX);
               if (!wentUp) this.toNewest();
               this.pollEvery = 1;
               this.readPilot(cx, true);
@@ -5530,7 +5535,7 @@ export default class Console extends View {
     const back = this.chatBack;
     // Asked late (by another reading than the one that decided): not when the thread has left its end meanwhile.
     const away = distanceFromEnd(this.chatScroll);
-    if (!back || !decided || this.chatWheelUpAt >= decided || (!this.chatLineFresh && away !== undefined && away > AWAY_PX)) return;
+    if (!back || !decided || this.chatWheelUpAt >= decided || (!this.chatLineFresh && away !== undefined && away > 4)) return;
     cx.timer.after(150, (cx) => {
       if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatWheelUpAt >= decided) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
@@ -5621,6 +5626,7 @@ export default class Console extends View {
   /** The chat's end on screen, and the chat follows it again. */
   toNewest() {
     this.chatAway = 0;
+    this.chatEndAt = Date.now();
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
     const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now(), this.backShown()).length;
     if (count > 0) this.chatScroll?.scroll_to_item(count); // the thread's end, drawn after its entries
