@@ -105,11 +105,14 @@
       run_once: true
       changed_when: true
 
-    # What tar.umask=0022 guaranteed for the archive of HEAD alone, now for the
-    # dependencies too, whatever the controller's umask.
-    - name: Drop group and other write bits on the controller  # noqa: command-instead-of-module
+    # The archive of HEAD is 0644/0755 (tar.umask=0022), but unpacking it here
+    # as an ordinary user, and pnpm's writes, apply the controller's umask: a
+    # umask of 0007 leaves files 0640 and directories 0750, which the forge
+    # user cannot read once the release is root's on the host. Every user
+    # reads, only the owner writes, whatever the controller's umask.
+    - name: Make the release readable by every user on the controller  # noqa: command-instead-of-module
       ansible.builtin.command:
-        cmd: chmod -R go-w "{{ forge_users_scratch.path }}/tree"
+        cmd: chmod -R u=rwX,go=rX "{{ forge_users_scratch.path }}/tree"
       delegate_to: localhost
       become: false
       run_once: true
