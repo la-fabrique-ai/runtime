@@ -110,12 +110,12 @@ protects against and what it does not. To report a vulnerability, see
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), then install the secret-scanning hook
-once with `npm run hooks:install`.
+once with `pnpm run hooks:install`.
 
 ```bash
-npm test && npm run check                       # unit, contract and bash tests, then types
-npm run test:ansible && ansible-lint ansible/   # the playbook
-FORGE_INTEGRATION=1 npm run test:integration    # against a real, throwaway Incus
+pnpm test && pnpm run check                     # unit, contract and bash tests, then types
+pnpm run test:ansible && ansible-lint ansible/  # the playbook
+FORGE_INTEGRATION=1 pnpm run test:integration   # against a real, throwaway Incus
 ```
 
 `ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
