@@ -620,10 +620,34 @@ export function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-// The reading of a reply as blocks, and the sizes of a table's columns, follow Flockbook's Herdr App mod
-// (github.com/minchenlee/flockbook, herdr-app/mods/flockbook/blocks.js, mdblocks.js and estimate.js; MIT,
-// Copyright (c) 2026 Minchen Lee): the markdown view draws code and tables square and takes no style, so the chat
-// draws those two itself and leaves the rest to the markdown view.
+// The reading of a reply as blocks and the sizes of a table's columns are adapted from Flockbook's Herdr App mod
+// (github.com/minchenlee/flockbook: herdr-app/mods/flockbook/blocks.js, mdblocks.js and estimate.js), under its
+// licence, kept here as it asks:
+//
+// MIT License
+//
+// Copyright (c) 2026 Minchen Lee
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+// Why: the markdown view draws code and tables square and takes no style, so the chat draws those two itself and
+// leaves the rest to the markdown view.
 
 /** One block of a reply: prose for the markdown view, a code fence, or a table. */
 export type ReplyBlock =
@@ -631,23 +655,46 @@ export type ReplyBlock =
   | { kind: "code"; lang: string; text: string }
   | { kind: "table"; head: string[]; align: ("left" | "center" | "right")[]; rows: string[][] };
 
-const FENCE_OPEN = /^\s*(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
-const TILDE_OPEN = /^\s*(~{3,})\s*(\S*).*$/;
-const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+// A fence is indented three spaces at most: deeper, the line is text (of a code block, or indented code).
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
+const TILDE_OPEN = /^ {0,3}(~{3,})\s*(\S*).*$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** A link reference definition, "[doc]: https://…": kept with every prose block of a reply cut in blocks. */
+const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*\S/;
 
-/** "| a | b |" as its cells; an escaped pipe and a pipe inside `code` stay in the cell. */
+/**
+ * A table row as its cells, the outer pipes optional. A pipe stays in its cell when escaped, and inside a code span
+ * (a run of backticks closed by a run as long); an escaped backtick opens no span.
+ */
 export function tableCells(line: string): string[] {
   let text = line.trim();
   if (text.startsWith("|")) text = text.slice(1);
   if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1);
   const cells: string[] = [];
   let cell = "";
-  let code = false;
   for (let i = 0; i < text.length; i++) {
-    const c = text[i];
+    const c = text[i]!;
     if (c === "\\" && text[i + 1] === "|") { cell += "|"; i++; continue; }
-    if (c === "`") code = !code;
-    if (c === "|" && !code) { cells.push(cell.trim()); cell = ""; continue; }
+    if (c === "\\" && text[i + 1] === "`") { cell += "\\`"; i++; continue; }
+    if (c === "`") {
+      let run = 1;
+      while (text[i + run] === "`") run++;
+      // The span's end: the next run of exactly as many backticks; none: the run is text.
+      let end = -1;
+      for (let j = i + run; j < text.length; j++) {
+        if (text[j] !== "`") continue;
+        let other = 1;
+        while (text[j + other] === "`") other++;
+        if (other === run) { end = j + other; break; }
+        j += other - 1;
+      }
+      const upTo = end < 0 ? i + run : end;
+      cell += text.slice(i, upTo);
+      i = upTo - 1;
+      continue;
+    }
+    if (c === "|") { cells.push(cell.trim()); cell = ""; continue; }
     cell += c;
   }
   cells.push(cell.trim());
@@ -655,9 +702,21 @@ export function tableCells(line: string): string[] {
 }
 
 /**
+ * Whether a table starts at a line: it holds a pipe, and the line under it is a rule with as many cells (a rule of
+ * one cell needs its pipe: "---" alone under a line underlines a heading).
+ */
+function tableStarts(lines: readonly string[], i: number): boolean {
+  const head = lines[i]!;
+  const rule = lines[i + 1];
+  if (!head.includes("|") || rule === undefined || !TABLE_RULE.test(rule) || !rule.includes("|")) return false;
+  return tableCells(head).length === tableCells(rule).length;
+}
+
+/**
  * A reply split into the blocks the chat draws, in order. A fence is closed by the same character, at least as long,
- * alone on its line; one left open runs to the end (Pilot is still writing it). A table starts at a line that begins
- * with a pipe and has a rule under it. Prose of blank lines only is left out.
+ * alone on its line; one left open runs to the end (Pilot is still writing it). A table (`tableStarts`) runs to the
+ * first blank line, fence or line without a pipe. Prose of blank lines only is left out. In a reply of several blocks
+ * each prose block gets the link definitions of the others, which its own markdown view could not see.
  */
 export function splitBlocks(text: string): ReplyBlock[] {
   const lines = text.split("\n");
@@ -669,18 +728,19 @@ export function splitBlocks(text: string): ReplyBlock[] {
     if (open) {
       flush();
       const fence = open[1]!;
-      const closes = (line: string) => { const m = /^\s*(`{3,}|~{3,})\s*$/.exec(line); return !!m && m[1]![0] === fence[0] && m[1]!.length >= fence.length; };
+      const closes = (line: string) => { const m = FENCE_CLOSE.exec(line); return !!m && m[1]![0] === fence[0] && m[1]!.length >= fence.length; };
       const body: string[] = [];
       for (i++; i < lines.length && !closes(lines[i]!); i++) body.push(lines[i]!);
       blocks.push({ kind: "code", lang: open[2] ?? "", text: body.join("\n") });
       continue;
     }
-    if (/^\s*\|/.test(lines[i]!) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1]!)) {
+    if (tableStarts(lines, i)) {
       flush();
       const head = tableCells(lines[i]!);
       const align = tableCells(lines[i + 1]!).map((rule) => rule.startsWith(":") && rule.endsWith(":") ? "center" as const : rule.endsWith(":") ? "right" as const : "left" as const);
       const rows: string[][] = [];
-      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]!); i++) rows.push(tableCells(lines[i]!));
+      const inTable = (line: string) => line.includes("|") && !FENCE_OPEN.test(line) && !TILDE_OPEN.test(line);
+      for (i += 2; i < lines.length && inTable(lines[i]!); i++) rows.push(tableCells(lines[i]!));
       i--;
       blocks.push({ kind: "table", head, align, rows });
       continue;
@@ -688,6 +748,14 @@ export function splitBlocks(text: string): ReplyBlock[] {
     prose.push(lines[i]!);
   }
   flush();
+  const proses = blocks.filter((block) => block.kind === "prose");
+  if (blocks.length > 1 && proses.length > 1) {
+    const definitions = proses.map((block) => block.text.split("\n").filter((line) => DEFINITION.test(line)));
+    proses.forEach((block, at) => {
+      const others = definitions.flatMap((own, from) => from === at ? [] : own);
+      if (others.length) block.text = `${block.text}\n\n${others.join("\n")}`;
+    });
+  }
   return blocks;
 }
 
@@ -728,26 +796,33 @@ const TABLE_TEXT = 13.5;
 const MIN_COLUMN = 64;
 
 /**
- * The widths of a table's columns for a table `width` px wide, as an HTML table sizes them: each column wants its
- * longest cell on one line. When all fit, the room left is shared in proportion; when not, the columns that fit their
- * share keep their width and the others split the rest in proportion to what they want, never under MIN_COLUMN.
- * A markdown view in a flexible cell keeps its one-line width and spills out of the table: hence fixed widths.
+ * The widths of a table's columns for a frame `width` px wide (1 px of border each side), as an HTML table sizes
+ * them: each column wants its longest cell on one line. When all fit, the room left is shared in proportion. When
+ * not, the columns that fit an equal share keep their width, and the others get MIN_COLUMN each and split the rest in
+ * proportion to what they want beyond it. The widths add up to the frame's inside, except for a table with more
+ * columns than the frame holds at MIN_COLUMN each: every column gets MIN_COLUMN then, and the table is wider than its
+ * frame (the chat scrolls it sideways). A markdown view in a flexible cell keeps its one-line width and spills out of
+ * the table: hence fixed widths.
  */
 export function columnWidths(width: number, rows: readonly (readonly string[])[], count: number): number[] {
-  const inner = Math.max(count * MIN_COLUMN, width - 2);
+  if (count <= 0) return [];
+  const inner = width - 2;
+  if (inner <= count * MIN_COLUMN) return Array.from({ length: count }, () => MIN_COLUMN);
   const want = Array.from({ length: count }, (_unused, c) => Math.max(MIN_COLUMN, ...rows.map((row) => textWidth(row[c] ?? "", TABLE_TEXT) + 28)));
   const total = want.reduce((a, b) => a + b, 0);
   let widths: number[];
   if (total <= inner) widths = want.map((w) => w + (inner - total) * w / total);
   else {
+    // Each column kept takes its equal share at most, so the share of those left never shrinks: it stays over MIN_COLUMN.
     const kept = new Set<number>();
     for (;;) {
       const room = inner - [...kept].reduce((a, c) => a + want[c]!, 0);
       const open = want.map((_w, c) => c).filter((c) => !kept.has(c));
       const fits = open.filter((c) => want[c]! <= room / open.length);
       if (!fits.length) {
-        const wanted = open.reduce((a, c) => a + want[c]!, 0);
-        widths = want.map((w, c) => kept.has(c) ? w : Math.max(MIN_COLUMN, room * w / wanted));
+        const beyond = open.reduce((a, c) => a + want[c]! - MIN_COLUMN, 0);
+        const spare = room - open.length * MIN_COLUMN;
+        widths = want.map((w, c) => kept.has(c) ? w : MIN_COLUMN + spare * (w - MIN_COLUMN) / beyond);
         break;
       }
       fits.forEach((c) => kept.add(c));
@@ -761,10 +836,23 @@ export function columnWidths(width: number, rows: readonly (readonly string[])[]
 /**
  * The room a reply's text has in Pilot's bubble, for a thread `thread` px wide: the thread's padding (20 each side),
  * the avatar and its gap (46), 70 % of the rest for the bubble, less its padding and border (32). Before the first
- * layout the thread's width is unknown (0): a usual window's.
+ * layout the thread's width is unknown (0): a usual window's. Never wider than the bubble, whatever the window.
  */
 export function replyWidth(thread: number): number {
-  return Math.max(240, Math.floor(((thread > 0 ? thread : 900) - 86) * 0.7) - 32);
+  return Math.max(1, Math.floor(((thread > 0 ? thread : 900) - 86) * 0.7) - 32);
+}
+
+/**
+ * A key for each message that stays the same while the message is in the reading: its time, then its rank among the
+ * messages of that time. The place in the reading moves when the window of 100 messages drops its oldest.
+ */
+export function messageKeys(messages: readonly { at: string }[]): string[] {
+  const seen = new Map<string, number>();
+  return messages.map((message) => {
+    const rank = seen.get(message.at) ?? 0;
+    seen.set(message.at, rank + 1);
+    return `${message.at || "pending"}#${rank}`;
+  });
 }
 
 /** How long a sent message may stay pending before the screen says it could not be confirmed. */
@@ -3813,12 +3901,13 @@ export default class Console extends View {
     const line = sessionLine(this.pilotTalk?.session);
     const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
+    const keys = messageKeys(messages);
     const centred = (text: string) => h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(text));
     const items = threadEntries(messages, this.pilotTalk?.truncated, now).map((entry) => { if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
       ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
       : message.who === "forge" ? centred(message.text)
-      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${index}`, message.text)); });
+      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${keys[index]}`, message.text)); });
     const state = chatState(this.pilotTalk !== null, messages.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
     const reading = this.chatAway > AWAY_PX && state === "messages";
     return v_flex().id("console-pilot-chat").size_full().bg("#1B1F2B").text_color("#E6E9F0").text_size(14)
@@ -5230,11 +5319,12 @@ export default class Console extends View {
     const blocks = splitBlocks(text);
     if (blocks.length <= 1 && blocks[0]?.kind !== "code" && blocks[0]?.kind !== "table") return TextView.markdown(id, text);
     const width = replyWidth(this.chatWidth);
+    // The first block's prose keeps the reply's own key: its view (and a selection in it) stays when a block comes after it.
     return v_flex().w(width).gap(8).children(blocks.map((block, index) => block.kind === "code"
       ? div().w_full().px(14).py(10).rounded(12).border_1().border_color("#2A2F40").bg("#0F1218").font_family("Menlo").text_size(13).text_color("#D6DAE6")
         .child(TextView.markdown(`${id}-code-${index}`, codeMarkdown(block.text)).selectable(true))
       : block.kind === "table" ? this.replyTable(`${id}-table-${index}`, block, width)
-      : TextView.markdown(`${id}-prose-${index}`, block.text)));
+      : TextView.markdown(index === 0 ? id : `${id}-prose-${index}`, block.text)));
   }
 
   /** A table of a reply, `width` px wide. */
@@ -5247,9 +5337,11 @@ export default class Console extends View {
       .children(Array.from({ length: count }, (_unused, c) => div().w(widths[c]!).flex_none().overflow_hidden().px(12).py(8)
         .when(table.align[c] === "right", (el) => el.text_right()).when(table.align[c] === "center", (el) => el.text_center())
         .child(TextView.markdown(`${id}-${key}-${c}`, cells[c] ?? "").selectable(true))));
-    return v_flex().w(width).rounded(12).border_1().border_color("#2A2F40").overflow_hidden().text_size(TABLE_TEXT)
-      .child(row(table.head, "head", true))
-      .children(table.rows.map((cells, index) => row(cells, `row-${index}`, false)));
+    // More columns than the frame holds: the rows are wider than it, and the frame scrolls them sideways.
+    const inside = widths.reduce((a, b) => a + b, 0);
+    const rows = v_flex().w(inside).child(row(table.head, "head", true)).children(table.rows.map((cells, index) => row(cells, `row-${index}`, false)));
+    const frame = div().id(`${id}-frame`).w(width).rounded(12).border_1().border_color("#2A2F40").text_size(TABLE_TEXT);
+    return (inside > width - 2 ? frame.overflow_x_scrollbar() : frame.overflow_hidden()).child(rows);
   }
 
   /** The page shown at a launch while the console waits for Pilot's terminal. */

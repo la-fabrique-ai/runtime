@@ -22,7 +22,8 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, ...rest } = await import(screen) as {
+  messageKeys: (messages: { at: string }[]) => string[];
   timeSeparator: (previous: string | undefined, at: string, now: number) => string;
   threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number) => { kind: string; text?: string; index?: number }[];
   scrolledAway: (away: number, deltaY: number) => number;
@@ -644,6 +645,35 @@ test("a reply is split into prose, code boxes and tables, in order", () => {
   // A fence Pilot is still writing runs to the end.
   assert.deepEqual(splitBlocks("avant\n```sh\nnpm test"), [{ kind: "prose", text: "avant" }, { kind: "code", lang: "sh", text: "npm test" }]);
   assert.deepEqual(tableCells("| a | b |"), ["a", "b"]);
+});
+
+test("a table is one only under a rule of as many cells, its outer pipes optional; a heading underlined is prose", () => {
+  assert.deepEqual(splitBlocks("| Janvier | Février |\n---"), [{ kind: "prose", text: "| Janvier | Février |\n---" }]);
+  assert.deepEqual(splitBlocks("Nom | État\n--- | ---\nAPI | prêt\n\nsuite"), [
+    { kind: "table", head: ["Nom", "État"], align: ["left", "left"], rows: [["API", "prêt"]] }, { kind: "prose", text: "\nsuite" }]);
+  assert.equal(splitBlocks("Titre\n---").length, 1);
+  // A backtick escaped opens no code span; a span of two backticks keeps its pipe.
+  assert.deepEqual(tableCells("| a \\` | b |"), ["a \\`", "b"]);
+  assert.deepEqual(tableCells("| ``x | y`` | z |"), ["``x | y``", "z"]);
+  // A fence indented four spaces is a line of the code, not its end.
+  assert.deepEqual(splitBlocks("```md\n    ```\nencore\n```\nfin"), [{ kind: "code", lang: "md", text: "    ```\nencore" }, { kind: "prose", text: "fin" }]);
+  // A link's definition written after a block still reaches the prose before it.
+  assert.deepEqual(splitBlocks("Voir [la doc][doc].\n```\nx\n```\n[doc]: https://example.com/doc"), [
+    { kind: "prose", text: "Voir [la doc][doc].\n\n[doc]: https://example.com/doc" }, { kind: "code", lang: "", text: "x" }, { kind: "prose", text: "[doc]: https://example.com/doc" }]);
+});
+
+test("a table never hides a column: its widths fill the frame, or every column keeps its floor and the frame scrolls", () => {
+  const sum = (widths: number[]) => widths.reduce((a, b) => a + b, 0);
+  assert.equal(sum(columnWidths(302, [["x".repeat(32), "y".repeat(200)]], 2)), 300); // was 319: a column cut off
+  assert.equal(sum(columnWidths(702, [["a", "b", "c", "x".repeat(300), "y".repeat(300)]], 5)), 700);
+  assert.deepEqual(columnWidths(302, [Array.from({ length: 10 }, () => "a")], 10), Array.from({ length: 10 }, () => 64)); // 640 px in a frame of 300: scrolled
+  assert.ok(replyWidth(360) <= Math.floor((360 - 86) * 0.7) - 32); // never wider than its bubble
+});
+
+test("a message keeps its key when the reading drops older ones", () => {
+  const read = [{ at: "t1" }, { at: "t2" }, { at: "t2" }, { at: "" }];
+  assert.deepEqual(messageKeys(read), ["t1#0", "t2#0", "t2#1", "pending#0"]);
+  assert.deepEqual(messageKeys(read.slice(1)).slice(0, 2), ["t2#0", "t2#1"]);
 });
 
 test("a code box is drawn as written: no markup read in it, its indentation and empty lines kept", () => {
