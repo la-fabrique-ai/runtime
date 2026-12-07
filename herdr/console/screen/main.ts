@@ -3938,9 +3938,11 @@ export default class Console extends View {
               .child(div().max_w(460).text_size(14).text_color("#8C93A6").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
             : [div().text_size(14).text_color("#8C93A6").child(this.conversationError || "Lecture de la conversation…")]))
         // Back to the last message, while the operator reads older ones.
-        .when(reading, (el) => el.child(h_flex().id("pilot-chat-newest").absolute().bottom(12).right(28).w(36).h(36).rounded_full().border_1().border_color("#3A4180").bg("#2A2F55")
-          .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
-          .on_click((_event, cx) => { this.toNewest(); cx.notify(); }).child("↓"))))
+        // In the middle, clear of the bubbles of both sides, and in the accent colour: never the tone of a bubble under it.
+        .when(reading, (el) => el.child(h_flex().absolute().bottom(12).left(0).right(0).justify_center()
+          .child(h_flex().id("pilot-chat-newest").w(36).h(36).rounded_full().border_1().border_color("#8E9BFF").bg("#5563D8")
+            .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
+            .on_click((_event, cx) => { this.toNewest(); cx.notify(); }).child("↓")))))
       .child(v_flex().px(12).pb(10)
         .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
           .child(div().flex_1().min_w_0().child(line.text))
