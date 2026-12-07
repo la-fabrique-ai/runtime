@@ -6,6 +6,12 @@ import { answerLine, type RpcDeps } from "../cli/lib/rpc/server.ts";
 import { HANDLERS } from "../cli/lib/rpc/handlers.ts";
 import type { ProjectConfig } from "../cli/lib/project-config.ts";
 import { fakeContext } from "./lib/fake-context.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FakeIncus } from "./lib/fake-incus.ts";
+import { home, inControl, project, useHome } from "./lib/control-fixture.ts";
+import { loadConfig } from "../cli/lib/config.ts";
+import { configPath } from "../cli/lib/paths.ts";
 
 // Le protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md).
 
@@ -67,4 +73,50 @@ test("an RpcError keeps its code and current; anything else is internal", async 
   const thrower = (e: unknown) => ({ ...deps.handlers, status: async () => { throw e; } });
   assert.deepEqual((await line({ v: 1, verb: "status" }, { handlers: thrower(new RpcError("stale", "again", 4)) })).error, { code: "stale", message: "again", current: 4 });
   assert.equal((await line({ v: 1, verb: "status" }, { handlers: thrower(new Error("boom")) })).error.code, "internal");
+});
+
+// Les verbes réels, par answerLine, sur le projet du test et son faux contrôle.
+useHome();
+const rpc = async (f: { ctx: ReturnType<typeof fakeContext> }, req: object) =>
+  JSON.parse(await answerLine(f.ctx, JSON.stringify(req), { handlers: HANDLERS, project: () => loadConfig(configPath()).project, commit: () => null }));
+const stoppedControl = () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Stopped", config: { "user.forge.role": "control" } });
+  return fake;
+};
+const TICKET = {
+  ticket: { id: "T-1", title: "Paginate", description: "d", status: "spec", priority: 2, repositories: [{ name: "web", base: "main" }] },
+  subtasks: [], requests: [], comments: [],
+  revisions: [{ ticket: "T-1", file: "spec", revision: 1, text: "# Spec\n", items: null, note: "n", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null }],
+};
+const readsOf = (ticket: object = TICKET) => [
+  { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(ticket) },
+  { match: "forge-team mission T-1 --json", stdout: JSON.stringify({ spec: null, answers: null, split: null }) },
+  { match: "forge-team ticket T-404 --json", code: 1, stdout: '{"ok":false,"error":"ticket not found: T-404","code":"not-found"}\n', stderr: "forge-team: ticket not found: T-404\n" },
+];
+
+test("tickets.list: the tickets and the problems; a stopped control is control-unreachable", async () => {
+  const ok = await rpc(project(inControl(), [{ match: "forge-team tickets", stdout: '{"tickets":[],"problems":[]}' }]), { v: 1, verb: "tickets.list" });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(Object.keys(ok.data).sort(), ["problems", "tickets"]);
+  assert.equal((await rpc(project(stoppedControl()), { v: 1, verb: "tickets.list" })).error.code, "control-unreachable");
+});
+test("ticket.read: today's fields and the actions; an unknown ticket is not-found", async () => {
+  const ok = await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.read", params: { id: "T-1" } });
+  assert.ok(Array.isArray(ok.data.actions), JSON.stringify(ok));
+  assert.equal(VERBS["ticket.read"].result.safeParse(ok.data).success, true);
+  assert.equal((await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.read", params: { id: "T-404" } })).error.code, "not-found");
+});
+test("ticket.revision, brief.read and status: one accepted, one refused each", async () => {
+  const v = await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.revision", params: { id: "T-1", file: "spec", revision: 1 } });
+  assert.equal(v.data.text, "# Spec\n");
+  assert.equal((await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.revision", params: { id: "T-1", file: "spec", revision: 2 } })).error.code, "not-found");
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "story.md"), "a story\n");
+  assert.deepEqual((await rpc(project(), { v: 1, verb: "brief.read", params: { path: "shop/story.md" } })).data, { path: "shop/story.md", bytes: 8, text: "a story\n" });
+  assert.equal((await rpc(project(), { v: 1, verb: "brief.read", params: { path: "gone" } })).error.code, "not-found");
+  const s = await rpc(project(stoppedControl()), { v: 1, verb: "status" });
+  assert.equal(s.ok, true);
+  assert.equal(s.data.members.find((m: { name: string }) => m.name === "agent-control").session, "none");
 });

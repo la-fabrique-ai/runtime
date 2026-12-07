@@ -9,9 +9,9 @@ import { ForgeError } from "../context.ts";
 import { restartApiService } from "../api/access.ts";
 import { agentsRead, agentsWrite } from "./agents.ts";
 import { Journal, journalPath } from "../api/journal.ts";
-import { cloneStates, humanAssign, humanRelease, MISSION_KEY, mirrorTip, readHeld } from "../api/missions.ts";
+import { humanAssign, humanRelease, MISSION_KEY, readHeld } from "../api/missions.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
-import { branchRecord, readBranchRecords } from "../branch-records.ts";
+import { readBranchRecords } from "../branch-records.ts";
 import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { provisioningMarker } from "../containers.ts";
@@ -30,22 +30,17 @@ import { refreshPilotClones } from "./pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
-  convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
+  convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
 import {
-  isTicketId, TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket,
+  isTicketId, TICKET_STATUSES, type Comment, type TicketStatus,
 } from "../tickets/model.ts";
-import { preparationReading } from "../orchestrator/preparation.ts";
-import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
-import { mergedOf } from "../orchestrator/merged.ts";
-import { awaitsAndSince } from "../orchestrator/waiting.ts";
-import { stackOf } from "../orchestrator/rule.ts";
-import { briefFile, splitStorePath } from "../orchestrator/links.ts";
+import { lastVerdict } from "../orchestrator/verdicts.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetFolder, isSetName, listSet, readStoreFile } from "../briefs.ts";
+import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
 import { confirmSent, listSets, receiveSet, sendSet, type Received, type SentFile } from "../briefs-transfer.ts";
 import { readable } from "../briefs-host.ts";
 import { columnWidths, formatRow } from "../table.ts";
@@ -56,6 +51,8 @@ import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 import { writeStudio } from "../studio-write.ts";
+import { RpcError } from "../protocol/envelope.ts";
+import { baseState, memberStatuses, readBrief, readRevision, readTicket, readTickets, ticketComments } from "../rpc/reads.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -486,40 +483,7 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean)
 // Aucun miroir à rafraîchir en mode projet. `--quick` ne demande pas les
 // problèmes de l'orchestrateur.
 async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: boolean): Promise<number> {
-  const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
-  const members: ProjectMemberStatus[] = [];
-  const rows: string[][] = [];
-  for (const m of projectMembers(p)) {
-    const inst = instances.get(m.name);
-    const held = m.kind === "executor" ? heldMission(inst) : null;
-    if (held === "unreadable") ctx.err(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
-    const session = inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
-    // L'agent attend à son écran (l'écran de confiance de Claude Code, une
-    // question) : la mission n'avance plus sans l'humain.
-    if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {
-      ctx.err(`WARNING: ${m.name} holds ${held.subtask} but its agent is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
-    }
-    // Un exécuteur libre dont un clone a des changements suivis refuserait
-    // toute mission : l'API le dit `unknown` à l'orchestrateur, qui ne lui en
-    // donne plus ; l'humain, lui, l'apprend ici.
-    if (m.kind === "executor" && held === null && inst?.status === "Running") {
-      for (const c of await cloneStates(ctx, m.name, p)) {
-        if (c.state === "clean") continue;
-        ctx.err(c.state === "dirty"
-          ? `WARNING: ${m.name} is free but /workspace/${c.repository} has uncommitted changes: it gets no mission until they are committed or discarded.`
-          : `WARNING: ${m.name} is free but git status in /workspace/${c.repository} failed or did not answer: it gets no mission until it does.`);
-      }
-    }
-    const row: ProjectMemberStatus = { name: m.name, kind: m.kind, present: inst !== undefined, mission: held === "unreadable" ? null : held, session };
-    let label = missionLabel(m, held);
-    if (m.kind === "control") {
-      row.orchestrator = inst?.status === "Running" ? await orchestratorState(ctx, m.name) : "inactive";
-      label = `orchestrator ${row.orchestrator}`;
-    }
-    members.push(row);
-    rows.push([m.name, m.kind, inst?.status ?? "Missing", session, label]);
-  }
-  const controlUp = instances.get(CONTROL)?.status === "Running";
+  const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   if (json) {
@@ -718,82 +682,33 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   return 0;
 }
 
-// Les commentaires de la réponse de `forge-team ticket` : sans eux, le dernier
-// verdict de QA serait illisible, jamais « aucune QA ».
-function ticketComments(id: string, t: unknown): Comment[] {
-  const list = (t as { comments?: unknown }).comments;
-  const readable = Array.isArray(list) && list.every((c) => typeof c === "object" && c !== null &&
-    typeof (c as Comment).author === "string" && typeof (c as Comment).kind === "string" && typeof (c as Comment).text === "string");
-  if (!readable) throw new ForgeError(`${id}: the control's reply has no readable comments: its last QA cannot be read`);
-  return list as Comment[];
-}
-
 // ---------------------------------------------------------------- les lectures de la machine de l'humain (plan d)
 
-// Le canal du Pilote, lu en aiuser dans le contrôle. Un contrôle arrêté, ou qui
-// ne répond pas : 2, nommé, rien sur stdout ; un refus du canal : 1.
-async function readControl(ctx: Context, argv: string[]): Promise<unknown | number> {
-  const control = (await listInstances(ctx)).find((i) => i.name === CONTROL);
-  if (control?.status !== "Running") {
-    ctx.err(`${CONTROL} is not running: forge team up`);
-    return 2;
-  }
-  const r = await execAsAgentArgv(ctx, CONTROL, argv, { timeoutMs: TICKET_MS });
-  if (r.timedOut) {
-    ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
-    return 2;
-  }
-  if (r.code !== 0) {
-    ctx.err(printableText(r.stderr.trim().replace(/^forge-team: /, "") || `forge-team exited with code ${r.code}`));
-    return r.code === 1 ? 1 : 2;
-  }
+// Un ancien verbe sur une fonction du protocole (cli/lib/rpc/reads.ts) : sa ligne comme
+// avant, son code de sortie comme avant (2 quand le contrôle ne répond pas, une Error sinon).
+async function legacy<T>(ctx: Context, read: () => Promise<T>, print: (data: T) => void): Promise<number> {
   try {
-    return JSON.parse(r.stdout) as unknown;
-  } catch {
-    ctx.err(`${CONTROL} answered something that is not JSON`);
-    return 2;
+    print(await read());
+    return 0;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    if (e.code === "control-unreachable" || e.code === "timeout") {
+      ctx.err(e.message);
+      return 2;
+    }
+    if (e.code === "usage" || e.code === "not-found") throw new ForgeError(e.message);
+    ctx.err(e.message);
+    return 1;
   }
 }
+const line = (ctx: Context) => (data: object) => ctx.out(JSON.stringify({ version: 1, ...data }));
 
 // `forge team tickets-read [<status>…]` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
 async function ticketsRead(ctx: Context, p: ProjectConfig, raw: string[]): Promise<number> {
   for (const s of raw) {
     if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${printableText(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
   }
-  const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
-  const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
-  if (typeof r === "number") return r;
-  const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: unknown[] };
-  const lines = [];
-  for (const { stack, rebasing, ...line } of tickets) {
-    lines.push({ ...line, ...(await baseState(ctx, p, stack, rebasing === true)) });
-  }
-  ctx.out(JSON.stringify({ version: 1, tickets: lines, problems }));
-  return 0;
-}
-
-// L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
-// sinon le bas de sa pile comparé à la pointe de sa base dans le miroir
-// d'origine : `current` s'il y est posé, `behind` sinon ; null sans branche
-// posée (ni fiche ni `builtOn`) ou sans pile. `repository` : le owner/repo,
-// pour forge sync.
-async function baseState(
-  ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean,
-): Promise<{ base: "current" | "behind" | "rebasing" | null; baseBranch: string | null; repository: string | null }> {
-  const s = stack as { repository?: unknown; branch?: unknown; base?: unknown } | null | undefined;
-  if (typeof s !== "object" || s === null || typeof s.repository !== "string" || typeof s.branch !== "string" || typeof s.base !== "string" ||
-    !Object.hasOwn(p.repositories, s.repository)) {
-    return { base: null, baseBranch: null, repository: null };
-  }
-  const repository = p.repositories[s.repository]!.repo;
-  const plain = s.base.startsWith("stack:") ? null : s.base;
-  if (plain === null) return { base: null, baseBranch: null, repository };
-  if (rebasing) return { base: "rebasing", baseBranch: plain, repository };
-  const builtOn = branchRecord(s.repository, s.branch)?.builtOn ?? null;
-  if (builtOn === null) return { base: null, baseBranch: plain, repository };
-  const tip = await mirrorTip(ctx, repoOriginMirror(s.repository), `refs/heads/${plain}`);
-  if (tip === null) return { base: null, baseBranch: plain, repository };
-  return { base: tip === builtOn ? "current" : "behind", baseBranch: plain, repository };
+  return legacy(ctx, () => readTickets(ctx, p, { statuses: raw as TicketStatus[] }), line(ctx));
 }
 
 // `forge team repositories` : les dépôts du projet, et lesquels ont une clé de
@@ -806,72 +721,11 @@ function repositories(ctx: Context, p: ProjectConfig): number {
   return 0;
 }
 
-// `forge team ticket-read <ticket>` : le ticket entier, ses briefs (présents ou
-// non dans le dossier des briefs, que l'hôte lit lui-même) et ses fichiers de mission.
+// `forge team ticket-read <ticket>` : le ticket entier (sans `actions`, que
+// docs/reading.md n'a pas encore).
 async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
-  if (typeof t === "number") return t;
-  const m = await readControl(ctx, ["forge-team", "mission", id, "--json"]);
-  if (typeof m === "number") return m;
-  const reply = t as {
-    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null }[];
-    problems?: { text: string; retryAt: string | null }[];
-    // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
-    preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
-  };
-  const mission = m as { spec: string | null; answers: string | null; split: string | null };
-  const prep = reply.preparation ?? null;
-  const questions = reply.questions ?? [];
-  const revisions = reply.revisions ?? [];
-  const comments = ticketComments(id, t);
-  const store = briefsDir(p);
-  const tk = reply.ticket;
-  // Où en est sa pile face à sa base (#240, lot 2), comme dans la liste : le bas
-  // de la pile sans les sous-tâches fusionnées, et un rebase pas fini.
-  const repo = tk.repositories[0];
-  const bottom = repo === undefined ? undefined : stackOf(reply.subtasks, repo.name, mergedOf(comments))[0];
-  const stack = repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base };
-  const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
-  const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
-  // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
-  const held = heldForHuman(tk, comments);
-  // Les demandes des développeurs (`requests`) et les questions du Pilote : ce qu'attend sa préparation passe avant.
-  const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
-  // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
-  const runs = reply.runs ?? [];
-  ctx.out(JSON.stringify({
-    version: 1,
-    ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
-      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
-      // Le nom donné par l'écran qui l'a créé (décision 96) ; null d'un contrôle d'avant.
-      createdBy: tk.createdBy ?? null },
-    held,
-    // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
-    heldReason: heldReason(tk, comments),
-    lastQa: lastVerdict(comments)?.verdict ?? null,
-    awaits, waitingSince,
-    base, baseBranch, repository,
-    briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
-    subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
-      kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
-      // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
-      runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
-    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
-    // La sous-tâche que la base garde (#240, lot 3) ; null pour un commentaire d'avant.
-    // `gesture` et `by` : ceux d'un texte de l'humain sur un écran (lot 4), null sinon.
-    comments: comments.map((c) => ({
-      id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text, gesture: c.gesture ?? null, by: c.by ?? null,
-    })),
-    mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
-    // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
-    problems: reply.problems ?? [],
-    // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
-    qa: qaPasses(comments),
-    // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
-    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
-  }));
-  return 0;
+  return legacy(ctx, () => readTicket(ctx, p, { id }), line(ctx));
 }
 
 // `forge team revision-read <ticket> <spec|split> <n>` : une version entière (lot 4, §7).
@@ -880,43 +734,13 @@ async function revisionRead(ctx: Context, raw: string | undefined, file: string 
   if ((file !== "spec" && file !== "split") || n === undefined || !/^[1-9][0-9]{0,8}$/.test(n)) {
     throw new ForgeError("forge team revision-read <ticket> <spec|split> <n>: a file and a revision number");
   }
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
-  if (typeof t === "number") return t;
-  const v = ((t as { revisions?: Revision[] }).revisions ?? []).find((r) => r.file === file && r.revision === Number(n));
-  if (v === undefined) throw new ForgeError(`${id} has no ${file} revision ${n}`);
-  ctx.out(JSON.stringify({ version: 1, ...v }));
-  return 0;
+  return legacy(ctx, () => readRevision(ctx, { id, file, revision: Number(n) }), line(ctx));
 }
 
-// Un fichier de brief est du texte : de l'UTF-8 valide, sans octet nul, 1 Mio au plus.
-const BRIEF_SHOW_MAX = 1_048_576;
-function asText(b: Buffer): string | null {
-  if (b.length > BRIEF_SHOW_MAX || b.includes(0)) return null;
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(b);
-  } catch {
-    return null;
-  }
-}
-
-// `forge team brief-read <set>[/<path>]` : les fichiers d'un jeu, ou un fichier,
-// lus par l'hôte dans son dossier des briefs, sans suivre de lien.
-function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): number {
-  const store = briefsDir(p);
-  if (isSetName(raw)) {
-    if (!isSetFolder(store, raw)) throw new ForgeError(`no brief set ${raw}`);
-    const files = listSet(store, raw).map((f) => ({
-      path: f.path, bytes: f.bytes, text: f.bytes <= BRIEF_SHOW_MAX && asText(readStoreFile(store, `${raw}/${f.path}`)) !== null,
-    }));
-    ctx.out(JSON.stringify({ version: 1, set: raw, files }));
-    return 0;
-  }
-  if (splitStorePath(raw) === null) throw new ForgeError(`${printableText(String(raw ?? ""))} is not a brief set nor a file of one (<set> or <set>/<path>)`);
-  const f = briefFile(store, raw!);
-  if (f === null) throw new ForgeError(`${printableText(raw!)} is not a file of the brief store`);
-  const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw!));
-  ctx.out(JSON.stringify({ version: 1, path: raw, bytes: f.bytes, text }));
-  return 0;
+// `forge team brief-read <set>[/<path>]` : les fichiers d'un jeu, ou un fichier.
+function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
+  if (raw === undefined) throw new ForgeError(" is not a brief set nor a file of one (<set> or <set>/<path>)");
+  return legacy(ctx, async () => readBrief(p, { path: raw }), line(ctx));
 }
 
 // `forge team pr-states <ticket>` : la liste JSON des sous-tâches fusionnées,
