@@ -1,4 +1,4 @@
-import { applyChange, defaultSettings, parseTarget, writeAgentSettings } from "../cli/lib/agent-settings.ts";
+import { agentSettingsPath, applyChange, defaultSettings, parseTarget, writeAgentSettings } from "../cli/lib/agent-settings.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -187,7 +187,7 @@ test("assign of a first sub-task: git switch -c from origin/main in /workspace/w
 test("a ticket set to Codex: its mission runs codex with its model; without a Codex login on the host, refused first", async () => {
   const configDir = join(home, ".config", "agent-forge");
   mkdirSync(configDir, { recursive: true });
-  writeAgentSettings(applyChange(defaultSettings(), parseTarget("T-1/dev"), { agent: "codex", model: "gpt-6.2-sol", effort: null }), join(configDir, "agents.json"));
+  writeAgentSettings(applyChange(defaultSettings(), parseTarget("T-1/dev"), { agent: "codex", model: "gpt-6.2-sol", effort: null }), agentSettingsPath());
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
   assert.equal(refused.ok, false);
