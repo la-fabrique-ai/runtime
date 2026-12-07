@@ -23,7 +23,7 @@ interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: strin
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
 const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, ...rest } = await import(screen) as {
-  backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number) => { first: string; count: number; away: number } | null;
+  backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number, truncated?: boolean) => { first: string; count: number; away: number } | null;
   backText: (back: { count: number; away: number }) => string;
   messageKey: (message: { at: string; text: string }) => string;
   messageKeys: (messages: { at: string; text: string }[]) => string[];
@@ -712,6 +712,9 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
   assert.equal(backFrom(saw(1, 47), [...talk.slice(0, 2), { who: "pilot", at: at(2), text: "même instant" }], now)!.count, 1);
   // The message seen has left the reading: by the messages' times.
   assert.deepEqual(backFrom(saw(1, 47), talk.slice(3), now), { first: messageKey(talk[3]!), count: 2, away: 47 * 60_000 });
+  // ... but not in a reading that was cut: what came before the cut is unknown.
+  assert.equal(backFrom(saw(1, 47), talk.slice(3), now, true), null);
+  assert.equal(backFrom(saw(1, 47), talk, now, true)!.count, 3);
   // The line sits before the first message that came, over its time separator; what comes after the return changes nothing.
   const later = [...talk, { who: "pilot", at: at(12), text: "f" }, { who: "pilot", at: at(50), text: "g" }];
   const entries = threadEntries(later, false, new Date(2026, 11, 7, 15, 0).getTime(), back);
@@ -733,6 +736,10 @@ test("a link's definition counts only where markdown reads one, and a name writt
   // The second one next to the link itself would win in that block alone: made plain text there.
   assert.equal(splitBlocks("[doc]: /premier\n```\na\n```\nVoir [le guide][doc].\n\n[doc]: /second").at(-1)!.text, "Voir [le guide][doc].\n\n\\[doc]: /second");
   assert.notEqual(messageKey({ at: "t", text: "AB" }), messageKey({ at: "t", text: "B!" }));
+  // Two lines of one block: left to that block's markdown, passed to no other.
+  assert.equal(splitBlocks("# Sources\n[doc]: /premier\n\n[doc]: /second\n```\na\n```\nVoir [le guide][doc].").at(-1)!.text, "Voir [le guide][doc].");
+  // A name made plain text does not stop the definition written right under it.
+  assert.equal(splitBlocks("[d]: /a\n[bon]: /valide\n```\na\n```\n[d]: /b\n\nVoir [le guide][bon].").at(-1)!.text, "[bon]: /valide\n\n\\[d]: /b\n\nVoir [le guide][bon].");
   // A heading or a list item right after a table is not one of its rows.
   assert.equal(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n# Comparer A | B")[1]!.kind, "prose");
   assert.equal(splitBlocks("| a | b |\n| - | - |\n- x | y").length, 2);

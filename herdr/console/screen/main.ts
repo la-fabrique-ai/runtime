@@ -763,23 +763,26 @@ export function splitBlocks(text: string): ReplyBlock[] {
     // A definition opens a paragraph (a line after a blank one, or after another definition): elsewhere the same
     // words are text. The first definition of a name wins in markdown: those of the blocks before go above the
     // block's text, those of the blocks after under it, as the whole reply reads them.
-    // A name that lines of two blocks may define (the label alone counts: its address can be on the next line) goes
-    // to no other block: which one markdown keeps is not settled here, and the link stays plain rather than wrong.
+    // A name goes to the other blocks only when one line of the whole reply may define it (the label alone counts:
+    // its address can be on the next line). With more, which one markdown keeps is not settled here: the link stays
+    // plain rather than wrong, and when those lines are in two blocks they are made plain text in their own too.
     const label = (line: string) => /^ {0,3}\[([^\]]+)\]:/.exec(line)?.[1]?.trim().toLowerCase();
-    const labels = new Map<string, number>();
-    for (const block of proses) for (const name of new Set(block.text.split("\n").map(label))) {
-      if (name !== undefined) labels.set(name, (labels.get(name) ?? 0) + 1);
-    }
-    // Such a name defines nothing in its own block either: its lines are made plain text there.
+    const lines = new Map<string, number>();
+    const spread = new Map<string, number>();
     for (const block of proses) {
-      block.text = block.text.split("\n").map((line) => (labels.get(label(line) ?? "") ?? 0) > 1 ? line.replace("[", "\\[") : line).join("\n");
+      const names = block.text.split("\n").map(label).filter((name) => name !== undefined);
+      for (const name of names) lines.set(name, (lines.get(name) ?? 0) + 1);
+      for (const name of new Set(names)) spread.set(name, (spread.get(name) ?? 0) + 1);
     }
-    const definitions = proses.map((block) => block.text.split("\n").filter((line, at, lines) => {
-      if (!DEFINITION.test(line) || labels.get(label(line)!) !== 1) return false;
+    const definitions = proses.map((block) => block.text.split("\n").filter((line, at, all) => {
+      if (!DEFINITION.test(line) || lines.get(label(line)!) !== 1) return false;
       let above = at - 1;
-      while (above >= 0 && DEFINITION.test(lines[above]!)) above--;
-      return above < 0 || lines[above]!.trim() === "";
+      while (above >= 0 && DEFINITION.test(all[above]!)) above--;
+      return above < 0 || all[above]!.trim() === "";
     }));
+    for (const block of proses) {
+      block.text = block.text.split("\n").map((line) => (spread.get(label(line) ?? "") ?? 0) > 1 ? line.replace("[", "\\[") : line).join("\n");
+    }
     const texts = proses.map((block) => block.text);
     proses.forEach((block, at) => {
       const before = definitions.slice(0, at).flat();
@@ -967,12 +970,15 @@ export interface Back { thread: string; first: string; count: number; away: numb
 /**
  * What a return to the chat shows, null for nothing: the operator was away AWAY_MS at least (by this machine's clock)
  * and Pilot wrote after the last message they saw. That message is found by its mark; once it has left the reading,
- * by the messages' own times (never against this machine's clock: the host's is another one).
+ * by the messages' own times (never against this machine's clock: the host's is another one), and only in a reading
+ * that holds the whole journal: none is shown when what came may have been cut.
  */
-export function backFrom(seen: Seen | undefined, messages: readonly ChatMessage[], now: number): Omit<Back, "thread"> | null {
+export function backFrom(seen: Seen | undefined, messages: readonly ChatMessage[], now: number, truncated = false): Omit<Back, "thread"> | null {
   if (!seen || now - seen.when < AWAY_MS) return null;
   const read = messages.filter((message) => !message.pending);
   const last = seen.key ? read.findLastIndex((message) => messageKey(message) === seen.key) : -1;
+  // The message seen is not in a reading that was cut: what came before the cut is unknown, and no count would be true.
+  if (last < 0 && truncated) return null;
   const came = last >= 0 ? read.slice(last + 1) : seen.at ? read.filter((message) => Date.parse(message.at) > Date.parse(seen.at)) : read;
   const count = came.filter((message) => message.who === "pilot").length;
   return count > 0 ? { first: messageKey(came[0]!), count, away: now - seen.when } : null;
@@ -2309,7 +2315,7 @@ export default class Console extends View {
   /** The chat is on screen in the app's front window; and it just came there: the next reading says what is new. */
   chatPresent = false;
   /** An arrival not settled yet: when the chat came on screen, and what the operator had seen of each conversation then. */
-  chatArrival: { when: number; seen: Record<string, Seen> } | null = null;
+  chatArrival: { when: number; seen: Record<string, Seen>; away: number | undefined } | null = null;
   /** When a reading sent the thread to the line of a return (ms), 0 once `moveChat` has done its second step. */
   chatToLine = 0;
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
@@ -5492,9 +5498,12 @@ export default class Console extends View {
     const arrival = this.chatArrival;
     const settles = arrival !== null && this.chatPresent && this.onScreen() && readAt >= arrival.when;
     // A line is shown wherever the thread is; the thread goes to it unless the operator has moved it since they came.
-    const line = settles && this.arrive() && this.chatWheelUpAt < arrival.when;
+    // Moved: by the wheel, or (the scroll bar) the handle no longer says where the thread was when they came.
+    const now = distanceFromEnd(this.chatScroll);
+    const moved = settles && (this.chatWheelUpAt >= arrival.when || (now !== undefined && arrival.away !== undefined && Math.abs(now - arrival.away) > 4));
+    const line = settles && this.arrive() && !moved;
     // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
-    if (other || line || (this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
+    if (other || line || (!moved && this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
     if (line) this.chatToLine = Date.now();
     else if (other) this.chatToLine = 0;
     if (!this.chatArrival && this.onScreen()) this.noteVisible();
@@ -5513,7 +5522,7 @@ export default class Console extends View {
     const back = this.chatBack;
     if (!back || !decided || this.chatWheelUpAt >= decided) return;
     cx.timer.after(150, (cx) => {
-      if (this.chatBack !== back || this.chatThread() !== back.thread) return;
+      if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatWheelUpAt >= decided) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
       if (line < 0) return;
       this.chatScroll?.scroll_to_item(line);
@@ -5551,7 +5560,7 @@ export default class Console extends View {
   watchPresence(cx: Spawner) {
     const present = this.onScreen();
     if (present && !this.chatPresent) {
-      this.chatArrival = { when: Date.now(), seen: { ...(shared("console.chatSeen") as Record<string, Seen> | undefined) } };
+      this.chatArrival = { when: Date.now(), seen: { ...(shared("console.chatSeen") as Record<string, Seen> | undefined) }, away: distanceFromEnd(this.chatScroll) };
       this.chatPresent = true;
       this.readPilot(cx, true);
       return;
@@ -5570,7 +5579,7 @@ export default class Console extends View {
     const arrival = this.chatArrival!;
     this.chatArrival = null;
     const thread = this.chatThread();
-    const back = thread ? backFrom(arrival.seen[thread], this.pilotTalk?.messages ?? [], arrival.when) : null;
+    const back = thread ? backFrom(arrival.seen[thread], this.pilotTalk?.messages ?? [], arrival.when, this.pilotTalk?.truncated === true) : null;
     this.chatBack = back ? { ...back, thread } : null;
     this.noteVisible();
     this.markSeen(true);
