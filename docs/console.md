@@ -248,10 +248,10 @@ screen receives the corresponding compatibility error. The engine keeps
 the operator’s original conditions on every call.
 
 From the repository root, install the development dependencies with
-`npm ci`. Run the type checks and the two console test files.
+`pnpm install --frozen-lockfile`. Run the type checks and the two console test files.
 
 ```sh
-npm run check
+pnpm run check
 node --test tests/console-engine.test.ts tests/console-screen.test.ts
 ```
 

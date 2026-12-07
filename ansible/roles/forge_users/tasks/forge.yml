@@ -66,7 +66,61 @@
       ansible.builtin.command:
         cmd: >-
           git -C "{{ forge_users_repo_root }}" -c tar.umask=0022 archive
-          --format=tar.gz -o "{{ forge_users_scratch.path }}/forge.tar.gz" HEAD
+          --format=tar.gz -o "{{ forge_users_scratch.path }}/head.tar.gz" HEAD
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: true
+
+    - name: Create the release tree on the controller
+      ansible.builtin.file:
+        path: "{{ forge_users_scratch.path }}/tree"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Unpack HEAD on the controller
+      ansible.builtin.unarchive:
+        src: "{{ forge_users_scratch.path }}/head.tar.gz"
+        dest: "{{ forge_users_scratch.path }}/tree"
+        remote_src: true
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    # The host never runs a package manager: the release is root-owned, and
+    # root must not run one. The controller, where pnpm and its supply-chain
+    # settings (pnpm-workspace.yaml) already run, adds the runtime
+    # dependencies here. `hoisted` gives plain directories, no symlink into
+    # the controller's store; the dependencies are pure JavaScript (allowBuilds
+    # is empty, no install script runs).
+    - name: Add the runtime dependencies on the controller
+      ansible.builtin.command:
+        argv: [pnpm, install, --prod, --frozen-lockfile, --config.node-linker=hoisted]
+        chdir: "{{ forge_users_scratch.path }}/tree"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: true
+
+    # The archive of HEAD is 0644/0755 (tar.umask=0022), but unpacking it here
+    # as an ordinary user, and pnpm's writes, apply the controller's umask: a
+    # umask of 0007 leaves files 0640 and directories 0750, which the forge
+    # user cannot read once the release is root's on the host. Every user
+    # reads, only the owner writes, whatever the controller's umask.
+    - name: Make the release readable by every user on the controller  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: chmod -R u=rwX,go=rX "{{ forge_users_scratch.path }}/tree"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: true
+
+    - name: Archive the release on the controller  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: tar -C "{{ forge_users_scratch.path }}/tree" -czf "{{ forge_users_scratch.path }}/forge.tar.gz" .
       delegate_to: localhost
       become: false
       run_once: true

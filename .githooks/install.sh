@@ -47,7 +47,7 @@ if [ -e "$dest" ]; then
     exit 0
   fi
   if [ "$force" -ne 1 ]; then
-    echo "a different pre-commit hook exists at $dest; rerun with: npm run hooks:install -- --force (or bash .githooks/install.sh --force)"
+    echo "a different pre-commit hook exists at $dest; rerun with: pnpm run hooks:install --force (or bash .githooks/install.sh --force)"
     exit 1
   fi
 fi

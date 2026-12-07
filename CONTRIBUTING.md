@@ -29,14 +29,19 @@ issues go through [SECURITY.md](SECURITY.md), not public issues.
 ## Running the tests
 
 ```
-npm ci
-npm test
-npm run check
-npm run test:ansible
+pnpm install --frozen-lockfile
+pnpm test
+pnpm run check
+pnpm run test:ansible
 ```
 
+Dependencies are few, each one alive (a release in the last twelve months) and
+pinned to an exact version. pnpm refuses a version younger than a week, a
+package whose publishing trust dropped, and every install script: see
+[pnpm-workspace.yaml](pnpm-workspace.yaml).
+
 `ansible-lint ansible/` is also run in CI. The integration tests
-(`FORGE_INTEGRATION=1 npm run test:integration`) and
+(`FORGE_INTEGRATION=1 pnpm run test:integration`) and
 `ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
 see "Contributing" in [README.en.md](README.en.md).
 
@@ -48,7 +53,7 @@ and check `betterleaks version`. Then install the pre-commit hook once per
 clone:
 
 ```
-npm run hooks:install
+pnpm run hooks:install
 ```
 
 The hook scans staged changes and blocks the commit on a finding, printing the
@@ -58,10 +63,10 @@ CI runs the same scan on the commits a pull request adds, merge commits
 included (job `secrets`), so the hook is a convenience: `git commit
 --no-verify` skips it, CI does not.
 
-To update the hook, run `npm run hooks:install` again from a checkout of `main`.
+To update the hook, run `pnpm run hooks:install` again from a checkout of `main`.
 If a different hook is already installed, replace it with
-`npm run hooks:install -- --force` (the `--` is needed for npm to pass the
-flag on).
+`pnpm run hooks:install --force` (pnpm passes the flag on as it is: no `--`,
+which it would pass on too).
 
 To see a finding yourself, run this from the repository root:
 
@@ -82,9 +87,9 @@ is not a secret. The format is `<path>:<rule>:<line>` for the pre-commit hook
 (`--ignore-gitleaks-allow`): the fingerprint is the only way to suppress a
 finding.
 
-`npm run secrets:triage` does this for you, one finding at a time. Without
+`pnpm run secrets:triage` does this for you, one finding at a time. Without
 arguments it scans the staged changes, as the hook does; with
-`npm run secrets:triage -- <base> <head>` it scans the commits `<base>..<head>`,
+`pnpm run secrets:triage <base> <head>` it scans the commits `<base>..<head>`,
 as CI does (CI prints the command with its range). For each finding not yet
 ignored, it shows the flagged lines and asks why they are not a secret: a
 reason appends that comment and the fingerprint to `.betterleaksignore`, an

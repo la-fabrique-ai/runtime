@@ -114,12 +114,12 @@ vulnérabilité, voir [SECURITY.md](SECURITY.md).
 ## Contribuer
 
 Lisez [CONTRIBUTING.md](CONTRIBUTING.md), puis installez une fois le hook de
-détection de secrets avec `npm run hooks:install`.
+détection de secrets avec `pnpm run hooks:install`.
 
 ```bash
-npm test && npm run check                       # tests unitaires, de contrat et bash, puis les types
-npm run test:ansible && ansible-lint ansible/   # le playbook
-FORGE_INTEGRATION=1 npm run test:integration    # contre un vrai Incus jetable
+pnpm test && pnpm run check                     # tests unitaires, de contrat et bash, puis les types
+pnpm run test:ansible && ansible-lint ansible/  # le playbook
+FORGE_INTEGRATION=1 pnpm run test:integration   # contre un vrai Incus jetable
 ```
 
 `ansible/tests/vm-test.sh` provisionne une machine neuve et la vérifie (voir

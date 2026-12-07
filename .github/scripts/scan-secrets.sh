@@ -60,6 +60,6 @@ code=0
 env -u BETTERLEAKS_VALIDATE -u BETTERLEAKS_ANALYZE betterleaks "${args[@]}" "$top" || code=$?
 if [ "$code" -ne 0 ]; then
   grep -E '^ *"(File|RuleID|StartLine|Commit|Fingerprint)":' "$report" || true
-  echo "To review each finding and record a false positive, from a clone: npm run secrets:triage -- $triage_range (see CONTRIBUTING.md)."
+  echo "To review each finding and record a false positive, from a clone: pnpm run secrets:triage $triage_range (see CONTRIBUTING.md)."
 fi
 exit "$code"
