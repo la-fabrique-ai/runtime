@@ -740,6 +740,9 @@ test("a link's definition counts only where markdown reads one, and a name writt
   assert.equal(splitBlocks("# Sources\n[doc]: /premier\n\n[doc]: /second\n```\na\n```\nVoir [le guide][doc].").at(-1)!.text, "Voir [le guide][doc].");
   // A name made plain text does not stop the definition written right under it.
   assert.equal(splitBlocks("[d]: /a\n[bon]: /valide\n```\na\n```\n[d]: /b\n\nVoir [le guide][bon].").at(-1)!.text, "[bon]: /valide\n\n\\[d]: /b\n\nVoir [le guide][bon].");
+  // The same name with other blanks, or in a quote, is the same name.
+  assert.equal(splitBlocks("# Sources\n[Guide  API]: /premier\n\n[Guide API]: /second\n```\na\n```\nVoir [le guide][Guide API].").at(-1)!.text, "Voir [le guide][Guide API].");
+  assert.equal(splitBlocks("> [doc]: /premier\n\n[doc]: /second\n```\na\n```\nVoir [le guide][doc].").at(-1)!.text, "Voir [le guide][doc].");
   // A heading or a list item right after a table is not one of its rows.
   assert.equal(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n# Comparer A | B")[1]!.kind, "prose");
   assert.equal(splitBlocks("| a | b |\n| - | - |\n- x | y").length, 2);

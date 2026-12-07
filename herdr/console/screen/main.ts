@@ -766,7 +766,8 @@ export function splitBlocks(text: string): ReplyBlock[] {
     // A name goes to the other blocks only when one line of the whole reply may define it (the label alone counts:
     // its address can be on the next line). With more, which one markdown keeps is not settled here: the link stays
     // plain rather than wrong, and when those lines are in two blocks they are made plain text in their own too.
-    const label = (line: string) => /^ {0,3}\[([^\]]+)\]:/.exec(line)?.[1]?.trim().toLowerCase();
+    // A name as markdown compares them (case, runs of blanks), wherever a line may define it: in a quote too.
+    const label = (line: string) => /^[ >]*\[([^\]]+)\]:/.exec(line)?.[1]?.trim().replace(/\s+/g, " ").toLowerCase();
     const lines = new Map<string, number>();
     const spread = new Map<string, number>();
     for (const block of proses) {
@@ -5500,7 +5501,9 @@ export default class Console extends View {
     // A line is shown wherever the thread is; the thread goes to it unless the operator has moved it since they came.
     // Moved: by the wheel, or (the scroll bar) the handle no longer says where the thread was when they came.
     const now = distanceFromEnd(this.chatScroll);
-    const moved = settles && (this.chatWheelUpAt >= arrival.when || (now !== undefined && arrival.away !== undefined && Math.abs(now - arrival.away) > 4));
+    // The wheel counts from a little before the arrival was noticed (a tick may pass first), and until it is settled.
+    const moved = arrival !== null && (this.chatWheelUpAt >= arrival.when - 3500 || (now !== undefined && arrival.away !== undefined && Math.abs(now - arrival.away) > 4));
+    if (now !== undefined) this.chatAway = now; // the button to the end, as the handle says
     const line = settles && this.arrive() && !moved;
     // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
     if (other || line || (!moved && this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
@@ -5520,7 +5523,9 @@ export default class Console extends View {
     const decided = this.chatToLine;
     this.chatToLine = 0;
     const back = this.chatBack;
-    if (!back || !decided || this.chatWheelUpAt >= decided) return;
+    // Asked late (by another reading than the one that decided): not when the thread has left its end meanwhile.
+    const away = distanceFromEnd(this.chatScroll);
+    if (!back || !decided || this.chatWheelUpAt >= decided || (Date.now() - decided > 1000 && away !== undefined && away > AWAY_PX)) return;
     cx.timer.after(150, (cx) => {
       if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatWheelUpAt >= decided) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
