@@ -46,3 +46,12 @@ test("written 600 and read back; a bad tool, model, effort, role or target is re
   }
   for (const t of ["T-3/pilot", "nope", "T-3/qa/x"]) assert.throws(() => parseTarget(t));
 });
+
+test("OpenCode: a model is provider/model, and only a mission runs without a screen", () => {
+  const opencode = { agent: "opencode" as const, model: "anthropic/claude-sonnet-5-5", effort: "max" as const };
+  assert.deepEqual(parseSettings({ version: 1, roles: { qa: opencode } }, "x").roles.qa, opencode);
+  assert.throws(() => parseSettings({ version: 1, roles: { qa: { ...opencode, model: "claude-sonnet-5-5" } } }, "x"), /provider\/model/);
+  assert.deepEqual(profileArgs(opencode, { mission: true }).slice(-1), ["--forge-mission"]);
+  assert.ok(!profileArgs(opencode).includes("--forge-mission"));
+  assert.ok(!profileArgs(codex, { mission: true }).includes("--forge-mission"));
+});

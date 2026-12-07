@@ -14,6 +14,13 @@ import { ensureApiAccess, type SocketOwner } from "./api/access.ts";
 import { installReferenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { CODEX_HOME } from "./commands/provision.ts";
 
+// OpenCode lit ses instructions globales dans ~/.config/opencode/AGENTS.md (à
+// défaut, ~/.claude/CLAUDE.md, sans la note qui suit) et ses réglages dans
+// ~/.config/opencode/opencode.json, qu'il refuse au moindre champ inconnu.
+export const OPENCODE_CONFIG_DIR = "/home/aiuser/.config/opencode";
+const OPENCODE_AGENTS_MD = `${OPENCODE_CONFIG_DIR}/AGENTS.md`;
+export const OPENCODE_CONFIG = `${OPENCODE_CONFIG_DIR}/opencode.json`;
+
 const CLAUDE_MD = "/home/aiuser/.claude/CLAUDE.md";
 // Codex lit ses instructions globales dans ~/.codex/AGENTS.md et ses réglages
 // dans ~/.codex/config.toml.
@@ -39,7 +46,7 @@ export type AgentFiles = {
 // déjà lancée ne les relit pas. `owner` : le propriétaire de la socket de l'API
 // dans le container (aiuser dans un exécuteur, forge-orch dans le contrôle).
 // `trusted` : les dossiers où une session démarre (Codex les lit comme projets
-// de confiance dans config.toml). Les deux outils reçoivent leurs fichiers :
+// de confiance dans config.toml). Les trois outils reçoivent leurs fichiers :
 // lequel tourne se choisit au lancement de chaque session (agent-settings.ts).
 export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner, trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
   ctx.out("Installing the agents' instructions...");
@@ -47,6 +54,7 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   const instructions = readFileSync(join(repoRoot(), "container", "CLAUDE.md"), "utf8");
   const text = [instructions, rolePrompt].filter((p) => p !== "").join("\n");
   const codexText = [instructions, CODEX_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
+  const opencodeText = [instructions, OPENCODE_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
   // Le .env, lu et vérifié avant que quoi que ce soit soit poussé.
   const env = m.env === null ? null : readEnvFile(m.env);
   const before = await pullText(ctx, m.name, CLAUDE_MD);
@@ -54,6 +62,9 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   await mustSucceed("create .codex directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", CODEX_HOME]));
   const codexBefore = await pullText(ctx, m.name, CODEX_AGENTS_MD);
   await mustSucceed("push AGENTS.md", pushText(ctx, m.name, CODEX_AGENTS_MD, codexText, { uid: 1001, gid: 1001, mode: "644" }));
+  await mustSucceed("create the OpenCode directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", OPENCODE_CONFIG_DIR]));
+  const opencodeBefore = await pullText(ctx, m.name, OPENCODE_AGENTS_MD);
+  await mustSucceed("push OpenCode's AGENTS.md", pushText(ctx, m.name, OPENCODE_AGENTS_MD, opencodeText, { uid: 1001, gid: 1001, mode: "644" }));
   const envChanged = await installEnv(ctx, m, env);
   await pushFile(ctx, "push forge-agent", join(repoRoot(), "container", "forge-agent"),
     m.name, "/usr/local/bin/forge-agent", 0, "755");
@@ -70,6 +81,8 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   // ont changé, il n'entre pas dans instructionsChanged.
   const config = codexConfig(trusted);
   await mustSucceed("push Codex settings", pushText(ctx, m.name, CODEX_CONFIG, config, { uid: 1001, gid: 1001, mode: "600" }));
+  // Ceux d'OpenCode, à aiuser comme ceux de Codex, réécrits à chaque converge.
+  await mustSucceed("push OpenCode settings", pushText(ctx, m.name, OPENCODE_CONFIG, opencodeConfig(), { uid: 1001, gid: 1001, mode: "600" }));
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
   // s'il est vide. En root, comme le reste de ces fichiers (#196).
@@ -78,7 +91,11 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   await ctx.exec(incus("exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR));
   const kitChanged = await installReferenceKit(ctx, m);
   const codexKitChanged = await installReferenceKit(ctx, { ...m, agent: "codex" });
-  return { instructionsChanged: before !== text || codexBefore !== codexText || envChanged || kitChanged || codexKitChanged };
+  const opencodeKitChanged = await installReferenceKit(ctx, { ...m, agent: "opencode" });
+  return {
+    instructionsChanged: before !== text || codexBefore !== codexText || opencodeBefore !== opencodeText || envChanged || kitChanged ||
+      codexKitChanged || opencodeKitChanged,
+  };
 }
 
 // Ce que Codex doit savoir de plus que Claude Code en lisant container/CLAUDE.md.
@@ -91,6 +108,35 @@ Sub-agents (such as spec-reader) do not exist in Codex: where these instructions
 tell you to ask one, read their description in ~/.codex/forge-agents/<name>.md
 and do that work yourself. Run forge-team as these instructions say.
 `;
+
+// Ce qu'OpenCode doit savoir de plus que Claude Code en lisant container/CLAUDE.md.
+const OPENCODE_NOTE = `## Running as OpenCode
+
+You are OpenCode, not Claude Code. These instructions were written for Claude
+Code: read "CLAUDE.md" as "AGENTS.md". The skills named here are your skills
+(OpenCode loads them from ~/.claude/skills): load the one a step names and
+follow it. The sub-agents named here (such as spec-reader) are your sub-agents:
+hand them their question with your task tool. Run forge-team as these
+instructions say.
+`;
+
+// ~/.config/opencode/opencode.json : pas de mise à jour automatique (le binaire
+// est à root, dans l'image), aucun partage de session vers opencode.ai, et le
+// serveur MCP de Chrome comme pour Claude Code (container/claude.json).
+export function opencodeConfig(): string {
+  return `${JSON.stringify({
+    $schema: "https://opencode.ai/config.json",
+    autoupdate: false,
+    share: "disabled",
+    mcp: {
+      "chrome-devtools": {
+        type: "local",
+        command: ["chrome-devtools-mcp", "--headless", "--executablePath=/usr/bin/google-chrome-stable", "--isolated", "--no-usage-statistics"],
+        enabled: true,
+      },
+    },
+  }, null, 2)}\n`;
+}
 
 const tomlString = (s: string) => JSON.stringify(s);
 

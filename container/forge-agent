@@ -4,7 +4,8 @@
 # décision 20). Le token n'est ni dans un profil, ni dans .bashrc, ni dans
 # l'environnement d'Incus ou du core hc : seul ce processus et son enfant le voient.
 # Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>]
-#   [--forge-agent claude|codex] [--forge-model <nom>] [--forge-effort <niveau>] [arguments de claude…]
+#   [--forge-agent claude|codex|opencode] [--forge-model <nom>] [--forge-effort <niveau>]
+#   [--forge-mission] [arguments de claude…]
 # `--instruction-file` : le contenu du fichier, s'il est non vide, est le premier
 # message de claude (dernier argument). Un texte d'agent ne passe jamais par un
 # argv de l'hôte : il arrive en fichier, et c'est ce lanceur qui le lit.
@@ -18,10 +19,14 @@
 # core hc. Il n'est ni `source` ni `eval` : une valeur est du texte, `$(…)` compris.
 # L'outil, son modèle et son effort viennent de l'hôte, qui les lit dans ses
 # réglages (cli/lib/agent-settings.ts) à chaque lancement :
-# `--forge-agent claude|codex`, `--forge-model <nom>`, `--forge-effort <niveau>`,
-# après --instruction-file. claude par défaut. Pour codex, forge-agent traduit
-# les arguments de claude que forge passe (--permission-mode), et codex lit sa
-# connexion dans ~/.codex/auth.json (pas de token exporté).
+# `--forge-agent claude|codex|opencode`, `--forge-model <nom>`, `--forge-effort
+# <niveau>`, après --instruction-file. claude par défaut. Pour codex et
+# opencode, forge-agent traduit les arguments de claude que forge passe
+# (--permission-mode) ; codex lit sa connexion dans ~/.codex/auth.json, opencode
+# dans ~/.local/share/opencode/auth.json (pas de token exporté).
+# `--forge-mission` : la session est une mission d'exécuteur, que l'outil fait
+# sans écran quand il le peut (opencode run) ; sans elle, c'est le Pilote, à
+# son écran. Les autres outils l'ignorent.
 set -e
 
 # FORGE_TOKEN_FILE et FORGE_ENV_FILE ne sont surchargés que par les tests.
@@ -45,21 +50,27 @@ case "$INSTRUCTION" in -*) INSTRUCTION=" $INSTRUCTION" ;; esac
 AGENT=claude
 MODEL=""
 EFFORT=""
+MISSION=""
 while :; do
   case "${1:-}" in
     --forge-agent) AGENT="${2:-}"; shift 2 || shift ;;
     --forge-model) MODEL="${2:-}"; shift 2 || shift ;;
     --forge-effort) EFFORT="${2:-}"; shift 2 || shift ;;
+    --forge-mission) MISSION=1; shift ;;
     *) break ;;
   esac
 done
 # Les mêmes motifs que l'hôte (agent-settings.ts) : une valeur ne devient
 # jamais une option de l'outil.
-case "$AGENT" in claude | codex) ;; *) echo "forge-agent: outil inconnu (claude ou codex)." >&2; exit 1 ;; esac
+case "$AGENT" in claude | codex | opencode) ;; *) echo "forge-agent: outil inconnu (claude, codex ou opencode)." >&2; exit 1 ;; esac
 # Dans une classe, « ] » vient en tête et « - » en dernier.
-MODEL_RE='^[A-Za-z0-9][]A-Za-z0-9._:[-]{0,99}$'
+MODEL_RE='^[A-Za-z0-9][]A-Za-z0-9._:@/[-]{0,99}$'
 if [ -n "$MODEL" ] && ! [[ "$MODEL" =~ $MODEL_RE ]]; then
   echo "forge-agent: nom de modèle invalide." >&2; exit 1
+fi
+OPENCODE_MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9]'
+if [ "$AGENT" = opencode ] && [ -n "$MODEL" ] && ! [[ "$MODEL" =~ $OPENCODE_MODEL_RE ]]; then
+  echo "forge-agent: un modèle d'OpenCode s'écrit fournisseur/modèle (anthropic/claude-sonnet-5-5)." >&2; exit 1
 fi
 case "$EFFORT" in "" | low | medium | high | xhigh | max) ;; *) echo "forge-agent: effort invalide." >&2; exit 1 ;; esac
 # Le model_reasoning_effort de Codex s'arrête à xhigh : max lui ferait refuser sa config.
@@ -78,6 +89,39 @@ if [ "$AGENT" = claude ]; then
   if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
   if [ -n "$EFFORT" ]; then extra+=(--effort "$EFFORT"); fi
   set -- "${extra[@]}" "$@"
+elif [ "$AGENT" = opencode ]; then
+  if [ ! -s "${XDG_DATA_HOME:-/home/aiuser/.local/share}/opencode/auth.json" ]; then
+    echo "forge-agent: connexion OpenCode introuvable (~/.local/share/opencode/auth.json). Lance forge add opencode depuis ta machine, puis forge team up." >&2
+    exit 1
+  fi
+  # Une mission : `opencode run`, qui fait le travail sans écran puis s'arrête
+  # (l'exécuteur rend sa mission par forge-team done avant). Le Pilote : l'écran
+  # d'opencode, son instruction en --prompt (son argument est un dossier).
+  # L'effort est une variante du modèle : `run --variant`, ou, à l'écran, qui
+  # n'a pas cette option, celle de son agent build dans la config.
+  # --permission-mode bypassPermissions devient --auto : opencode accepte ce
+  # qu'aucune règle ne refuse. Le container est la frontière.
+  translated=()
+  if [ -n "$MISSION" ]; then translated+=(run); fi
+  if [ -n "$MODEL" ]; then translated+=(--model "$MODEL"); fi
+  if [ -n "$EFFORT" ] && [ -n "$MISSION" ]; then translated+=(--variant "$EFFORT"); fi
+  if [ -n "$EFFORT" ] && [ -z "$MISSION" ]; then
+    OPENCODE_CONFIG_CONTENT="{\"agent\":{\"build\":{\"variant\":\"$EFFORT\"}}}"
+    export OPENCODE_CONFIG_CONTENT
+  fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --permission-mode)
+        if [ "${2:-}" = bypassPermissions ]; then translated+=(--auto); fi
+        shift 2 || shift ;;
+      *) translated+=("$1"); shift ;;
+    esac
+  done
+  if [ -z "$MISSION" ] && [ -n "$INSTRUCTION" ]; then
+    translated+=(--prompt "$INSTRUCTION")
+    INSTRUCTION=""
+  fi
+  set -- "${translated[@]}"
 else
   if [ ! -s "${CODEX_HOME:-/home/aiuser/.codex}/auth.json" ]; then
     echo "forge-agent: connexion Codex introuvable (~/.codex/auth.json). Lance forge add codex depuis ta machine, puis forge team up." >&2
@@ -126,7 +170,7 @@ load_env() {
       echo "forge-agent: $ENV_FILE ligne $n : clé invalide." >&2; exit 1
     fi
     case "$key" in
-      CLAUDE_CODE_OAUTH_TOKEN | CODEX_HOME | HOME | PATH | USER | FORGE_*)
+      CLAUDE_CODE_OAUTH_TOKEN | CODEX_HOME | OPENCODE_CONFIG_CONTENT | XDG_DATA_HOME | HOME | PATH | USER | FORGE_*)
         echo "forge-agent: $ENV_FILE ligne $n : variable réservée à forge." >&2; exit 1 ;;
     esac
     if [ "${#value}" -ge 2 ]; then

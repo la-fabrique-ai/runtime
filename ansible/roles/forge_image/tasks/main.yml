@@ -23,6 +23,9 @@
 - name: Install the Codex CLI
   ansible.builtin.import_tasks: codex.yml
 
+- name: Install OpenCode
+  ansible.builtin.import_tasks: opencode.yml
+
 - name: Install Chrome and chrome-devtools-mcp
   ansible.builtin.import_tasks: chrome.yml
 

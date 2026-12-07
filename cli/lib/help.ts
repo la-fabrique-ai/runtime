@@ -28,11 +28,14 @@ Start
   add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge
   add claude [--host <name>]        Store a Claude token (claude setup-token) on the host, replacing its own,
                                     then converge
+  add opencode [--host <name>]      Store this machine's OpenCode login (opencode auth login) on the host, then
+                                    converge
   agents [models] [--json] [--host <name>]
-                                    The tool (claude or codex), model and effort of the Pilot, development, QA
+                                    The tool (claude, codex or opencode), model and effort of the Pilot, development, QA
                                     and of tickets; what each container runs; the models on offer
-  agents set <target> <claude|codex> [--model <name>] [--effort <level>] | agents unset <target>
-                                    Target: pilot, dev, qa, T-3 (its development and QA), T-3/dev, T-3/qa
+  agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | agents unset <target>
+                                    Target: pilot, dev, qa, T-3 (its development and QA), T-3/dev, T-3/qa;
+                                    an OpenCode model is provider/model (anthropic/claude-sonnet-5-5)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
                                     (team assign, release, status and sync also work from here, over SSH)
 

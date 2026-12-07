@@ -28,6 +28,16 @@ downloads.claude.ai    # Claude Code's apt repository (refresh at provisioning) 
 #auth.openai.com
 #api.openai.com
 
+# OpenCode: what a strict executor running it needs depends on the providers
+# of its login (forge add opencode). Anthropic goes through api.anthropic.com
+# above, OpenAI through the hosts of Codex above; OpenCode Zen, OpenRouter and
+# GitHub Copilot through these. The last one is OpenCode's model catalog:
+# optional, OpenCode falls back on the copy it ships with.
+#opencode.ai
+#openrouter.ai
+#api.githubcopilot.com
+#models.opencode.ai
+
 # claude.ai connectors: the MCP servers configured on your claude.ai account
 # (mail, drive, chat...) go through this host. Claude Code works without it and
 # shows it refused in \`forge egress log\`. Allowing it hands a hijacked agent
@@ -139,6 +149,25 @@ export function loadAllowlist(path: string): { entries: string[]; created: boole
 // ".domain" entry above it.
 export function allowlistReaches(entries: readonly string[], host: string): boolean {
   return entries.some((e) => e === host || (e.startsWith(".") && (host === e.slice(1) || host.endsWith(e))));
+}
+
+// The hosts OpenCode reaches for the providers of the host's login (its
+// auth.json, one entry per provider). An OpenAI entry reaches the hosts of
+// Codex's login of the same kind; a provider forge does not know adds nothing:
+// what it needs is up to the person who chose it.
+const OPENCODE_PROVIDER_HOSTS: Record<string, string[]> = {
+  anthropic: ["api.anthropic.com"],
+  opencode: ["opencode.ai"],
+  openrouter: ["openrouter.ai"],
+  "github-copilot": ["api.githubcopilot.com"],
+};
+export function opencodeHosts(auth: unknown): string[] {
+  const a = (typeof auth === "object" && auth !== null && !Array.isArray(auth) ? auth : {}) as Record<string, { type?: unknown } | null>;
+  const hosts = Object.entries(a).flatMap(([provider, entry]) => {
+    if (provider === "openai") return entry?.type === "oauth" ? ["chatgpt.com", "auth.openai.com"] : ["api.openai.com"];
+    return OPENCODE_PROVIDER_HOSTS[provider] ?? [];
+  });
+  return [...new Set(hosts)];
 }
 
 // The hosts Codex reaches with the host's login: a ChatGPT login (its tokens)

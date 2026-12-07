@@ -76,6 +76,40 @@ if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add codex'; then
   echo "FAIL: sans connexion Codex, le lanceur doit refuser en nommant forge add codex (rc=$rc)"
   FAIL=1
 fi
+# OpenCode : une mission tourne en `opencode run`, sa variante et --auto ;
+# le Pilote à l'écran, son instruction en --prompt et son effort dans la
+# config ; sans connexion OpenCode, un refus qui nomme forge add opencode.
+mkdir "$TMP/bin5" "$TMP/data" "$TMP/data/opencode"
+cat > "$TMP/bin5/opencode" <<'FAKE'
+#!/bin/bash
+echo "$CLAUDE_CODE_OAUTH_TOKEN|$OPENCODE_CONFIG_CONTENT|$*"
+FAKE
+chmod +x "$TMP/bin5/opencode"
+printf '{}' > "$TMP/data/opencode/auth.json"
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/data" bash "$LAUNCHER" --forge-task agent-x-a --instruction-file "$TMP/instr" \
+  --forge-agent opencode --forge-model anthropic/claude-sonnet-5-5 --forge-effort high --forge-mission --permission-mode bypassPermissions) || true
+if [ "$out" != '||run --model anthropic/claude-sonnet-5-5 --variant high --auto Fais X' ]; then
+  echo "FAIL: une mission opencode tourne en run, avec modèle, variante et --auto (sortie='$out')"
+  FAIL=1
+fi
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/data" bash "$LAUNCHER" --forge-task agent-x-session --instruction-file "$TMP/instr" \
+  --forge-agent opencode --forge-effort max --permission-mode auto) || true
+if [ "$out" != '|{"agent":{"build":{"variant":"max"}}}|--prompt Fais X' ]; then
+  echo "FAIL: le Pilote opencode a son écran, l'instruction en --prompt (sortie='$out')"
+  FAIL=1
+fi
+rc=0
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a --forge-agent opencode 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add opencode'; then
+  echo "FAIL: sans connexion OpenCode, le lanceur doit refuser en nommant forge add opencode (rc=$rc)"
+  FAIL=1
+fi
+rc=0
+PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/data" bash "$LAUNCHER" --forge-agent opencode --forge-model claude-sonnet-5-5 > /dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "FAIL: un modèle opencode sans fournisseur doit être refusé"
+  FAIL=1
+fi
 rc=0
 PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/token" bash "$LAUNCHER" --forge-agent claude --forge-model --dangerous > /dev/null 2>&1 || rc=$?
 if [ "$rc" -eq 0 ]; then

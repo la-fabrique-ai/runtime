@@ -1,4 +1,4 @@
-// `forge add codex|claude`, sur la machine de l'humain : poser sur l'hôte la
+// `forge add codex|claude|opencode`, sur la machine de l'humain : poser sur l'hôte la
 // connexion d'un outil d'agent, puis faire converger l'équipe. Quel rôle tourne
 // avec quel outil : forge agents. (`forge connect` branche les connecteurs,
 // comme le Studio.)
@@ -8,12 +8,18 @@
 // jeton sur place, jamais remplacé par la copie de l'hôte, plus ancienne. Pour
 // remplacer celui d'un container, recrée-le ou retire son ~/.codex/auth.json.
 //
+// opencode : le auth.json de `opencode auth login` de cette machine (une entrée
+// par fournisseur : une clé d'API, ou des jetons OAuth), traité comme celui de
+// Codex : poussé à la création ou s'il manque, jamais par-dessus celui
+// qu'OpenCode a rafraîchi.
+//
 // claude : un token de `claude setup-token`, demandé comme à forge install, qui
 // remplace celui de l'hôte ; converge le recopie dans chaque container.
 import type { Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
 import { hostLine } from "../laptop/host-line.ts";
-import { localCodexAuthPath, storeClaudeToken, storeCodexAuth } from "../laptop/host-steps.ts";
+import { localCodexAuthPath, localOpencodeAuthPath, storeClaudeToken, storeCodexAuth, storeOpencodeAuth } from "../laptop/host-steps.ts";
+import { agentLabel } from "../agent.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
 import { cmdTeamLaptop } from "./team-laptop.ts";
 
@@ -24,16 +30,20 @@ export type AddOptions = {
   capture?: (ctx: Context) => Promise<string | null>;
 };
 
-const USAGE = "forge add codex|claude [--host <name>]";
+const USAGE = "forge add codex|claude|opencode [--host <name>]";
 
 export async function cmdAdd(ctx: Context, args: string[], opts: AddOptions = {}): Promise<number> {
   const [tool, ...rest] = args;
-  if ((tool !== "codex" && tool !== "claude") || rest.length > 0) throw new UsageError(USAGE);
+  if ((tool !== "codex" && tool !== "claude" && tool !== "opencode") || rest.length > 0) throw new UsageError(USAGE);
   const host = await selectHost(ctx, opts.host);
   if (tool === "codex") {
     const path = localCodexAuthPath();
     await storeCodexAuth(ctx, host, path);
     ctx.out(`Codex login (${path}) stored on ${host.name}.`);
+  } else if (tool === "opencode") {
+    const path = localOpencodeAuthPath();
+    await storeOpencodeAuth(ctx, host, path);
+    ctx.out(`OpenCode login (${path}) stored on ${host.name}.`);
   } else {
     await storeClaudeToken(ctx, host, { capture: opts.capture, again: "run forge add claude again" });
     ctx.out(`Claude token stored on ${host.name}.`);
@@ -43,9 +53,10 @@ export async function cmdAdd(ctx: Context, args: string[], opts: AddOptions = {}
   if ((value as { project?: unknown } | null)?.project == null) return 0;
   const code = await (opts.teamUp ?? ((c, h) => cmdTeamLaptop(c, ["up"], { host: h.name })))(ctx, host);
   if (code !== 0) {
-    ctx.err(`The ${tool === "codex" ? "Codex login" : "Claude token"} is stored, not applied yet: run forge team up --host ${host.name}.`);
+    ctx.err(`The ${tool === "claude" ? "Claude token" : `${agentLabel(tool)} login`} is stored, not applied yet: run forge team up --host ${host.name}.`);
     return code;
   }
-  ctx.out(`Choose who runs ${tool === "codex" ? "Codex" : "Claude Code"}: forge agents set <pilot|dev|qa|T-3> ${tool} [--model <name>] --host ${host.name}.`);
+  const model = tool === "opencode" ? "[--model <provider/model>]" : "[--model <name>]";
+  ctx.out(`Choose who runs ${agentLabel(tool)}: forge agents set <pilot|dev|qa|T-3> ${tool} ${model} --host ${host.name}.`);
   return 0;
 }

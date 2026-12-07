@@ -1,19 +1,19 @@
-// `forge agents` : l'outil (claude ou codex), le modèle et l'effort de chaque
+// `forge agents` : l'outil (claude, codex ou opencode), le modèle et l'effort de chaque
 // rôle — le Pilote, le développement, la QA — et d'un ticket (agent-settings.ts).
 //
 // Sur la machine de dev :
 //   forge agents [--json]                       les réglages, ce qui tourne, les connexions
 //   forge agents models [--json]                les modèles proposés pour chaque outil
-//   forge agents set <cible> <claude|codex> [--model <nom>] [--effort <niveau>] [--json]
+//   forge agents set <cible> <claude|codex|opencode> [--model <nom>] [--effort <niveau>] [--json]
 //   forge agents unset <cible> [--json]
 // Une cible : pilot, dev, qa, un ticket (T-3 : son développement et sa QA) ou
 // le rôle d'un ticket (T-3/dev, T-3/qa). Sur l'hôte, `forge team agents-read
 // [models]` et `forge team agents-write` (le changement en JSON sur stdin).
 import { ForgeError, type Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
-import { isAgentKind, type AgentKind } from "../agent.ts";
+import { AGENT_KINDS, isAgentKind, type AgentKind } from "../agent.ts";
 import {
-  applyChange, describeProfile, EFFORTS, EFFORTS_OF, MODEL, parseProfile, parseTarget, readAgentSettings, ROLES, writeAgentSettings,
+  applyChange, describeProfile, EFFORTS, EFFORTS_OF, MODEL, modelFits, OPENCODE_MODEL, parseProfile, parseTarget, readAgentSettings, ROLES, writeAgentSettings,
   type AgentProfile, type AgentSettings, type Effort,
 } from "../agent-settings.ts";
 import { AGENT_PROFILE_KEY } from "../hc-session.ts";
@@ -58,6 +58,30 @@ async function codexModels(ctx: Context): Promise<{ name: string; efforts: Effor
   }
 }
 
+// Ceux d'OpenCode : `opencode models --verbose`, dans le contrôle, en aiuser :
+// les modèles des fournisseurs de sa connexion (et les gratuits d'OpenCode
+// Zen), chacun en une ligne `fournisseur/modèle` suivie de sa fiche JSON, dont
+// les variantes sont ses efforts. Un échec rend une liste vide.
+async function opencodeModels(ctx: Context): Promise<{ name: string; efforts: Effort[] }[]> {
+  const r = await execAsAgentArgv(ctx, CONTROL, ["opencode", "models", "--verbose"], { timeoutMs: 20_000 });
+  return r.code === 0 ? parseOpencodeModels(r.stdout) : [];
+}
+
+export function parseOpencodeModels(out: string): { name: string; efforts: Effort[] }[] {
+  const entries: { name: string; json: string[] }[] = [];
+  for (const line of out.split("\n")) {
+    if (/^[^\s{}[\]"]/.test(line) && MODEL.test(line.trim()) && OPENCODE_MODEL.test(line.trim())) entries.push({ name: line.trim(), json: [] });
+    else entries.at(-1)?.json.push(line);
+  }
+  return entries.flatMap(({ name, json }) => {
+    let m: { status?: unknown; variants?: unknown };
+    try { m = JSON.parse(json.join("\n")); } catch { return []; }
+    if (m?.status === "deprecated") return [];
+    const variants = typeof m?.variants === "object" && m.variants !== null ? Object.keys(m.variants) : [];
+    return [{ name, efforts: (EFFORTS_OF.opencode as readonly string[]).filter((e) => variants.includes(e)) as Effort[] }];
+  });
+}
+
 export async function agentsRead(ctx: Context, withModels: boolean): Promise<AgentsRead> {
   const settings = readAgentSettings();
   const running: Record<string, AgentProfile> = {};
@@ -74,12 +98,13 @@ export async function agentsRead(ctx: Context, withModels: boolean): Promise<Age
   }
   const out: AgentsRead = {
     version: 1, settings, running,
-    credentials: { claude: hostHasCredential("claude"), codex: hostHasCredential("codex") },
+    credentials: { claude: hostHasCredential("claude"), codex: hostHasCredential("codex"), opencode: hostHasCredential("opencode") },
   };
   if (withModels) {
     out.models = {
       claude: CLAUDE_MODELS.map((name) => ({ name, efforts: [...EFFORTS] })),
       codex: out.credentials.codex ? await codexModels(ctx) : [],
+      opencode: out.credentials.opencode ? await opencodeModels(ctx) : [],
     };
   }
   return out;
@@ -100,8 +125,9 @@ export function agentsWrite(text: string): AgentSettings {
 
 // ---------------------------------------------------------------- machine de dev
 
-const USAGE = "forge agents [models] [--json] | forge agents set <target> <claude|codex> [--model <name>] [--effort <level>] | " +
-  "forge agents unset <target>\n  target: pilot, dev, qa, a ticket (T-3) or a ticket's role (T-3/dev, T-3/qa)";
+const USAGE = "forge agents [models] [--json] | forge agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | " +
+  "forge agents unset <target>\n  target: pilot, dev, qa, a ticket (T-3) or a ticket's role (T-3/dev, T-3/qa); " +
+  "an OpenCode model is provider/model (anthropic/claude-sonnet-5-5)";
 
 export type AgentsOptions = { host?: string; json?: boolean; model?: string; effort?: string };
 
@@ -124,7 +150,10 @@ export async function cmdAgents(ctx: Context, args: string[], opts: AgentsOption
   let profile: AgentProfile | null = null;
   if (sub === "set") {
     if (!isAgentKind(tool) || rest.length > 0) throw new UsageError(USAGE);
-    if (opts.model !== undefined && !MODEL.test(opts.model)) throw new UsageError(`${opts.model} is not a model name such as opus or gpt-6.2-sol`);
+    if (opts.model !== undefined && !modelFits(tool, opts.model)) {
+      throw new UsageError(tool === "opencode" ? `${opts.model} is not provider/model, such as anthropic/claude-sonnet-5-5`
+        : `${opts.model} is not a model name such as opus or gpt-6.2-sol`);
+    }
     if (opts.effort !== undefined && !(EFFORTS_OF[tool] as readonly string[]).includes(opts.effort)) {
       throw new UsageError(`--effort for ${tool} is one of ${EFFORTS_OF[tool].join(", ")}`);
     }
@@ -146,9 +175,9 @@ function printSettings(ctx: Context, read: AgentsRead): void {
     for (const [role, p] of Object.entries(entry)) rows.push([`${ticket}/${role}`, p as AgentProfile]);
   }
   const width = Math.max(...rows.map(([t]) => t.length), 6);
-  ctx.out(`${"TARGET".padEnd(width)}  TOOL    MODEL                 EFFORT`);
+  ctx.out(`${"TARGET".padEnd(width)}  TOOL      MODEL                 EFFORT`);
   for (const [t, p] of rows) {
-    ctx.out(`${t.padEnd(width)}  ${p.agent.padEnd(6)}  ${(p.model ?? "(default)").padEnd(20)}  ${p.effort ?? "(default)"}`);
+    ctx.out(`${t.padEnd(width)}  ${p.agent.padEnd(8)}  ${(p.model ?? "(default)").padEnd(20)}  ${p.effort ?? "(default)"}`);
   }
   const running = Object.entries(read.running ?? {});
   if (running.length > 0) {
@@ -156,11 +185,12 @@ function printSettings(ctx: Context, read: AgentsRead): void {
     for (const [name, p] of running) ctx.out(`${name}: ${describeProfile(p)}`);
   }
   if (read.credentials && !read.credentials.codex) ctx.out("\nNo Codex login on the host: forge add codex stores yours.");
+  if (read.credentials && !read.credentials.opencode) ctx.out("\nNo OpenCode login on the host: forge add opencode stores yours.");
   if (read.credentials && !read.credentials.claude) ctx.out("\nNo Claude token on the host: forge add claude stores one.");
 }
 
 function printModels(ctx: Context, read: AgentsRead): void {
-  for (const tool of ["claude", "codex"] as const) {
+  for (const tool of AGENT_KINDS) {
     const models = read.models?.[tool] ?? [];
     ctx.out(`${tool}: ${models.length === 0 ? "(none found: any model name the tool accepts still works)" : models.map((m) => m.name).join(", ")}`);
   }

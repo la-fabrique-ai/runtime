@@ -1,4 +1,4 @@
-// Les réglages des agents : quel outil (claude ou codex), quel modèle et quel
+// Les réglages des agents : quel outil (claude, codex ou opencode), quel modèle et quel
 // effort pour chaque rôle — le Pilote, le développement (dev, rebase,
 // correctifs) et la QA — et, pour un ticket, une surcharge de son
 // développement ou de sa QA.
@@ -20,11 +20,15 @@ export type Role = (typeof ROLES)[number];
 export const TICKET_ROLES = ["dev", "qa"] as const;
 export type TicketRole = (typeof TICKET_ROLES)[number];
 
-// Les niveaux communs à `claude --effort` et au `model_reasoning_effort` de codex.
+// Les niveaux communs à `claude --effort`, au `model_reasoning_effort` de codex
+// et aux variantes d'opencode.
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 // Ceux de chaque outil : le model_reasoning_effort de Codex s'arrête à xhigh.
-export const EFFORTS_OF: Record<AgentKind, readonly Effort[]> = { claude: EFFORTS, codex: ["low", "medium", "high", "xhigh"] };
+// L'effort d'OpenCode est une variante du modèle (`opencode run --variant`) :
+// ces cinq noms en sont, mais chaque modèle a les siennes (opencode models
+// --verbose), et OpenCode 1.19 ignore, sans le dire, celle que son modèle n'a pas.
+export const EFFORTS_OF: Record<AgentKind, readonly Effort[]> = { claude: EFFORTS, codex: ["low", "medium", "high", "xhigh"], opencode: EFFORTS };
 
 // `model` null : le modèle par défaut de l'outil ; `effort` null : le sien aussi.
 export type AgentProfile = { agent: AgentKind; model: string | null; effort: Effort | null };
@@ -34,9 +38,18 @@ export type AgentSettings = {
   tickets: Record<string, Partial<Record<TicketRole, AgentProfile>>>;
 };
 
-// Un nom de modèle tel que claude ou codex l'acceptent : un alias (opus), un
-// nom complet (claude-opus-5-5[1m], gpt-6.2-sol). Passé en un seul élément d'argv.
-export const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
+// Un nom de modèle tel que claude, codex ou opencode l'acceptent : un alias
+// (opus), un nom complet (claude-opus-5-5[1m], gpt-6.2-sol), ou, pour opencode,
+// fournisseur/modèle (anthropic/claude-sonnet-5-5, openrouter/openai/gpt-6.2,
+// google-vertex-anthropic/claude-opus-5-5@20261101). Passé en un seul élément d'argv.
+export const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,99}$/;
+// OpenCode lit son modèle comme fournisseur/modèle : sans fournisseur, il le refuse.
+export const OPENCODE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9]/;
+
+// Le modèle d'un outil : un nom valide, et pour opencode, préfixé de son fournisseur.
+export function modelFits(agent: AgentKind, model: string): boolean {
+  return MODEL.test(model) && (agent !== "opencode" || OPENCODE_MODEL.test(model));
+}
 
 export const DEFAULT_PROFILE: AgentProfile = { agent: "claude", model: null, effort: null };
 
@@ -54,7 +67,10 @@ export function parseProfile(v: unknown, at: string): AgentProfile {
   for (const k of Object.keys(v)) if (!["agent", "model", "effort"].includes(k)) throw bad(`unknown key ${k} (known: agent, model, effort)`);
   if (!isAgentKind(v.agent)) throw bad(`agent must be ${AGENT_KINDS.join(" or ")}`);
   const model = v.model ?? null;
-  if (model !== null && (typeof model !== "string" || !MODEL.test(model))) throw bad("model must be null or a model name such as opus or gpt-6.2-sol");
+  if (model !== null && (typeof model !== "string" || !modelFits(v.agent, model))) {
+    throw bad(v.agent === "opencode" ? "model must be null or provider/model, such as anthropic/claude-sonnet-5-5"
+      : "model must be null or a model name such as opus or gpt-6.2-sol");
+  }
   const effort = v.effort ?? null;
   if (effort !== null && !(EFFORTS_OF[v.agent] as readonly unknown[]).includes(effort)) {
     throw bad(`effort must be null or, for ${v.agent}, one of ${EFFORTS_OF[v.agent].join(", ")}`);
@@ -153,7 +169,12 @@ export const isDefaultProfile = (p: AgentProfile): boolean => p.agent === "claud
 
 // Les arguments de forge-agent qui choisissent l'outil, avant ceux de l'agent.
 // Aucun pour le profil par défaut : forge-agent lance claude sans option.
-export function profileArgs(p: AgentProfile): string[] {
+// `mission` : une session d'exécuteur, qu'opencode fait sans écran (opencode
+// run) ; claude et codex gardent leur écran, l'option ne leur est pas passée.
+export function profileArgs(p: AgentProfile, opts: { mission?: boolean } = {}): string[] {
   if (isDefaultProfile(p)) return [];
-  return ["--forge-agent", p.agent, ...(p.model ? ["--forge-model", p.model] : []), ...(p.effort ? ["--forge-effort", p.effort] : [])];
+  return [
+    "--forge-agent", p.agent, ...(p.model ? ["--forge-model", p.model] : []), ...(p.effort ? ["--forge-effort", p.effort] : []),
+    ...(opts.mission && p.agent === "opencode" ? ["--forge-mission"] : []),
+  ];
 }

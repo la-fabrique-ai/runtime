@@ -30,3 +30,8 @@ forge_image_hc_sha256:
 # changed across versions (cli/lib/pilot-transcript.ts), and forge-agent passes
 # it options. 0.174.0 is the version tried.
 forge_image_codex_version: "0.174.0"
+
+# OpenCode, pinned for the same reasons: the Pilot's chat reads its session
+# database (cli/lib/pilot-transcript.ts) and forge-agent passes it options
+# (run, --variant, --prompt, --auto). 1.19.6 is the version tried.
+forge_image_opencode_version: "1.19.6"

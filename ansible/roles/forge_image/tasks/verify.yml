@@ -11,6 +11,7 @@
     - pnpm --version
     - claude --version
     - codex --version
+    - opencode --version
     - google-chrome-stable --version
     - chrome-devtools-mcp --version
     - docker --version
