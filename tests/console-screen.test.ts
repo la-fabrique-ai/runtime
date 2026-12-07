@@ -22,7 +22,12 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, ...rest } = await import(screen) as {
+  splitBlocks: (text: string) => ({ kind: string; text?: string; lang?: string; head?: string[]; align?: string[]; rows?: string[][] })[];
+  tableCells: (line: string) => string[];
+  codeMarkdown: (text: string) => string;
+  columnWidths: (width: number, rows: string[][], count: number) => number[];
+  replyWidth: (thread: number) => number;
   [name: string]: unknown;
   pilotSendOutcome: (reply: unknown) => { kind: string; text: string };
   deliveredIn: (messages: { who: string; at: string; text: string }[], text: string, marker: { who: string; at: string; text: string } | null) => boolean;
@@ -618,6 +623,39 @@ test("Chat falls back to the terminal with the prompt when the conversation cann
   assert.equal(chatDrawing("chat", true), "conversation");
   assert.equal(chatDrawing("chat", false), "terminal-and-prompt"); // pilot_messages_unavailable, or any failed reading
   assert.equal(chatDrawing("terminal", true), "terminal");
+});
+
+test("a reply is split into prose, code boxes and tables, in order", () => {
+  const blocks = splitBlocks("Voici le plan.\n\n```ts title=a.ts\nconst a = 1;\n\n  b();\n```\n\n| Étape | Durée |\n| :-- | --: |\n| Spec | 2 h |\n| Dev \\| QA | `a|b` |\nFin.");
+  assert.deepEqual(blocks, [
+    { kind: "prose", text: "Voici le plan.\n" },
+    { kind: "code", lang: "ts", text: "const a = 1;\n\n  b();" },
+    { kind: "table", head: ["Étape", "Durée"], align: ["left", "right"], rows: [["Spec", "2 h"], ["Dev | QA", "`a|b`"]] },
+    { kind: "prose", text: "Fin." },
+  ]);
+  // Prose alone stays one block: the chat draws it as before.
+  assert.deepEqual(splitBlocks("Un **mot** et `du code`."), [{ kind: "prose", text: "Un **mot** et `du code`." }]);
+  // A pipe line without a rule under it is prose; a fence closes only on its own character, at least as long.
+  assert.equal(splitBlocks("| pas | un tableau |\nsuite").length, 1);
+  assert.deepEqual(splitBlocks("````\n```\ndedans\n````"), [{ kind: "code", lang: "", text: "```\ndedans" }]);
+  // A fence Pilot is still writing runs to the end.
+  assert.deepEqual(splitBlocks("avant\n```sh\nnpm test"), [{ kind: "prose", text: "avant" }, { kind: "code", lang: "sh", text: "npm test" }]);
+  assert.deepEqual(tableCells("| a | b |"), ["a", "b"]);
+});
+
+test("a code box is drawn as written: no markup read in it, its indentation and empty lines kept", () => {
+  assert.equal(codeMarkdown("if (a < b) {\n\treturn *p;\n\n  }"), "if \\(a \\< b\\) \\{\\\n    return \\*p\\;\\\n \\\n  \\}");
+});
+
+test("a table's columns fill its width, follow their content, and never go under their floor", () => {
+  const fits = columnWidths(602, [["Étape", "Durée"], ["Spec", "2 h"]], 2);
+  assert.equal(fits.reduce((a, b) => a + b, 0), 600); // the frame's two px left out
+  const tight = columnWidths(302, [["id", "x".repeat(200)], ["1", "court"]], 2);
+  assert.equal(tight.reduce((a, b) => a + b, 0), 300);
+  assert.ok(tight[0]! >= 64 && tight[0]! < tight[1]!); // the short column keeps its width, the long one wraps
+  assert.deepEqual(columnWidths(100, [["a", "b", "c"]], 3), [64, 64, 64]); // narrower than its floors: the floors
+  assert.equal(replyWidth(1086), 668);
+  assert.equal(replyWidth(0), replyWidth(900)); // before the first layout
 });
 
 test("an empty conversation shows a quiet invitation to write, not a blank card", () => {

@@ -620,6 +620,153 @@ export function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
+// The reading of a reply as blocks, and the sizes of a table's columns, follow Flockbook's Herdr App mod
+// (github.com/minchenlee/flockbook, herdr-app/mods/flockbook/blocks.js, mdblocks.js and estimate.js; MIT,
+// Copyright (c) 2026 Minchen Lee): the markdown view draws code and tables square and takes no style, so the chat
+// draws those two itself and leaves the rest to the markdown view.
+
+/** One block of a reply: prose for the markdown view, a code fence, or a table. */
+export type ReplyBlock =
+  | { kind: "prose"; text: string }
+  | { kind: "code"; lang: string; text: string }
+  | { kind: "table"; head: string[]; align: ("left" | "center" | "right")[]; rows: string[][] };
+
+const FENCE_OPEN = /^\s*(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
+const TILDE_OPEN = /^\s*(~{3,})\s*(\S*).*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+/** "| a | b |" as its cells; an escaped pipe and a pipe inside `code` stay in the cell. */
+export function tableCells(line: string): string[] {
+  let text = line.trim();
+  if (text.startsWith("|")) text = text.slice(1);
+  if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1);
+  const cells: string[] = [];
+  let cell = "";
+  let code = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && text[i + 1] === "|") { cell += "|"; i++; continue; }
+    if (c === "`") code = !code;
+    if (c === "|" && !code) { cells.push(cell.trim()); cell = ""; continue; }
+    cell += c;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/**
+ * A reply split into the blocks the chat draws, in order. A fence is closed by the same character, at least as long,
+ * alone on its line; one left open runs to the end (Pilot is still writing it). A table starts at a line that begins
+ * with a pipe and has a rule under it. Prose of blank lines only is left out.
+ */
+export function splitBlocks(text: string): ReplyBlock[] {
+  const lines = text.split("\n");
+  const blocks: ReplyBlock[] = [];
+  let prose: string[] = [];
+  const flush = () => { if (prose.join("\n").trim()) blocks.push({ kind: "prose", text: prose.join("\n") }); prose = []; };
+  for (let i = 0; i < lines.length; i++) {
+    const open = FENCE_OPEN.exec(lines[i]!) ?? TILDE_OPEN.exec(lines[i]!);
+    if (open) {
+      flush();
+      const fence = open[1]!;
+      const closes = (line: string) => { const m = /^\s*(`{3,}|~{3,})\s*$/.exec(line); return !!m && m[1]![0] === fence[0] && m[1]!.length >= fence.length; };
+      const body: string[] = [];
+      for (i++; i < lines.length && !closes(lines[i]!); i++) body.push(lines[i]!);
+      blocks.push({ kind: "code", lang: open[2] ?? "", text: body.join("\n") });
+      continue;
+    }
+    if (/^\s*\|/.test(lines[i]!) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1]!)) {
+      flush();
+      const head = tableCells(lines[i]!);
+      const align = tableCells(lines[i + 1]!).map((rule) => rule.startsWith(":") && rule.endsWith(":") ? "center" as const : rule.endsWith(":") ? "right" as const : "left" as const);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]!); i++) rows.push(tableCells(lines[i]!));
+      i--;
+      blocks.push({ kind: "table", head, align, rows });
+      continue;
+    }
+    prose.push(lines[i]!);
+  }
+  flush();
+  return blocks;
+}
+
+/**
+ * A code block as one markdown paragraph, so that a drag selects across its lines: every ASCII punctuation escaped
+ * (text, never markup), leading blanks as no-break spaces (markdown drops them), a tab as four, an empty line as one
+ * no-break space (else the paragraph ends), the lines joined by hard breaks.
+ */
+export function codeMarkdown(text: string): string {
+  return text.split("\n").map((raw) => {
+    const line = raw.replace(/\r$/, "");
+    if (line === "") return " ";
+    let out = "";
+    let lead = true;
+    for (const c of line) {
+      if (c === " " || c === "\t") { out += (lead ? " " : " ").repeat(c === "\t" ? 4 : 1); continue; }
+      lead = false;
+      out += /[!-/:-@[-`{-~]/.test(c) ? `\\${c}` : c;
+    }
+    return out;
+  }).join("\\\n");
+}
+
+/** A guess of one line's width in px at a font size, markdown marks left out: a wide (CJK) character counts a full size. */
+export function textWidth(text: string, size: number): number {
+  let width = 0;
+  for (const char of text.replace(/\*\*|__|`/g, "")) {
+    const c = char.codePointAt(0)!;
+    const wide = c >= 0x1100 && (c <= 0x115f || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff)
+      || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6));
+    width += wide ? size : size * 0.58;
+  }
+  return Math.ceil(width);
+}
+
+/** The text size of a table drawn in the chat, and the narrowest a column gets. */
+const TABLE_TEXT = 13.5;
+const MIN_COLUMN = 64;
+
+/**
+ * The widths of a table's columns for a table `width` px wide, as an HTML table sizes them: each column wants its
+ * longest cell on one line. When all fit, the room left is shared in proportion; when not, the columns that fit their
+ * share keep their width and the others split the rest in proportion to what they want, never under MIN_COLUMN.
+ * A markdown view in a flexible cell keeps its one-line width and spills out of the table: hence fixed widths.
+ */
+export function columnWidths(width: number, rows: readonly (readonly string[])[], count: number): number[] {
+  const inner = Math.max(count * MIN_COLUMN, width - 2);
+  const want = Array.from({ length: count }, (_unused, c) => Math.max(MIN_COLUMN, ...rows.map((row) => textWidth(row[c] ?? "", TABLE_TEXT) + 28)));
+  const total = want.reduce((a, b) => a + b, 0);
+  let widths: number[];
+  if (total <= inner) widths = want.map((w) => w + (inner - total) * w / total);
+  else {
+    const kept = new Set<number>();
+    for (;;) {
+      const room = inner - [...kept].reduce((a, c) => a + want[c]!, 0);
+      const open = want.map((_w, c) => c).filter((c) => !kept.has(c));
+      const fits = open.filter((c) => want[c]! <= room / open.length);
+      if (!fits.length) {
+        const wanted = open.reduce((a, c) => a + want[c]!, 0);
+        widths = want.map((w, c) => kept.has(c) ? w : Math.max(MIN_COLUMN, room * w / wanted));
+        break;
+      }
+      fits.forEach((c) => kept.add(c));
+    }
+  }
+  const out = widths.map(Math.floor);
+  out[count - 1]! += Math.max(0, inner - out.reduce((a, b) => a + b, 0));
+  return out;
+}
+
+/**
+ * The room a reply's text has in Pilot's bubble, for a thread `thread` px wide: the thread's padding (20 each side),
+ * the avatar and its gap (46), 70 % of the rest for the bubble, less its padding and border (32). Before the first
+ * layout the thread's width is unknown (0): a usual window's.
+ */
+export function replyWidth(thread: number): number {
+  return Math.max(240, Math.floor(((thread > 0 ? thread : 900) - 86) * 0.7) - 32);
+}
+
 /** How long a sent message may stay pending before the screen says it could not be confirmed. */
 const PENDING_LIMIT = 3 * 60_000;
 
@@ -1901,6 +2048,8 @@ export default class Console extends View {
   pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[] } | null = null;
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
+  /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
+  chatWidth = 0;
   /** What the operator sent from here and no reading has given back yet. */
   pendingSends: PendingSend[] = [];
   /** Ticks between two readings of the conversation, and ticks left before the next one. */
@@ -3610,10 +3759,12 @@ export default class Console extends View {
       ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
       : message.who === "forge" ? h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(message.text))
-      : this.pilotMessage(relativeTime(message.at, now), TextView.markdown(`pilot-message-${index}`, message.text)));
+      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${index}`, message.text)));
     const state = chatState(this.pilotTalk !== null, items.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
     return v_flex().id("console-pilot-chat").size_full().bg("#1B1F2B").text_color("#E6E9F0").text_size(14)
       .child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
+        // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
+        .on_size_change((size, cx) => { const width = Math.round(size.width); if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); } })
         .children(state === "messages"
           ? [...(historyNote(this.pilotTalk?.truncated) ? [h_flex().justify_center().child(div().text_size(12.5).text_color("#6F7689").child(historyNote(true)))] : []), ...items]
           // Pilot waits for an answer in its terminal and no history could be verified: said in the card, no invitation to write.
@@ -4989,6 +5140,37 @@ export default class Console extends View {
         .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(time ? `Pilote · ${time}` : "Pilote"))
         .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#2A2F40").bg("#161923")
           .text_size(15.5).text_color("#E6E9F0").child(body))));
+  }
+
+  /**
+   * A reply of Pilot: its prose in markdown views, its code in rounded boxes (monospace, selectable across lines) and
+   * its tables in rounded frames (a header row, a line between rows, columns sized to their content). A reply of prose
+   * alone is one markdown view, as before.
+   */
+  reply(id: string, text: string): NativeElement {
+    const blocks = splitBlocks(text);
+    if (blocks.length <= 1 && blocks[0]?.kind !== "code" && blocks[0]?.kind !== "table") return TextView.markdown(id, text);
+    const width = replyWidth(this.chatWidth);
+    return v_flex().w(width).gap(8).children(blocks.map((block, index) => block.kind === "code"
+      ? div().w_full().px(14).py(10).rounded(12).border_1().border_color("#2A2F40").bg("#0F1218").font_family("Menlo").text_size(13).text_color("#D6DAE6")
+        .child(TextView.markdown(`${id}-code-${index}`, codeMarkdown(block.text)).selectable(true))
+      : block.kind === "table" ? this.replyTable(`${id}-table-${index}`, block, width)
+      : TextView.markdown(`${id}-prose-${index}`, block.text)));
+  }
+
+  /** A table of a reply, `width` px wide. */
+  replyTable(id: string, table: Extract<ReplyBlock, { kind: "table" }>, width: number): NativeElement {
+    const count = Math.max(table.head.length, ...table.rows.map((row) => row.length));
+    const widths = columnWidths(width, [table.head, ...table.rows], count);
+    const row = (cells: readonly string[], key: string, head: boolean) => h_flex().w_full().items_start()
+      .when(head, (el) => el.bg("#1F2330").font_semibold().text_color("#ffffff"))
+      .when(!head, (el) => el.border_t_1().border_color("#2A2F40"))
+      .children(Array.from({ length: count }, (_unused, c) => div().w(widths[c]!).flex_none().overflow_hidden().px(12).py(8)
+        .when(table.align[c] === "right", (el) => el.text_right()).when(table.align[c] === "center", (el) => el.text_center())
+        .child(TextView.markdown(`${id}-${key}-${c}`, cells[c] ?? "").selectable(true))));
+    return v_flex().w(width).rounded(12).border_1().border_color("#2A2F40").overflow_hidden().text_size(TABLE_TEXT)
+      .child(row(table.head, "head", true))
+      .children(table.rows.map((cells, index) => row(cells, `row-${index}`, false)));
   }
 
   /** The page shown at a launch while the console waits for Pilot's terminal. */
