@@ -3938,8 +3938,8 @@ export default class Console extends View {
               .child(div().max_w(460).text_size(14).text_color("#8C93A6").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
             : [div().text_size(14).text_color("#8C93A6").child(this.conversationError || "Lecture de la conversation…")]))
         // Back to the last message, while the operator reads older ones.
-        // In the middle, clear of the bubbles of both sides, and in the accent colour: never the tone of a bubble under it.
-        .when(reading, (el) => el.child(h_flex().absolute().bottom(12).left(0).right(0).justify_center()
+        // On the right, in the accent colour: never the tone of the operator's bubble it may lie over.
+        .when(reading, (el) => el.child(h_flex().absolute().bottom(12).right(28)
           .child(h_flex().id("pilot-chat-newest").w(36).h(36).rounded_full().border_1().border_color("#8E9BFF").bg("#5563D8")
             .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
             .on_click((_event, cx) => { this.toNewest(); cx.notify(); }).child("↓")))))
