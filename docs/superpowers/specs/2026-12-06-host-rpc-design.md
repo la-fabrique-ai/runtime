@@ -132,7 +132,8 @@ forge user):
 | `connector` | the ticket base, or the adapter of another ticket manager, failed |
 | `control-unreachable` | the control container or the orchestrator does not answer |
 | `timeout` | the verb's budget ran out on the host |
-| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each; `pilot-agent-credential` (the Pilot's tool has no login on the host, the message names the `forge add` to run) and `pilot-agent-settings` (the agents' settings cannot be read), where the Pilot's session cannot start; plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
+| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each; `pilot-agent-credential` (the Pilot's tool has no login on the host, the message names the `forge add` to run), where the Pilot's session cannot start; plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
+| `agent-settings` | the agents' settings cannot be read: the Pilot's session cannot start, `agents.read` and `agents.write` cannot answer |
 | `internal` | a bug |
 
 A verb lists which of these it can return.
@@ -142,7 +143,7 @@ A verb lists which of these it can return.
 - `ok: true`: applied. A gesture sent twice answers `ok: true` with
   `data.already: true`, as today: a replay is a success, not a refusal.
 - `usage`, `unknown-verb`, `version`, `phase`, `stale`, `not-found`,
-  `refused` and the other `pilot-*` refusals: nothing was written.
+  `refused`, `agent-settings` and the other `pilot-*` refusals: nothing was written.
 - `timeout`, `connector`, `control-unreachable`, `internal`,
   `pilot-send-unconfirmed`, `pilot-start-unconfirmed` (its message says
   which: the session may have been replaced, or the brief may not have

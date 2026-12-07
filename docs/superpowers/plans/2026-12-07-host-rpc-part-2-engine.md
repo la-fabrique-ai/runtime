@@ -6,14 +6,14 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-06-host-rpc-design.md`, §5 (the console's engine), §7 step 2, §9 (tests). Part 1 (`docs/superpowers/plans/2026-12-07-host-rpc-part-1-protocol.md`, la-fabrique-ai/runtime#298) is merged first: this plan uses its `cli/lib/protocol/`, `cli/lib/rpc/` and `cli/lib/laptop/rpc-client.ts`.
 
-**Starts after:** #298 merged, and the maintainer's OK on this plan. The branch starts from `origin/main`.
+**Starts after:** #298 merged (done), and the maintainer's OK on this plan (given, with the decisions at the end). The branch starts from `origin/main`.
 
 ## Global constraints
 
 - The design is the authority. A plan step that contradicts it, or code that does not fit what a step assumes, stops the work: ask the maintainer.
 - No dependency other than `zod`; no pnpm setting loosened.
 - No change to security: no port, daemon, privilege, nftables rule or ACL. The engine reaches a host by the same SSH alias as today; only `pilot.open` forwards the agent, as `forge pilot <ticket>` does today.
-- The screen (`herdr/console/screen/`) and the engine's contract with it (`herdr/console/engine/contract.ts`) do not change, except where a task says so.
+- The screen (`herdr/console/screen/`) and the engine's contract with it (`herdr/console/engine/contract.ts`) do not change, except where a task says so (Task 4: a reply may carry `warnings`, which the screen ignores for now).
 - What the engine keeps on the laptop does not change: the console's settings, `hosts.json` of the console, what it observed on a ticket (`runtime/<host>/<ticket>.json`).
 - The old `forge` commands and `forge team` verbs stay: part 3 removes them. The Herdr bar keeps calling `forge team summary --json`.
 - Tests stay light (CLAUDE.md, "Tests"). Existing tests stay unchanged except those this plan names: `tests/console-engine.test.ts` and `tests/console-fixture.ts` are rewritten (Task 5), as §9 of the design says.
@@ -45,16 +45,17 @@ The console's `forge` setting keeps naming the executable for `briefs.push` and 
 ## Task 1: the host verbs the console still lacks
 
 **Files:**
-- Modify: `cli/lib/protocol/verbs.ts`, `cli/lib/protocol/results.ts`, `cli/lib/rpc/handlers.ts`, `cli/lib/rpc/pilot.ts` (`pilotStart`), `cli/lib/commands/agents.ts` (`agentsWrite` takes the change as an object; the `forge team agents-write` wrapper keeps parsing stdin)
+- Modify: `cli/lib/protocol/envelope.ts` (`pilot-agent-settings` renamed `agent-settings`), `cli/lib/protocol/verbs.ts`, `cli/lib/protocol/results.ts`, `cli/lib/rpc/handlers.ts`, `cli/lib/rpc/pilot.ts` (`pilotStart`, the renamed code), `cli/lib/commands/agents.ts` (`agentsWrite` takes the change as an object; the `forge team agents-write` wrapper keeps parsing stdin)
 - Modify: `docs/superpowers/specs/2026-12-06-host-rpc-design.md` (§4: the table and the notes; done in the pull request of this plan)
 - Test: `tests/protocol.test.ts`
 
 **Interfaces:**
-- `agents.read`, read, 30 s: params `{ models?: boolean }`; result: today's `forge team agents-read` line without `version` (`settings`, `credentials`, `running`, and `models` when asked). Codes: `CONTROL`, plus the one for unreadable settings (see the questions below).
+- `agents.read`, read, 30 s: params `{ models?: boolean }`; result: today's `forge team agents-read` line without `version` (`settings`, `credentials`, `running`, and `models` when asked). Codes: `CONTROL` and `agent-settings`.
+- **One code for unreadable agents' settings, `agent-settings`, everywhere**: `pilot-agent-settings` of part 1 is renamed (the protocol, the lists of `pilot.start` and `pilot.open`, the design); no client reads it yet. `pilot-agent-credential` keeps its name.
 - `agents.write`, write, 30 s: params `{ target: string, profile: { agent, model, effort } | null }`; result: the same as `agents.read` without `models`. A target or a profile that `parseTarget`/`parseProfile` refuses is `usage`. Nothing restarts a session: as today, a new setting applies to the next session.
 - `pilot.start` gains `fresh?: boolean` (and `bypassPermissions` does not come with it: the console never asks for it). `fresh` starts a new session even when one runs, as `forge pilot --fresh` does; the answer is then `{ running: false }`.
 
-- [ ] **Step 1: Write the failing tests:** `agents.read` answers the settings and the credentials; `agents.write` writes a profile and answers the new settings; an unknown target is `usage`; `pilot.start` with `fresh` replaces a running session (one `hc run` with the session up).
+- [ ] **Step 1: Write the failing tests:** `agents.read` answers the settings and the credentials, and `agent-settings` on an unreadable settings file; `agents.write` writes a profile and answers the new settings; an unknown target is `usage`; `pilot.start` with `fresh` replaces a running session (one `hc run` with the session up); the Pilot's start on unreadable settings answers `agent-settings` (the part 1 test, its expected code renamed).
 - [ ] **Step 2: Run them to see them fail** — `node --test tests/protocol.test.ts`.
 - [ ] **Step 3: Add the verbs and the handlers**, `agentsRead` and `agentsWrite` moved behind the table, not rewritten. `forge team agents-read` and `agents-write` become wrappers that print what they print today.
 - [ ] **Step 4: Run** `node --test tests/protocol.test.ts tests/agent-settings.test.ts && pnpm run check` — PASS, the older file unchanged.
@@ -80,10 +81,11 @@ export const SAYS: Partial<Record<ErrorCode | ClientCode, string>>;
 
 - The host comes from `loadHosts()` (`cli/lib/laptop/state.ts`), as `cli/forge` finds it, honouring `FORGE_HOME` (§5). An alias that is not in `hosts.json` is `Hôte inconnu.`
 - `by` is not sent: the console has no name to give yet.
-- `SAYS` holds today's sentences, now keyed by code: `UNREACHABLE` for `unreachable` and `control-unreachable`; `OUTDATED` for `host-outdated`, `unknown-verb` and `version`; `outcome_unknown`'s sentence for `outcome-unknown`, `timeout`, `connector`, `internal` and the three `pilot-*-unconfirmed`; each `pilot_*` sentence of `SEND_REFUSED`, keyed by its `pilot-*` code; and two new ones, `pilot-agent-credential` (the host's message, which names the `forge add` to run, kept after a French lead) and `pilot-agent-settings`.
+- `SAYS` holds today's sentences, now keyed by code: `UNREACHABLE` for `unreachable` and `control-unreachable`; `OUTDATED` for `host-outdated`, `unknown-verb` and `version`; `outcome_unknown`'s sentence for `outcome-unknown`, `timeout`, `connector`, `internal` and the three `pilot-*-unconfirmed`; each `pilot_*` sentence of `SEND_REFUSED`, keyed by its `pilot-*` code; and two new ones, `pilot-agent-credential` (the host's message, which names the `forge add` to run, kept after a French lead) and `agent-settings`.
 - The `CommandError` code the screen already knows stays: `outcome_unknown` for every unknown outcome, the `pilot_*` codes of `SEND_REFUSED` with `_`, `pilot_session_unverified`.
+- **Without its dependencies, the engine says what to run.** The screen starts the engine with `node`, not through `cli/forge`, so the shim's check on `node_modules` does not apply, and a missing `zod` would be a module error. `cli.ts` becomes a small entry that checks the checkout's `node_modules/zod` first (the same test as `cli/forge`), answers `{ error: { code: "dependencies", message: "… pnpm install in <checkout> …" } }` without it, and otherwise imports the engine (`engine.ts`, today's `cli.ts`) dynamically.
 
-- [ ] **Step 1: Write the failing tests** of the transport, with the fixture of Task 5's first step (a fake `ssh` on the engine's `PATH` that answers `forge rpc` from the test's files and records each request): a read that the host does not answer says `UNREACHABLE`; a write that the host does not answer says `outcome_unknown`; a host without `forge rpc` says `OUTDATED`; a `pilot-busy` refusal keeps its French sentence and its `pilot_busy` code.
+- [ ] **Step 1: Write the failing tests** of the transport and of the entry (the dependencies' check, its failure case only: a checkout without `node_modules/zod` gets the `pnpm install` sentence), with the fixture of Task 5's first step (a fake `ssh` on the engine's `PATH` that answers `forge rpc` from the test's files and records each request): a read that the host does not answer says `UNREACHABLE`; a write that the host does not answer says `outcome_unknown`; a host without `forge rpc` says `OUTDATED`; a `pilot-busy` refusal keeps its French sentence and its `pilot_busy` code.
 - [ ] **Step 2: Run them to see them fail.**
 - [ ] **Step 3: Write `rpc.ts`.**
 - [ ] **Step 4: Run** `node --test tests/console-engine.test.ts && pnpm run check`.
@@ -118,12 +120,14 @@ export const SAYS: Partial<Record<ErrorCode | ClientCode, string>>;
 - **`agents.set`**: `agents.write`. **`agents.restartPilot`**: `pilot.start` with `fresh: true`.
 - **A gesture that answers `pilot-not-told`** (the maintainer's point): a gesture leaves only what is left of its 30 s (90 s for `ticket.prepare`) to start a stopped Pilot, which can take longer. When a gesture's answer carries the warning `pilot-not-told`, the engine:
   1. calls `pilot.start` (180 s) once;
-  2. then sends the same gesture once more. It answers `already: true` and, since the channel computes `wake` from the ticket's state and not from the replay, `wake: true` while the Pilot owes the next step; the Pilot now runs, so the wake line fits in the gesture's budget.
+  2. then sends the same gesture once more. It answers `already: true` and writes nothing, and, since the channel computes `wake` from the ticket's state and not from the replay (`gestureReply`), `wake: true` while the Pilot owes the next step; the Pilot now runs, so the wake line fits in the gesture's budget.
 
-  Step 2 is needed because `pilot.start` alone starts the session on its standing instruction, which never names the ticket: without the replay, the Pilot would run but not know the human acted. The replay is safe where the channel makes it so: a Pilot's question answered again with the same text and revision, `prepare`, `spec-request`, `request-change`, `approve`, and the gestures that carry a `gesture` id answer `already: true` and write nothing. A developer's request is answered once: its replay is refused, and the engine takes that refusal as "already applied". If `pilot.start` fails, or the replay is refused or still says `pilot-not-told`, the action succeeds (the gesture is applied) and the reply carries what the screen already shows for a missed Pilot notice. Today the engine sends no gesture that wakes the Pilot except the answers; the rule is written once, for every gesture, so part 3 and the preparation gestures inherit it.
-- **Warnings** other than `pilot-not-told` (`pilot-clone-stale`, `pilot-mirror-*`) are not shown yet: the screen has no place for them (it does not change). They are dropped knowingly, and the pull request says so.
+  Step 2 is needed because `pilot.start` alone starts the session on its standing instruction, which never names the ticket. The replay is safe where the channel makes it so: a Pilot's question answered again with the same text and revision, `prepare`, `spec-request`, `request-change`, `approve`, and the gestures that carry a `gesture` id answer `already: true`. The engine never reads a refusal as "already applied": a replay that is refused, like a `pilot.start` that fails or a replay that still says `pilot-not-told`, leaves the action a success (the gesture is applied) with the missed notice in its warnings.
 
-- [ ] **Step 1: Write the failing tests:** one per write, the request the fake host received (verb and params, never an argv); a refusal of each kind where nothing was written; an unknown outcome read back once; the `pilot-not-told` sequence (one `pilot.start`, then one replay of the same gesture, then success), and its failure (still success, notice missed).
+  **No case for a developer's request.** Its answer never comes with `wake: true`: a developer's request exists only once the ticket is launched, where `pilotState` says `waiting` (`cli/lib/orchestrator/preparation.ts`), or on a ticket prepared in the terminal, which has no preparation and so no `wake`. The sequence therefore never runs for it, and the plan has no special case.
+- **Warnings are not dropped.** Every warning of a gesture's answer (`pilot-not-told` when it remains, `pilot-clone-stale`, `pilot-mirror-*`) goes back in the engine's reply, `{ data, warnings }` (`contract.ts`: `Reply<A>` gains an optional `warnings: { code: string; message: string }[]`), which the screen ignores for now. The same for the reads that carry warnings (`pilot.open`'s, through `missions.create`).
+
+- [ ] **Step 1: Write the failing tests:** one per write, the request the fake host received (verb and params, never an argv); a refusal of each kind where nothing was written; an unknown outcome read back once; the `pilot-not-told` sequence (one `pilot.start`, then one replay of the same gesture, then success), and its failure (a refused replay: still success, the warning in the reply, no third call); a warning of a gesture's answer (`pilot-clone-stale`) found in the engine's reply.
 - [ ] **Step 2: Run them to see them fail.**
 - [ ] **Step 3: Move each write.**
 - [ ] **Step 4: Run** `node --test tests/console-engine.test.ts && pnpm run check`.
@@ -152,8 +156,11 @@ export const SAYS: Partial<Record<ErrorCode | ClientCode, string>>;
   - a host not updated (no `forge rpc`: `OUTDATED`, saying to run `forge update --host`).
 - [ ] **Commit** `docs: la console passe par le protocole`.
 
-## Questions for the maintainer (in the pull request of this plan)
+## Decided with the maintainer
 
-1. **`pilot.start` gains `fresh`.** `agents.restartPilot` restarts the Pilot on no ticket (`forge pilot --fresh`), which no verb of part 1 does. The plan adds `fresh` to `pilot.start` and the design's §4 says so. The other way is a verb of its own.
-2. **The code for unreadable agents' settings on `agents.read` and `agents.write`.** Part 1 named it `pilot-agent-settings`, for the Pilot's start. The plan proposes a code for the agents' verbs: `agent-settings`, with `pilot-agent-settings` kept for the Pilot. Or reuse `pilot-agent-settings` everywhere.
-3. **The `pilot-not-told` sequence replays the gesture after `pilot.start`** (Task 4). Your note said "instead of resending the gesture": `pilot.start` alone does not tell the Pilot which ticket the human acted on. The replay answers `already` and writes nothing for the gestures that can wake the Pilot (a Pilot's question, `prepare`, `spec-request`, `request-change`, `approve`, those with a `gesture` id); a developer's request, answered once, refuses it, which the engine reads as "already applied". The other way: `pilot.start` alone, and the Pilot learns of the gesture only at the human's next one.
+1. `pilot.start` gains `fresh` (Task 1), and the design's §4 says so.
+2. One code for unreadable agents' settings, `agent-settings`, everywhere; `pilot-agent-settings` is renamed (Task 1). `pilot-agent-credential` keeps its name.
+3. After `pilot-not-told`, `pilot.start` then one replay of the gesture; a refusal is never read as "already applied" (Task 4). The developer's request needs no case: its answer never wakes the Pilot.
+4. The warnings go back in the engine's reply, and a test checks it (Task 4).
+5. Without its dependencies, the engine says to run `pnpm install` in the checkout (Task 2), with one test of that failure.
+6. The acceptance of Task 6 is the maintainer's; the pull request says what could not run here.
