@@ -6,7 +6,7 @@ import { createContext } from "../../../cli/lib/context.ts";
 import { callHost, type ClientCode } from "../../../cli/lib/laptop/rpc-client.ts";
 import { loadHosts } from "../../../cli/lib/laptop/state.ts";
 import type { ErrorCode as ProtocolCode, Warning } from "../../../cli/lib/protocol/envelope.ts";
-import type { Params, Result, VerbName } from "../../../cli/lib/protocol/verbs.ts";
+import { VERBS, type Params, type Result, type VerbName } from "../../../cli/lib/protocol/verbs.ts";
 import { type PilotSendRefusal } from "../../../cli/lib/pilot-diagnostics.ts";
 import { CommandError, type ErrorCode } from "./contract.ts";
 
@@ -38,10 +38,14 @@ export const SEND_REFUSED: Partial<Record<PilotSendRefusal, string>> = {
 const UNKNOWN_OUTCOMES = new Set<string>(["outcome-unknown", "timeout", "connector", "internal",
   "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed"]);
 
-/** The fixed sentence and the screen's code of a protocol (or client) code. `pilot`: the gesture was the Pilot's. */
-export function says(code: ProtocolCode | ClientCode, message: string, pilot = false): CommandError {
+/**
+ * The fixed sentence and the screen's code of a protocol (or client) code. `pilot`: the gesture was the
+ * Pilot's. `write`: a control that does not answer a write leaves its outcome unknown (§3).
+ */
+export function says(code: ProtocolCode | ClientCode, message: string, pilot = false, write = false): CommandError {
   const refusal = code.replaceAll("-", "_") as PilotSendRefusal;
   if (Object.hasOwn(SEND_REFUSED, refusal)) return new CommandError(SEND_REFUSED[refusal]!, refusal as ErrorCode);
+  if (code === "control-unreachable" && write) return new CommandError(UNREACHABLE, "outcome_unknown");
   if (code === "unreachable" || code === "control-unreachable") return new CommandError(UNREACHABLE);
   if (code === "host-outdated" || code === "unknown-verb" || code === "version") {
     return new CommandError("forge doit être mis à jour sur l’hôte : lancez forge update --host depuis cette machine.");
@@ -65,9 +69,9 @@ export async function call<V extends VerbName>(host: string, verb: V, params: Pa
   if (!known) throw new CommandError("Hôte inconnu.");
   const a = await callHost(createContext(), known, verb, params);
   if (!a.ok) {
-    const e = says(a.error.code, a.error.message, opts.pilot);
-    // The protocol's code travels with the error, for the engine's own decisions.
-    (e as CommandError & { protocol?: string }).protocol = a.error.code;
+    const e = says(a.error.code, a.error.message, opts.pilot, VERBS[verb].kind === "write");
+    // The protocol's code and the host's sentence travel with the error, for the engine's own decisions.
+    Object.assign(e, { protocol: a.error.code, hostMessage: a.error.message });
     throw e;
   }
   const { warnings = [], ...data } = a.data as Result<V> & { warnings?: Warning[] };
@@ -76,3 +80,5 @@ export async function call<V extends VerbName>(host: string, verb: V, params: Pa
 
 /** The protocol's code of an error thrown by `call`, if it came from an answer. */
 export const protocolCode = (e: unknown): string | undefined => (e as { protocol?: string } | null)?.protocol;
+/** The host's own sentence of an error thrown by `call`. */
+export const hostMessage = (e: unknown): string | undefined => (e as { hostMessage?: string } | null)?.hostMessage;

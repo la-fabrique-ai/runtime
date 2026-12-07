@@ -519,3 +519,22 @@ test("the detail of a ticket says what it waits for as its list does", async (t)
   assert.equal(again.data?.key, "T-3", JSON.stringify(again)); // read, not an error
   assert.deepEqual([again.data.waits, (await r.action("issues.list", {})).data[0].waits], [undefined, undefined]);
 });
+
+test("control-unreachable on a write is an outcome in doubt; on a read it stays a host that does not answer", async (t) => {
+  const r = runtime(t);
+  r.put("ticket.retry", refusal("control-unreachable"));
+  const write = await r.action("tickets.retry", { issueKey: "T-3" });
+  assert.equal(write.error.code, "outcome_unknown");
+  assert.match(write.error.message, /ne répond pas/);
+  r.put("tickets.list", refusal("control-unreachable"));
+  const read = await r.action("issues.list", {});
+  assert.equal(read.error.code, "failed");
+  assert.match(read.error.message, /ne répond pas/);
+});
+
+test("a refusal of an agents setting keeps the host's reason", async (t) => {
+  const r = runtime(t);
+  r.put("agents.write", refusal("usage", "profile: effort must be null or, for codex, one of low, medium, high, xhigh"));
+  const reply = await r.action("agents.set", { target: "T-3/qa", profile: { agent: "codex", model: null, effort: "max" } });
+  assert.equal(reply.error.message, "Forge a refusé : profile: effort must be null or, for codex, one of low, medium, high, xhigh");
+});

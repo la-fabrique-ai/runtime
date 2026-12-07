@@ -17,7 +17,7 @@ import { pilotConversation } from "../../../cli/lib/pilot-reading.ts";
 import { isConversationId } from "../../../cli/lib/pilot-transcript.ts";
 import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../cli/lib/tickets/model.ts";
 import { CommandError, type Project, type Results } from "./contract.ts";
-import { call, OUTDATED, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
+import { call, hostMessage, OUTDATED, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
 export type { TicketLine };
@@ -251,5 +251,12 @@ export async function readAgents(forge: Forge, models = true): Promise<AgentsVie
 export async function setAgents(forge: Forge, target: string, profile: AgentProfile | null): Promise<AgentsView> {
   if (!/^(pilot|dev|qa|[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}(\/(dev|qa))?)$/.test(target)) throw new CommandError("Cible inconnue.");
   if (profile !== null && !isProfile(profile)) throw new CommandError("Réglage invalide.");
-  return agentsOf(forge.host, (await call(forge.host, "agents.write", { target, profile })).data as Record<string, unknown>);
+  try {
+    return agentsOf(forge.host, (await call(forge.host, "agents.write", { target, profile })).data as Record<string, unknown>);
+  } catch (error) {
+    // A refused setting keeps the host's reason (a model name, an effort), as the Agents page always showed it.
+    const code = protocolCode(error), said = hostMessage(error);
+    if ((code === "usage" || code === "refused") && said) throw new CommandError(`Forge a refusé : ${said}`);
+    throw error;
+  }
 }

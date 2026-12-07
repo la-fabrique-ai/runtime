@@ -333,3 +333,8 @@ test("pilot.start with fresh starts a new session even when one runs", async () 
   assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.start", params: { fresh: true } })).data, { running: false });
   assert.equal(f.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ")).length, 1);
 });
+test("agents.write: a settings file that cannot be written is internal, not usage", async () => {
+  mkdirSync(join(home, "agent-forge", `agents.json.new-${process.pid}`), { recursive: true });
+  const a = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "dev", profile: { agent: "claude", model: null, effort: null } } });
+  assert.equal(a.error?.code, "internal", JSON.stringify(a));
+});
