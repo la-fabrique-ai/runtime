@@ -81,14 +81,15 @@
       become: false
       run_once: true
 
-    - name: Unpack HEAD on the controller
-      ansible.builtin.unarchive:
-        src: "{{ forge_users_scratch.path }}/head.tar.gz"
-        dest: "{{ forge_users_scratch.path }}/tree"
-        remote_src: true
+    # Not the unarchive module: it wants GNU tar, and a macOS controller has
+    # bsdtar only. Plain `tar -xzf` reads git's archive with either.
+    - name: Unpack HEAD on the controller  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: tar -C "{{ forge_users_scratch.path }}/tree" -xzf "{{ forge_users_scratch.path }}/head.tar.gz"
       delegate_to: localhost
       become: false
       run_once: true
+      changed_when: true
 
     # The host never runs a package manager: the release is root-owned, and
     # root must not run one. The controller, where pnpm and its supply-chain
@@ -118,9 +119,14 @@
       run_once: true
       changed_when: true
 
+    # COPYFILE_DISABLE and --no-xattrs: on a macOS controller bsdtar would
+    # otherwise add AppleDouble `._*` files and extended attributes, which the
+    # host's GNU tar unpacks as stray files and warnings. Both are no-ops on Linux.
     - name: Archive the release on the controller  # noqa: command-instead-of-module
       ansible.builtin.command:
-        cmd: tar -C "{{ forge_users_scratch.path }}/tree" -czf "{{ forge_users_scratch.path }}/forge.tar.gz" .
+        cmd: tar --no-xattrs -C "{{ forge_users_scratch.path }}/tree" -czf "{{ forge_users_scratch.path }}/forge.tar.gz" .
+      environment:
+        COPYFILE_DISABLE: "1"
       delegate_to: localhost
       become: false
       run_once: true
