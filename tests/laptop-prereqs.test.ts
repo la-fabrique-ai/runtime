@@ -182,3 +182,14 @@ test("allPrerequisites never connects to GitHub", async () => {
   await allPrerequisites(ctx, "lima", "darwin");
   assert.ok(!ctx.calls.some((c) => c[0] === "ssh" && c.some((a) => /git@github\.com/.test(a))), JSON.stringify(ctx.calls));
 });
+
+// forge needs its dependencies on the dev machine: pnpm installs them (host RPC, part 0).
+test("allPrerequisites: a machine without pnpm is told how to get it", async () => {
+  const list = await allPrerequisites(fakeContext({ rules: [{ match: "pnpm --version", code: 127 }, ...ALL] }), "lima", "darwin");
+  const pnpm = list.find((p) => p.id === "pnpm");
+  assert.ok(pnpm, JSON.stringify(list.map((p) => p.id)));
+  assert.equal(pnpm.state, "missing");
+  assert.equal(pnpm.required, true);
+  assert.equal(pnpm.brew, "pnpm");
+  assert.equal(pnpm.manual, "corepack enable pnpm (it comes with Node), or https://pnpm.io/installation");
+});
