@@ -1768,38 +1768,54 @@ function stageName(stage: Stage): string {
   return STAGES.find(([key]) => key === stage)?.[1] ?? stage;
 }
 
-// What the engine may take (its report 6g, herdr/console/engine/forge.ts and engine.ts). Change them with the engine.
-/** One forge command: `run()` caps each at 30 s. */
-const FORGE_COMMAND = 30_000;
-/** The inventory of hosts (`forge team summary`): 60 s; the engine also runs it to pick the host when none is named. */
-const FORGE_INVENTORY = 60_000;
-/** Handing a ticket to Pilot (`forge pilot`): 180 s. */
-const FORGE_PILOT = 180_000;
-/** A message to Pilot (`forge pilot send`): 300 s, with hc's draft wait, startup retries and identity checks. */
-const FORGE_PILOT_SEND = 300_000;
-/** Reading a mission (`show()`): the ticket, then the team: two forge commands, 60 s. */
-const MISSION_READ = 2 * FORGE_COMMAND;
-/** An answer: the mission, forge answer, the mission again: 150 s (after a timed-out answer, one re-read instead). */
-const ANSWER = MISSION_READ + FORGE_COMMAND + MISSION_READ;
-/** Depositing a folder as a brief set (`forge briefs push`): 180 s (engine report 9). */
-const BRIEF_PUSH = 180_000;
+// What the engine may take (herdr/console/engine/forge.ts and engine.ts). Change them with the engine.
+// Each call of the protocol waits its verb's budget (VERBS, cli/lib/protocol/verbs.ts) plus SSH_MARGIN_MS
+// (cli/lib/laptop/rpc-client.ts). The screen cannot import them (it is installed as one file), so they are
+// written here as the engine composes them; tests/console-screen.test.ts recomputes each maximum from VERBS and
+// SSH_MARGIN_MS and fails if a delay below is under it.
+/** SSH_MARGIN_MS: what a client adds to a verb's budget. */
+const SSH_MARGIN = 15_000;
+/** One call of a verb of that budget. */
+const callOf = (budget: number) => budget + SSH_MARGIN;
+/** A read (tickets.list, ticket.read, status, brief.read, pilot.messages, agents.read): 30 s. */
+const READ = callOf(30_000);
+/** A gesture (ticket.*, request.answer) and agents.write: 30 s. */
+const GESTURE = callOf(30_000);
+/** pilot.start and pilot.open: 180 s. pilot.send: 300 s, with hc's draft wait, startup retries and identity checks. */
+const PILOT_START = callOf(180_000);
+const PILOT_OPEN = callOf(180_000);
+const PILOT_SEND = callOf(300_000);
+/** Finding the host when none is named: `status` on every host of hosts.json, at once. */
+const DISCOVERY = READ;
+/** Reading a mission (`show()`): the ticket, then the team. */
+const MISSION_READ = 2 * READ;
+/**
+ * An answer: the ticket, the mission, the gesture; when its answer says pilot-not-told, pilot.start and the
+ * gesture once more; then the mission again. Only the answers count this sequence: the channel answers retry and
+ * cancel with `wake: false`, so it never runs for them (the test checks the channel says so). The day another
+ * gesture wakes the Pilot, add PILOT_START + GESTURE to its delay.
+ */
+const ANSWER = READ + MISSION_READ + GESTURE + PILOT_START + GESTURE + MISSION_READ;
+/** Depositing a folder as a brief set: `forge briefs push` (180 s), then, after an ambiguous exit 1, one read of the set. */
+const BRIEF_PUSH = 180_000 + READ;
 /** What the screen adds on top: starting the engine's process, parsing, a slow machine. */
 const MARGIN = 15_000;
 
 /**
  * How long the screen waits for the engine, by action: beyond what the engine may legitimately take for it, so a
- * timeout never cuts an action in its normal time. Without a host alias the engine first runs the inventory.
+ * timeout never cuts an action in its normal time. Without a host alias the engine first finds the host.
  */
 export function engineTimeout(action: Action, withAlias = true): number {
-  const pick = withAlias || action === "projects.list" ? 0 : FORGE_INVENTORY;
-  if (action === "missions.create") return pick + FORGE_PILOT + MISSION_READ + MARGIN; // 240 s with an alias
-  if (action === "agents.restartPilot") return pick + FORGE_PILOT + MARGIN; // 195 s with an alias
-  if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 180 s with an alias
-  if (action === "pilot.send") return pick + FORGE_PILOT_SEND + MARGIN; // 300 s with an alias
-  if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 150 s
-  if (action === "projects.list") return FORGE_INVENTORY + MARGIN; // 60 s
-  if (action === "missions.show") return pick + MISSION_READ + MARGIN; // 60 s
-  return pick + FORGE_COMMAND + MARGIN; // a list, an issue, a retry: one forge command, 30 s
+  const pick = withAlias || action === "projects.list" ? 0 : DISCOVERY;
+  if (action === "missions.create") return pick + PILOT_OPEN + MISSION_READ + MARGIN; // 285 s with an alias
+  if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
+  if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
+  if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
+  if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
+  if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
+  if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
 /**

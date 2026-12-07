@@ -285,14 +285,36 @@ test("when the team could not be read, the page says so instead of showing that 
   assert.equal(nobodyAtWork(undefined), "Aucun exécuteur au travail");
 });
 
-test("every engine call waits longer than the engine may take for it, and an unknown outcome is never a refusal", () => {
-  assert.equal(engineTimeout("missions.show"), 75_000); // ticket and team: 60 s
-  assert.equal(engineTimeout("missions.show", false), 135_000); // without an alias the engine runs the inventory first
-  assert.equal(engineTimeout("requests.answer"), 165_000); // 150 s with an alias
-  assert.equal(engineTimeout("requests.answer", false), 225_000); // 210 s without
-  assert.equal(engineTimeout("missions.create"), 255_000); // 240 s
-  assert.equal(engineTimeout("projects.list", false), 75_000); // 60 s, whatever the alias
-  assert.equal(engineTimeout("issues.list"), 45_000); // 30 s
+// What the engine may take for each action, recomputed from the protocol's budgets (VERBS) and the client's SSH
+// margin, call by call as herdr/console/engine/forge.ts and engine.ts make them.
+test("no delay of the screen is under what the engine may take for the action, the Pilot's start included for an answer", async () => {
+  const { VERBS } = await import("../cli/lib/protocol/verbs.ts");
+  const { SSH_MARGIN_MS } = await import("../cli/lib/laptop/rpc-client.ts");
+  const c = (verb: keyof typeof VERBS) => VERBS[verb].budgetMs + SSH_MARGIN_MS;
+  const mission = c("ticket.read") + c("status");
+  // An answer: the ticket, the mission, the gesture, then pilot.start and the gesture again (pilot-not-told), the mission.
+  const answer = c("ticket.read") + mission + c("request.answer") + c("pilot.start") + c("request.answer") + mission;
+  const engine: Record<string, number> = {
+    "projects.list": c("status"), "issues.list": c("tickets.list"), "missions.list": c("tickets.list"), "issues.show": c("ticket.read"),
+    "missions.show": mission, "develop.start": mission, "missions.create": c("pilot.open") + mission,
+    "requests.answer": answer, "questions.reply": answer, "questions.validate": answer,
+    "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"),
+    "pilot.messages": c("pilot.messages"), "pilot.send": c("pilot.send"), "agents.restartPilot": c("pilot.start"),
+    "agents.read": c("agents.read"), "agents.set": c("agents.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
+  };
+  for (const [action, max] of Object.entries(engine)) {
+    assert.ok(engineTimeout(action) > max, `${action}: the screen waits ${engineTimeout(action)} ms, the engine may take ${max}`);
+    if (action !== "projects.list") assert.ok(engineTimeout(action, false) > max + c("status"), `${action} without an alias`);
+  }
+  // Retry and cancel count no Pilot's start: the channel answers them `wake: false`, so pilot-not-told never comes.
+  // When one of them wakes the Pilot, this fails: give it the answers' sequence, here and in the screen.
+  const { readFileSync } = await import("node:fs");
+  const channel = readFileSync(new URL("../cli/lib/orchestrator/channel.ts", import.meta.url), "utf8");
+  assert.match(channel, /return \{ ok: true, already: t\.status === "cancelled", phase, wake: false \};/, "cancel's reply");
+  assert.match(channel, /return \{ ok: true, cleared, already: cleared === 0, phase, wake: false \};/, "retry's reply");
+});
+
+test("an unknown outcome is never a refusal", () => {
   assert.equal(gestureOutcome({ error: { code: "outcome_unknown", message: "Forge n’a pas confirmé l’action à temps. Vérifiez le ticket avant de réessayer." } }), "unknown");
   assert.equal(gestureOutcome({ error: { code: "failed", message: TIMED_OUT } }), "unknown"); // the screen stopped waiting
   assert.equal(gestureOutcome({ error: { code: "failed", message: "Réponse vide." } }), "refused");
@@ -549,13 +571,10 @@ test("the + menu offers the project's tickets not handed to Pilot yet, and nothi
   assert.deepEqual(pilotMenu([]), []);
 });
 
-test("a brief deposit says the set, a timeout as not known yet, a refusal as a refusal; its timeout covers forge", () => {
+test("a brief deposit says the set, a timeout as not known yet, a refusal as a refusal", () => {
   assert.deepEqual(briefOutcome({ data: { host: "forge-local", set: "maquettes" } }), { kind: "done", text: "Jeu de briefs « maquettes » déposé sur forge-local." });
   assert.equal(briefOutcome({ error: { code: "outcome_unknown", message: "Vérifiez le jeu." } }).kind, "unknown");
   assert.equal(briefOutcome({ error: { code: "failed", message: "Dossier introuvable." } }).kind, "refused");
-  assert.equal(engineTimeout("briefs.push"), 195_000); // 180 s with an alias
-  assert.equal(engineTimeout("briefs.push", false), 255_000); // 240 s without
-  assert.equal(engineTimeout("briefs.list"), 45_000); // 30 s
 });
 
 test("a deposit whose Pilot notice forge could not confirm is a deposit, with a line asking to tell Pilot", () => {
@@ -645,11 +664,6 @@ test("a message is offered to the engine only on a fresh accepts: true of the se
   // Forge decides on accepts, the status included: Pilot at rest after a turn (done) takes a message too.
   for (const session of ["idle", "working", "done"]) assert.deepEqual(sendDecision(reading(session, { accepts: true }), "forge-local"), { send: true, why: "" });
   assert.equal(sendDecision(reading("idle", { accepts: true }), "ai-dev").send, false); // another host's reading
-});
-
-test("the screen waits longer than the engine for pilot.send", () => {
-  assert.equal(engineTimeout("pilot.send"), 315_000); // 300 s with an alias, hc's draft wait included
-  assert.equal(engineTimeout("pilot.send", false), 375_000); // 60 s more to discover the host
 });
 
 test("a sent message is sent; a clear refusal keeps the engine's words; an unconfirmed one is neither sent nor refused", () => {
