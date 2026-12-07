@@ -793,7 +793,63 @@ export function resolvePending(messages: readonly ChatMessage[], pending: readon
   return { shown: [...messages, ...left.map((one) => ({ who: "human" as const, at: "", text: one.text, pending: true as const }))], pending: left, unconfirmed };
 }
 
-/** "à l'instant", "il y a 2 min", else the hour. */
+/** A silence this long between two messages gets a time separator, as a change of day does. */
+const SEPARATOR_GAP = 30 * 60_000;
+const DAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+
+/**
+ * The time separator above a message of the chat, "" for none: before the first message, at a change of day, and after
+ * a silence of SEPARATOR_GAP. Today: "15:05"; yesterday: "Hier 09:12"; before: "lun. 2 nov. 18:30" (the year added when
+ * it is another one). By this machine's clock, as the hours of the chat. A message without a readable time gets none.
+ */
+export function timeSeparator(previous: string | undefined, at: string, now: number): string {
+  const time = Date.parse(at);
+  if (!Number.isFinite(time)) return "";
+  const day = (ms: number) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const before = previous === undefined ? NaN : Date.parse(previous);
+  if (Number.isFinite(before) && day(before) === day(time) && time - before < SEPARATOR_GAP) return "";
+  const date = new Date(time);
+  const days = Math.round((day(now) - day(time)) / 86_400_000);
+  if (days === 0) return hour(at);
+  if (days === 1) return `Hier ${hour(at)}`;
+  const year = date.getFullYear() === new Date(now).getFullYear() ? "" : ` ${date.getFullYear()}`;
+  return `${DAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}${year} ${hour(at)}`;
+}
+
+/**
+ * What the chat's thread holds, in order: the history note when the reading was cut, then each message, a time
+ * separator before those that get one. One entry is one child of the thread: the thread scrolls to an entry by its place.
+ */
+export function threadEntries(messages: readonly ChatMessage[], truncated: boolean | undefined, now: number):
+  ({ kind: "note"; text: string } | { kind: "separator"; text: string } | { kind: "message"; message: ChatMessage; index: number })[] {
+  const entries: ReturnType<typeof threadEntries> = [];
+  if (historyNote(truncated)) entries.push({ kind: "note", text: historyNote(truncated) });
+  let previous: string | undefined;
+  messages.forEach((message, index) => {
+    if (!message.pending) {
+      const text = timeSeparator(previous, message.at, now);
+      if (text) entries.push({ kind: "separator", text });
+      if (Number.isFinite(Date.parse(message.at))) previous = message.at;
+    }
+    entries.push({ kind: "message", message, index });
+  });
+  return entries;
+}
+
+/** How far up (px, a guess from the wheel) the operator must have gone for the chat to stop following its end. */
+const AWAY_PX = 60;
+
+/**
+ * How far the operator has scrolled up from the chat's end, guessed from the wheel (a scroll handle does not say where
+ * it is): a wheel up adds, a wheel down takes away, never under 0. Past the top of the thread the guess runs ahead:
+ * the button to the last message sets it right.
+ */
+export function scrolledAway(away: number, deltaY: number): number {
+  return Math.max(0, away + deltaY);
+}
+
+/** "à l’instant", "il y a 2 min", else the hour. */
 export function relativeTime(at: string, now: number): string {
   const minutes = Math.floor((now - Date.parse(at)) / 60_000);
   if (!Number.isFinite(minutes)) return "";
@@ -2048,6 +2104,8 @@ export default class Console extends View {
   pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[] } | null = null;
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
+  /** How far up from the chat's end the operator has scrolled, a guess in px (`scrolledAway`); 0: the chat follows its end. */
+  chatAway = 0;
   /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
   chatWidth = 0;
   /** What the operator sent from here and no reading has given back yet. */
@@ -3755,18 +3813,26 @@ export default class Console extends View {
     const line = sessionLine(this.pilotTalk?.session);
     const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
-    const items = messages.map((message, index) => message.pending
+    const centred = (text: string) => h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(text));
+    const items = threadEntries(messages, this.pilotTalk?.truncated, now).map((entry) => { if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
       ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
-      : message.who === "forge" ? h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(message.text))
-      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${index}`, message.text)));
-    const state = chatState(this.pilotTalk !== null, items.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
+      : message.who === "forge" ? centred(message.text)
+      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${index}`, message.text)); });
+    const state = chatState(this.pilotTalk !== null, messages.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
+    const reading = this.chatAway > AWAY_PX && state === "messages";
     return v_flex().id("console-pilot-chat").size_full().bg("#1B1F2B").text_color("#E6E9F0").text_size(14)
-      .child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
+      .child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
+        // The chat follows its end until the operator scrolls up; drawn again only when the button comes or goes.
+        .on_scroll_wheel((event, cx) => {
+          const was = this.chatAway > AWAY_PX;
+          this.chatAway = scrolledAway(this.chatAway, event.delta.y);
+          if (was !== this.chatAway > AWAY_PX) cx.notify();
+        })
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
         .on_size_change((size, cx) => { const width = Math.round(size.width); if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); } })
         .children(state === "messages"
-          ? [...(historyNote(this.pilotTalk?.truncated) ? [h_flex().justify_center().child(div().text_size(12.5).text_color("#6F7689").child(historyNote(true)))] : []), ...items]
+          ? items
           // Pilot waits for an answer in its terminal and no history could be verified: said in the card, no invitation to write.
           : state === "blocked"
             ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
@@ -3780,6 +3846,10 @@ export default class Console extends View {
               .child(div().text_size(17).font_semibold().text_color("#ffffff").child("Écrivez à Pilote pour commencer"))
               .child(div().max_w(460).text_size(14).text_color("#8C93A6").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
             : [div().text_size(14).text_color("#8C93A6").child(this.conversationError || "Lecture de la conversation…")]))
+        // Back to the last message, while the operator reads older ones.
+        .when(reading, (el) => el.child(h_flex().id("pilot-chat-newest").absolute().bottom(12).right(28).w(36).h(36).rounded_full().border_1().border_color("#3A4180").bg("#2A2F55")
+          .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
+          .on_click((_event, cx) => { this.toNewest(); cx.notify(); }).child("↓"))))
       .child(v_flex().px(12).pb(10)
         .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
           .child(div().flex_1().min_w_0().child(line.text))
@@ -4030,7 +4100,8 @@ export default class Console extends View {
         const resolved = resolvePending(reply.data.messages, this.pendingOf(this.pilotTalk), Date.now());
         this.pendingSends = resolved.pending;
         if (resolved.unconfirmed.length) this.requestError = `Votre message « ${resolved.unconfirmed[0]!.slice(0, 60)} » n’a pas pu être confirmé dans la conversation : vérifiez en mode Terminal.`;
-        if (reply.data.messages.length > before) this.chatScroll?.scroll_to_item(reply.data.messages.length - 1);
+        // New messages bring the end on screen, unless the operator is reading older ones.
+        if (reply.data.messages.length > before && this.chatAway <= AWAY_PX) this.toNewest();
       } else if (this.part === "pilot-chat") this.setFallback(host, true); // never an empty page: the terminal and the prompt
       this.syncFields();
       cx.notify();
@@ -4641,7 +4712,7 @@ export default class Console extends View {
             if (this.part === "pilot-chat") {
               // Shown at once as a pending bubble, until a reading gives it back; then read at once.
               this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
-              this.chatScroll?.scroll_to_item((this.pilotTalk?.messages.length ?? 0) + this.pendingSends.length - 1);
+              this.toNewest();
               this.pollEvery = 1;
               this.readPilot(cx, true);
             }
@@ -5140,6 +5211,14 @@ export default class Console extends View {
         .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(time ? `Pilote · ${time}` : "Pilote"))
         .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#2A2F40").bg("#161923")
           .text_size(15.5).text_color("#E6E9F0").child(body))));
+  }
+
+  /** The chat's last entry on screen, and the chat follows its end again. */
+  toNewest() {
+    this.chatAway = 0;
+    const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
+    const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now()).length;
+    if (count > 0) this.chatScroll?.scroll_to_item(count - 1);
   }
 
   /**

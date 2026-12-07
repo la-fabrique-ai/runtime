@@ -22,7 +22,10 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, ...rest } = await import(screen) as {
+  timeSeparator: (previous: string | undefined, at: string, now: number) => string;
+  threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number) => { kind: string; text?: string; index?: number }[];
+  scrolledAway: (away: number, deltaY: number) => number;
   splitBlocks: (text: string) => ({ kind: string; text?: string; lang?: string; head?: string[]; align?: string[]; rows?: string[][] })[];
   tableCells: (line: string) => string[];
   codeMarkdown: (text: string) => string;
@@ -656,6 +659,32 @@ test("a table's columns fill its width, follow their content, and never go under
   assert.deepEqual(columnWidths(100, [["a", "b", "c"]], 3), [64, 64, 64]); // narrower than its floors: the floors
   assert.equal(replyWidth(1086), 668);
   assert.equal(replyWidth(0), replyWidth(900)); // before the first layout
+});
+
+test("a time separator opens the chat, each day and each long silence, by this machine's clock", () => {
+  const at = (day: number, hours: number, minutes: number) => new Date(2026, 11, day, hours, minutes).toISOString();
+  const now = new Date(2026, 11, 7, 16, 0).getTime();
+  assert.equal(timeSeparator(undefined, at(7, 15, 5), now), "15:05");
+  assert.equal(timeSeparator(at(7, 15, 5), at(7, 15, 20), now), ""); // the same exchange
+  assert.equal(timeSeparator(at(7, 15, 5), at(7, 15, 40), now), "15:40"); // a silence
+  assert.equal(timeSeparator(at(6, 23, 55), at(7, 0, 5), now), "00:05"); // another day, ten minutes later
+  assert.equal(timeSeparator(undefined, at(6, 9, 12), now), "Hier 09:12");
+  assert.equal(timeSeparator(undefined, at(2, 18, 30), now), "mer. 2 déc. 18:30");
+  assert.equal(timeSeparator(undefined, new Date(2025, 10, 3, 8, 0).toISOString(), now), "lun. 3 nov. 2025 08:00");
+  assert.equal(timeSeparator(undefined, "", now), "");
+  // The thread: the history note first, a separator before the messages that get one, none for a pending bubble.
+  const entries = threadEntries([
+    { who: "pilot", at: at(7, 15, 5), text: "a" }, { who: "human", at: at(7, 15, 6), text: "b" },
+    { who: "pilot", at: at(7, 15, 50), text: "c" }, { who: "human", at: "", text: "d", pending: true },
+  ], true, now);
+  assert.deepEqual(entries.map((entry) => entry.kind === "message" ? entry.index : entry.text),
+    ["L’historique plus ancien n’est pas affiché.", "15:05", 0, 1, "15:50", 2, 3]);
+});
+
+test("the chat stops following its end once the operator scrolls up, and follows again at the end", () => {
+  assert.equal(scrolledAway(0, 120), 120);
+  assert.equal(scrolledAway(120, -50), 70);
+  assert.equal(scrolledAway(70, -500), 0); // never under the end
 });
 
 test("an empty conversation shows a quiet invitation to write, not a blank card", () => {
