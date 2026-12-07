@@ -21,8 +21,8 @@ if [ -S "$HERDR_APP_HOME/herdr-app.sock" ] && "$app" do layout.switch '{"name":"
   echo "The console was already open: shown on its Pilot."
   exit 0
 fi
-# While the console is open, `forge sync --watch` runs for each installed host
-# (`forge hosts --json`), so a pull request merged on GitHub moves its ticket
+# While the console is open, `forge sync --watch 1` runs for each installed host
+# (`forge hosts --json`), a pass a minute, so a pull request merged on GitHub moves its ticket
 # without a manual sync. It inherits this shell's SSH agent; its output goes to
 # sync-<host>.log of the installation, and it stops when the app closes.
 forge="$(cd "$(dirname "$0")/../.." && pwd)/cli/forge"
@@ -31,7 +31,7 @@ for host in $("$forge" hosts --json 2>/dev/null | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
     try { for (const h of JSON.parse(s).hosts) if (/^[A-Za-z0-9._-]+$/.test(h.host)) console.log(h.host); } catch {}
   });' || true); do
-  "$forge" sync --watch --host "$host" >>"$install/sync-$host.log" 2>&1 &
+  "$forge" sync --watch 1 --host "$host" >>"$install/sync-$host.log" 2>&1 &
   pids="$pids $!"
 done
 stop_sync() { [ -z "$pids" ] || kill $pids 2>/dev/null || true; }

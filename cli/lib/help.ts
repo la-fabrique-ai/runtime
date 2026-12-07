@@ -10,8 +10,10 @@ Start
   init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
                                     its size, the install, the project, the team, the first brief; run again,
                                     it resumes at the first step not done (--json: each step's state)
-  start [--host <name>]             Back to your forge after closing everything: start the VM if it is stopped,
+  start [--fresh [--bypass-permissions]] [--host <name>]
+                                    Back to your forge after closing everything: start the VM if it is stopped,
                                     bring the team up if it is not, start the Pilot, open the console on it
+                                    (--fresh: the Pilot in a new session even if one runs)
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
@@ -35,10 +37,11 @@ Work
                                     without one, the briefs folder forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
-  pilot [<ticket>] [--fresh] [--host <name>]
+  pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session); without a ticket, start the Pilot on none
-                                    when its session is not running
+                                    when its session is not running; --bypass-permissions: the new session
+                                    runs without auto mode's checker, until its next restart
   pilot send [--conversation <uuid>] [--host <name>]  Send chat text from stdin, optionally only to the named Pilot conversation
   pilot messages [--json] [--host <name>]
                                     Read the current Pilot session and its recent messages

@@ -21,12 +21,15 @@ import { cloneDir } from "../project-provision.ts";
 import { isTicketId } from "../tickets/model.ts";
 import { refreshOriginMirror } from "./team.ts";
 
-const USAGE = "usage: forge pilot [<ticket>] [--fresh] [--host <name>]";
+const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
 // Le code d'un forge pilot sans ticket quand une session tourne déjà : la
 // machine de dev propose alors les tickets.
 export const PILOT_RUNNING = 3;
 
-export type PilotOptions = { host?: string; fresh?: boolean; brief?: string };
+export type PilotOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; brief?: string };
+
+const freshArgs = (opts: PilotOptions): string[] =>
+  opts.fresh ? ["--fresh", ...(opts.bypassPermissions ? ["--bypass-permissions"] : [])] : [];
 
 // Un brief nommé par forge init : <jeu>/<chemin>, vérifié avant d'être tapé.
 function briefArg(brief: string): string {
@@ -58,7 +61,7 @@ export async function pilotStartupCommand(ctx: Context, host: LaptopHost, args: 
 export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);
   if (args.length === 0) {
-    const argv = await pilotStartupCommand(ctx, host, [...(opts.fresh ? ["--fresh"] : []),
+    const argv = await pilotStartupCommand(ctx, host, [...freshArgs(opts),
       ...(opts.brief !== undefined ? ["--brief", briefArg(opts.brief)] : [])]);
     const code = await remoteAttach(ctx, host, argv);
     if (code === 255) { ctx.err(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`); return 2; }
@@ -68,7 +71,7 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
     ? await pickTicketOr2(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
     : ticketArg(args);
   if (id === null) return 2;
-  return remoteAttachForwarding(ctx, host, await pilotStartupCommand(ctx, host, [id, ...(opts.fresh ? ["--fresh"] : [])]));
+  return remoteAttachForwarding(ctx, host, await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]));
 }
 
 // The operator's chat draft crosses SSH on stdin. The transcript projects only
@@ -186,7 +189,7 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
   await refreshPilotClones(ctx, Object.keys(project.repositories));
   let session;
   try {
-    session = await ensurePilot(ctx, { fresh: opts.fresh, expiresAt, confirmRunning: onlyStart });
+    session = await ensurePilot(ctx, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions, expiresAt, confirmRunning: onlyStart });
   } catch (error) {
     if (!(error instanceof SessionStartUnconfirmed)) throw error;
     const retry = id ? "opening the ticket again" : "trying again";
@@ -210,6 +213,9 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
         : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
       return 2;
     }
+  }
+  if (session === "started" && opts.bypassPermissions) {
+    ctx.err("WARNING: the Pilot runs without permission checks (bypassPermissions) until its next restart; forge pilot --fresh puts it back in auto mode.");
   }
   if (id) ctx.out(`The Pilot is on ${id}: talk to it in its terminal (its Herdr App machine).`);
   else ctx.out(session === "started"

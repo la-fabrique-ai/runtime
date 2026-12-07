@@ -97,8 +97,12 @@ export function pilotRunning(ctx: Context, expiresAt?: number): Promise<boolean>
 
 // La session du Pilote, lancée si elle ne tourne pas (jamais lancée, sortie,
 // perdue après un redémarrage de l'hôte) ou si `fresh` le demande (un contexte
-// vidé entre deux tickets, décision 9).
-export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; expiresAt?: number; confirmRunning?: boolean } = {}): Promise<"started" | "running"> {
+// vidé entre deux tickets, décision 9). `bypassPermissions` ne vaut qu'avec
+// `fresh` : la nouvelle session tourne sans le vérificateur du mode auto, le geste
+// de l'humain quand ce vérificateur ne répond plus ; un redémarrage suivant
+// (forge team up, forge pilot) la remet en auto.
+export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassPermissions?: boolean; expiresAt?: number; confirmRunning?: boolean } = {}): Promise<"started" | "running"> {
+  if (opts.bypassPermissions && !opts.fresh) throw new ForgeError("--bypass-permissions only goes with --fresh: the mode is chosen when the session starts");
   const budget = opts.fresh || opts.expiresAt !== undefined
     ? startupBudget(ctx, opts.expiresAt)
     : undefined;
@@ -108,7 +112,7 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; expires
   budget?.remaining();
   return withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
-    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: "auto" });
+    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto" });
     return "started";
   }, budget === undefined);
 }

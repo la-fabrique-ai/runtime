@@ -829,7 +829,7 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<Chann
 // (`stopped`). Sinon, un commentaire de l'orchestrateur (`noted`). Un ticket
 // `done` ou `cancelled` : rien (`ignored`). Renvoyé avec le même numéro, rien
 // de neuf : la même issue.
-async function briefChanged(d: ChannelDeps, id: string, change: unknown, paths: unknown): Promise<ChannelReply> {
+export async function briefChanged(d: Pick<ChannelDeps, "tickets" | "log">, id: string, change: unknown, paths: unknown): Promise<ChannelReply> {
   if (typeof change !== "number" || !Number.isSafeInteger(change) || change < 1) throw new ChannelError("brief-changed: change must be a change number");
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > BRIEFS_MAX || !paths.every((p) => splitStorePath(p) !== null)) {
     throw new ChannelError(`brief-changed: paths must be a list of 1 to ${BRIEFS_MAX} brief paths`);

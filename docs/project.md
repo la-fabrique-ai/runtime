@@ -393,6 +393,41 @@ the first refusal. A 409 means the first task of that command was deleted:
 remove its file from `.studio-exports/` to create a new one. Keep
 `.studio-exports/` in the same backup as the ticket files.
 
+#### Sub-tasks appear under the task
+
+Each sub-task of a ticket linked to a Studio task, imported or exported,
+becomes a `soustache` of that task while the ticket is open
+([design](superpowers/specs/2026-12-07-studio-subtasks-design.md)). Its title
+is the sub-task id followed by its one-line title (`T-6.1 · …`), its
+description the sub-task text, through the same secret filter as the
+comments; a fix starts with the sub-task it corrects and is a `bug`. Fixes
+added by QA or review appear the same way. Sub-tasks of a ticket already
+`done` or `cancelled` when the bridge first sees it stay local.
+
+| Forge sub-task | Studio category |
+| --- | --- |
+| `ready` | `todo` |
+| `in-dev` | `in_progress` |
+| `done`, `cancelled` | `done` |
+
+As for the task, the category only moves forward, to the first status of the
+category in backlog order: a sub-task sent back `ready` after a question
+stays `in_progress`. A refused transition (403, 409 or 422) is reported and
+not tried again until the sub-task asks for a further category. A sub-task
+cancelled after it reached the Studio is closed there with one comment,
+`Annulée dans forge`. Nothing written in the Studio on a `soustache` comes
+back to forge.
+
+The bridge never writes the sub-task files: the Studio identity of each
+sub-task and its creation command in flight (with its `Idempotency-Key`)
+live in the ticket's publication journal. After a lost answer the same
+command goes again; after a lost journal the bridge adopts the task's
+children whose title starts with the sub-task id instead of creating them
+again, so keep that prefix when renaming one. A deleted `soustache` is
+reported and not recreated: a 409 on its creation means its key is spent.
+Problems appear in `forge tickets` with code `studio-import`, and a failing
+ticket is retried after 20 seconds, doubling up to one hour.
+
 ### Executors have a `.env`
 
 `"env": "<path on the host>"` on `project.executors` names a dotenv file;

@@ -1,6 +1,23 @@
 // L’identité d’une tâche du Studio reste la même lorsque sa clé lisible change.
 export type StudioSource = { origin: string; id: string; backlog: string; key: string };
-export type StudioSettings = { origin: string; backlog: string; epic: string; repository: string; credential: string };
+export type StudioSettings = { origin: string; backlog: string; epic: string; repository: string; credential: string; briefs?: BriefsStudio };
+// Un dossier des spécifications du backlog (son chemin de titres, "" pour la
+// racine) tenu au pas d'un jeu de briefs.
+export type BriefsStudio = { folder: string; set: string };
+
+export function parseBriefsStudio(raw: unknown, at: string): BriefsStudio {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || Object.keys(raw).some(k => !["folder", "set"].includes(k))) {
+    throw new Error(`${at} must contain folder and set`);
+  }
+  const { folder, set } = raw as Record<string, unknown>;
+  if (typeof folder !== "string" || folder.length > 1000 || /[\x00-\x1f\x7f]/.test(folder)) {
+    throw new Error(`${at}.folder must be a path of titles in the backlog's specifications, such as "Brief" ("" for the root)`);
+  }
+  if (typeof set !== "string" || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(set) || set.length > 64) {
+    throw new Error(`${at}.set must be a brief set name (lower-case words and dashes)`);
+  }
+  return { folder: folder.split("/").map(s => s.trim()).filter(s => s !== "").join("/"), set };
+}
 
 export const studioId = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
@@ -19,7 +36,7 @@ export function studioOrigin(raw: unknown): string | null {
 export function parseStudioSettings(raw: unknown, at: string): StudioSettings {
   // Une valeur collée à la place du chemin peut être le jeton lui-même.
   if (typeof raw !== "object" || raw === null || Array.isArray(raw) ||
-      Object.keys(raw).some(k => !["origin", "backlog", "epic", "repository", "credential"].includes(k))) {
+      Object.keys(raw).some(k => !["origin", "backlog", "epic", "repository", "credential", "briefs"].includes(k))) {
     throw new Error(`${at} must contain origin, backlog, epic, repository and credential`);
   }
   const { origin: url, backlog, epic, repository, credential } = raw as Record<string, unknown>;
@@ -31,5 +48,9 @@ export function parseStudioSettings(raw: unknown, at: string): StudioSettings {
   if (typeof credential !== "string" || !/^(?:~\/|\/).+/.test(credential) || /[\x00-\x1f\x7f]/.test(credential)) {
     throw new Error(`${at}.credential must be an absolute path (or ~/…) to the token file on the host`);
   }
-  return { origin, backlog: backlog.toUpperCase(), epic: epic.toUpperCase(), repository, credential };
+  const briefs = (raw as Record<string, unknown>).briefs;
+  return {
+    origin, backlog: backlog.toUpperCase(), epic: epic.toUpperCase(), repository, credential,
+    ...(briefs !== undefined && { briefs: parseBriefsStudio(briefs, `${at}.briefs`) }),
+  };
 }
