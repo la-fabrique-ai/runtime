@@ -3921,7 +3921,9 @@ export default class Console extends View {
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
         .on_size_change((size, cx) => { const width = Math.round(size.width); if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); } })
         .children(state === "messages"
-          ? items
+          // After the messages, the thread's end: a line the chat scrolls to. A last message taller than the thread, already
+          // partly on screen, would be brought to its top, not to its end (a scroll handle reveals an item by its near edge).
+          ? [...items, div().id("pilot-chat-end").flex_none().h(1)]
           // Pilot waits for an answer in its terminal and no history could be verified: said in the card, no invitation to write.
           : state === "blocked"
             ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
@@ -5302,12 +5304,12 @@ export default class Console extends View {
           .text_size(15.5).text_color("#E6E9F0").child(body))));
   }
 
-  /** The chat's last entry on screen, and the chat follows its end again. */
+  /** The chat's end on screen, and the chat follows it again. */
   toNewest() {
     this.chatAway = 0;
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
     const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now()).length;
-    if (count > 0) this.chatScroll?.scroll_to_item(count - 1);
+    if (count > 0) this.chatScroll?.scroll_to_item(count); // the thread's end, drawn after its entries
   }
 
   /**
@@ -5320,7 +5322,7 @@ export default class Console extends View {
     if (blocks.length <= 1 && blocks[0]?.kind !== "code" && blocks[0]?.kind !== "table") return TextView.markdown(id, text);
     const width = replyWidth(this.chatWidth);
     // The first block's prose keeps the reply's own key: its view (and a selection in it) stays when a block comes after it.
-    return v_flex().w(width).gap(8).children(blocks.map((block, index) => block.kind === "code"
+    return v_flex().w(width).gap(14).children(blocks.map((block, index) => block.kind === "code"
       ? div().w_full().px(14).py(10).rounded(12).border_1().border_color("#2A2F40").bg("#0F1218").font_family("Menlo").text_size(13).text_color("#D6DAE6")
         .child(TextView.markdown(`${id}-code-${index}`, codeMarkdown(block.text)).selectable(true))
       : block.kind === "table" ? this.replyTable(`${id}-table-${index}`, block, width)
