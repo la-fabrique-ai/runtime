@@ -141,9 +141,10 @@ test("a sub-task with a merged pull request and a newer open one is not counted 
 
 test("a pull request merged into the branch below it is not merged: the ticket is not done, the pass says why", async () => {
   const below: ExecRule = { match: "--head agent/T-4.2 --state", stdout: JSON.stringify([
-    { url: "https://github.com/o/web/pull/2", state: "MERGED", baseRefName: "agent/T-4.1" },
+    { url: "https://github.com/o/web/pull/2", state: "MERGED", baseRefName: "agent/T-4.1", mergeCommit: { oid: "c".repeat(40) } },
   ]) };
-  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, below, ...prs({ "agent/T-4.1": "MERGED" }), PR_STATES] });
+  const compare: ExecRule = { match: `gh api repos/o/web/compare/main...${"c".repeat(40)}`, stdout: "diverged\n" };
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, below, compare, ...prs({ "agent/T-4.1": "MERGED" }), PR_STATES] });
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
   const sent = joined(ctx).find((c) => c.includes("'pr-states'"));
   assert.ok(sent !== undefined);

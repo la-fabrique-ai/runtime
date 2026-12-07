@@ -11,7 +11,7 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { noticeProblem, PEER_COMMENT_BATCH } from "../pilot-notice.ts";
 import { printable } from "../printable.ts";
 import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../laptop/github-comments.ts";
-import { mergedElsewhere, mergedInBase, prState, requireGh } from "../laptop/pr.ts";
+import { mergedElsewhere, prState, reachedBase, requireGh } from "../laptop/pr.ts";
 import { remoteExec } from "../laptop/remote.ts";
 import { readTicket } from "../laptop/ticket.ts";
 import { isTicketId } from "../tickets/model.ts";
@@ -51,9 +51,9 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
     // Merged into the branch below (a stack merged before GitHub retargeted it)
     // is not merged: its work is not in the base.
     const base = t.base.replace(/^origin\//, "");
-    const state: State = pr.open !== undefined ? "open" : mergedInBase(pr, base) ? "merged" : "closed";
-    const elsewhere = pr.open === undefined ? mergedElsewhere(pr, base) : null;
-    if (elsewhere !== null) ctx.err(`${s.id}: ${elsewhere}`);
+    const reached = pr.open === undefined && await reachedBase(ctx, root, ownerRepo, pr, base);
+    const state: State = pr.open !== undefined ? "open" : reached ? "merged" : "closed";
+    if (pr.open === undefined && pr.merged && !reached) ctx.err(`${s.id}: ${mergedElsewhere(pr, base)}`);
     const read = await readPeerComments(ctx, root, ownerRepo, { url: s.pr, subtask: s.id }, who);
     found.push(...read.comments);
     for (const l of read.left) {

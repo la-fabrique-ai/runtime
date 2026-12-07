@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { ForgeError, type Context } from "../context.ts";
 import { VersionMismatch } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
-import { mergedElsewhere, mergedInBase, prState } from "../laptop/pr.ts";
+import { mergedElsewhere, prState, reachedBase } from "../laptop/pr.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../laptop/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
@@ -105,9 +105,10 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Pr
         // forge ship's rule: merged, and no newer pull request open on the branch;
         // merged into the repository's base, not into the branch below it.
         const pr = await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`);
-        if (pr.open === undefined && mergedInBase(pr, base)) merged.push(s.id);
-        const elsewhere = pr.open === undefined ? mergedElsewhere(pr, base) : null;
-        if (elsewhere !== null) say(`${t.id}: ${s.id}: ${elsewhere}`);
+        if (pr.open === undefined && pr.merged) {
+          if (await reachedBase(ctx, homedir(), t.repository, pr, base)) merged.push(s.id);
+          else say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
+        }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
         say(`${t.id}: ${s.id}: ${p(e.message)}`);
