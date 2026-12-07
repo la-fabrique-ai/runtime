@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RpcError, okLine, failLine, parseAnswer } from "../cli/lib/protocol/envelope.ts";
+import { REQUEST_MAX, RpcError, okLine, failLine, parseAnswer } from "../cli/lib/protocol/envelope.ts";
 import { VERBS } from "../cli/lib/protocol/verbs.ts";
+import { answerLine, type RpcDeps } from "../cli/lib/rpc/server.ts";
+import { HANDLERS } from "../cli/lib/rpc/handlers.ts";
+import type { ProjectConfig } from "../cli/lib/project-config.ts";
+import { fakeContext } from "./lib/fake-context.ts";
 
 // Le protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md).
 
@@ -27,4 +31,40 @@ test("an answer line round-trips, with its id", () => {
 });
 test("only pilot.open asks for the SSH agent", () => {
   assert.deepEqual(Object.entries(VERBS).filter(([, s]) => "forwardAgent" in s).map(([v]) => v), ["pilot.open"]);
+});
+
+// Le serveur : un projet quelconque, `hello` réel, `status` remplacé par chaque test.
+const someProject = {} as ProjectConfig;
+const deps: RpcDeps = { handlers: HANDLERS, project: () => someProject, commit: () => null };
+const line = async (input: unknown, over: Partial<RpcDeps> = {}) =>
+  JSON.parse(await answerLine(fakeContext(), typeof input === "string" ? input : JSON.stringify(input), { ...deps, ...over }));
+
+test("hello answers the protocol, the commit and the verbs, without a project", async () => {
+  const a = await line({ v: 1, verb: "hello" }, { project: () => null, commit: () => "abc" });
+  assert.deepEqual(a, { v: 1, ok: true, data: { protocol: 1, commit: "abc", verbs: Object.keys(VERBS) } });
+});
+test("a malformed request is usage, another version is version, an unknown verb is unknown-verb", async () => {
+  for (const bad of ["", "not json", "[]", '{"v":1}', JSON.stringify({ v: 1, verb: "hello", extra: 1 }), JSON.stringify({ v: 1, verb: "hello", params: "x" })]) {
+    assert.equal((await line(bad)).error.code, "usage", bad);
+  }
+  assert.equal((await line({ v: 2, verb: "hello" })).error.code, "version");
+  assert.equal((await line({ v: 1, verb: "Hello" })).error.code, "unknown-verb");
+  assert.equal((await line("x".repeat(REQUEST_MAX + 1))).error.code, "usage");
+});
+test("the id of a request is echoed", async () => {
+  assert.equal((await line({ v: 1, id: "r-7", verb: "hello" })).id, "r-7");
+  assert.equal((await line({ v: 1, id: "r-8", verb: "nope" })).id, "r-8");
+});
+test("a verb other than hello needs a project", async () => {
+  assert.equal((await line({ v: 1, verb: "status" }, { project: () => null })).error.code, "refused");
+});
+test("a handler that outlives its budget answers timeout, once", async () => {
+  const handlers = { ...deps.handlers, status: () => new Promise<never>(() => {}) };
+  const a = await line({ v: 1, verb: "status" }, { handlers, budgetMs: () => 20 });
+  assert.equal(a.error.code, "timeout");
+});
+test("an RpcError keeps its code and current; anything else is internal", async () => {
+  const thrower = (e: unknown) => ({ ...deps.handlers, status: async () => { throw e; } });
+  assert.deepEqual((await line({ v: 1, verb: "status" }, { handlers: thrower(new RpcError("stale", "again", 4)) })).error, { code: "stale", message: "again", current: 4 });
+  assert.equal((await line({ v: 1, verb: "status" }, { handlers: thrower(new Error("boom")) })).error.code, "internal");
 });

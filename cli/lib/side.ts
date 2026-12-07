@@ -20,7 +20,7 @@ export function currentSide(env: NodeJS.ProcessEnv = process.env, exists: (path:
 export const LAPTOP_COMMANDS = ["init", "start", "connect", "add", "agents", "install", "update", "project", "remove", "destroy", "fetch", "preview", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "prepare", "tell", "spec", "request-change", "approve", "sync", "retry", "cloud", "hc-via", "hosts"] as const;
 
 const HOST_COMMANDS = [
-  "setup", "stop", "delete", "list", "egress", "upload-pack", "image", "relay", "team", "hc-exec", "api", "notify",
+  "setup", "stop", "delete", "list", "egress", "upload-pack", "image", "relay", "team", "hc-exec", "api", "notify", "rpc",
 ] as const;
 
 // What does a host command for the human from their machine, when something does.
@@ -32,6 +32,7 @@ const FROM_HERE: Record<string, string> = {
   api: "the forge-api service runs it",
   notify: "the memory watchdog runs it",
   "hc-exec": "Herdr App's machines call it, through forge hc-via",
+  rpc: "forge call reaches it from here",
 };
 
 // `completion`, `team` and `pilot` are for both sides: each is the current side's own

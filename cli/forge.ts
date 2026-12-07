@@ -46,6 +46,7 @@ import { cmdPilot, cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts"
 import { hostPilotMessages, laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
 import { cmdHcExec } from "./lib/commands/hc-exec.ts";
 import { cmdTicketPrs } from "./lib/commands/ticket-prs.ts";
+import { cmdRpc } from "./lib/rpc/server.ts";
 import { currentSide, requireSide } from "./lib/side.ts";
 import { help, helpFor } from "./lib/help.ts";
 
@@ -80,6 +81,9 @@ function dispatch(
       ? cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base })
       : cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
     case "api": return cmdApi(ctx, a);
+    case "rpc":
+      if (a !== undefined) throw new UsageError("usage: forge rpc < request.json (one request of the protocol on stdin, one answer line)");
+      return cmdRpc(ctx);
     case "notify": return cmdNotify(ctx, a, b, notice);
     case "hc-via": return cmdHcVia(ctx, a, b, positionals[3]);
     case "hc-exec": return cmdHcExec(ctx, a, b);
