@@ -3,7 +3,7 @@
 // refuses, does not answer, or answers in doubt. The fake host is a fake `ssh` that records each
 // request (tests/console-fixture.ts): no test asserts an argv.
 import assert from "node:assert/strict";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -339,4 +339,183 @@ test("briefs.push still runs the console's forge, and reads the set back after a
   r.put("push-error", { message: "brief_receipt_failed: the host could not confirm" });
   r.put("brief.read", { set, files: [] });
   assert.equal((await r.action("briefs.push", { folder })).data.set, set);
+});
+
+// ---------------------------------------------------------------- the mapping, moved from the old fixture unchanged
+
+test("ticket QA never assigns sub-task verdicts, a fix targets its implementation, and the list shows what waits for the human", async (t) => {
+  const r = runtime(t);
+  const subtasks = [subtask("T-3.1", "done"), subtask("T-3.2", "done"), { ...subtask("T-3.3", "ready", { kind: "fix", fixes: "T-3.1" }), position: 1, rank: 2 }];
+  r.put("ticket-T-3", whole("dev", { lastQa: "ko", subtasks }));
+  let { data } = await r.action("missions.show");
+  assert.deepEqual(data.plan.tickets.map((x: any) => [x.id, x.after]), [["T-3.1", []], ["T-3.3", ["T-3.1"]], ["T-3.2", ["T-3.1"]]]);
+  assert.deepEqual(data.plan.tickets.map((s: any) => [s.status, s.kind, s.fixes]), [
+    ["done", "implementation", undefined], ["ready", "fix", "T-3.1"], ["done", "implementation", undefined],
+  ]);
+  assert.deepEqual(data.development.tickets.map((s: any) => s.steps.map((step: any) => step.kind)), [["build"], ["build"]]);
+  r.put("ticket-T-3", whole("human-review", { lastQa: "ok", subtasks: subtasks.map((s) => ({ ...s, status: "done" })) }));
+  ({ data } = await r.action("missions.show"));
+  assert.deepEqual(data.plan.tickets.map((s: any) => s.status), ["done", "done", "done"]);
+  assert.deepEqual(data.development.tickets.map((s: any) => s.steps.map((step: any) => step.kind)), [["build"], ["fix"], ["build"]]);
+  const base = { title: "Ticket", priority: 0, lastQa: null, prs: [], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 } };
+  r.put("tickets", { version: 1, problems: [], tickets: [{ ...base, id: "T-1", status: "dev", waiting: 1, held: false },
+    { ...base, id: "T-2", status: "human-review", waiting: 0, held: true }, { ...base, id: "../../settings", status: "todo", waiting: 0, held: false }] });
+  ({ data } = await r.action("issues.list", {}));
+  assert.deepEqual(data.map((i: any) => [i.key, i.status, i.missionStage]),
+    [["T-1", "Attend votre réponse", "develop"], ["T-2", "Retenu : le test a échoué", "validate"], ["../../settings", "À faire", undefined]]);
+});
+
+test("current and older tickets keep the screen's problem, title and description fields", async t => {
+  const r = runtime(t), host = "forge-dev";
+  const problem = { text: "Base absente.", retryAt: null };
+  const problems = [{ code: "branch-missing", ...problem }];
+  r.put("tickets", { version: 1, problems: [], tickets: [{ ...line("T-3", "dev"), problems, updatedAt: null, waitingSince: null }] });
+  assert.deepEqual((await r.action("issues.list", { host })).data[0].problems, [problem]);
+  r.put("ticket-T-3", whole("dev", { subtasks: [
+    subtask("T-3.1", "ready", { title: "Titre publié", text: "Première ligne\n\nSeconde ligne.", runs: [] }),
+    subtask("T-3.2", "ready", { title: null, text: "Description historique" }),
+    subtask("T-3.3", "ready"),
+  ], problems }));
+  const detail = (await r.action("missions.show", { host, issueKey: "T-3" })).data;
+  assert.deepEqual(detail.problems, [problem]);
+  assert.deepEqual((await r.action("issues.show", { host, key: "T-3" })).data.problems, [problem]);
+  assert.deepEqual(detail.plan.tickets.map(({ title, change }: any) => [title, change]), [
+    ["Titre publié", "Première ligne\n\nSeconde ligne."], ["T-3.2", "Description historique"], ["Recherche T-3.3", "Filtrer les fiches."],
+  ]);
+});
+
+test("QA uses reportId when supplied, including an explicit absence of report", async t => {
+  const r = runtime(t);
+  const at = (n: number) => `2026-12-01T10:00:0${n}Z`;
+  const ko = "[forge qa] ko event 7: fixes", ok = "[forge qa] ok event 8: to human review";
+  r.put("ticket-T-3", whole("qa", {
+    comments: [
+      { id: "000001", at: at(1), kind: "qa-report", author: "qa", subtask: "T-3.1", text: "Premier" },
+      { id: "000002", at: at(2), kind: "qa-report", author: "qa", subtask: null, text: "Second" },
+      { id: "000003", at: at(3), kind: "note", author: "orchestrator", subtask: null, text: ko },
+      { id: "000004", at: at(4), kind: "note", author: "orchestrator", text: ok },
+    ],
+    qa: [
+      { event: 7, verdict: "ko", outcome: "fixes", at: at(3), subtask: null, ran: [], defects: [], fixes: [], reportId: null },
+      { event: 8, verdict: "ok", outcome: "to human review", at: at(4), subtask: "T-3.1", ran: [], defects: [], fixes: [], reportId: "000001" },
+      null, { event: 7, reportId: [] }, { event: 8, reportId: false }, { event: 8 },
+    ],
+  }));
+  assert.deepEqual((await r.action("missions.show")).data.qaRuns, [
+    { at: at(2), report: "Second" }, { at: at(3), verdict: "ko", note: ko },
+    { at: at(4), verdict: "ok", note: ok, report: "Premier" },
+  ]);
+});
+
+test("malformed optional QA metadata still allows a mission to pair its report and verdict from comments", async t => {
+  const r = runtime(t), at = "2026-12-01T10:00:00Z", note = "[forge qa] ok event 8: to human review";
+  for (const qa of [{}, "unknown", null, [null], [{ event: 8, reportId: 7 }], [{ event: 8, reportId: "invalid" }]]) {
+    r.put("ticket-T-3", whole("qa", { qa, comments: [
+      { id: "000001", at, author: "qa", kind: "qa-report", text: "Tests réussis." },
+      { id: "000002", at, author: "orchestrator", kind: "note", text: note },
+    ] }));
+    const reply = await r.action("missions.show", { host: "forge-dev", issueKey: "T-3" });
+    assert.equal(reply.data?.issueKey, "T-3", JSON.stringify(reply));
+    assert.deepEqual(reply.data.qaRuns, [{ at, verdict: "ok", note, report: "Tests réussis." }]);
+  }
+});
+
+test("what a ticket waits for is forge's own word: held first, then `awaits`; an older host says it by its answers and its status", async () => {
+  const { issueOf, waitsOf } = await import("../herdr/console/engine/from-runtime.ts");
+  assert.equal(waitsOf({ status: "in-dev", held: true, awaits: "answer" }), "held");
+  assert.equal(waitsOf({ status: "spec", awaits: "spec-approval" }), "spec-approval");
+  assert.equal(waitsOf({ status: "in-dev", awaits: "a-newer-word" }), "a-newer-word"); // kept as it is
+  // forge's precedence when its fields disagree: the answers awaited, then the status, whatever `awaits` says of them.
+  assert.equal(waitsOf({ status: "human-review", awaits: null }), "review");
+  assert.equal(waitsOf({ status: "human-review", waiting: 1, awaits: "review" }), "answer");
+  assert.equal(waitsOf({ status: "in-dev", waiting: 0, awaits: "answer" }), undefined);
+  // forge's time belongs to its own `awaits`: not given to another reason.
+  const mixed = issueOf({ id: "T-5", title: "Cinq", status: "human-review", waiting: 1, awaits: "review", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.deepEqual([mixed.waits, mixed.waitingSince], ["answer", undefined]);
+  assert.equal(waitsOf({ status: "in-dev", waiting: 2 }), "answer");
+  assert.equal(waitsOf({ status: "human-review" }), "review");
+  assert.equal(waitsOf({ status: "pr-review" }), "merge");
+  assert.equal(waitsOf({ status: "in-dev", waiting: 0 }), undefined);
+  const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", waiting: 1, awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
+  const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
+  assert.equal("waits" in quiet || "waitingSince" in quiet, false);
+});
+
+test("two hosts can use the same ticket key without sharing its opened state or its actions", async (t) => {
+  const r = runtime(t, ["forge-local", "forge-dev"]);
+  const local = { host: "forge-local", issueKey: "T-3" }, remote = { host: "forge-dev", issueKey: "T-3" };
+  for (const host of [local.host, remote.host]) {
+    const t = whole("todo");
+    t.ticket.title = host;
+    r.put(host + "/ticket-T-3", t);
+    r.put(host + "/tickets", { version: 1, problems: [], tickets: [line("T-3", "todo")] });
+  }
+  assert.equal((await r.action("issues.show", { host: remote.host, key: "T-3" })).data.title, remote.host);
+  assert.equal((await r.action("missions.create", local)).data.host, local.host);
+  assert.equal((await r.action("missions.show", local)).data.title, local.host);
+  assert.match((await r.action("missions.show", remote)).error.message, /introuvable/);
+  assert.equal((await r.action("missions.list", { host: local.host })).data[0].host, local.host);
+  assert.deepEqual((await r.action("missions.list", { host: remote.host })).data, []);
+  assert.deepEqual(await r.action("tickets.retry", remote), { data: null });
+  assert.deepEqual(r.calls().filter(c => ["pilot.open", "ticket.retry"].includes(c.verb)).map(c => [c.host, c.verb]),
+    [["forge-local", "pilot.open"], ["forge-dev", "ticket.retry"]]);
+});
+
+test("an implicit selection respects the legacy host while an explicit selection takes precedence", async (t) => {
+  const r = runtime(t, "forge-local");
+  r.put("settings", { runtimeHost: "ai-dev", forge: r.path("bin", "forge") });
+  assert.match((await r.action("issues.list", {})).error.message, /hôte configuré/i);
+  assert.deepEqual((await r.action("issues.list", { host: "forge-local" })).data, []);
+});
+
+test("the terminal receives the engine's absolute executable even with a relative or PATH setting", async (t) => {
+  const r = runtime(t);
+  r.put("ticket-T-3", whole("human-review"));
+  for (const forge of ["bin/forge", "forge"]) {
+    r.put("settings", { forge });
+    const { data } = await r.action("missions.show");
+    assert.equal(data.deliveryCommands.fetch[0], r.path("bin", "forge"));
+    assert.equal(data.deliveryCommands.ship[0], r.path("bin", "forge"));
+  }
+});
+
+test("Pilot is addressable on the configured host or the only installed host", async (t) => {
+  for (const host of ["forge-dev", null]) {
+    const r = runtime(t, host);
+    r.put("ticket-T-3", whole("spec"));
+    assert.deepEqual((await r.action("missions.show")).data.pilotTerminal, { machine: (host ?? "forge-local") + "-control", name: "agent" });
+  }
+});
+
+test("briefs.push rejects missing folders, files, directory links and invalid set names before running forge", async (t) => {
+  const host = "forge-dev", r = runtime(t);
+  symlinkSync(r.path("bin"), r.path("linked-folder"));
+  for (const folder of ["", r.path("absent"), r.path("settings.json"), r.path("linked-folder"), null]) {
+    assert.match((await r.action("briefs.push", { host, folder })).error?.message ?? "", /dossier/i);
+  }
+  for (const name of ["--host", "jeu/fichier", "Jeu", null]) {
+    assert.match((await r.action("briefs.push", { host, folder: r.path("bin"), name })).error?.message ?? "", /nom/i);
+  }
+  mkdirSync(r.path("Mes notes"));
+  assert.equal((await r.action("briefs.push", { host, folder: r.path("Mes notes") })).error?.code, "invalid_brief_set_name");
+  assert.deepEqual(r.forgeCalls(), []);
+});
+
+test("the detail of a ticket says what it waits for as its list does", async (t) => {
+  const r = runtime(t);
+  const since = "2026-12-01T09:00:00.000Z";
+  r.put("tickets", { version: 1, problems: [], tickets: [{ ...line("T-3", "spec"), awaits: "spec-approval", waitingSince: since }] });
+  r.put("ticket-T-3", { ...whole("spec"), awaits: "spec-approval", waitingSince: since });
+  const { data: [listed] } = await r.action("issues.list", {});
+  const { data: shown } = await r.action("issues.show", { key: "T-3" });
+  assert.deepEqual([listed.waits, listed.waitingSince], ["spec-approval", since]);
+  assert.deepEqual([shown.waits, shown.waitingSince], ["spec-approval", since]);
+  // A request tied to no sub-task (reserved for Pilot's questions) is not a developer's: the detail counts as the list.
+  r.put("tickets", { version: 1, problems: [], tickets: [line("T-3", "spec")] });
+  const quiet = whole("spec");
+  r.put("ticket-T-3", { ...quiet, requests: [{ id: "r1", subtask: null, question: "?", answer: null, at: since }] });
+  const again = await r.action("issues.show", { key: "T-3" });
+  assert.equal(again.data?.key, "T-3", JSON.stringify(again)); // read, not an error
+  assert.deepEqual([again.data.waits, (await r.action("issues.list", {})).data[0].waits], [undefined, undefined]);
 });
