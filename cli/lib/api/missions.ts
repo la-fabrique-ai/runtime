@@ -13,19 +13,22 @@
 import { knownBase } from "../repo-base.ts";
 import { noBranch } from "../orchestrator/base-messages.ts";
 import { refreshKeyed } from "./refresh.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
 import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
+import { readAgentSettings, resolveProfile, roleOfMission } from "../agent-settings.ts";
+import { requireAgentCredential, requireCodexAuth } from "../commands/provision.ts";
+import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, parseAllowlist, readAllowlist } from "../allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
 } from "../orchestrator/host.ts";
-import { forgeCommand } from "../paths.ts";
+import { allowlistPath, forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
@@ -703,8 +706,12 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     }
   }
 
-  // Avant toute chose : un brief absent ou trop lourd ne laisse rien de fait.
+  // Avant toute chose : un brief absent ou trop lourd, des réglages d'agents
+  // illisibles ou la connexion de l'outil choisi absente ne laissent rien de fait.
   const briefs = missionBriefs(p, m);
+  const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
+  requireAgentCredential(profile.agent);
+  if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -722,7 +729,7 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
-    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions" });
+    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile });
   } catch (e) {
     // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
     // ni des briefs copiés à moitié.
@@ -1215,5 +1222,19 @@ export async function copyToTeamMirror(ctx: Context, container: string, reposito
   if (r.timedOut) throw new ForgeError(`copying ${branch} to the team mirror timed out after ${MIRROR_MS / 1000} s`);
   if (r.code !== 0) {
     throw new ForgeError(`${branch} could not be copied to the team mirror: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+  }
+}
+
+// Un exécuteur strict ne sort que par la liste blanche : sans les hôtes de
+// Codex, sa session démarrerait sans pouvoir rien faire, l'exécuteur occupé.
+// La liste lue est celle du fichier ; forge setup l'applique au proxy.
+function requireCodexEgress(): void {
+  const entries = readAllowlist(allowlistPath()) ?? parseAllowlist("default allowlist", DEFAULT_ALLOWLIST);
+  let auth: unknown = null;
+  try { auth = JSON.parse(readFileSync(requireCodexAuth(), "utf8")); } catch { auth = null; }
+  const missing = codexHosts(auth).filter((h) => !allowlistReaches(entries, h));
+  if (missing.length > 0) {
+    throw new ForgeError(`the executors are strict and their allowlist does not reach Codex (${missing.join(", ")}): ` +
+      `add ${missing.length > 1 ? "them" : "it"} to ${allowlistPath()}, then run forge setup on the host, or set this role to claude (forge agents)`);
   }
 }

@@ -6,9 +6,9 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
-import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
-type Page = "inbox" | "issues" | "request" | "development";
+type Page = "inbox" | "issues" | "request" | "development" | "agents";
 type Spawner = Pick<Context, "spawn">;
 type Field = "request" | "answer" | "again" | "reply" | "pilot";
 /** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
@@ -347,7 +347,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "agents" ? "PARAMÈTRES" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -552,7 +552,7 @@ export function tintOf(color: string): `#${string}` {
 }
 
 /** A picto of the side menu (V4's, drawn in strokes), in the colour given. */
-function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects", color: `#${string}`, size = 17): NativeElement {
+function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects" | "settings", color: `#${string}`, size = 17): NativeElement {
   return svg(`mods/console/icons/${name}.svg`).w(size).h(size).flex_none().text_color(color);
 }
 
@@ -1610,7 +1610,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -1792,6 +1792,7 @@ const MARGIN = 15_000;
 export function engineTimeout(action: Action, withAlias = true): number {
   const pick = withAlias || action === "projects.list" ? 0 : FORGE_INVENTORY;
   if (action === "missions.create") return pick + FORGE_PILOT + MISSION_READ + MARGIN; // 240 s with an alias
+  if (action === "agents.restartPilot") return pick + FORGE_PILOT + MARGIN; // 195 s with an alias
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 180 s with an alias
   if (action === "pilot.send") return pick + FORGE_PILOT_SEND + MARGIN; // 300 s with an alias
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 150 s
@@ -1828,7 +1829,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -1849,7 +1850,8 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "agents.restartPilot") return data === null;
+  if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
     // The mission as the contract writes it (`MissionDetail`), and the request asked as a whole `Request`.
@@ -1891,6 +1893,55 @@ function isReply(value: unknown): boolean {
   if (!isRecord(value)) return false;
   if ("data" in value) return true;
   return isRecord(value.error) && typeof value.error.code === "string" && typeof value.error.message === "string";
+}
+
+// ---- the agents' settings (forge agents) ---------------------------------------
+export const TOOL_NAMES: Record<AgentProfile["agent"], string> = { claude: "Claude Code", codex: "Codex" };
+export const AGENT_EFFORTS: AgentEffort[] = ["low", "medium", "high", "xhigh", "max"];
+/** Each tool's efforts: Codex's model_reasoning_effort stops at xhigh. */
+const EFFORTS_OF: Record<AgentProfile["agent"], AgentEffort[]> = { claude: AGENT_EFFORTS, codex: ["low", "medium", "high", "xhigh"] };
+const EFFORT_NAMES: Record<AgentEffort, string> = { low: "bas", medium: "moyen", high: "haut", xhigh: "très haut", max: "max" };
+export const ROLE_NAMES: Record<AgentRole, string> = { pilot: "Pilote", dev: "Développement", qa: "QA" };
+
+/** "Codex · gpt-6.2-sol · effort haut", "Claude Code · modèle par défaut". */
+export function profileLine(p: AgentProfile): string {
+  return `${TOOL_NAMES[p.agent]} · ${p.model ?? "modèle par défaut"}${p.effort ? ` · effort ${EFFORT_NAMES[p.effort]}` : ""}`;
+}
+
+/** The models offered for a profile's tool; the one it names stays offered even when the list lacks it. */
+export function modelChoices(view: AgentsView, p: AgentProfile): string[] {
+  const names = (view.models?.[p.agent] ?? []).map((m) => m.name);
+  return p.model && !names.includes(p.model) ? [...names, p.model] : names;
+}
+
+/** The efforts a profile may take: those its model supports when the list knows it, else all. */
+export function effortChoices(view: AgentsView, p: AgentProfile): AgentEffort[] {
+  const known = p.model ? view.models?.[p.agent]?.find((m) => m.name === p.model) : undefined;
+  const tool = EFFORTS_OF[p.agent];
+  return known && known.efforts.length > 0 ? tool.filter((e) => known.efforts.includes(e)) : tool;
+}
+
+/**
+ * A profile after one choice. Another tool drops the model (the names are the tool's own); another model drops an
+ * effort it does not support.
+ */
+export function nextProfile(view: AgentsView, p: AgentProfile, change: { agent: AgentProfile["agent"] } | { model: string | null } | { effort: AgentEffort | null }): AgentProfile {
+  if ("agent" in change) {
+    if (change.agent === p.agent) return p;
+    return { agent: change.agent, model: null, effort: p.effort && EFFORTS_OF[change.agent].includes(p.effort) ? p.effort : null };
+  }
+  if ("model" in change) {
+    const next = { ...p, model: change.model };
+    return next.effort && !effortChoices(view, next).includes(next.effort) ? { ...next, effort: null } : next;
+  }
+  return { ...p, effort: change.effort };
+}
+
+/** The container a running session belongs to, as the operator says it. */
+export function runningName(container: string): string {
+  if (container === "agent-control") return "Pilote";
+  const executor = /^agent-executor-(\d+)$/.exec(container);
+  return executor ? `Exécuteur ${executor[1]}` : container;
 }
 
 async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
@@ -2379,6 +2430,7 @@ export default class Console extends View {
   }
 
   refresh(cx: Spawner) {
+    if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) this.readIssues(host, cx);
     this.relist(cx);
@@ -2559,8 +2611,10 @@ export default class Console extends View {
     return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
   }
 
-  show(page: "inbox" | "issues" | "development", cx: Context) {
+  show(page: "inbox" | "issues" | "development" | "agents", cx: Context) {
     this.page = page;
+    // The menu's entry: the project on screen, no ticket in focus.
+    if (page === "agents") { this.agentsHost = undefined; this.agentsTicket = null; }
     this.refresh(cx);
     cx.notify();
   }
@@ -3245,7 +3299,7 @@ export default class Console extends View {
    * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
    * when it is the page on screen.
    */
-  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs", label: string): NativeElement {
+  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs" | "settings", label: string): NativeElement {
     return h_flex().id(id).tooltip(label).relative().flex_1().min_w_0().h(40).items_center().justify_center().rounded(10).border_1()
       .border_color(on ? "#6B6CF5" : CLEAR).when(on, (el) => el.bg("#2A2B5E")).when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
       .child(icon(picto, on ? "#F4F6F8" : "#C0C6CF", 19));
@@ -3255,7 +3309,7 @@ export default class Console extends View {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "inbox" | "issues" | "development", picto: "inbox" | "issues" | "devs", label: string, waiting = 0) => {
+    const item = (page: "inbox" | "issues" | "development" | "agents", picto: "inbox" | "issues" | "devs" | "settings", label: string, waiting = 0) => {
       // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
       const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
@@ -3281,7 +3335,8 @@ export default class Console extends View {
         .child(this.pilotEntry(pilotShown))
         .child(item("inbox", "inbox", "Inbox", waiting.length))
         .child(item("issues", "issues", "Issues"))
-        .child(item("development", "devs", "Development")))
+        .child(item("development", "devs", "Development"))
+        .child(item("agents", "settings", "Paramètres : l’outil et le modèle de chaque rôle")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
@@ -3357,7 +3412,7 @@ export default class Console extends View {
 
   /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
   navigate(command: NavGesture, cx: Context) {
-    if (this.part !== "nav" && this.part !== "rail") return this.carryOut(command, cx);
+    if (this.part !== "nav" && this.part !== "rail" && this.part !== "tabs") return this.carryOut(command, cx);
     // The last gestures, in order: one sent before the page copy took the previous one does not replace it.
     const sent = commandsSent();
     setShared("console.command", [...sent.slice(-7), { ...command, seq: Math.max(Date.now(), (sent.at(-1)?.seq ?? 0) + 1) }]);
@@ -3808,8 +3863,14 @@ export default class Console extends View {
     const consoleOn = shownTab === "console";
     const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
       .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
-      .child(h_flex().flex_1().items_center().px(18)
-        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested))))
+      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "agents" ? 10 : 18)
+        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested)))
+        // The settings close back to the tickets, as a browser's tab closes.
+        .when(page === "agents", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
+          .text_size(13).text_color("#9AA2AD").cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
+          .tooltip("Fermer les paramètres")
+          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+          .on_click((_event, cx) => this.navigate({ kind: "show", page: "issues" }, cx)).child("×"))))
       .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#6B6CF5" : CLEAR))
       .cursor_pointer().hover((style) => style.bg(consoleOn ? "#0F1115" : "#20242D").text_color("#ffffff"))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -5138,6 +5199,231 @@ export default class Console extends View {
       this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
         list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
     ];
+  }
+
+  // ---- the agents' settings (forge agents) ---------------------------------
+  /** Each host's settings as last read; `busy`: the target being written; `note`: what the last write said. */
+  agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean; restart: boolean }>();
+  /** The project the page shows when chosen there or from a ticket; else the project on screen. */
+  agentsHost: string | undefined = undefined;
+  /** The ticket whose settings the page opened on, from its page. */
+  agentsTicket: string | null = null;
+
+  agentsOn(): string | undefined {
+    return this.agentsHost ?? this.hostOnScreen();
+  }
+
+  agentsState(host: string) {
+    let state = this.agentsBy.get(host);
+    if (!state) {
+      state = { view: null, error: "", loading: false, busy: null, note: "", warn: false, restart: false };
+      this.agentsBy.set(host, state);
+    }
+    return state;
+  }
+
+  readAgents(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    const state = this.agentsState(host);
+    if (state.loading) return;
+    state.loading = true;
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.read", { host });
+      state.loading = false;
+      if ("data" in reply) { state.view = reply.data; state.error = ""; } else state.error = reply.error.message;
+      cx.notify();
+    });
+  }
+
+  /** One choice, written at once: `profile` null gives a ticket back to its role, a role back to Claude Code. */
+  setAgent(host: string, target: string, profile: AgentProfile | null, cx: Context) {
+    const state = this.agentsState(host);
+    if (state.busy) return;
+    state.busy = target;
+    state.note = "";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.set", { host, target, profile });
+      state.busy = null;
+      if ("data" in reply) {
+        state.view = { ...reply.data, models: state.view?.models };
+        state.restart = target === "pilot";
+        state.note = target === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage."
+          : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
+      } else {
+        state.warn = true;
+        state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le réglage : la console le relit." : reply.error.message;
+        this.readAgents(host, cx);
+      }
+      cx.notify();
+    });
+  }
+
+  restartPilot(host: string, cx: Context) {
+    const state = this.agentsState(host);
+    if (state.busy) return;
+    state.busy = "restart";
+    state.note = "Le Pilote redémarre…";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.restartPilot", { host });
+      state.busy = null;
+      state.restart = false;
+      if ("data" in reply) state.note = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
+      else {
+        state.warn = true;
+        state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message;
+      }
+      this.readAgents(host, cx);
+      cx.notify();
+    });
+  }
+
+  /** On a ticket's page: its agents, on the Agents page. */
+  ticketAgentsButton(key: string, host: string | undefined): NativeElement {
+    return h_flex().id("ticket-agents").flex_none().h(36).px(14).gap(7).items_center().rounded(9).border_1().border_color("#262A33").bg("#20242D")
+      .text_size(13.5).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((style) => style.text_color("#ffffff"))
+      .tooltip("Outil et modèle du développement et de la QA de ce ticket")
+      .on_click((_event, cx) => {
+        this.page = "agents";
+        this.agentsHost = host;
+        this.agentsTicket = key;
+        this.readAgents(host ?? this.hostOnScreen(), cx);
+        cx.notify();
+      })
+      .child(icon("settings", "#C0C6CF", 15)).child(div().child("Agents"));
+  }
+
+  agentChip(id: string, label: string, on: boolean, act?: (cx: Context) => void, hint?: string): NativeElement {
+    const el = h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(8).border_1()
+      .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13)
+      .text_color(on ? "#F4F6F8" : act ? "#C0C6CF" : "#6F7883").when(on, (el) => el.font_semibold()).child(label);
+    const hinted = hint ? el.tooltip(hint) : el;
+    return act && !on ? hinted.cursor_pointer().hover((style) => style.bg("#2A2F3A").text_color("#ffffff")).on_click((_event, cx) => act(cx)) : hinted;
+  }
+
+  /** A labelled line of choices. */
+  agentLine(label: string, chips: NativeElement[]): NativeElement {
+    return h_flex().items_start().gap(12)
+      .child(div().flex_none().w(72).pt(6).text_size(12.5).text_color("#9AA2AD").child(label))
+      .child(h_flex().flex_1().min_w_0().flex_wrap().gap(6).children(chips));
+  }
+
+  /**
+   * The choices of one target: its tool, then its model and its effort. `inherited`: a ticket's role, which may follow
+   * its role's setting (`profile` undefined) instead of its own.
+   */
+  agentEditor(host: string, view: AgentsView, target: string, profile: AgentProfile | undefined, inherited?: AgentProfile): NativeElement[] {
+    const state = this.agentsState(host);
+    const idle = state.busy === null;
+    const id = target.replace("/", "-");
+    const set = (next: AgentProfile | null) => idle ? (cx: Context) => this.setAgent(host, target, next, cx) : undefined;
+    const tools: NativeElement[] = [];
+    if (inherited) tools.push(this.agentChip(`agents-${id}-role`, `Comme le rôle (${TOOL_NAMES[inherited.agent]})`, profile === undefined, set(null)));
+    for (const tool of ["claude", "codex"] as const) {
+      const can = view.credentials[tool];
+      const next = profile ? nextProfile(view, profile, { agent: tool }) : { agent: tool, model: inherited?.agent === tool ? inherited.model : null, effort: inherited?.effort && EFFORTS_OF[tool].includes(inherited.effort) ? inherited.effort : null };
+      tools.push(this.agentChip(`agents-${id}-${tool}`, TOOL_NAMES[tool], profile?.agent === tool, can ? set(next) : undefined,
+        can ? undefined : tool === "codex" ? "Pas de connexion Codex sur l’hôte : forge add codex" : "Pas de token Claude sur l’hôte : forge add claude"));
+    }
+    const lines = [this.agentLine("Outil", tools)];
+    if (profile) {
+      const models = modelChoices(view, profile);
+      lines.push(this.agentLine("Modèle", [
+        this.agentChip(`agents-${id}-model-default`, "Par défaut", profile.model === null, set(nextProfile(view, profile, { model: null }))),
+        ...models.map((m) => this.agentChip(`agents-${id}-model-${m}`, m, profile.model === m, set(nextProfile(view, profile, { model: m })))),
+      ]));
+      lines.push(this.agentLine("Effort", [
+        this.agentChip(`agents-${id}-effort-default`, "Par défaut", profile.effort === null, set(nextProfile(view, profile, { effort: null }))),
+        ...effortChoices(view, profile).map((e) => this.agentChip(`agents-${id}-effort-${e}`, EFFORT_NAMES[e], profile.effort === e, set(nextProfile(view, profile, { effort: e })))),
+      ]));
+    }
+    return lines;
+  }
+
+  agentCard(id: string, title: string, sub: string, body: NativeElement[], right?: NativeElement, lit = false): NativeElement {
+    return v_flex().id(id).flex_none().w_full().gap(10).p(16).rounded(12).border_1().border_color(lit ? "#6B6CF5" : "#262A33").bg("#161920")
+      .child(h_flex().items_center().gap(10)
+        .child(v_flex().flex_1().min_w_0().child(div().text_size(15).font_semibold().text_color("#F4F6F8").child(title))
+          .child(div().mt(2).text_size(12.5).text_color("#9AA2AD").truncate().child(sub)))
+        .when(right !== undefined, (el) => el.child(right!)))
+      .children(body);
+  }
+
+  agentsPage(): NativeElement[] {
+    const host = this.agentsOn();
+    const name = this.projectName(host) || host || "";
+    const header = this.header("Paramètres", h_flex().child(div().child(`${name ? `${name} · ` : ""}l’outil, le modèle et l’effort de chaque rôle, et de chaque ticket`)));
+    const projects = this.servers();
+    const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) =>
+      this.agentChip(`agents-project-${project.host}`, project.name || project.host, project.host === host, (cx) => {
+        this.agentsHost = project.host;
+        this.agentsTicket = null;
+        this.readAgents(project.host, cx);
+        cx.notify();
+      })))] : [];
+    if (!host) return [header, this.note("Choisissez un projet.")];
+    const state = this.agentsBy.get(host);
+    const view = state?.view;
+    if (!view) return [header, ...picker, this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
+
+    const button = (id: string, label: string, act?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child(label);
+      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+    };
+    const idle = state!.busy === null;
+    const out: NativeElement[] = [header, ...picker];
+    if (state!.note) {
+      out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state!.warn ? "#2B2414" : "#1A1F2A")
+        .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note))
+        .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
+    }
+    if (!view.credentials.codex) out.push(this.note("Codex n’a pas de connexion sur cet hôte : lancez forge add codex depuis votre poste pour le proposer."));
+
+    // The three roles.
+    const roles: NativeElement[] = (["pilot", "dev", "qa"] as const).map((role) => this.agentCard(`agents-role-${role}`, ROLE_NAMES[role],
+      role === "pilot" ? "La session du Pilote, au contrôle" : role === "dev" ? "Les sous-tâches, les correctifs et les rebases" : "La QA d’un ticket fini",
+      this.agentEditor(host, view, role, view.roles[role])));
+    out.push(v_flex().gap(10).children(roles));
+
+    // The tickets with their own setting, and the one opened from its page.
+    const tickets = Object.keys(view.tickets);
+    if (this.agentsTicket && !tickets.includes(this.agentsTicket)) tickets.unshift(this.agentsTicket);
+    tickets.sort((a, b) => (a === this.agentsTicket ? -1 : b === this.agentsTicket ? 1 : a.localeCompare(b, "en", { numeric: true })));
+    const titleOf = (key: string) => this.mission(key, host)?.title ?? this.hostLists.get(host)?.issues?.find((issue) => issue.key === key)?.title ?? "";
+    out.push(div().pt(6).text_size(15).font_semibold().text_color("#F4F6F8").child("Tickets"));
+    for (const key of tickets) {
+      const own = view.tickets[key] ?? {};
+      const any = own.dev !== undefined || own.qa !== undefined;
+      const body = (["dev", "qa"] as const).flatMap((role) => [
+        div().text_size(13).font_semibold().text_color("#C0C6CF").child(ROLE_NAMES[role]),
+        ...this.agentEditor(host, view, `${key}/${role}`, own[role], view.roles[role]),
+      ]);
+      const sub = [titleOf(key), any ? "son propre réglage" : "suit les rôles"].filter(Boolean).join(" · ");
+      out.push(this.agentCard(`agents-ticket-${key}`, key, sub, body,
+        any ? button(`agents-ticket-${key}-reset`, "Suivre les rôles", idle ? (cx) => this.setAgent(host, key, null, cx) : undefined) : undefined, key === this.agentsTicket));
+    }
+    // Another ticket of the project: its line opens its own setting here.
+    const lists = this.hostLists.get(host);
+    const offered = [...(lists?.missions ?? []).map((m) => m.issueKey), ...(lists?.issues ?? []).map((i) => i.key)]
+      .filter((key, index, all) => all.indexOf(key) === index && !tickets.includes(key)).slice(0, 16);
+    if (offered.length > 0) {
+      out.push(this.agentLine("Un ticket", offered.map((key) => this.agentChip(`agents-add-${key}`, `+ ${key}`, false, (cx) => { this.agentsTicket = key; cx.notify(); }))));
+    } else if (tickets.length === 0) {
+      out.push(this.note("Aucun ticket n’a son propre réglage : ouvrez-en un et choisissez « Agents », ou réglez-le ici une fois listé."));
+    }
+
+    // What runs now.
+    const running = Object.entries(view.running);
+    if (running.length > 0) {
+      out.push(div().pt(6).text_size(15).font_semibold().text_color("#F4F6F8").child("En ce moment"));
+      out.push(v_flex().gap(4).children(running.sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([container, p]) =>
+        h_flex().gap(10).text_size(13).child(div().flex_none().w(120).text_color("#9AA2AD").child(runningName(container))).child(div().text_color("#C0C6CF").child(profileLine(p))))));
+    }
+    return [v_flex().id("agents-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
   }
 
   developmentPage(): NativeElement[] {
@@ -6475,7 +6761,8 @@ export default class Console extends View {
     const title = issue?.title ?? mission?.title;
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
-    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined), this.closeControl(key, this.requestedHost, issue))
+    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
+      h_flex().flex_none().items_center().gap(10).child(this.ticketAgentsButton(key, this.requestedHost)).when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
       : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
     if (created && tab !== "request") {
@@ -6572,7 +6859,8 @@ export default class Console extends View {
       return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#0F1115").text_color("#EAEDF1").text_size(14)
         .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
-    const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage() : this.developmentPage();
+    const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
+      : this.page === "agents" ? this.agentsPage() : this.developmentPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);

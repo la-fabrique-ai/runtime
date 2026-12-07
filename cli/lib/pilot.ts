@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { withMissionLock } from "./api/mission-lock.ts";
 import { apiDataDir } from "./paths.ts";
 import { ForgeError, type Context } from "./context.ts";
+import { readAgentSettings, resolveProfile } from "./agent-settings.ts";
+import { requireAgentCredential } from "./commands/provision.ts";
 import { NoticeRefused, PILOT_OPERATION_MS, sessionInfo, startSession, typeNotice, type NoticeTarget } from "./hc-session.ts";
 import { execAsAgentArgv } from "./incus.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "./pilot-conversation.ts";
@@ -112,7 +114,9 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   budget?.remaining();
   return withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
-    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto" });
+    const profile = resolveProfile(readAgentSettings(), "pilot");
+    requireAgentCredential(profile.agent);
+    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
     return "started";
   }, budget === undefined);
 }

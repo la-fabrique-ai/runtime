@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type Reply } from "./contract.ts";
-import { act, answerTicket, forgePath, isHostAlias, listBriefs, members, sendPilot, PILOT_TIMEOUT_MS, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { act, answerTicket, forgePath, isHostAlias, listBriefs, members, readAgents, sendPilot, setAgents, PILOT_TIMEOUT_MS, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
 import { webRun } from "../../../cli/lib/laptop/preview.ts";
 import { loadHosts } from "../../../cli/lib/laptop/state.ts";
 import { issueOf, missionOf, observe, stageOf, type Seen } from "./from-runtime.ts";
@@ -173,6 +173,13 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
         const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
+      },
+      "agents.read": async () => ({ data: await readAgents(forge) }),
+      "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
+      // The Pilot's session anew: it starts with its setting (forge pilot --fresh, no ticket).
+      "agents.restartPilot": async () => {
+        await act(forge, ["pilot", "--fresh"], undefined, PILOT_TIMEOUT_MS);
+        return { data: null };
       },
       "tickets.retry": async ({ issueKey }) => {
         await act(forge, ["retry", id(issueKey)]);

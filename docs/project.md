@@ -449,6 +449,61 @@ multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`, `HOME`,
 be readable by group or others (`chmod 600`), or `converge` stops. **Its values
 reach the agent and every command it runs, in clear.**
 
+### Choose the agent: Claude Code or Codex
+
+Every container holds Claude Code and OpenAI's Codex CLI. Which one a session
+runs, with which model and effort, is chosen when it starts, from
+`~/.config/agent-forge/agents.json` on the host. Three roles have a setting
+each: the Pilot (`pilot`), development (`dev`: sub-tasks, fixes and rebases)
+and QA (`qa`). A ticket can override development or QA (`T-3/dev`, `T-3/qa`, or
+`T-3` for both). Without the file, every role runs Claude Code with its default
+model.
+
+```bash
+forge agents                                   # the settings, and what each container runs
+forge agents models                            # the models on offer (any name the tool accepts works)
+forge agents set dev codex --model gpt-6.2-sol --effort high
+forge agents set T-3/qa claude --model opus    # this ticket's QA only
+forge agents unset T-3                         # the ticket follows the roles again
+```
+
+A change needs no converge: the next mission takes it, a running one keeps its
+tool. The Pilot keeps its session until it starts again (`forge start --fresh`
+switches it at once, and its conversation starts over). Only the human writes
+the file (`forge agents`, from your machine or a screen); nothing in a
+container reaches it.
+
+Codex needs its login on the host: sign in on your machine (`codex login`, or
+`codex login --with-api-key`), then run `forge add codex`. It copies
+`~/.codex/auth.json` to the host (`~/.config/agent-forge/codex-auth.json`,
+mode 600) and converges the team. A host can run Codex only: answer
+`none: this host runs Codex only` when `forge install` asks for a Claude token.
+Later, `forge add claude` adds or replaces the host's Claude token the same
+way (`claude setup-token`, run on your machine, or pasted), and converge copies
+it into each container. A mission set to Codex on a host without the login is
+refused before anything starts, and so is one on strict executors whose
+allowlist does not reach Codex (`chatgpt.com` and `auth.openai.com` for a
+ChatGPT login, `api.openai.com` for an API key: the default list has them
+commented out).
+
+Every container gets the same login, and Codex refreshes it in place. A
+ChatGPT login's refresh token may be single-use: once one container has
+refreshed it, the copies in the others may stop working. This is not tried
+yet; with several containers on Codex, a login by API key
+(`codex login --with-api-key`) avoids the question. The image gains the `codex` binary at its next build (`forge install`
+rebuilds it).
+
+`forge team converge` gives each container both tools' files: for Codex, the
+instructions as `~/.codex/AGENTS.md`, the skills under `~/.codex/skills` and
+`~/.codex/config.toml` (the chrome-devtools MCP server and the trust of each
+clone), and the login when the container has none (Codex refreshes it in
+place, so converge never overwrites it). An executor runs Codex with
+`--dangerously-bypass-approvals-and-sandbox`, the Pilot with
+`--sandbox danger-full-access --ask-for-approval on-request`: as for Claude
+Code, the container is the boundary. Codex has no plugins and no sub-agents
+(their descriptions are in `~/.codex/forge-agents`, for the agent to follow
+itself). This is experimental.
+
 ### The base branch
 
 A ticket's work starts from its repository's base branch. By default it is the

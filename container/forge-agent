@@ -3,7 +3,8 @@
 # processus de claude, puis lance claude avec les arguments restants (DX 5,
 # décision 20). Le token n'est ni dans un profil, ni dans .bashrc, ni dans
 # l'environnement d'Incus ou du core hc : seul ce processus et son enfant le voient.
-# Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>] [arguments de claude…]
+# Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>]
+#   [--forge-agent claude|codex] [--forge-model <nom>] [--forge-effort <niveau>] [arguments de claude…]
 # `--instruction-file` : le contenu du fichier, s'il est non vide, est le premier
 # message de claude (dernier argument). Un texte d'agent ne passe jamais par un
 # argv de l'hôte : il arrive en fichier, et c'est ce lanceur qui le lit.
@@ -15,9 +16,15 @@
 # Le .env du rôle (`/home/aiuser/.config/forge/env`), s'il existe, est lu ligne à
 # ligne et ses variables exportées à ce seul processus, donc à claude : jamais au
 # core hc. Il n'est ni `source` ni `eval` : une valeur est du texte, `$(…)` compris.
+# L'outil, son modèle et son effort viennent de l'hôte, qui les lit dans ses
+# réglages (cli/lib/agent-settings.ts) à chaque lancement :
+# `--forge-agent claude|codex`, `--forge-model <nom>`, `--forge-effort <niveau>`,
+# après --instruction-file. claude par défaut. Pour codex, forge-agent traduit
+# les arguments de claude que forge passe (--permission-mode), et codex lit sa
+# connexion dans ~/.codex/auth.json (pas de token exporté).
 set -e
 
-# FORGE_TOKEN_FILE n'est surchargé que par les tests.
+# FORGE_TOKEN_FILE et FORGE_ENV_FILE ne sont surchargés que par les tests.
 TOKEN_FILE="${FORGE_TOKEN_FILE:-/home/aiuser/.config/forge/claude-token}"
 ENV_FILE="${FORGE_ENV_FILE:-/home/aiuser/.config/forge/env}"
 
@@ -35,13 +42,67 @@ fi
 # Un message qui commencerait par « - » serait lu par claude comme une option.
 case "$INSTRUCTION" in -*) INSTRUCTION=" $INSTRUCTION" ;; esac
 
-if [ ! -s "$TOKEN_FILE" ] || [ ! -r "$TOKEN_FILE" ]; then
-  echo "forge-agent: token Claude introuvable ($TOKEN_FILE). Lance forge install depuis ta machine, puis recrée ce container." >&2
-  exit 1
+AGENT=claude
+MODEL=""
+EFFORT=""
+while :; do
+  case "${1:-}" in
+    --forge-agent) AGENT="${2:-}"; shift 2 || shift ;;
+    --forge-model) MODEL="${2:-}"; shift 2 || shift ;;
+    --forge-effort) EFFORT="${2:-}"; shift 2 || shift ;;
+    *) break ;;
+  esac
+done
+# Les mêmes motifs que l'hôte (agent-settings.ts) : une valeur ne devient
+# jamais une option de l'outil.
+case "$AGENT" in claude | codex) ;; *) echo "forge-agent: outil inconnu (claude ou codex)." >&2; exit 1 ;; esac
+# Dans une classe, « ] » vient en tête et « - » en dernier.
+MODEL_RE='^[A-Za-z0-9][]A-Za-z0-9._:[-]{0,99}$'
+if [ -n "$MODEL" ] && ! [[ "$MODEL" =~ $MODEL_RE ]]; then
+  echo "forge-agent: nom de modèle invalide." >&2; exit 1
+fi
+case "$EFFORT" in "" | low | medium | high | xhigh | max) ;; *) echo "forge-agent: effort invalide." >&2; exit 1 ;; esac
+# Le model_reasoning_effort de Codex s'arrête à xhigh : max lui ferait refuser sa config.
+if [ "$AGENT" = codex ] && [ "$EFFORT" = max ]; then
+  echo "forge-agent: Codex n'a pas d'effort max (low, medium, high, xhigh)." >&2; exit 1
 fi
 
-CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
-export CLAUDE_CODE_OAUTH_TOKEN
+if [ "$AGENT" = claude ]; then
+  if [ ! -s "$TOKEN_FILE" ] || [ ! -r "$TOKEN_FILE" ]; then
+    echo "forge-agent: token Claude introuvable ($TOKEN_FILE). Lance forge add claude depuis ta machine." >&2
+    exit 1
+  fi
+  CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
+  export CLAUDE_CODE_OAUTH_TOKEN
+  extra=()
+  if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
+  if [ -n "$EFFORT" ]; then extra+=(--effort "$EFFORT"); fi
+  set -- "${extra[@]}" "$@"
+else
+  if [ ! -s "${CODEX_HOME:-/home/aiuser/.codex}/auth.json" ]; then
+    echo "forge-agent: connexion Codex introuvable (~/.codex/auth.json). Lance forge add codex depuis ta machine, puis forge team up." >&2
+    exit 1
+  fi
+  # Les arguments de claude que forge passe, traduits pour codex. Le container
+  # est la frontière : pas de bac à sable de codex (il demande des droits
+  # qu'un container non privilégié n'a pas). Un exécuteur ne demande rien ;
+  # le Pilote peut demander, à son écran, ce qu'il juge risqué.
+  translated=()
+  if [ -n "$MODEL" ]; then translated+=(--model "$MODEL"); fi
+  if [ -n "$EFFORT" ]; then translated+=(-c "model_reasoning_effort=\"$EFFORT\""); fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --permission-mode)
+        case "${2:-}" in
+          bypassPermissions) translated+=(--dangerously-bypass-approvals-and-sandbox) ;;
+          *) translated+=(--sandbox danger-full-access --ask-for-approval on-request) ;;
+        esac
+        shift 2 || shift ;;
+      *) translated+=("$1"); shift ;;
+    esac
+  done
+  set -- "${translated[@]}"
+fi
 
 # Mêmes règles que cli/lib/dotenv.ts : `[export ]CLE=VALEUR`, la valeur prise telle
 # quelle (une paire de guillemets autour est retirée), pas d'interpolation. Une
@@ -65,7 +126,7 @@ load_env() {
       echo "forge-agent: $ENV_FILE ligne $n : clé invalide." >&2; exit 1
     fi
     case "$key" in
-      CLAUDE_CODE_OAUTH_TOKEN | HOME | PATH | USER | FORGE_*)
+      CLAUDE_CODE_OAUTH_TOKEN | CODEX_HOME | HOME | PATH | USER | FORGE_*)
         echo "forge-agent: $ENV_FILE ligne $n : variable réservée à forge." >&2; exit 1 ;;
     esac
     if [ "${#value}" -ge 2 ]; then
@@ -87,7 +148,7 @@ if [ -f "$ENV_FILE" ]; then load_env; fi
 # fait pas de contrôle de tâches ici, claude reste dans le groupe du terminal.
 # Le message de l'instruction, s'il y en a un, est le dernier argument.
 if [ -n "$INSTRUCTION" ]; then set -- "$@" "$INSTRUCTION"; fi
-claude "$@" <&0 &
+"$AGENT" "$@" <&0 &
 child=$!
 for sig in TERM HUP INT; do
   trap 'kill -s '"$sig"' "$child" 2> /dev/null || true' "$sig"
