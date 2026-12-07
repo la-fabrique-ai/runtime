@@ -31,12 +31,6 @@ export function isBriefName(brief: string): boolean {
   return slash >= 0 && isSetName(brief.slice(0, slash)) && isBriefPath(brief.slice(slash + 1));
 }
 
-// Un contexte dont les lignes `WARNING: …` deviennent des avertissements, sous `code`.
-// Les autres lignes vont où elles allaient.
-export function warningsTo(ctx: Context, code: string, warn: (w: Warning) => void): Context {
-  return { ...ctx, err: (line: string) => (line.startsWith("WARNING: ") ? warn({ code, message: line.slice("WARNING: ".length) }) : ctx.err(line)) };
-}
-
 // Le texte d'un message au Pilote, vérifié avant que rien ne parte. Le transcript ne
 // projette que des invites ordinaires, de 4096 points de code au plus.
 export function checkPilotMessage(input: string): void {
@@ -54,14 +48,16 @@ export function checkPilotMessage(input: string): void {
 // se place, détaché, sur origin/HEAD. Le Pilote ne commite pas dans ces clones.
 // Un échec est un avertissement : le Pilote lit alors un code plus ancien.
 const CLONE_MS = 60_000;
-export async function refreshPilotClones(ctx: Context, repos: string[]): Promise<void> {
+export async function refreshPilotClones(
+  ctx: Context, repos: string[], warn: (w: Warning) => void = (w) => ctx.err(`WARNING: ${w.message}`),
+): Promise<void> {
   for (const repo of repos) {
     const dir = cloneDir(repo);
     for (const args of [["fetch", "origin"], ["checkout", "--detach", "origin/HEAD"]]) {
       const r = await execAsAgentArgv(ctx, CONTROL, ["git", "-C", dir, ...args], { timeoutMs: CLONE_MS });
       if (r.timedOut || r.code !== 0) {
         const why = r.timedOut ? `timed out after ${CLONE_MS / 1000} s` : r.stderr.trim().split("\n")[0] || `exit code ${r.code}`;
-        ctx.err(`WARNING: the Pilot's clone ${dir} was not brought up to date (git ${args[0]}: ${why}): it reads older code.`);
+        warn({ code: "pilot-clone-stale", message: `the Pilot's clone ${dir} was not brought up to date (git ${args[0]}: ${why}): it reads older code.` });
         break;
       }
     }
@@ -70,7 +66,7 @@ export async function refreshPilotClones(ctx: Context, repos: string[]): Promise
 
 // Seule l'ouverture d'un ticket rafraîchit les miroirs, avec l'agent SSH de l'humain.
 const TICKET_MS = 15_000;
-async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig): Promise<void> {
+async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig, warn: (w: Warning) => void): Promise<void> {
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id, "--json"], { timeoutMs: TICKET_MS });
   if (r.timedOut || r.code !== 0) {
     const why = r.timedOut ? `no answer from the control container in ${TICKET_MS / 1000} s` : r.stderr.trim().split("\n")[0] || `exit code ${r.code}`;
@@ -100,7 +96,7 @@ async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig
   }
   for (const repo of Object.keys(project.repositories)) {
     try {
-      await refreshOriginMirror(ctx, project, repo);
+      await refreshOriginMirror(ctx, project, repo, warn);
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
       throw new RpcError("refused", e.message);
@@ -123,17 +119,16 @@ export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; bypas
 
 // Le cœur de forge pilot : la session du Pilote sur un ticket, sur un brief, ou sur
 // rien. `running` : une session tournait déjà et rien d'autre n'était demandé.
-// Les avertissements des miroirs et des clones vont à `warn`, sous pilot-clone-stale.
+// Les avertissements des miroirs et des clones vont à `warn`, chacun sous son code.
 export async function openPilot(
   ctx: Context, p: ProjectConfig, o: PilotOpening, expiresAt: number | undefined, warn: (w: Warning) => void,
 ): Promise<{ running: true } | { running: false; session: "started" | "running" }> {
   if (o.brief !== undefined && !isBriefName(o.brief)) throw new RpcError("usage", `${o.brief} is not a brief, such as product/first-brief.md`);
   if (expiresAt !== undefined && hostUptimeMs() >= expiresAt) throw new RpcError("timeout", new PilotDeadlineExpired().message);
-  const quiet = warningsTo(ctx, "pilot-clone-stale", warn);
   const onlyStart = !o.id && !o.brief && !o.fresh;
   if (onlyStart && await probe(() => pilotRunning(ctx, expiresAt))) return { running: true };
-  if (o.id) await refreshForTicket(quiet, o.id, p);
-  await refreshPilotClones(quiet, Object.keys(p.repositories));
+  if (o.id) await refreshForTicket(ctx, o.id, p, warn);
+  await refreshPilotClones(ctx, Object.keys(p.repositories), warn);
   // Le geste en doute : l'ouverture d'un ticket, ou le démarrage (avec ou sans brief).
   const unconfirmed: ErrorCode = o.id ? "pilot-open-unconfirmed" : "pilot-start-unconfirmed";
   let session: "started" | "running";

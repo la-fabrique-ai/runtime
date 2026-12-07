@@ -155,7 +155,12 @@ A verb lists which of these it can return.
 is applied but the Pilot was not told, a Pilot clone reads older code, the
 answer is stored but the ticket manager's adapter failed afterwards) puts
 it in `data.warnings`, a list of `{code, message}`; nothing goes to stderr.
-This is the one addition to today's result shapes.
+This is the one addition to today's result shapes. One code per case:
+`pilot-not-told` (the gesture is applied, the Pilot was not told),
+`pilot-clone-stale` (a Pilot clone was not brought up to date),
+`pilot-mirror-empty` (a repository is empty), `pilot-mirror-lfs` (the LFS
+objects of some branches were not fetched) and `pilot-mirror-base` (a
+repository's default branch could not be read; the one known is kept).
 
 **Where the codes come from.** Today the reserved channel codes only
 `phase` and `stale`; "no such ticket", "already answered" and an adapter

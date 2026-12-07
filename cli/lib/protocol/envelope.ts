@@ -36,7 +36,13 @@ export class RpcError extends Error {
 
 // Ce qu'un verbe réussi a pourtant à dire (le geste est appliqué mais le Pilote
 // n'a pas été prévenu…) : dans `data.warnings`, jamais sur stderr.
-export type Warning = { code: string; message: string };
+// pilot-not-told : le geste est appliqué, le Pilote n'a pas été prévenu ;
+// pilot-clone-stale : un clone du Pilote est resté en arrière ; pilot-mirror-empty :
+// un dépôt vide ; pilot-mirror-lfs : des objets LFS manquent ; pilot-mirror-base : la
+// branche par défaut d'un dépôt n'a pas pu être lue, l'ancienne est gardée.
+export const WARNING_CODES = ["pilot-not-told", "pilot-clone-stale", "pilot-mirror-empty", "pilot-mirror-lfs", "pilot-mirror-base"] as const;
+export type WarningCode = (typeof WARNING_CODES)[number];
+export type Warning = { code: WarningCode; message: string };
 
 export type Answer<T = unknown> =
   | { v: 1; id?: string; ok: true; data: T }

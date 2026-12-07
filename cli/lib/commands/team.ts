@@ -50,7 +50,7 @@ import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 import { writeStudio } from "../studio-write.ts";
-import { RpcError } from "../protocol/envelope.ts";
+import { RpcError, type Warning } from "../protocol/envelope.ts";
 import { gesture, GESTURE_OPS, type GestureOp } from "../rpc/gestures.ts";
 import { baseState, memberStatuses, readBrief, readRevision, readTicket, readTickets, ticketComments } from "../rpc/reads.ts";
 
@@ -549,7 +549,11 @@ async function sync(ctx: Context, p: ProjectConfig, name: string | undefined): P
 
 // Rafraîchit le miroir d'origine d'un dépôt déclaré (et ses objets LFS) ; un
 // échec dit comment faire passer l'agent SSH. `forge pilot` l'appelle aussi.
-export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: string): Promise<void> {
+// `warn` : chaque avertissement et son code (forge rpc les met dans ses données) ;
+// sur stderr par défaut.
+export async function refreshOriginMirror(
+  ctx: Context, p: ProjectConfig, repo: string, warn: (w: Warning) => void = (w) => ctx.err(`WARNING: ${w.message}`),
+): Promise<void> {
   const { repo: ownerRepo, lfs, deployKey } = p.repositories[repo];
   // Avec une clé de déploiement, elle seule (décision 51) ; sinon l'agent transmis.
   const key = deployKey === null ? undefined : hostPath(deployKey);
@@ -558,14 +562,17 @@ export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: 
   const hint = `Did your SSH agent reach the host? Run forge team sync ${repo} from your machine: it forwards the agent.`;
   const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
   if (r.code !== 0) throw new ForgeError(`refreshing the mirror of ${ownerRepo} failed: ${r.stderr.trim() || `exit code ${r.code}`}\n${hint}`);
-  if ((await learnBase(ctx, p, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
-    ctx.err(`WARNING: ${EMPTY_REPO(repo, ownerRepo)}`);
+  // learnBase n'écrit qu'un avertissement : la branche par défaut non lue.
+  const baseCtx: Context = { ...ctx, err: (line: string) => (line.startsWith("WARNING: ")
+    ? warn({ code: "pilot-mirror-base", message: line.slice("WARNING: ".length) }) : ctx.err(line)) };
+  if ((await learnBase(baseCtx, p, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
+    warn({ code: "pilot-mirror-empty", message: EMPTY_REPO(repo, ownerRepo) });
     return;
   }
   if (lfs) {
     const l = await fetchMirrorLfs(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
     if (l.code !== 0) throw new ForgeError(`fetching the LFS objects of ${ownerRepo} failed: ${l.stderr.trim() || `exit code ${l.code}`}\n${hint}`);
-    if (l.warning) ctx.err(`WARNING: ${l.warning}`);
+    if (l.warning) warn({ code: "pilot-mirror-lfs", message: l.warning });
   }
 }
 

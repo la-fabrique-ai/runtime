@@ -9,7 +9,7 @@ import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeIncus } from "./lib/fake-incus.ts";
-import { home, inControl, project, useHome } from "./lib/control-fixture.ts";
+import { home, inControl, PROJECT, project, useHome } from "./lib/control-fixture.ts";
 import { loadConfig } from "../cli/lib/config.ts";
 import { configPath } from "../cli/lib/paths.ts";
 
@@ -242,4 +242,20 @@ test("a Pilot clone left behind is a warning in the data, for pilot.open and tic
   const b = await rpc(prep, { v: 1, verb: "ticket.prepare", params: { id: "T-1" } });
   assert.equal(b.data.warnings[0].code, "pilot-clone-stale", JSON.stringify(b));
   assert.deepEqual(prep.ctx.err_lines, []);
+});
+test("pilot.open: one warning code per case, an empty mirror, a LFS fetch left short, a base not read", async () => {
+  const code = async (rules: ExecRule[], lfs = false) => {
+    const f = pilotUp(undefined, rules);
+    if (lfs) writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: { ...PROJECT.project, repositories: { web: { repo: "o/web", lfs: true } } } }));
+    const a = await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.deepEqual(f.ctx.err_lines, []);
+    return (a.data.warnings ?? []).map((w: { code: string }) => w.code);
+  };
+  assert.deepEqual(await code([{ match: "for-each-ref --count=1", stdout: "" }]), ["pilot-mirror-empty", "pilot-mirror-empty"]);
+  assert.deepEqual(await code([
+    { match: "for-each-ref --format=%(refname) refs/heads", stdout: "refs/heads/main\n" },
+    { match: "refs/heads/main", code: 1, stderr: "lfs: no such object\n" },
+  ], true), ["pilot-mirror-lfs"]);
+  // Sans base de repli, learnBase rend null, que refreshOriginMirror dit vide (comme avant).
+  assert.equal((await code([{ match: "ls-remote --symref", code: 2, stderr: "no route\n" }]))[0], "pilot-mirror-base");
 });
