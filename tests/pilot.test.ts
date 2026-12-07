@@ -78,6 +78,16 @@ test("Review Focus 4: a working session is left alone; fresh starts one anyway",
   assert.equal(runs(fresh).length, 1);
 });
 
+test("fresh with bypassPermissions starts the Pilot without auto mode's checker; without fresh it is refused", async () => {
+  const fresh = setup([state("working")]);
+  assert.equal(await ensurePilot(fresh, { fresh: true, bypassPermissions: true }), "started");
+  const [run] = runs(fresh);
+  assert.ok(run.endsWith("--permission-mode bypassPermissions"), run);
+  const ctx = setup([state("working")]);
+  await assert.rejects(ensurePilot(ctx, { bypassPermissions: true }), /only goes with --fresh/);
+  assert.deepEqual(runs(ctx), []);
+});
+
 test("a live session without a readable state (unknown) is left alone: the human's conversation is never cut", async () => {
   const ctx = setup([state("starting")]);
   assert.equal(await ensurePilot(ctx), "running");

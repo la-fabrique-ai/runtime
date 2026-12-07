@@ -35,10 +35,11 @@ Work
                                     without one, the briefs folder forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
-  pilot [<ticket>] [--fresh] [--host <name>]
+  pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session); without a ticket, start the Pilot on none
-                                    when its session is not running
+                                    when its session is not running; --bypass-permissions: the new session
+                                    runs without auto mode's checker, until its next restart
   pilot send [--conversation <uuid>] [--host <name>]  Send chat text from stdin, optionally only to the named Pilot conversation
   pilot messages [--json] [--host <name>]
                                     Read the current Pilot session and its recent messages

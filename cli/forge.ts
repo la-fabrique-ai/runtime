@@ -51,7 +51,7 @@ import { help, helpFor } from "./lib/help.ts";
 const usage = (): string => helpFor(currentSide());
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; conversation?: string; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; conversation?: string; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
   // The gestures of a screen (lot 4).
   by?: string; gesture?: string; revision?: string; accept?: boolean;
 };
@@ -83,16 +83,16 @@ function dispatch(
     case "hc-exec": return cmdHcExec(ctx, a, b);
     case "pilot":
       if (a === "send") {
-        if (b !== undefined || laptop.fresh) throw new UsageError("usage: forge pilot send [--conversation <uuid>] [--host <name>] < message");
+        if (b !== undefined || laptop.fresh || laptop.bypassPermissions) throw new UsageError("usage: forge pilot send [--conversation <uuid>] [--host <name>] < message");
         return cmdPilotSend(ctx, currentSide(), laptop.host, undefined, laptop.conversation);
       }
       if (a === "messages") {
-        if (b !== undefined || laptop.fresh) throw new UsageError("usage: forge pilot messages [--json] [--host <name>]");
+        if (b !== undefined || laptop.fresh || laptop.bypassPermissions) throw new UsageError("usage: forge pilot messages [--json] [--host <name>]");
         return currentSide() === "laptop" ? laptopPilotMessages(ctx, laptop.host, relay.json === true) : hostPilotMessages(ctx, relay.json === true);
       }
       return currentSide() === "laptop"
-        ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, brief: laptop.brief })
-        : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, brief: laptop.brief });
+        ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief })
+        : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "image": return cmdImage(ctx, a, b);
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
@@ -188,7 +188,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
       remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
       title: { type: "string" }, "body-file": { type: "string" },
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
-      pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, conversation: { type: "string" }, brief: { type: "string" }, name: { type: "string" },
+      pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, conversation: { type: "string" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "typed-only": { type: "boolean" }, "checked-send": { type: "boolean" }, "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
@@ -225,6 +225,9 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
     throw new UsageError(`--brief starts the Pilot with a brief and cannot be used with pilot ${positionals[1]}`);
   }
   if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
+  if (values["bypass-permissions"] && (cmd !== "pilot" || !values.fresh)) {
+    throw new ForgeError("--bypass-permissions only goes with pilot --fresh: forge pilot --fresh --bypass-permissions");
+  }
   if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
   if (values.title !== undefined && cmd !== "relay" && cmd !== "ticket") {
@@ -260,7 +263,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
     throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
   }
   const laptop = {
-    remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, brief: values.brief, conversation: values.conversation, name: values.name, file: picked[0],
+    remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, conversation: values.conversation, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
     by: values.by, gesture: values.gesture, revision: values.revision, accept: values.accept === true,
   };
