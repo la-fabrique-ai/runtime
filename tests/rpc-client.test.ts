@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeContext } from "./lib/fake-context.ts";
+import { callHost } from "../cli/lib/laptop/rpc-client.ts";
+import { cmdCall } from "../cli/lib/commands/call.ts";
+import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+
+// remoteCommand quote chaque mot de la commande distante.
+const RPC = "'forge' 'rpc'";
+const host: LaptopHost = { name: "forge-test", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] };
+const answering = (line: string) => fakeContext({ rules: [{ match: RPC, stdout: `${line}\n` }] });
+
+test("a call sends one request on stdin and returns the data", async () => {
+  const ctx = answering('{"v":1,"ok":true,"data":{"protocol":1,"commit":null,"verbs":[]}}');
+  assert.deepEqual(await callHost(ctx, host, "hello", {}), { ok: true, data: { protocol: 1, commit: null, verbs: [] } });
+  assert.deepEqual(JSON.parse(ctx.execOptions[0]!.input!), { v: 1, verb: "hello", params: {} });
+  assert.ok(ctx.calls[0]!.includes("ForwardAgent=no"));
+});
+test("a refusal comes back as it is", async () => {
+  const ctx = answering('{"v":1,"ok":false,"error":{"code":"stale","message":"m","current":4}}');
+  assert.deepEqual(await callHost(ctx, host, "ticket.approve", { id: "T-1", file: "spec", revision: 3 }),
+    { ok: false, error: { code: "stale", message: "m", current: 4 } });
+});
+test("no answer: unreachable for a read, outcome-unknown for a write", async () => {
+  const down = () => fakeContext({ rules: [{ match: RPC, code: 255 }] });
+  const read = await callHost(down(), host, "tickets.list", {});
+  assert.equal(read.ok === false && read.error.code, "unreachable");
+  const write = await callHost(down(), host, "ticket.cancel", { id: "T-1" });
+  assert.equal(write.ok === false && write.error.code, "outcome-unknown");
+});
+test("a host without forge rpc is host-outdated", async () => {
+  const old = fakeContext({ rules: [{ match: RPC, code: 1, stderr: "Error: unknown command 'rpc'\nUsage: forge …" }] });
+  const a = await callHost(old, host, "hello", {});
+  assert.equal(a.ok === false && a.error.code, "host-outdated");
+});
+test("pilot.open forwards the agent and is refused for a cloud host", async () => {
+  const ctx = answering('{"v":1,"ok":true,"data":{}}');
+  await callHost(ctx, host, "pilot.open", { id: "T-1" });
+  assert.ok(ctx.calls[0]!.includes("-A") && ctx.calls[0]!.includes("ControlPath=none"), ctx.calls[0]!.join(" "));
+  const cloud = await callHost(fakeContext(), { ...host, kind: "cloud" }, "pilot.open", { id: "T-1" });
+  assert.equal(cloud.ok === false && cloud.error.code, "refused");
+});
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "forge-call-"));
+  process.env.XDG_CONFIG_HOME = home;
+  saveHost(host);
+});
+afterEach(() => {
+  delete process.env.XDG_CONFIG_HOME;
+  rmSync(home, { recursive: true, force: true });
+});
+test("forge call prints the answer line and maps the exit code", async () => {
+  const ok = answering('{"v":1,"ok":true,"data":{"protocol":1,"commit":null,"verbs":[]}}');
+  assert.equal(await cmdCall(ok, "hello", {}), 0);
+  assert.deepEqual(JSON.parse(ok.out_lines[0]!), { v: 1, ok: true, data: { protocol: 1, commit: null, verbs: [] } });
+  const file = join(home, "params.json");
+  writeFileSync(file, '{"id":"T-1","file":"spec","revision":3}');
+  const stale = answering('{"v":1,"ok":false,"error":{"code":"stale","message":"m","current":4}}');
+  assert.equal(await cmdCall(stale, "ticket.approve", { paramsFile: file, by: "Ada" }), 1);
+  assert.deepEqual(JSON.parse(stale.execOptions[0]!.input!), { v: 1, verb: "ticket.approve", params: { id: "T-1", file: "spec", revision: 3 }, by: "Ada" });
+  const down = fakeContext({ rules: [{ match: RPC, code: 255 }] });
+  assert.equal(await cmdCall(down, "tickets.list", { paramsFile: "-", stdin: async () => "{}" }), 2);
+  assert.equal(JSON.parse(down.out_lines[0]!).error.code, "unreachable");
+  await assert.rejects(cmdCall(ok, "ticket.burn", {}), /ticket\.read/);
+});

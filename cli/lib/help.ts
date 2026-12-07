@@ -166,6 +166,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   hc-exec <container> <line>        The host's end of a Herdr App machine (forge hc-via calls it)
   hc-via <host alias> <container> <line>
                                     The computer's end of a Herdr App machine (Herdr App runs it)
+  call <verb> [--params-file <file|->] [--by <name>] [--host <name>]
+                                    One request of the protocol to a host, its answer line (forge call hello)
   image commit                      Print the commit agent-base was built from (forge install reads it)
   completion repos                  List managed owner/repo, one per line (the completion reads it)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
