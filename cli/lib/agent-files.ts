@@ -20,6 +20,10 @@ import { CODEX_HOME } from "./commands/provision.ts";
 export const OPENCODE_CONFIG_DIR = "/home/aiuser/.config/opencode";
 const OPENCODE_AGENTS_MD = `${OPENCODE_CONFIG_DIR}/AGENTS.md`;
 export const OPENCODE_CONFIG = `${OPENCODE_CONFIG_DIR}/opencode.json`;
+// Son plugin de statut (container/opencode-status.js), qu'OpenCode charge de
+// lui-même depuis ce dossier.
+const OPENCODE_PLUGIN_DIR = `${OPENCODE_CONFIG_DIR}/plugin`;
+export const OPENCODE_STATUS_PLUGIN = `${OPENCODE_PLUGIN_DIR}/forge-status.js`;
 
 const CLAUDE_MD = "/home/aiuser/.claude/CLAUDE.md";
 // Codex lit ses instructions globales dans ~/.codex/AGENTS.md et ses réglages
@@ -83,6 +87,9 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   await mustSucceed("push Codex settings", pushText(ctx, m.name, CODEX_CONFIG, config, { uid: 1001, gid: 1001, mode: "600" }));
   // Ceux d'OpenCode, à aiuser comme ceux de Codex, réécrits à chaque converge.
   await mustSucceed("push OpenCode settings", pushText(ctx, m.name, OPENCODE_CONFIG, opencodeConfig(), { uid: 1001, gid: 1001, mode: "600" }));
+  await mustSucceed("create OpenCode's plugin directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", OPENCODE_PLUGIN_DIR]));
+  await pushFile(ctx, "push OpenCode's status plugin", join(repoRoot(), "container", "opencode-status.js"),
+    m.name, OPENCODE_STATUS_PLUGIN, 1001, "644");
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
   // s'il est vide. En root, comme le reste de ces fichiers (#196).
