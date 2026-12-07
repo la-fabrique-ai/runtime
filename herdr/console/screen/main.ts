@@ -4964,7 +4964,8 @@ export default class Console extends View {
               // alone does not tell a gesture). Sending is their move: the line of a return no longer takes the thread.
               const away = distanceFromEnd(this.chatScroll);
               const up = away === undefined ? this.chatAway > AWAY_PX : away > AT_END_PX;
-              if (!(this.chatWheelUpAt >= (this.sendClick?.at ?? Date.now()) && up)) this.toNewest();
+              // A wheel up from before the last move to the end (the button to it, pressed since) no longer counts.
+              if (!(this.chatWheelUpAt >= (this.sendClick?.at ?? Date.now()) && this.chatWheelUpAt > this.chatEndAt && up)) this.toNewest();
               this.chatToLine = 0;
               this.pollEvery = 1;
               this.readPilot(cx, true);
