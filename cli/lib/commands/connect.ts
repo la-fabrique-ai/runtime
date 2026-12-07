@@ -171,20 +171,21 @@ export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOpti
 }
 
 // `forge connect codex` : la connexion Codex de cette machine (le auth.json de
-// `codex login`) va sur l'hôte, puis l'équipe converge. Les containers qui font
-// tourner Codex (`"agent": "codex"` dans le projet) la reçoivent à leur création,
-// ou au converge s'ils n'en ont pas (Codex la rafraîchit sur place) : pour
-// remplacer celle d'un container, recrée-le ou retire son ~/.codex/auth.json.
+// `codex login`) va sur l'hôte, puis l'équipe converge. Chaque container la
+// reçoit à sa création, ou au converge s'il n'en a pas (Codex la rafraîchit sur
+// place) : pour remplacer celle d'un container, recrée-le ou retire son
+// ~/.codex/auth.json. Quel rôle tourne en Codex : forge agents.
 async function connectCodex(ctx: Context, host: LaptopHost, opts: ConnectOptions): Promise<number> {
   const path = localCodexAuthPath();
   await storeCodexAuth(ctx, host, path);
   ctx.out(`Codex login (${path}) stored on ${host.name}.`);
   const { value } = await hostLine(ctx, host, ["project-read"]);
-  if ((value as { project?: unknown } | null)?.project == null) {
-    ctx.out(`Set "agent": "codex" in the project of ${host.name}, then run forge team up --host ${host.name}.`);
-    return 0;
-  }
+  if ((value as { project?: unknown } | null)?.project == null) return 0;
   const code = await (opts.teamUp ?? ((c, h) => cmdTeamLaptop(c, ["up"], { host: h.name })))(ctx, host);
-  if (code !== 0) ctx.err(`The Codex login is stored, not applied yet: run forge team up --host ${host.name}.`);
-  return code;
+  if (code !== 0) {
+    ctx.err(`The Codex login is stored, not applied yet: run forge team up --host ${host.name}.`);
+    return code;
+  }
+  ctx.out(`Choose who runs Codex: forge agents set <pilot|dev|qa|T-3> codex [--model <name>] --host ${host.name}.`);
+  return 0;
 }

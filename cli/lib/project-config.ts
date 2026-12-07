@@ -1,8 +1,7 @@
 // La clé `project` de la configuration (forge à tickets) : les dépôts du
 // projet, ses exécuteurs, l'endroit des tickets. Validée à la main comme
 // le reste de la config : une faute de frappe arrête forge avec le fichier et la clé.
-import { agentKind, bool, configHelpers, envPath, memory, plugins } from "./config-fields.ts";
-import type { AgentKind } from "./agent.ts";
+import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.ts";
 import { ForgeError } from "./context.ts";
 import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioSettings } from "./tickets/studio-source.ts";
 import { validateRepo } from "./validate.ts";
@@ -16,10 +15,7 @@ export type ProjectConfig = {
   // `base` : la branche de base déclarée ; null : la branche par défaut du dépôt,
   // lue chez le distant (repo-base.ts).
   repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null }>;
-  // `agent` : le programme de l'agent (claude ou codex). `project.agent` vaut
-  // pour tous les containers, `executors.agent` et `control.agent` l'emportent.
-  agent: AgentKind;
-  executors: { count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null; agent: AgentKind };
+  executors: { count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null };
   // `adapter` : un connecteur de tickets hors de ce dépôt (docs/connector.md),
   // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
   tickets: { base: string; prefix: string; studio?: StudioSettings; adapter: { command: string; credential: string | null } | null };
@@ -28,7 +24,7 @@ export type ProjectConfig = {
   // (spec de la synchro des briefs avec le Studio, §5.1).
   briefs: { dir: string; studio?: BriefsStudio };
   // La limite du container de contrôle ; null : celle du profil (limits.memory).
-  control: { memory: string | null; agent: AgentKind };
+  control: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
 };
 
@@ -49,8 +45,7 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "gitIdentity", "agent"]);
-  const agent = agentKind(invalid, "project.agent", p.agent, "claude");
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "gitIdentity"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
@@ -87,7 +82,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     throw invalid("project.repositories", "an object with at least one repository", p.repositories);
   }
 
-  const e = fields(p.executors, "project.executors", ["count", "memory", "cpu", "strict", "plugins", "env", "agent"]);
+  const e = fields(p.executors, "project.executors", ["count", "memory", "cpu", "strict", "plugins", "env"]);
   if (typeof e.count !== "number" || !Number.isInteger(e.count) || e.count < 1 || e.count > 16) {
     throw invalid("project.executors.count", "an integer from 1 to 16", e.count);
   }
@@ -101,12 +96,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     strict: bool(invalid, "project.executors.strict", e.strict),
     plugins: plugins(invalid, "project.executors.plugins", e.plugins),
     env: envPath(invalid, "project.executors.env", e.env),
-    agent: agentKind(invalid, "project.executors.agent", e.agent, agent),
   };
-  // Les plugins sont ceux de Claude Code (`claude plugin install`).
-  if (executors.agent === "codex" && executors.plugins.length > 0) {
-    throw invalid("project.executors.plugins", "empty when the executors run codex (plugins are Claude Code's)", e.plugins);
-  }
 
   const t = fields(p.tickets ?? {}, "project.tickets", ["base", "prefix", "adapter", "studio"]);
   const base = t.base ?? DEFAULT_TICKETS_BASE;
@@ -154,8 +144,8 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (typeof dir !== "string" || !(dir.startsWith("/") || dir.startsWith("~/")) || dir.includes("\0")) {
     throw invalid("project.briefs.dir", "an absolute path (or ~/…)", b.dir);
   }
-  const c = fields(p.control ?? {}, "project.control", ["memory", "agent"]);
-  const control = { memory: memory(invalid, "project.control.memory", c.memory), agent: agentKind(invalid, "project.control.agent", c.agent, agent) };
+  const c = fields(p.control ?? {}, "project.control", ["memory"]);
+  const control = { memory: memory(invalid, "project.control.memory", c.memory) };
   let briefsStudio: BriefsStudio | undefined;
   if (b.studio !== undefined && b.studio !== null) {
     if (!studio) throw new ForgeError(`${path}: project.briefs.studio uses the Studio connection of project.tickets.studio: declare it first (forge connect studio)`);
@@ -166,7 +156,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
   }
   return {
-    agent, repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
+    repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
     briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, gitIdentity,
   };
 }

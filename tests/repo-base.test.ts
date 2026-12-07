@@ -41,11 +41,10 @@ test("remoteDefaultBranch gives the branch the remote's HEAD points to, and null
 
 const project = (base: string | null): ProjectConfig => ({
   repositories: { web: { repo: "o/web", lfs: false, specDir: null, deployKey: null, base } },
-  executors: { count: 1, memory: null, cpu: null, strict: false, plugins: [], env: null, agent: "claude" },
+  executors: { count: 1, memory: null, cpu: null, strict: false, plugins: [], env: null },
   tickets: { base: "/t", prefix: "T", adapter: null },
   briefs: { dir: "~/b" },
-  control: { memory: null, agent: "claude" },
-  agent: "claude",
+  control: { memory: null },
   gitIdentity: null,
 });
 

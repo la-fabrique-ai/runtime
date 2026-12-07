@@ -24,12 +24,11 @@ test("no project by default", () => {
 
 test("a minimal project gets its defaults", () => {
   assert.deepEqual(parse(proj()).project, {
-    agent: "claude",
     repositories: { web: { repo: "o/web", lfs: false, specDir: null, deployKey: null, base: null } },
-    executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null, agent: "claude" },
+    executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     briefs: { dir: "~/.local/share/agent-forge/briefs" },
-    control: { memory: null, agent: "claude" },
+    control: { memory: null },
     gitIdentity: null,
   });
 });
@@ -40,17 +39,6 @@ test("control.memory: null or a size; anything else is refused", () => {
   assert.equal(parse(proj({ control: {} })).project!.control.memory, null);
   rejects(proj({ control: { memory: "lots" } }), /project\.control\.memory/);
   rejects(proj({ control: { cpu: 2 } }), /project\.control/);
-});
-
-// L'agent : claude par défaut ; project.agent vaut pour tous, executors.agent et
-// control.agent l'emportent. Les plugins sont ceux de Claude Code.
-test("agent: claude or codex, the project's for every container unless the executors or the control say otherwise", () => {
-  const p = parse(proj({ agent: "codex" })).project!;
-  assert.deepEqual([p.agent, p.executors.agent, p.control.agent], ["codex", "codex", "codex"]);
-  const mixed = parse(proj({ agent: "codex", control: { agent: "claude" } })).project!;
-  assert.deepEqual([mixed.executors.agent, mixed.control.agent], ["codex", "claude"]);
-  rejects(proj({ agent: "gpt" }), /project\.agent/);
-  rejects(proj({ executors: { count: 1, agent: "codex", plugins: ["p@m"] } }), /project\.executors\.plugins/);
 });
 
 // Un connecteur de tickets hors de ce dépôt (docs/connector.md) : son
@@ -68,12 +56,11 @@ test("tickets.adapter: an absolute command, an optional credential file; anythin
 
 test("a full project round-trips", () => {
   const project = {
-    agent: "claude",
     repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs", deployKey: null, base: null }, "api-2": { repo: "o/api", lfs: false, specDir: null, deployKey: null, base: null } },
-    executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env", agent: "claude" },
+    executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     briefs: { dir: "/srv/briefs" },
-    control: { memory: "2GiB", agent: "codex" },
+    control: { memory: "2GiB" },
     gitIdentity: { name: "N", email: "n@example.com" },
   };
   assert.deepEqual(parse({ project }).project, project);

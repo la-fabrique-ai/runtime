@@ -1,3 +1,4 @@
+import { applyChange, defaultSettings, parseTarget, writeAgentSettings } from "../cli/lib/agent-settings.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -178,6 +179,25 @@ test("assign of a first sub-task: git switch -c from origin/main in /workspace/w
   assert.deepEqual(readBranchRecords(), [{ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1, builtOn: null }]);
   const e = d.journal.entries()[0];
   assert.deepEqual([e.op, e.to, e.outcome, e.text, e.mission], ["assign", E1, "ok", "Fais la sous-tâche 1", held()]);
+});
+
+// Les réglages des agents (agent-settings.ts) : une mission d'un ticket réglé en
+// Codex lance codex avec son modèle ; sans connexion Codex sur l'hôte, refusée
+// avant de rien toucher.
+test("a ticket set to Codex: its mission runs codex with its model; without a Codex login on the host, refused first", async () => {
+  const configDir = join(home, ".config", "agent-forge");
+  mkdirSync(configDir, { recursive: true });
+  writeAgentSettings(applyChange(defaultSettings(), parseTarget("T-1/dev"), { agent: "codex", model: "gpt-6.2-sol", effort: null }), join(configDir, "agents.json"));
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+  assert.equal(refused.ok, false);
+  assert.match((refused as { error: string }).error, /forge connect codex/);
+  assert.ok(!joined().some((c) => c.includes("hc run")));
+  writeFileSync(join(configDir, "codex-auth.json"), "{}");
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  const run = joined().find((c) => c.includes("hc run"))!;
+  assert.ok(run.includes("--forge-agent codex --forge-model gpt-6.2-sol --permission-mode bypassPermissions"), run);
 });
 
 // Le défaut de la recette R1 : la session démarrait dans un dossier que le

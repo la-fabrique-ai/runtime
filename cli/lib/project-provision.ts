@@ -18,15 +18,14 @@ import {
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
-  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, pushClaudeToken, pushCodexAuth, pushFile, refreshClaude,
-  requireAgentCredential, requireHostLfs, requireRuntime,
+  CONTAINER_TOKEN_PATH, hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushFile, refreshClaude,
+  requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./commands/provision.ts";
 import { egressNames, PROFILE } from "./objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "./paths.ts";
 import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
 import { readStudioCredential } from "./orchestrator/studio-credential.ts";
 import type { StudioSettings } from "./tickets/studio-source.ts";
-import type { AgentKind } from "./agent.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "./strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
@@ -232,7 +231,6 @@ function agentFiles(p: ProjectConfig, m: ProjectMember): AgentFiles {
     name: m.name, strict: executor && e.strict, plugins: executor ? e.plugins : [],
     prompt: executor ? executorPrompt() : controlPrompt(), env: executor && e.env !== null ? hostPath(e.env) : null,
     reference: executor ? executorKit() : controlKit(),
-    agent: executor ? e.agent : p.control.agent,
   };
 }
 
@@ -251,11 +249,16 @@ async function configureGit(ctx: Context, name: string, identity: { name: string
 
 export const CLAUDE_JSON = "/home/aiuser/.claude.json";
 
-async function pushAgentState(ctx: Context, name: string, agent: AgentKind): Promise<void> {
-  // Codex : sa connexion ; sa confiance et ses réglages sont dans config.toml
-  // (agent-files.ts). Le token Claude n'y est pas poussé.
-  if (agent === "codex") return pushCodexAuth(ctx, name);
+// Les connexions que l'hôte a, et l'onboarding de Claude Code accepté d'avance.
+// `converge` : un container déjà là ne reçoit que celles qui lui manquent (le
+// token Claude de l'hôte ne remplace pas le sien ; Codex rafraîchit sa connexion
+// sur place).
+async function pushAgentState(ctx: Context, name: string, opts: { converge?: boolean } = {}): Promise<void> {
+  if (hostHasCredential("codex")) await pushCodexAuth(ctx, name);
+  if (!hostHasCredential("claude")) return;
+  if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CONTAINER_TOKEN_PATH])).code === 0) return;
   await pushClaudeToken(ctx, name);
+  if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
   await pushFile(ctx, "push onboarding state", join(repoRoot(), "container", "claude.json"),
     name, CLAUDE_JSON, 1001, "600");
@@ -300,9 +303,7 @@ if (changed) {
 export const trustedDirs = (p: ProjectConfig): string[] => Object.keys(p.repositories).map(cloneDir);
 
 // `extra` : d'autres dossiers où une session démarre (/workspace, pour le Pilote).
-async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: string[] = [], agent: AgentKind = "claude"): Promise<void> {
-  // Codex : la confiance des dossiers est dans son config.toml (agent-files.ts).
-  if (agent === "codex") return;
+async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: string[] = []): Promise<void> {
   ctx.out("Pre-accepting Claude Code's trust for each clone...");
   await mustSucceed(`pre-accept Claude Code's trust in ${name}`,
     execAsAgentArgv(ctx, name, ["node", "-e", TRUST_SCRIPT, CLAUDE_JSON, ...extra, ...trustedDirs(p)]));
@@ -310,7 +311,7 @@ async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: 
 
 // `workspace` : le marqueur du workspace a été posé au lancement (exécuteur).
 async function finish(ctx: Context, m: AgentFiles, workspace: boolean): Promise<void> {
-  if (m.agent === "claude") await refreshClaude(ctx, m.name, m.strict);
+  await refreshClaude(ctx, m.name, m.strict);
   await installPlugins(ctx, m);
   ctx.out("Recording forge mode marker...");
   await mustSucceed("record forge mode marker",
@@ -341,7 +342,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
   // Préconditions, toutes vérifiées avant de rien créer.
-  requireAgentCredential(member.agent);
+  requireSomeAgentCredential();
   requirePlugins(member);
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
@@ -368,8 +369,8 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     `source=${workspaceDir}`, "path=/workspace")));
   await ensureRepos(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
-  await pushAgentState(ctx, m.name, member.agent);
-  await trustClones(ctx, p, m.name, [], member.agent);
+  await pushAgentState(ctx, m.name);
+  await trustClones(ctx, p, m.name);
   await installAgentFiles(ctx, member, AIUSER_SOCKET, trustedDirs(p));
   await finish(ctx, member, true);
 }
@@ -390,9 +391,9 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   }
   await ensureRepos(ctx, p, m.name);
   const member = agentFiles(p, m);
-  // Un exécuteur passé à Codex depuis sa création n'a pas encore sa connexion.
-  if (member.agent === "codex") await pushCodexAuth(ctx, m.name);
-  await trustClones(ctx, p, m.name, [], member.agent);
+  // Une connexion arrivée sur l'hôte depuis la création du container.
+  await pushAgentState(ctx, m.name, { converge: true });
+  await trustClones(ctx, p, m.name);
   return installAgentFiles(ctx, member, AIUSER_SOCKET, trustedDirs(p));
 }
 
@@ -474,7 +475,7 @@ async function cloneRepo(ctx: Context, name: string, repo: string, ownerRepo: st
 export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
-  requireAgentCredential(member.agent);
+  requireSomeAgentCredential();
   const studioToken = requireTickets(p);
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
@@ -498,8 +499,8 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   await ensureControlWorkspace(ctx, p, m.name);
   await ensureBriefStore(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
-  await pushAgentState(ctx, m.name, member.agent);
-  await trustClones(ctx, p, m.name, ["/workspace"], member.agent);
+  await pushAgentState(ctx, m.name);
+  await trustClones(ctx, p, m.name, ["/workspace"]);
   await installAgentFiles(ctx, member, ORCH_SOCKET, ["/workspace", ...trustedDirs(p)]);
   await ensureOrchestratorState(ctx, m.name);
   await installOrchestrator(ctx, cfg, m);
@@ -523,8 +524,8 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await ensureControlWorkspace(ctx, p, m.name);
   await ensureBriefStore(ctx, p, m.name);
   const member = agentFiles(p, m);
-  if (member.agent === "codex") await pushCodexAuth(ctx, m.name);
-  await trustClones(ctx, p, m.name, ["/workspace"], member.agent);
+  await pushAgentState(ctx, m.name, { converge: true });
+  await trustClones(ctx, p, m.name, ["/workspace"]);
   const files = await installAgentFiles(ctx, member, ORCH_SOCKET, ["/workspace", ...trustedDirs(p)]);
   await ensureOrchestratorState(ctx, m.name);
   await installOrchestrator(ctx, cfg, m);

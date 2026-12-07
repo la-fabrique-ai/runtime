@@ -7,6 +7,7 @@
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { restartApiService } from "../api/access.ts";
+import { agentsRead, agentsWrite } from "./agents.ts";
 import { Journal, journalPath } from "../api/journal.ts";
 import { cloneStates, humanAssign, humanRelease, MISSION_KEY, mirrorTip, readHeld } from "../api/missions.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
@@ -102,7 +103,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "gesture", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
-  "project-read", "project-write", "repo-check", "studio-write",
+  "project-read", "project-write", "repo-check", "studio-write", "agents-read", "agents-write",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -119,6 +120,16 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     const { publicKeys } = await writeProject(ctx, configPath(), await (opts.stdin ?? readStdin)());
     ctx.out(JSON.stringify({ version: 1, written: true, publicKeys }));
     return 0;
+  }
+  // forge agents : les réglages des agents, avec ou sans projet ; le changement
+  // sur stdin, et la réponse est la lecture qui le suit.
+  if (sub === "agents-read") {
+    if (a !== undefined && a !== "models") throw new ForgeError("forge team agents-read [models]");
+    return void ctx.out(JSON.stringify(await agentsRead(ctx, a === "models"))), 0;
+  }
+  if (sub === "agents-write") {
+    agentsWrite(await (opts.stdin ?? readStdin)());
+    return void ctx.out(JSON.stringify(await agentsRead(ctx, false))), 0;
   }
   // forge connect studio : le jeton arrive sur stdin, jamais en argument.
   if (sub === "studio-write") {

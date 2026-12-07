@@ -3,7 +3,11 @@
 // shell. Le texte d'une consigne arrive comme fichier, jamais dans un argv.
 import type { Context, ExecResult } from "./context.ts";
 import { ForgeError, inTime, mustSucceed } from "./context.ts";
-import { execAsAgentArgv, incus, writeAsAgent } from "./incus.ts";
+import { configSet, execAsAgentArgv, incus, writeAsAgent } from "./incus.ts";
+import { profileArgs, type AgentProfile } from "./agent-settings.ts";
+
+// Le profil de la session qui tourne (outil, modèle, effort), en JSON.
+export const AGENT_PROFILE_KEY = "user.forge.agent";
 import { egressAfterStart, egressBeforeStart } from "./strict.ts";
 import { acceptsPilotInput, type SessionState } from "./pilot-conversation.ts";
 export type { SessionState } from "./pilot-conversation.ts";
@@ -134,7 +138,7 @@ export class SessionStartUnconfirmed extends ForgeError {}
 // `permissionMode` : le mode de la session, `auto` par défaut.
 export async function startSession(
   ctx: Context, m: { name: string }, task: string | null, instruction: string,
-  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode } = {},
+  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile } = {},
 ): Promise<void> {
   const t = opts.timeoutMs;
   const hc = (step: string, args: string[]) => inTime(`${step} in ${m.name}`, t, execMaybeTimed(ctx, hcArgv(m.name, args), t));
@@ -157,10 +161,13 @@ export async function startSession(
       // même endroit.
       "--label", `${HERDR_SPACE_LABEL}=forge`, "--label", `${HERDR_TAB_LABEL}=agent`,
       // L'ordre que forge-agent lit : --forge-task, puis --instruction-file, puis
-      // les arguments de claude.
-      "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH, "--permission-mode", opts.permissionMode ?? "auto",
+      // l'outil choisi (--forge-agent…), puis les arguments de claude.
+      "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH,
+      ...(opts.profile ? profileArgs(opts.profile) : []), "--permission-mode", opts.permissionMode ?? "auto",
     ]));
     await requireStarted(ctx, m.name, t);
+    // Ce qui tourne, pour forge team status et la console : jamais lu pour décider.
+    if (opts.profile) await configSet(ctx, m.name, AGENT_PROFILE_KEY, JSON.stringify(opts.profile), { timeoutMs: t }).catch(() => {});
   } catch (error) {
     throw new SessionStartUnconfirmed((error as Error).message);
   }

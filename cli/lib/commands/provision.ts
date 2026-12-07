@@ -73,8 +73,21 @@ export function requireCodexAuth(): string {
   return authFile;
 }
 
-export function requireAgentCredential(kind: AgentKind): string {
-  return kind === "codex" ? requireCodexAuth() : requireClaudeToken();
+const present = (file: string) => existsSync(file) && statSync(file).size > 0;
+export const hostHasCredential = (kind: AgentKind): boolean =>
+  present(join(forgeHome(), kind === "codex" ? CODEX_AUTH_FILE : CLAUDE_TOKEN_FILE));
+
+// Avant de créer un container : au moins une connexion, Claude ou Codex. Un
+// container reçoit celles que l'hôte a ; une session de l'autre outil s'arrête
+// en le disant (forge-agent), et l'API refuse avant de la lancer.
+export function requireSomeAgentCredential(): void {
+  if (hostHasCredential("claude") || hostHasCredential("codex")) return;
+  throw new ForgeError(`neither ${join(forgeHome(), CLAUDE_TOKEN_FILE)} nor ${join(forgeHome(), CODEX_AUTH_FILE)} is there: ` +
+    "run 'forge install' (Claude) or 'forge connect codex' (Codex) from your machine.");
+}
+
+export function requireAgentCredential(kind: AgentKind): void {
+  if (kind === "codex") requireCodexAuth(); else requireClaudeToken();
 }
 
 // Le auth.json de Codex dans le container, à aiuser, mode 600 : Codex y

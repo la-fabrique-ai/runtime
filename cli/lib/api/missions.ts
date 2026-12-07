@@ -20,6 +20,8 @@ import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
 import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
+import { readAgentSettings, resolveProfile, roleOfMission } from "../agent-settings.ts";
+import { requireAgentCredential } from "../commands/provision.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
@@ -703,8 +705,11 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     }
   }
 
-  // Avant toute chose : un brief absent ou trop lourd ne laisse rien de fait.
+  // Avant toute chose : un brief absent ou trop lourd, des réglages d'agents
+  // illisibles ou la connexion de l'outil choisi absente ne laissent rien de fait.
   const briefs = missionBriefs(p, m);
+  const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
+  if (profile.agent === "codex") requireAgentCredential("codex");
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -722,7 +727,7 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
-    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions" });
+    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile });
   } catch (e) {
     // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
     // ni des briefs copiés à moitié.

@@ -449,32 +449,49 @@ multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`, `HOME`,
 be readable by group or others (`chmod 600`), or `converge` stops. **Its values
 reach the agent and every command it runs, in clear.**
 
-### Run Codex instead of Claude Code
+### Choose the agent: Claude Code or Codex
 
-The agent is Claude Code by default. `"agent": "codex"` on `project` runs
-OpenAI's Codex CLI in every container instead; `project.executors.agent` and
-`project.control.agent` override it, so the executors can run Codex while the
-Pilot stays on Claude Code, or the reverse.
+Every container holds Claude Code and OpenAI's Codex CLI. Which one a session
+runs, with which model and effort, is chosen when it starts, from
+`~/.config/agent-forge/agents.json` on the host. Three roles have a setting
+each: the Pilot (`pilot`), development (`dev`: sub-tasks, fixes and rebases)
+and QA (`qa`). A ticket can override development or QA (`T-3/dev`, `T-3/qa`, or
+`T-3` for both). Without the file, every role runs Claude Code with its default
+model.
 
-1. Sign in to Codex on your machine (`codex login`, or
-   `codex login --with-api-key`), then run `forge connect codex`: it copies
-   `~/.codex/auth.json` to the host (`~/.config/agent-forge/codex-auth.json`,
-   mode 600) and converges the team. A host that runs only Codex needs no
-   Claude token: answer `none: this host runs Codex only` when `forge install`
-   asks for one.
-2. Set `"agent": "codex"` in the project and run `forge image build` once (the
-   image gains the `codex` binary), then `forge team up`.
+```bash
+forge agents                                   # the settings, and what each container runs
+forge agents models                            # the models on offer (any name the tool accepts works)
+forge agents set dev codex --model gpt-6.2-sol --effort high
+forge agents set T-3/qa claude --model opus    # this ticket's QA only
+forge agents unset T-3                         # the ticket follows the roles again
+```
 
-`forge team converge` writes `/etc/forge/agent`, which `forge-agent` reads,
-the instructions as `~/.codex/AGENTS.md`, the skills under `~/.codex/skills`
-and `~/.codex/config.toml` (the chrome-devtools MCP server and the trust of
-each clone). A container gets the login when it is created, or at a converge
-when it has none: Codex refreshes it in place, so converge never overwrites it.
-An executor runs with `--dangerously-bypass-approvals-and-sandbox`, the Pilot
-with `--sandbox danger-full-access --ask-for-approval on-request`: as for
-Claude Code, the container is the boundary. Codex has no plugins (`plugins` is
-refused) and no sub-agents (their descriptions are in `~/.codex/forge-agents`,
-for the agent to follow itself). This is experimental.
+A change needs no converge: the next mission takes it, a running one keeps its
+tool. The Pilot keeps its session until it starts again (`forge start --fresh`
+switches it at once, and its conversation starts over). Only the human writes
+the file (`forge agents`, from your machine or a screen); nothing in a
+container reaches it.
+
+Codex needs its login on the host: sign in on your machine (`codex login`, or
+`codex login --with-api-key`), then run `forge connect codex`. It copies
+`~/.codex/auth.json` to the host (`~/.config/agent-forge/codex-auth.json`,
+mode 600) and converges the team. A host can run Codex only: answer
+`none: this host runs Codex only` when `forge install` asks for a Claude token.
+A mission set to Codex on a host without the login is refused before anything
+starts. The image gains the `codex` binary at its next build (`forge install`
+rebuilds it).
+
+`forge team converge` gives each container both tools' files: for Codex, the
+instructions as `~/.codex/AGENTS.md`, the skills under `~/.codex/skills` and
+`~/.codex/config.toml` (the chrome-devtools MCP server and the trust of each
+clone), and the login when the container has none (Codex refreshes it in
+place, so converge never overwrites it). An executor runs Codex with
+`--dangerously-bypass-approvals-and-sandbox`, the Pilot with
+`--sandbox danger-full-access --ask-for-approval on-request`: as for Claude
+Code, the container is the boundary. Codex has no plugins and no sub-agents
+(their descriptions are in `~/.codex/forge-agents`, for the agent to follow
+itself). This is experimental.
 
 ### The base branch
 
@@ -534,11 +551,9 @@ Both files live on the host and are optional; `forge setup` reads them.
       (a read-only key file on the host, `~/…` allowed, mode 600: see
       [Several tickets at once](tickets.md#several-tickets-at-once));
     - `executors`: `count` (1 to 16, required), `memory` (a size; the
-      profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`, `agent`;
+      profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`;
     - `control`: `memory`, the control container's limit (a size; the
-      profile's limit otherwise), and `agent`;
-    - `agent`: `"claude"` (default) or `"codex"`, see
-      [Run Codex instead of Claude Code](#run-codex-instead-of-claude-code);
+      profile's limit otherwise);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its
       own, default `~/.local/share/agent-forge/tickets`; forge refuses one that
       holds your home, its config, its mirrors, workspaces or memories) and

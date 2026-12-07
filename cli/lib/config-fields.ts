@@ -3,7 +3,6 @@
 // refusing the keys forge does not know, and the readers of the small values
 // (plugins, a .env path, a boolean, a memory size).
 import { ForgeError } from "./context.ts";
-import { AGENT_KINDS, isAgentKind, type AgentKind } from "./agent.ts";
 
 // An Incus size: "50GiB", "12GB", "512MiB".
 export const SIZE = /^[0-9]+(\.[0-9]+)?(B|[kKMGTPE]i?B)$/;
@@ -61,11 +60,5 @@ export function bool(invalid: Invalid, key: string, v: unknown): boolean {
 export function memory(invalid: Invalid, key: string, v: unknown): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v !== "string" || !SIZE.test(v)) throw invalid(key, 'null or a size (such as "8GiB")', v);
-  return v;
-}
-
-export function agentKind(invalid: Invalid, key: string, v: unknown, fallback: AgentKind): AgentKind {
-  if (v === undefined || v === null) return fallback;
-  if (!isAgentKind(v)) throw invalid(key, AGENT_KINDS.map((k) => `"${k}"`).join(" or "), v);
   return v;
 }

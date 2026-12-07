@@ -7,7 +7,7 @@ import { loadConfig } from "../config.ts";
 import { Journal, journalPath } from "../api/journal.ts";
 import { listeners, serveApi } from "../api/server.ts";
 import { configPath } from "../paths.ts";
-import { requireClaudeToken } from "./provision.ts";
+import { requireClaudeToken, requireCodexAuth } from "./provision.ts";
 
 const USAGE = "Usage: forge api serve";
 
@@ -16,12 +16,27 @@ const USAGE = "Usage: forge api serve";
 // `forge install` (le service démarre avec l'hôte) il n'y a pas de token, donc
 // rien à refuser : `team converge` relance le service quand il y en a un.
 export function handedOutSecrets(_ctx: Context): string[] {
+  const secrets: string[] = [];
   try {
-    return [readFileSync(requireClaudeToken(), "utf8").trim()];
+    secrets.push(readFileSync(requireClaudeToken(), "utf8").trim());
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
-    return [];
   }
+  // La connexion Codex : ses jetons et sa clé d'API, les longues chaînes du auth.json.
+  try {
+    secrets.push(...codexSecrets(JSON.parse(readFileSync(requireCodexAuth(), "utf8"))));
+  } catch (e) {
+    if (!(e instanceof ForgeError) && !(e instanceof SyntaxError)) throw e;
+  }
+  return secrets;
+}
+
+const CODEX_SECRET_MIN = 20;
+export function codexSecrets(v: unknown): string[] {
+  if (typeof v === "string") return v.length >= CODEX_SECRET_MIN && !/\s/.test(v) ? [v] : [];
+  if (Array.isArray(v)) return v.flatMap(codexSecrets);
+  if (typeof v === "object" && v !== null) return Object.values(v).flatMap(codexSecrets);
+  return [];
 }
 
 export async function cmdApi(ctx: Context, sub: string | undefined): Promise<number> {
@@ -29,7 +44,7 @@ export async function cmdApi(ctx: Context, sub: string | undefined): Promise<num
   const cfg = loadConfig(configPath());
   // Refusés avant le journal et avant tout autre agent.
   const secrets = handedOutSecrets(ctx);
-  if (secrets.length === 0) ctx.out("forge api: no Claude token on this host yet");
+  if (secrets.length === 0) ctx.out("forge api: no Claude token nor Codex login on this host yet");
   const journal = Journal.open(journalPath());
   const stop = new AbortController();
   process.once("SIGTERM", () => stop.abort());
