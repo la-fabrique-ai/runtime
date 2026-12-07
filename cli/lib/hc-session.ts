@@ -163,7 +163,7 @@ export async function startSession(
       // L'ordre que forge-agent lit : --forge-task, puis --instruction-file, puis
       // l'outil choisi (--forge-agent…), puis les arguments de claude.
       "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH,
-      ...(opts.profile ? profileArgs(opts.profile) : []), "--permission-mode", opts.permissionMode ?? "auto",
+      ...(opts.profile ? profileArgs(opts.profile, { mission: task !== null }) : []), "--permission-mode", opts.permissionMode ?? "auto",
     ]));
     await requireStarted(ctx, m.name, t);
     // Ce qui tourne, pour forge team status et la console : jamais lu pour décider.

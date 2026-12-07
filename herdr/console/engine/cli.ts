@@ -174,7 +174,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
       },
-      "agents.read": async () => ({ data: await readAgents(forge) }),
+      "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
       // The Pilot's session anew: it starts with its setting (forge pilot --fresh, no ticket).
       "agents.restartPilot": async () => {

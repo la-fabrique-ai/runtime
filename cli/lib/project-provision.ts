@@ -18,7 +18,7 @@ import {
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
-  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushFile, refreshClaude,
+  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, pushFile, refreshClaude,
   requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./commands/provision.ts";
 import { egressNames, PROFILE } from "./objects.ts";
@@ -252,9 +252,10 @@ export const CLAUDE_JSON = "/home/aiuser/.claude.json";
 // Les connexions que l'hôte a, et l'onboarding de Claude Code accepté d'avance.
 // `converge` : un container déjà là ne reçoit que celles qui lui manquent (le
 // token Claude de l'hôte ne remplace pas le sien ; Codex rafraîchit sa connexion
-// sur place).
+// sur place, OpenCode aussi).
 async function pushAgentState(ctx: Context, name: string, opts: { converge?: boolean } = {}): Promise<void> {
   if (hostHasCredential("codex")) await pushCodexAuth(ctx, name);
+  if (hostHasCredential("opencode")) await pushOpencodeAuth(ctx, name);
   if (!hostHasCredential("claude")) return;
   // Recopié à chaque converge : il ne change jamais dans le container, et
   // forge add claude remplace celui de l'hôte.

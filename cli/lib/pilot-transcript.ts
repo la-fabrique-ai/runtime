@@ -10,20 +10,101 @@ const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBL
 const MAX_MESSAGES = 100;
 const MAX_CHARS = 4096;
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+// An OpenCode session: ses_ and 26 letters and digits (ses_dae338123ffeIi9SLrgD6R1k80).
+const OPENCODE_SESSION = /^ses_[\dA-Za-z]{26}$/;
 
 export function isConversationId(value: unknown): value is string {
-  return typeof value === "string" && value.length === 36 && UUID.test(value);
+  return typeof value === "string" && ((value.length === 36 && UUID.test(value)) || OPENCODE_SESSION.test(value));
 }
 
 // The Pilot's conversation: Claude Code's (an index per process, a journal per
-// session under ~/.claude/projects/-workspace) or Codex's (the rollout journal
-// codex writes, ~/.codex/sessions/…/rollout-<time>-<uuid>.jsonl).
-type PilotSession = { kind: "claude" | "codex"; id: string; path: string };
+// session under ~/.claude/projects/-workspace), Codex's (the rollout journal
+// codex writes, ~/.codex/sessions/…/rollout-<time>-<uuid>.jsonl) or OpenCode's
+// (a session in its SQLite database, ~/.local/share/opencode/opencode.db).
+type PilotSession = { kind: "claude" | "codex" | "opencode"; id: string; path: string };
 
 function pilotSession(launcher: number, home: string, proc: string): PilotSession | undefined {
+  // forge-agent's command line names the tool the host chose (--forge-agent).
+  if (launcherRuns(launcher, proc, "opencode")) return opencodeSession(launcher, home, proc);
   const claude = claudeSessionId(launcher, home, proc);
   if (claude) return { kind: "claude", id: claude, path: join(home, ".claude", "projects", "-workspace", claude + ".jsonl") };
   return codexSession(launcher, home, proc);
+}
+
+function launcherRuns(launcher: number, proc: string, tool: string): boolean {
+  try {
+    const args = readFileSync(join(proc, String(launcher), "cmdline"), "utf8").split("\0");
+    const at = args.indexOf("--forge-agent");
+    return at >= 0 && args[at + 1] === tool;
+  } catch {
+    return false;
+  }
+}
+
+// OpenCode keeps its sessions in SQLite. node:sqlite, built into Node 24, reads
+// it without a module of its own (this reader is sent to the container as is).
+// Fetched when used: the host imports this file and never opens a database.
+type Row = Record<string, unknown>;
+function openDatabase(path: string): { all(sql: string, ...params: unknown[]): Row[]; close(): void } | undefined {
+  try { statSync(path); } catch { return; }
+  const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const db = new sqlite.DatabaseSync(path, { readOnly: true });
+  return { all: (sql, ...params) => db.prepare(sql).all(...(params as never[])) as Row[], close: () => db.close() };
+}
+
+const opencodeDb = (home: string) => join(home, ".local", "share", "opencode", "opencode.db");
+
+// The Pilot is the only OpenCode session in the control that starts in
+// /workspace: the newest one (its sub-agents' sessions have a parent) updated
+// since the launcher started. A /new in OpenCode starts a newer one.
+function opencodeSession(launcher: number, home: string, proc: string): PilotSession | undefined {
+  const since = startedAt(launcher, proc);
+  if (since === undefined) return;
+  const path = opencodeDb(home);
+  const db = openDatabase(path);
+  if (!db) return;
+  try {
+    const [row] = db.all("SELECT id FROM session WHERE parent_id IS NULL AND directory = '/workspace' AND time_updated >= ? " +
+      "ORDER BY time_created DESC, id DESC LIMIT 1", since - 2000);
+    return isConversationId(row?.id) ? { kind: "opencode", id: row.id, path } : undefined;
+  } finally { db.close(); }
+}
+
+// What one OpenCode message says: its role (user or assistant) and its data,
+// its text in its parts of type text, those OpenCode adds itself (synthetic)
+// or leaves out (ignored) skipped.
+export function visibleOpencode(message: { data: string; time_created: number }, parts: string[]): PilotMessage | undefined {
+  let m, ps;
+  try { m = JSON.parse(message.data); ps = parts.map((p) => JSON.parse(p)); } catch { return; }
+  if (m?.role !== "user" && m?.role !== "assistant") return;
+  const at = new Date(Number(m.time?.created ?? message.time_created));
+  if (!Number.isFinite(at.getTime())) return;
+  const human = m.role === "user";
+  let text = ps.filter((p) => p?.type === "text" && typeof p.text === "string" && !p.synthetic && !p.ignored).map((p) => p.text).join("\n");
+  if (!text.trim() || (human && !isConversationText(text))) return;
+  const chars = [...text.slice(0, MAX_CHARS * 2 + 1)];
+  if (chars.length > MAX_CHARS) text = chars.slice(0, MAX_CHARS - 1).join("") + "…";
+  return { who: human ? (text.startsWith("[forge] ") ? "forge" : "human") : "pilot", at: at.toISOString(), text };
+}
+
+// The newest messages of a session, newest first; a message without visible
+// text (a tool step) takes no place among the hundred.
+function opencodeMessages(path: string, id: string): { messages: PilotMessage[]; truncated: boolean } {
+  const db = openDatabase(path);
+  if (!db) return { messages: [], truncated: false };
+  try {
+    const rows = db.all("SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?", id, MAX_MESSAGES * 4 + 1);
+    const messages: PilotMessage[] = [];
+    let truncated = rows.length > MAX_MESSAGES * 4;
+    for (const row of rows.slice(0, MAX_MESSAGES * 4)) {
+      const parts = db.all("SELECT data FROM part WHERE message_id = ? ORDER BY id", row.id).map((p) => String(p.data));
+      const message = visibleOpencode({ data: String(row.data), time_created: Number(row.time_created) }, parts);
+      if (!message) continue;
+      if (messages.length === MAX_MESSAGES) { truncated = true; break; }
+      messages.push(message);
+    }
+    return { messages, truncated };
+  } finally { db.close(); }
 }
 
 export function sessionId(launcher: number, home = homedir(), proc = "/proc"): string | undefined {
@@ -238,9 +319,10 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
     const session = pilotSession(launcher, home, proc);
     if (!session) return absent;
     const { id, path } = session;
-    const messages: PilotMessage[] = [];
+    let messages: PilotMessage[] = [];
     let truncated = false;
-    try {
+    if (session.kind === "opencode") ({ messages, truncated } = opencodeMessages(path, id));
+    else try {
       const fd = openSync(path, READ_FLAGS);
       try {
         const stat = fstatSync(fd);

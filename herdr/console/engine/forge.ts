@@ -293,9 +293,9 @@ export async function members(forge: Forge): Promise<Member[]> {
   return members as Member[];
 }
 
-const TOOLS = ["claude", "codex"];
+const TOOLS = ["claude", "codex", "opencode"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,99}$/;
 const isProfile = (p: unknown): p is AgentProfile => typeof p === "object" && p !== null
   && TOOLS.includes((p as AgentProfile).agent)
   && ((p as AgentProfile).model === null || (typeof (p as AgentProfile).model === "string" && MODEL_NAME.test((p as AgentProfile).model!)))
@@ -324,7 +324,7 @@ function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
   }
   const view: AgentsView = {
     host, roles, tickets,
-    credentials: { claude: credentials.claude === true, codex: credentials.codex === true },
+    credentials: { claude: credentials.claude === true, codex: credentials.codex === true, opencode: credentials.opencode === true },
     running: Object.fromEntries(Object.entries(running).filter(([, p]) => isProfile(p))) as Record<string, AgentProfile>,
   };
   const models = value.models as Record<string, unknown> | undefined;
@@ -335,7 +335,7 @@ function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
       const efforts = Array.isArray(one.efforts) ? one.efforts.filter((e): e is AgentEffort => EFFORTS.includes(e as string)) : [];
       return [{ name: one.name, efforts }];
     });
-    view.models = { claude: list("claude"), codex: list("codex") };
+    view.models = { claude: list("claude"), codex: list("codex"), opencode: list("opencode") };
   }
   return view;
 }
@@ -347,9 +347,10 @@ const AGENTS_REFUSED = (stderr: string) => {
   return new CommandError(last ? `Forge a refusé : ${last}` : REFUSED);
 };
 
-/** The settings, what runs and the models on offer (`forge agents models`: up to 20 s for Codex's list). */
-export async function readAgents(forge: Forge & { host: string }): Promise<AgentsView> {
-  return agentsOf(forge.host, await versionedOr(forge, ["agents", "models"], AGENTS_REFUSED));
+/** The settings, what runs and the models on offer (`forge agents models`: up to 20 s for Codex's and OpenCode's lists);
+ * without the models, `forge agents`: the settings alone, at once. */
+export async function readAgents(forge: Forge & { host: string }, models = true): Promise<AgentsView> {
+  return agentsOf(forge.host, await versionedOr(forge, models ? ["agents", "models"] : ["agents"], AGENTS_REFUSED));
 }
 
 export async function setAgents(forge: Forge & { host: string }, target: string, profile: AgentProfile | null): Promise<AgentsView> {

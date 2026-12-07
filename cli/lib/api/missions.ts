@@ -21,8 +21,8 @@ import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
 import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../agent-settings.ts";
-import { requireAgentCredential, requireCodexAuth } from "../commands/provision.ts";
-import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, parseAllowlist, readAllowlist } from "../allowlist.ts";
+import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../commands/provision.ts";
+import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
@@ -712,6 +712,7 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
   requireAgentCredential(profile.agent);
   if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
+  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -1229,12 +1230,27 @@ export async function copyToTeamMirror(ctx: Context, container: string, reposito
 // Codex, sa session démarrerait sans pouvoir rien faire, l'exécuteur occupé.
 // La liste lue est celle du fichier ; forge setup l'applique au proxy.
 function requireCodexEgress(): void {
+  requireEgress("Codex", codexHosts(readLogin(requireCodexAuth())));
+}
+
+// De même pour OpenCode : les hôtes des fournisseurs de sa connexion que forge
+// connaît (allowlist.ts) ; un autre fournisseur n'est pas vérifié. Sans
+// connexion, ou avec un modèle opencode/… (les gratuits), opencode.ai.
+function requireOpencodeEgress(model: string | null): void {
+  const hosts = hostHasCredential("opencode") ? opencodeHosts(readLogin(requireOpencodeAuth())) : [];
+  if (!hostHasCredential("opencode") || model?.startsWith("opencode/")) hosts.push("opencode.ai");
+  requireEgress("OpenCode", [...new Set(hosts)]);
+}
+
+function readLogin(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+function requireEgress(tool: string, hosts: string[]): void {
   const entries = readAllowlist(allowlistPath()) ?? parseAllowlist("default allowlist", DEFAULT_ALLOWLIST);
-  let auth: unknown = null;
-  try { auth = JSON.parse(readFileSync(requireCodexAuth(), "utf8")); } catch { auth = null; }
-  const missing = codexHosts(auth).filter((h) => !allowlistReaches(entries, h));
+  const missing = hosts.filter((h) => !allowlistReaches(entries, h));
   if (missing.length > 0) {
-    throw new ForgeError(`the executors are strict and their allowlist does not reach Codex (${missing.join(", ")}): ` +
+    throw new ForgeError(`the executors are strict and their allowlist does not reach ${tool} (${missing.join(", ")}): ` +
       `add ${missing.length > 1 ? "them" : "it"} to ${allowlistPath()}, then run forge setup on the host, or set this role to claude (forge agents)`);
   }
 }

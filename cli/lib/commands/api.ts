@@ -7,7 +7,7 @@ import { loadConfig } from "../config.ts";
 import { Journal, journalPath } from "../api/journal.ts";
 import { listeners, serveApi } from "../api/server.ts";
 import { configPath } from "../paths.ts";
-import { requireClaudeToken, requireCodexAuth } from "./provision.ts";
+import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "./provision.ts";
 
 const USAGE = "Usage: forge api serve";
 
@@ -31,6 +31,12 @@ export function handedOutSecrets(_ctx: Context): string[] {
   } catch (e) {
     if (!(e instanceof ForgeError) && !(e instanceof SyntaxError)) throw e;
   }
+  // La connexion OpenCode, de même : ses clés d'API et ses jetons.
+  try {
+    secrets.push(...opencodeSecrets(JSON.parse(readFileSync(requireOpencodeAuth(), "utf8"))));
+  } catch (e) {
+    if (!(e instanceof ForgeError) && !(e instanceof SyntaxError)) throw e;
+  }
   return secrets;
 }
 
@@ -44,12 +50,26 @@ export function codexSecrets(v: unknown): string[] {
     .filter((s): s is string => typeof s === "string" && s.length > 0);
 }
 
+// Les champs du auth.json d'OpenCode qui sont des secrets, pour chaque
+// fournisseur : la clé d'une entrée `api`, les jetons d'une entrée `oauth`, le
+// jeton d'une entrée `wellknown` (dont `key` nomme une variable, pas un secret).
+// L'identifiant du compte et l'expiration n'en sont pas.
+export function opencodeSecrets(v: unknown): string[] {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return [];
+  return Object.values(v as Record<string, unknown>).flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const e = entry as { type?: unknown; key?: unknown; access?: unknown; refresh?: unknown; token?: unknown };
+    const fields = e.type === "api" ? [e.key] : e.type === "oauth" ? [e.access, e.refresh] : e.type === "wellknown" ? [e.token] : [];
+    return fields.filter((s): s is string => typeof s === "string" && s.length > 0);
+  });
+}
+
 export async function cmdApi(ctx: Context, sub: string | undefined): Promise<number> {
   if (sub !== "serve") throw new ForgeError(USAGE);
   const cfg = loadConfig(configPath());
   // Refusés avant le journal et avant tout autre agent.
   const secrets = handedOutSecrets(ctx);
-  if (secrets.length === 0) ctx.out("forge api: no Claude token nor Codex login on this host yet");
+  if (secrets.length === 0) ctx.out("forge api: no Claude token, Codex login nor OpenCode login on this host yet");
   const journal = Journal.open(journalPath());
   const stop = new AbortController();
   process.once("SIGTERM", () => stop.abort());

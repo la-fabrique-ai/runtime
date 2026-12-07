@@ -207,6 +207,24 @@ test("a ticket set to Codex: its mission runs codex with its model; without a Co
   assert.ok(run.includes("--forge-agent codex --forge-model gpt-6.2-sol --permission-mode bypassPermissions"), run);
 });
 
+test("a role set to OpenCode: without a login it runs a free model; with one, the mission runs opencode without a screen", async (t) => {
+  const configDir = join(home, ".config", "agent-forge");
+  mkdirSync(configDir, { recursive: true });
+  const xdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(home, ".config");
+  t.after(() => { if (xdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = xdg; });
+  writeAgentSettings(applyChange(defaultSettings(), parseTarget("dev"), { agent: "opencode", model: "opencode/big-pickle", effort: null }), agentSettingsPath());
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.ok(joined().find((c) => c.includes("hc run"))!.includes("--forge-agent opencode --forge-model opencode/big-pickle --forge-mission"));
+  writeAgentSettings(applyChange(defaultSettings(), parseTarget("dev"), { agent: "opencode", model: "anthropic/claude-sonnet-5-5", effort: null }), agentSettingsPath());
+  writeFileSync(join(configDir, "opencode-auth.json"), JSON.stringify({ anthropic: { type: "api", key: "k".repeat(30) } }));
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  const run = joined().find((c) => c.includes("hc run"))!;
+  assert.ok(run.includes("--forge-agent opencode --forge-model anthropic/claude-sonnet-5-5 --forge-mission --permission-mode bypassPermissions"), run);
+});
+
 test("strict executors: a Codex mission is refused until the allowlist reaches Codex's hosts", async (t) => {
   const xdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = join(home, ".config");

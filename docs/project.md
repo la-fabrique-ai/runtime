@@ -444,14 +444,15 @@ DEMO_GREETING=bonjour
 
 The file is parsed, never executed: a value is the rest of the line as text (one
 pair of surrounding quotes is removed), with no `$` expansion, no escapes and no
-multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`, `HOME`,
-`PATH`, `USER` and every `FORGE_…` name are refused. The file must exist and not
+multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`,
+`CODEX_HOME`, `OPENCODE_CONFIG_CONTENT`, `XDG_DATA_HOME`, `HOME`, `PATH`, `USER`
+and every `FORGE_…` name are refused. The file must exist and not
 be readable by group or others (`chmod 600`), or `converge` stops. **Its values
 reach the agent and every command it runs, in clear.**
 
-### Choose the agent: Claude Code or Codex
+### Choose the agent: Claude Code, Codex or OpenCode
 
-Every container holds Claude Code and OpenAI's Codex CLI. Which one a session
+Every container holds Claude Code, OpenAI's Codex CLI and OpenCode. Which one a session
 runs, with which model and effort, is chosen when it starts, from
 `~/.config/agent-forge/agents.json` on the host. Three roles have a setting
 each: the Pilot (`pilot`), development (`dev`: sub-tasks, fixes and rebases)
@@ -464,6 +465,7 @@ forge agents                                   # the settings, and what each con
 forge agents models                            # the models on offer (any name the tool accepts works)
 forge agents set dev codex --model gpt-6.2-sol --effort high
 forge agents set T-3/qa claude --model opus    # this ticket's QA only
+forge agents set qa opencode --model anthropic/claude-sonnet-5-5 --effort high
 forge agents unset T-3                         # the ticket follows the roles again
 ```
 
@@ -503,6 +505,38 @@ place, so converge never overwrites it). An executor runs Codex with
 Code, the container is the boundary. Codex has no plugins and no sub-agents
 (their descriptions are in `~/.codex/forge-agents`, for the agent to follow
 itself). This is experimental.
+
+OpenCode needs no login: without one, it runs only its free models
+(`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them
+when no model is set. For your own providers, sign in on your machine with
+`opencode auth login` (one provider or several: an API key, or an OAuth
+login), then run `forge add opencode`: it copies OpenCode's `auth.json`
+(`~/.local/share/opencode/auth.json`, or under `$XDG_DATA_HOME`) to the host
+(`~/.config/agent-forge/opencode-auth.json`, mode 600), and converge copies it
+into each container that has none. An OpenCode model is written
+`provider/model` (`anthropic/claude-sonnet-5-5`, `openrouter/…`), as
+`opencode models` lists them; without one, OpenCode picks its own default. Its
+effort is a variant of the model (`opencode run --variant`): `forge agents
+models` shows the ones each model has, and OpenCode 1.19 ignores, without a
+word, one its model lacks.
+
+An executor runs a mission with `opencode run --auto`: OpenCode does the work
+without a screen, accepts what no rule refuses, and stops at the end (the
+mission is handed back by `forge-team done` before; a run that ends without it
+is restarted like any session that exits). The Pilot runs OpenCode's screen,
+its first message given as `--prompt`, its effort set as the variant of
+OpenCode's `build` agent. Converge gives each container OpenCode's files: the
+instructions as `~/.config/opencode/AGENTS.md`, its settings in
+`~/.config/opencode/opencode.json` (no update check, no session sharing, the
+chrome-devtools MCP server) and the reference kit's sub-agents as OpenCode
+sub-agents in `~/.config/opencode/agents`; OpenCode reads the skills from
+`~/.claude/skills` itself. The Pilot's chat reads its conversation in
+OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
+executors, a mission set to OpenCode is refused until the allowlist reaches
+the providers of its login that forge knows, and `opencode.ai` without a
+login or for an `opencode/…` model (`api.anthropic.com`, the OpenAI
+hosts above, `opencode.ai`, `openrouter.ai`, `api.githubcopilot.com`: all but
+the first commented out in the default list). This is experimental.
 
 ### The base branch
 

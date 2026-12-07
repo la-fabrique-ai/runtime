@@ -13,7 +13,7 @@ import { ForgeError, mustSucceed } from "../context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../containers.ts";
 import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus.ts";
 import { HOST_GIT_CWD } from "../mirror.ts";
-import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE } from "../laptop/host-steps.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../laptop/host-steps.ts";
 import type { AgentKind } from "../agent.ts";
 import { PROFILE } from "../objects.ts";
 import { forgeHome, workspacesDir } from "../paths.ts";
@@ -74,21 +74,35 @@ export function requireCodexAuth(): string {
   return authFile;
 }
 
-const present = (file: string) => existsSync(file) && statSync(file).size > 0;
-export const hostHasCredential = (kind: AgentKind): boolean =>
-  present(join(forgeHome(), kind === "codex" ? CODEX_AUTH_FILE : CLAUDE_TOKEN_FILE));
-
-// Avant de créer un container : au moins une connexion, Claude ou Codex. Un
-// container reçoit celles que l'hôte a ; une session de l'autre outil s'arrête
-// en le disant (forge-agent), et l'API refuse avant de la lancer.
-export function requireSomeAgentCredential(): void {
-  if (hostHasCredential("claude") || hostHasCredential("codex")) return;
-  throw new ForgeError(`neither ${join(forgeHome(), CLAUDE_TOKEN_FILE)} nor ${join(forgeHome(), CODEX_AUTH_FILE)} is there: ` +
-    "run 'forge add claude' or 'forge add codex' from your machine.");
+// La connexion OpenCode de l'hôte (son auth.json, les fournisseurs de
+// `opencode auth login`, forge add opencode), quand on la lit : facultative.
+export function requireOpencodeAuth(): string {
+  const authFile = join(forgeHome(), OPENCODE_AUTH_FILE);
+  if (!existsSync(authFile) || statSync(authFile).size === 0) {
+    throw new ForgeError(`${authFile} not found or empty. Run 'forge add opencode' from your machine to store your OpenCode login.`);
+  }
+  return authFile;
 }
 
+const CREDENTIAL_FILE: Record<AgentKind, string> = { claude: CLAUDE_TOKEN_FILE, codex: CODEX_AUTH_FILE, opencode: OPENCODE_AUTH_FILE };
+const present = (file: string) => existsSync(file) && statSync(file).size > 0;
+export const hostHasCredential = (kind: AgentKind): boolean => present(join(forgeHome(), CREDENTIAL_FILE[kind]));
+
+// Avant de créer un container : au moins une connexion, Claude, Codex ou
+// OpenCode. Un container reçoit celles que l'hôte a ; une session d'un autre
+// outil s'arrête en le disant (forge-agent), et l'API refuse avant de la lancer.
+export function requireSomeAgentCredential(): void {
+  if (hostHasCredential("claude") || hostHasCredential("codex") || hostHasCredential("opencode")) return;
+  throw new ForgeError(`none of ${Object.values(CREDENTIAL_FILE).map((f) => join(forgeHome(), f)).join(", ")} is there: ` +
+    "run 'forge add claude', 'forge add codex' or 'forge add opencode' from your machine.");
+}
+
+// OpenCode n'exige rien : sans connexion, il a ses modèles gratuits
+// (opencode/big-pickle, opencode/…-free) ; un autre modèle sans connexion
+// s'arrête dans sa session en le disant.
 export function requireAgentCredential(kind: AgentKind): void {
-  if (kind === "codex") requireCodexAuth(); else requireClaudeToken();
+  if (kind === "codex") requireCodexAuth();
+  else if (kind === "claude") requireClaudeToken();
 }
 
 // Le auth.json de Codex dans le container, à aiuser, mode 600 : Codex y
@@ -100,21 +114,34 @@ export const CODEX_HOME = "/home/aiuser/.codex";
 export const CONTAINER_CODEX_AUTH = `${CODEX_HOME}/auth.json`;
 export const CODEX_AUTH_KEY = "user.forge.codex_auth";
 export async function pushCodexAuth(ctx: Context, container: string): Promise<void> {
-  const source = requireCodexAuth();
-  const sum = createHash("sha256").update(readFileSync(source)).digest("hex");
-  const present = (await execAsAgentArgv(ctx, container, ["test", "-s", CONTAINER_CODEX_AUTH])).code === 0;
-  const pushed = present ? await configGet(ctx, container, CODEX_AUTH_KEY) : "";
+  await pushToolLogin(ctx, container, { label: "Codex", source: requireCodexAuth(), dir: CODEX_HOME, file: CONTAINER_CODEX_AUTH, key: CODEX_AUTH_KEY });
+}
+
+// Le auth.json d'OpenCode, de même : OpenCode y réécrit les jetons OAuth d'un
+// fournisseur quand il les rafraîchit. Son dossier de données, celui de sa base
+// de sessions (pilot-transcript.ts), est ~/.local/share/opencode.
+export const OPENCODE_DATA = "/home/aiuser/.local/share/opencode";
+export const CONTAINER_OPENCODE_AUTH = `${OPENCODE_DATA}/auth.json`;
+export const OPENCODE_AUTH_KEY = "user.forge.opencode_auth";
+export async function pushOpencodeAuth(ctx: Context, container: string): Promise<void> {
+  await pushToolLogin(ctx, container, { label: "OpenCode", source: requireOpencodeAuth(), dir: OPENCODE_DATA, file: CONTAINER_OPENCODE_AUTH, key: OPENCODE_AUTH_KEY });
+}
+
+async function pushToolLogin(ctx: Context, container: string, t: { label: string; source: string; dir: string; file: string; key: string }): Promise<void> {
+  const sum = createHash("sha256").update(readFileSync(t.source)).digest("hex");
+  const present = (await execAsAgentArgv(ctx, container, ["test", "-s", t.file])).code === 0;
+  const pushed = present ? await configGet(ctx, container, t.key) : "";
   if (present && pushed === sum) return;
   // Un container d'avant cette empreinte : son login vient de cette copie et
-  // Codex l'a peut-être rafraîchi depuis ; il est gardé, l'empreinte notée.
+  // l'outil l'a peut-être rafraîchi depuis ; il est gardé, l'empreinte notée.
   if (present && pushed === "") {
-    await mustSucceed("record the Codex login pushed", configSet(ctx, container, CODEX_AUTH_KEY, sum));
+    await mustSucceed(`record the ${t.label} login pushed`, configSet(ctx, container, t.key, sum));
     return;
   }
-  ctx.out(present ? "Replacing the Codex login (a new one on the host)..." : "Pushing the Codex login...");
-  await mustSucceed("create .codex directory", execAsAgentArgv(ctx, container, ["mkdir", "-p", "-m", "700", CODEX_HOME]));
-  await pushFile(ctx, "push Codex login", source, container, CONTAINER_CODEX_AUTH, 1001, "600");
-  await mustSucceed("record the Codex login pushed", configSet(ctx, container, CODEX_AUTH_KEY, sum));
+  ctx.out(present ? `Replacing the ${t.label} login (a new one on the host)...` : `Pushing the ${t.label} login...`);
+  await mustSucceed(`create ${t.dir}`, execAsAgentArgv(ctx, container, ["mkdir", "-p", "-m", "700", t.dir]));
+  await pushFile(ctx, `push ${t.label} login`, t.source, container, t.file, 1001, "600");
+  await mustSucceed(`record the ${t.label} login pushed`, configSet(ctx, container, t.key, sum));
 }
 
 // Le token est poussé comme fichier (incus file push lit le fichier hôte) :

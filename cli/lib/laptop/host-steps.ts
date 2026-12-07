@@ -112,17 +112,43 @@ export function localCodexAuthPath(env: NodeJS.ProcessEnv = process.env): string
 // Reads this machine's Codex login, checks that it is a JSON object, and writes
 // it on the host. Never prints it.
 export async function storeCodexAuth(ctx: Context, host: LaptopHost, path = localCodexAuthPath()): Promise<void> {
+  await storeToolLogin(ctx, host, path, CODEX_AUTH_FILE, {
+    label: "Codex", login: "codex login, or codex login --with-api-key", again: "codex login",
+  });
+}
+
+// A host's OpenCode login: the auth.json `opencode auth login` writes on this
+// machine (one entry per provider: an API key, or OAuth tokens), copied to the
+// host, then into each container that runs OpenCode. Relative to the forge
+// user's home.
+export const OPENCODE_AUTH_FILE = ".config/agent-forge/opencode-auth.json";
+
+// OpenCode keeps it in its data folder: $XDG_DATA_HOME/opencode, else
+// ~/.local/share/opencode, on macOS too.
+export function localOpencodeAuthPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", "auth.json");
+}
+
+export async function storeOpencodeAuth(ctx: Context, host: LaptopHost, path = localOpencodeAuthPath()): Promise<void> {
+  await storeToolLogin(ctx, host, path, OPENCODE_AUTH_FILE, {
+    label: "OpenCode", login: "opencode auth login", again: "opencode auth login",
+  });
+}
+
+async function storeToolLogin(
+  ctx: Context, host: LaptopHost, path: string, dest: string, t: { label: string; login: string; again: string },
+): Promise<void> {
   if (!existsSync(path)) {
-    throw new ForgeError(`${path} not found: sign in to Codex on this machine first (codex login, or codex login --with-api-key), then run this again.`);
+    throw new ForgeError(`${path} not found: sign in to ${t.label} on this machine first (${t.login}), then run this again.`);
   }
   const text = readFileSync(path, "utf8");
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { parsed = null; }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new ForgeError(`${path} is not the JSON file codex login writes: sign in again with codex login.`);
+    throw new ForgeError(`${path} is not the JSON file ${t.again} writes: sign in again with ${t.again}.`);
   }
-  await mustSucceed("writing the Codex login on the host", remoteExec(ctx, host,
-    ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${CODEX_AUTH_FILE} && chmod 600 ${CODEX_AUTH_FILE}`],
+  await mustSucceed(`writing the ${t.label} login on the host`, remoteExec(ctx, host,
+    ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${dest} && chmod 600 ${dest}`],
     text));
 }
 
