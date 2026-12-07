@@ -347,7 +347,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "agents" ? "AGENTS" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "agents" ? "PARAMÈTRES" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -3330,7 +3330,7 @@ export default class Console extends View {
         .child(item("inbox", "inbox", "Inbox", waiting.length))
         .child(item("issues", "issues", "Issues"))
         .child(item("development", "devs", "Development"))
-        .child(item("agents", "settings", "Agents : outil et modèle de chaque rôle")))
+        .child(item("agents", "settings", "Paramètres : l’outil et le modèle de chaque rôle")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
@@ -3406,7 +3406,7 @@ export default class Console extends View {
 
   /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
   navigate(command: NavGesture, cx: Context) {
-    if (this.part !== "nav" && this.part !== "rail") return this.carryOut(command, cx);
+    if (this.part !== "nav" && this.part !== "rail" && this.part !== "tabs") return this.carryOut(command, cx);
     // The last gestures, in order: one sent before the page copy took the previous one does not replace it.
     const sent = commandsSent();
     setShared("console.command", [...sent.slice(-7), { ...command, seq: Math.max(Date.now(), (sent.at(-1)?.seq ?? 0) + 1) }]);
@@ -3857,8 +3857,14 @@ export default class Console extends View {
     const consoleOn = shownTab === "console";
     const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
       .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
-      .child(h_flex().flex_1().items_center().px(18)
-        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested))))
+      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "agents" ? 10 : 18)
+        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested)))
+        // The settings close back to the tickets, as a browser's tab closes.
+        .when(page === "agents", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
+          .text_size(13).text_color("#9AA2AD").cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
+          .tooltip("Fermer les paramètres")
+          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+          .on_click((_event, cx) => this.navigate({ kind: "show", page: "issues" }, cx)).child("×"))))
       .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#6B6CF5" : CLEAR))
       .cursor_pointer().hover((style) => style.bg(consoleOn ? "#0F1115" : "#20242D").text_color("#ffffff"))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -5343,7 +5349,7 @@ export default class Console extends View {
   agentsPage(): NativeElement[] {
     const host = this.agentsOn();
     const name = this.projectName(host) || host || "";
-    const header = this.header("Agents", h_flex().child(div().child(`${name ? `${name} · ` : ""}l’outil, le modèle et l’effort de chaque rôle, et de chaque ticket`)));
+    const header = this.header("Paramètres", h_flex().child(div().child(`${name ? `${name} · ` : ""}l’outil, le modèle et l’effort de chaque rôle, et de chaque ticket`)));
     const projects = this.servers();
     const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) =>
       this.agentChip(`agents-project-${project.host}`, project.name || project.host, project.host === host, (cx) => {
