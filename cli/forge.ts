@@ -26,6 +26,7 @@ import { cmdProject } from "./lib/commands/project.ts";
 import { cmdInit } from "./lib/commands/init.ts";
 import { cmdStart } from "./lib/commands/start.ts";
 import { cmdConnect } from "./lib/commands/connect.ts";
+import { cmdAdd } from "./lib/commands/add.ts";
 import { cmdAgents } from "./lib/commands/agents.ts";
 import { cmdCancel } from "./lib/commands/cancel.ts";
 import { cmdHosts } from "./lib/commands/hosts.ts";
@@ -114,6 +115,7 @@ function dispatch(
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
     case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions });
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
+    case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, model: relay.model, effort: relay.effort });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
@@ -214,7 +216,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if ((values.model !== undefined || values.effort !== undefined) && cmd !== "agents") {
     throw new ForgeError("--model and --effort only go with agents set: forge agents set dev codex --model <name> --effort high");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "agents", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve", "preview"].includes(cmd)) {
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "sync", "retry", "cloud", "team", "pilot", "prepare", "tell", "spec", "request-change", "approve", "preview"].includes(cmd)) {
     throw new ForgeError("--host only goes with install, update, remove, init, project, fetch, preview, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }

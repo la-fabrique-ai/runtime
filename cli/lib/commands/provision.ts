@@ -68,7 +68,7 @@ export function requireClaudeToken(): string {
 export function requireCodexAuth(): string {
   const authFile = join(forgeHome(), CODEX_AUTH_FILE);
   if (!existsSync(authFile) || statSync(authFile).size === 0) {
-    throw new ForgeError(`${authFile} not found or empty. Run 'forge connect codex' from your machine to store your Codex login.`);
+    throw new ForgeError(`${authFile} not found or empty. Run 'forge add codex' from your machine to store your Codex login.`);
   }
   return authFile;
 }
@@ -83,7 +83,7 @@ export const hostHasCredential = (kind: AgentKind): boolean =>
 export function requireSomeAgentCredential(): void {
   if (hostHasCredential("claude") || hostHasCredential("codex")) return;
   throw new ForgeError(`neither ${join(forgeHome(), CLAUDE_TOKEN_FILE)} nor ${join(forgeHome(), CODEX_AUTH_FILE)} is there: ` +
-    "run 'forge install' (Claude) or 'forge connect codex' (Codex) from your machine.");
+    "run 'forge add claude' or 'forge add codex' from your machine.");
 }
 
 export function requireAgentCredential(kind: AgentKind): void {
@@ -93,7 +93,7 @@ export function requireAgentCredential(kind: AgentKind): void {
 // Le auth.json de Codex dans le container, à aiuser, mode 600 : Codex y
 // réécrit ses jetons quand il les rafraîchit. Poussé seulement s'il manque,
 // pour ne jamais remplacer un jeton rafraîchi par la copie de l'hôte, plus
-// ancienne ; `force` (une nouvelle connexion, forge connect codex) le remplace.
+// ancienne ; `force` (une nouvelle connexion, forge add codex) le remplace.
 export const CODEX_HOME = "/home/aiuser/.codex";
 export const CONTAINER_CODEX_AUTH = `${CODEX_HOME}/auth.json`;
 export async function pushCodexAuth(ctx: Context, container: string, opts: { force?: boolean } = {}): Promise<void> {

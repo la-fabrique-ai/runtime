@@ -13,7 +13,6 @@ import { studioKey, studioOrigin } from "../tickets/studio-source.ts";
 import { hostLine } from "../laptop/host-line.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
 import { cmdTeamLaptop } from "./team-laptop.ts";
-import { localCodexAuthPath, storeCodexAuth } from "../laptop/host-steps.ts";
 
 export type StudioLink = { origin: string; backlog: string; epic: string; repository: string };
 export type ConnectOptions = {
@@ -149,9 +148,12 @@ export function linkOf(host: LaptopHost, v: Record<string, unknown>): { reposito
 }
 
 export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOptions = {}): Promise<number> {
-  if (args.length !== 1 || (args[0] !== "studio" && args[0] !== "codex")) throw new UsageError("forge connect studio|codex [--host <name>]");
+  if (args.length !== 1 || args[0] !== "studio") {
+    throw new UsageError(args[0] === "codex" || args[0] === "claude"
+      ? `an agent's tool is added, not connected: forge add ${args[0]} [--host <name>]`
+      : "forge connect studio [--host <name>]");
+  }
   const host = await selectHost(ctx, opts.host);
-  if (args[0] === "codex") return connectCodex(ctx, host, opts);
   if (!(opts.tty ?? process.stdin.isTTY === true)) {
     ctx.err("forge connect studio asks its questions at a terminal: run it in one.");
     return 1;
@@ -167,25 +169,5 @@ export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOpti
     return code;
   }
   if (done === "connected") ctx.out(`Its tasks appear in forge tickets --host ${host.name} within a minute.`);
-  return 0;
-}
-
-// `forge connect codex` : la connexion Codex de cette machine (le auth.json de
-// `codex login`) va sur l'hôte, puis l'équipe converge. Chaque container la
-// reçoit à sa création, ou au converge s'il n'en a pas (Codex la rafraîchit sur
-// place) : pour remplacer celle d'un container, recrée-le ou retire son
-// ~/.codex/auth.json. Quel rôle tourne en Codex : forge agents.
-async function connectCodex(ctx: Context, host: LaptopHost, opts: ConnectOptions): Promise<number> {
-  const path = localCodexAuthPath();
-  await storeCodexAuth(ctx, host, path);
-  ctx.out(`Codex login (${path}) stored on ${host.name}.`);
-  const { value } = await hostLine(ctx, host, ["project-read"]);
-  if ((value as { project?: unknown } | null)?.project == null) return 0;
-  const code = await (opts.teamUp ?? ((c, h) => cmdTeamLaptop(c, ["up"], { host: h.name })))(ctx, host);
-  if (code !== 0) {
-    ctx.err(`The Codex login is stored, not applied yet: run forge team up --host ${host.name}.`);
-    return code;
-  }
-  ctx.out(`Choose who runs Codex: forge agents set <pilot|dev|qa|T-3> codex [--model <name>] --host ${host.name}.`);
   return 0;
 }

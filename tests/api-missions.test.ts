@@ -195,7 +195,7 @@ test("a ticket set to Codex: its mission runs codex with its model; without a Co
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
   assert.equal(refused.ok, false);
-  assert.match((refused as { error: string }).error, /forge connect codex/);
+  assert.match((refused as { error: string }).error, /forge add codex/);
   assert.ok(!joined().some((c) => c.includes("hc run")));
   writeFileSync(join(configDir, "codex-auth.json"), "{}");
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);

@@ -150,8 +150,8 @@ function printSettings(ctx: Context, read: AgentsRead): void {
     ctx.out("");
     for (const [name, p] of running) ctx.out(`${name}: ${describeProfile(p)}`);
   }
-  if (read.credentials && !read.credentials.codex) ctx.out("\nNo Codex login on the host: forge connect codex stores yours.");
-  if (read.credentials && !read.credentials.claude) ctx.out("\nNo Claude token on the host: forge install asks for one.");
+  if (read.credentials && !read.credentials.codex) ctx.out("\nNo Codex login on the host: forge add codex stores yours.");
+  if (read.credentials && !read.credentials.claude) ctx.out("\nNo Claude token on the host: forge add claude stores one.");
 }
 
 function printModels(ctx: Context, read: AgentsRead): void {

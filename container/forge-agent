@@ -76,7 +76,7 @@ if [ "$AGENT" = claude ]; then
   set -- "${extra[@]}" "$@"
 else
   if [ ! -s "${CODEX_HOME:-/home/aiuser/.codex}/auth.json" ]; then
-    echo "forge-agent: connexion Codex introuvable (~/.codex/auth.json). Lance forge connect codex depuis ta machine, puis forge team up." >&2
+    echo "forge-agent: connexion Codex introuvable (~/.codex/auth.json). Lance forge add codex depuis ta machine, puis forge team up." >&2
     exit 1
   fi
   # Les arguments de claude que forge passe, traduits pour codex. Le container

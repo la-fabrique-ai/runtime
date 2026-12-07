@@ -5314,7 +5314,7 @@ export default class Console extends View {
       const can = view.credentials[tool];
       const next = profile ? nextProfile(view, profile, { agent: tool }) : { agent: tool, model: inherited?.agent === tool ? inherited.model : null, effort: inherited?.effort ?? null };
       tools.push(this.agentChip(`agents-${id}-${tool}`, TOOL_NAMES[tool], profile?.agent === tool, can ? set(next) : undefined,
-        can ? undefined : tool === "codex" ? "Pas de connexion Codex sur l’hôte : forge connect codex" : "Pas de token Claude sur l’hôte : forge install"));
+        can ? undefined : tool === "codex" ? "Pas de connexion Codex sur l’hôte : forge add codex" : "Pas de token Claude sur l’hôte : forge add claude"));
     }
     const lines = [this.agentLine("Outil", tools)];
     if (profile) {
@@ -5369,7 +5369,7 @@ export default class Console extends View {
         .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note))
         .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
     }
-    if (!view.credentials.codex) out.push(this.note("Codex n’a pas de connexion sur cet hôte : lancez forge connect codex depuis votre poste pour le proposer."));
+    if (!view.credentials.codex) out.push(this.note("Codex n’a pas de connexion sur cet hôte : lancez forge add codex depuis votre poste pour le proposer."));
 
     // The three roles.
     const roles: NativeElement[] = (["pilot", "dev", "qa"] as const).map((role) => this.agentCard(`agents-role-${role}`, ROLE_NAMES[role],

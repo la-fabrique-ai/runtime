@@ -474,12 +474,14 @@ the file (`forge agents`, from your machine or a screen); nothing in a
 container reaches it.
 
 Codex needs its login on the host: sign in on your machine (`codex login`, or
-`codex login --with-api-key`), then run `forge connect codex`. It copies
+`codex login --with-api-key`), then run `forge add codex`. It copies
 `~/.codex/auth.json` to the host (`~/.config/agent-forge/codex-auth.json`,
 mode 600) and converges the team. A host can run Codex only: answer
 `none: this host runs Codex only` when `forge install` asks for a Claude token.
-A mission set to Codex on a host without the login is refused before anything
-starts. The image gains the `codex` binary at its next build (`forge install`
+Later, `forge add claude` adds or replaces the host's Claude token the same
+way (`claude setup-token`, run on your machine, or pasted), and converge copies
+it into each container. A mission set to Codex on a host without the login is
+refused before anything starts. The image gains the `codex` binary at its next build (`forge install`
 rebuilds it).
 
 `forge team converge` gives each container both tools' files: for Codex, the

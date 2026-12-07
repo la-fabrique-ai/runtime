@@ -50,7 +50,7 @@ fi
 
 # Codex, choisi par l'hôte : le modèle, l'effort et le mode de permission
 # traduits en options de codex, l'instruction en dernier, aucun token Claude
-# exporté ; sans connexion Codex, un refus qui nomme forge connect codex. Un
+# exporté ; sans connexion Codex, un refus qui nomme forge add codex. Un
 # modèle qui ressemble à une option est refusé.
 mkdir "$TMP/bin4" "$TMP/codex"
 cat > "$TMP/bin4/codex" <<'FAKE'
@@ -72,8 +72,8 @@ if [ "$out" != "tok-123|--model claude-opus-5-5[1m] --effort max --permission-mo
 fi
 rc=0
 out=$(PATH="$TMP/bin4:$PATH" CODEX_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a --forge-agent codex 2>&1) || rc=$?
-if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge connect codex'; then
-  echo "FAIL: sans connexion Codex, le lanceur doit refuser en nommant forge connect codex (rc=$rc)"
+if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add codex'; then
+  echo "FAIL: sans connexion Codex, le lanceur doit refuser en nommant forge add codex (rc=$rc)"
   FAIL=1
 fi
 rc=0

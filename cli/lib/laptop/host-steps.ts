@@ -65,15 +65,26 @@ const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 // machine. An error never quotes it.
 export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture: (ctx: Context) => Promise<string | null> = captureSetupToken): Promise<"stored" | "already"> {
   if ((await remoteExec(ctx, host, ["test", "-s", CLAUDE_TOKEN_FILE])).code === 0) return "already";
+  return (await storeClaudeToken(ctx, host, { capture, codexOnly: true })) ? "stored" : "already";
+}
+
+// Asks for a token and writes it on the host, replacing one already there
+// (forge add claude). `codexOnly`: forge install also offers to go without one,
+// for a host that runs Codex only (forge add codex); false is then returned.
+export async function storeClaudeToken(
+  ctx: Context, host: LaptopHost,
+  opts: { capture?: (ctx: Context) => Promise<string | null>; codexOnly?: boolean; again?: string } = {},
+): Promise<boolean> {
+  const capture = opts.capture ?? captureSetupToken;
+  const again = opts.again ?? "run forge install again";
   const how = await ctx.prompt.pick(`Claude Code on ${host.name} needs a token (claude setup-token: one year, model requests only)`, [
     "get one now: forge runs claude setup-token here, which opens your browser",
     "paste one I already have",
     "stop here",
-    // A project whose agent is codex needs no Claude token (forge connect codex).
-    "none: this host runs Codex only",
+    ...(opts.codexOnly ? ["none: this host runs Codex only (forge add codex)"] : []),
   ]);
-  if (how === 4) return "already";
-  if (how === null || how === 3) throw new ForgeError("no Claude token given: run forge install again, or paste the token claude setup-token prints");
+  if (how === 4) return false;
+  if (how === null || how === 3) throw new ForgeError(`no Claude token given: ${again}, or paste the token claude setup-token prints`);
   let token = how === 1 ? await capture(ctx) : null;
   if (how === 1 && token === null) ctx.out("forge did not find the token in what claude setup-token printed: paste it.");
   token ??= ((await ctx.prompt.askSecret("Claude token")) ?? "").trim();
@@ -85,7 +96,7 @@ export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture:
     // chmod as well: umask narrows a new file only, not one already there.
     ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${CLAUDE_TOKEN_FILE} && chmod 600 ${CLAUDE_TOKEN_FILE}`],
     `${token}\n`));
-  return "stored";
+  return true;
 }
 
 // A host's Codex login: the auth.json `codex login` writes on this machine

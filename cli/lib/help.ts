@@ -25,7 +25,9 @@ Start
                                     clones here, its size, where the briefs live (--json: the project as it is)
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
-  connect codex [--host <name>]     Store this machine's Codex login (codex login) on the host, then converge
+  add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge
+  add claude [--host <name>]        Store a Claude token (claude setup-token) on the host, replacing its own,
+                                    then converge
   agents [models] [--json] [--host <name>]
                                     The tool (claude or codex), model and effort of the Pilot, development, QA
                                     and of tickets; what each container runs; the models on offer

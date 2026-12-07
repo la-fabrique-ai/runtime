@@ -18,7 +18,7 @@ import {
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
-  CONTAINER_TOKEN_PATH, hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushFile, refreshClaude,
+  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushFile, refreshClaude,
   requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./commands/provision.ts";
 import { egressNames, PROFILE } from "./objects.ts";
@@ -256,7 +256,8 @@ export const CLAUDE_JSON = "/home/aiuser/.claude.json";
 async function pushAgentState(ctx: Context, name: string, opts: { converge?: boolean } = {}): Promise<void> {
   if (hostHasCredential("codex")) await pushCodexAuth(ctx, name);
   if (!hostHasCredential("claude")) return;
-  if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CONTAINER_TOKEN_PATH])).code === 0) return;
+  // Recopié à chaque converge : il ne change jamais dans le container, et
+  // forge add claude remplace celui de l'hôte.
   await pushClaudeToken(ctx, name);
   if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
