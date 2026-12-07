@@ -5,7 +5,7 @@
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
-import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
+import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals } from "herdr";
 import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "issues" | "request" | "development";
@@ -690,7 +690,8 @@ export function tableCells(line: string): string[] {
         j += other - 1;
       }
       const upTo = end < 0 ? i + run : end;
-      cell += text.slice(i, upTo);
+      // In a table a pipe is escaped even in code: the cell's own view gets it bare, as a table's markdown shows it.
+      cell += text.slice(i, upTo).replaceAll("\\|", "|");
       i = upTo - 1;
       continue;
     }
@@ -702,12 +703,21 @@ export function tableCells(line: string): string[] {
 }
 
 /**
+ * Whether a line can be a table's: it holds a pipe, is indented three spaces at most (deeper is indented code), and
+ * starts no other block (a quote, a fence).
+ */
+function tableLine(line: string): boolean {
+  return line.includes("|") && !/^( {4}|\t)/.test(line) && !/^ {0,3}>/.test(line) && !FENCE_OPEN.test(line) && !TILDE_OPEN.test(line);
+}
+
+/**
  * Whether a table starts at a line: it holds a pipe, and the line under it is a rule with as many cells (a rule of
  * one cell needs its pipe: "---" alone under a line underlines a heading).
  */
 function tableStarts(lines: readonly string[], i: number): boolean {
   const head = lines[i]!;
   const rule = lines[i + 1];
+  if (!tableLine(head) || rule === undefined || !tableLine(rule)) return false;
   if (!head.includes("|") || rule === undefined || !TABLE_RULE.test(rule) || !rule.includes("|")) return false;
   return tableCells(head).length === tableCells(rule).length;
 }
@@ -715,7 +725,7 @@ function tableStarts(lines: readonly string[], i: number): boolean {
 /**
  * A reply split into the blocks the chat draws, in order. A fence is closed by the same character, at least as long,
  * alone on its line; one left open runs to the end (Pilot is still writing it). A table (`tableStarts`) runs to the
- * first blank line, fence or line without a pipe. Prose of blank lines only is left out. In a reply of several blocks
+ * first line that is not a table's (`tableLine`: a blank line, a quote, a fence, prose without a pipe). Prose of blank lines only is left out. In a reply of several blocks
  * each prose block gets the link definitions of the others, which its own markdown view could not see.
  */
 export function splitBlocks(text: string): ReplyBlock[] {
@@ -739,8 +749,7 @@ export function splitBlocks(text: string): ReplyBlock[] {
       const head = tableCells(lines[i]!);
       const align = tableCells(lines[i + 1]!).map((rule) => rule.startsWith(":") && rule.endsWith(":") ? "center" as const : rule.endsWith(":") ? "right" as const : "left" as const);
       const rows: string[][] = [];
-      const inTable = (line: string) => line.includes("|") && !FENCE_OPEN.test(line) && !TILDE_OPEN.test(line);
-      for (i += 2; i < lines.length && inTable(lines[i]!); i++) rows.push(tableCells(lines[i]!));
+      for (i += 2; i < lines.length && tableLine(lines[i]!); i++) rows.push(tableCells(lines[i]!));
       i--;
       blocks.push({ kind: "table", head, align, rows });
       continue;
@@ -843,15 +852,19 @@ export function replyWidth(thread: number): number {
 }
 
 /**
- * A key for each message that stays the same while the message is in the reading: its time, then its rank among the
- * messages of that time. The place in the reading moves when the window of 100 messages drops its oldest.
+ * A key for each message that stays the same while the message is in the reading: its time and a digest of its text,
+ * then its rank among the messages alike. The place in the reading moves when the window of 100 messages drops its
+ * oldest, and so would a rank among the messages of one time.
  */
-export function messageKeys(messages: readonly { at: string }[]): string[] {
+export function messageKeys(messages: readonly { at: string; text: string }[]): string[] {
   const seen = new Map<string, number>();
   return messages.map((message) => {
-    const rank = seen.get(message.at) ?? 0;
-    seen.set(message.at, rank + 1);
-    return `${message.at || "pending"}#${rank}`;
+    let digest = 5381;
+    for (let i = 0; i < message.text.length; i++) digest = (digest * 33 + message.text.charCodeAt(i)) >>> 0;
+    const key = `${message.at || "pending"}#${digest.toString(36)}`;
+    const rank = seen.get(key) ?? 0;
+    seen.set(key, rank + 1);
+    return rank ? `${key}#${rank}` : key;
   });
 }
 
@@ -925,13 +938,33 @@ export function threadEntries(messages: readonly ChatMessage[], truncated: boole
   return entries;
 }
 
-/** How far up (px, a guess from the wheel) the operator must have gone for the chat to stop following its end. */
+/** How far up from its end (px) the operator must be for the chat to stop following it. */
 const AWAY_PX = 60;
 
 /**
- * How far the operator has scrolled up from the chat's end, guessed from the wheel (a scroll handle does not say where
- * it is): a wheel up adds, a wheel down takes away, never under 0. Past the top of the thread the guess runs ahead:
- * the button to the last message sets it right.
+ * How far a scroll area is from its end, from what its handle says (px as written in the screen), 0 at the end;
+ * undefined when the handle says nothing: before the first frame (all zero), or a Herdr App whose handle has no position.
+ */
+export function distanceFromEnd(handle: object | null | undefined): number | undefined {
+  // The position is in the handle of a recent Herdr App only, and not in the types this screen is checked against.
+  const position = handle as { offset?: () => { y: number }; viewport_size?: () => { height: number }; content_size?: () => { height: number } } | null | undefined;
+  if (typeof position?.offset !== "function" || typeof position.viewport_size !== "function" || typeof position.content_size !== "function") return undefined;
+  const content = position.content_size().height;
+  const viewport = position.viewport_size().height;
+  if (!(content > 0) || !(viewport > 0)) return undefined;
+  return Math.max(0, content - viewport - position.offset().y);
+}
+
+/** What says a conversation's end changed, whatever its length (a reading holds 100 messages at most): its last message. */
+export function endMark(messages: readonly ChatMessage[]): string {
+  const last = messages.at(-1);
+  return last ? `${last.who}|${last.at}|${last.pending ? "pending" : ""}|${last.text.length}|${last.text.slice(-40)}` : "";
+}
+
+/**
+ * How far the operator is from the chat's end after a wheel event: a wheel up adds, a wheel down takes away, never
+ * under 0. Counted from where the handle says the thread was (`distanceFromEnd`); without it, from the last count,
+ * a guess that runs ahead past the top of the thread, which the button to the last message sets right.
  */
 export function scrolledAway(away: number, deltaY: number): number {
   return Math.max(0, away + deltaY);
@@ -2192,8 +2225,10 @@ export default class Console extends View {
   pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[] } | null = null;
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
-  /** How far up from the chat's end the operator has scrolled, a guess in px (`scrolledAway`); 0: the chat follows its end. */
+  /** How far up from the chat's end the operator is, in px (`scrolledAway`); 0: the chat follows its end. */
   chatAway = 0;
+  /** When the operator last wheeled up in the chat (ms): a send answered after it does not take the view back down. */
+  chatWheelUpAt = 0;
   /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
   chatWidth = 0;
   /** What the operator sent from here and no reading has given back yet. */
@@ -3915,11 +3950,14 @@ export default class Console extends View {
         // The chat follows its end until the operator scrolls up; drawn again only when the button comes or goes.
         .on_scroll_wheel((event, cx) => {
           const was = this.chatAway > AWAY_PX;
-          this.chatAway = scrolledAway(this.chatAway, event.delta.y);
+          // The event is in window px, the handle in the px written here: the zoom is between the two.
+          const delta = event.delta.y / this.zoom();
+          if (delta > 0) this.chatWheelUpAt = Date.now();
+          this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
           if (was !== this.chatAway > AWAY_PX) cx.notify();
         })
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
-        .on_size_change((size, cx) => { const width = Math.round(size.width); if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); } })
+        .on_size_change((size, cx) => { const width = Math.round(size.width / this.zoom()); if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); } })
         .children(state === "messages"
           // After the messages, the thread's end: a line the chat scrolls to. A last message taller than the thread, already
           // partly on screen, would be brought to its top, not to its end (a scroll handle reveals an item by its near edge).
@@ -4182,7 +4220,8 @@ export default class Console extends View {
       const reply = await call("pilot.messages", host ? { host } : {});
       this.pilotReads--;
       if (this.readingOutOfDate(host)) return void cx.notify();
-      const before = this.pilotTalk?.messages.length ?? 0;
+      const thread = `${this.pilotTalk?.host ?? ""}|${this.pilotTalk?.conversation ?? ""}`;
+      const before = endMark(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown);
       const changed = "data" in reply && JSON.stringify(reply.data.messages) !== JSON.stringify(this.pilotTalk?.messages ?? []);
       this.pollEvery = nextPollTicks(this.pollEvery, changed, "data" in reply ? reply.data.session : "");
       this.pollWait = this.pollEvery;
@@ -4193,8 +4232,11 @@ export default class Console extends View {
         const resolved = resolvePending(reply.data.messages, this.pendingOf(this.pilotTalk), Date.now());
         this.pendingSends = resolved.pending;
         if (resolved.unconfirmed.length) this.requestError = `Votre message « ${resolved.unconfirmed[0]!.slice(0, 60)} » n’a pas pu être confirmé dans la conversation : vérifiez en mode Terminal.`;
-        // New messages bring the end on screen, unless the operator is reading older ones.
-        if (reply.data.messages.length > before && this.chatAway <= AWAY_PX) this.toNewest();
+        // Another conversation opens at its end. In the same one, a new end (whatever the count: a reading holds 100
+        // messages at most) comes on screen, unless the operator is reading older ones when it arrives.
+        const after = endMark(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown);
+        if (thread !== `${this.pilotTalk?.host ?? ""}|${this.pilotTalk?.conversation ?? ""}`) this.toNewest();
+        else if (after !== before && this.followsEnd()) this.toNewest();
       } else if (this.part === "pilot-chat") this.setFallback(host, true); // never an empty page: the terminal and the prompt
       this.syncFields();
       cx.notify();
@@ -4795,6 +4837,7 @@ export default class Console extends View {
         if (writes().writes[key]?.attempt !== attempt) return; // the entry was lifted meanwhile: nothing goes
         sent = true;
         // Forge delivers only to the conversation named: another session verified there is a refusal, never a delivery.
+        const askedAt = Date.now();
         const reply = await call("pilot.send", { host, text, conversation });
         const outcome = pilotSendOutcome(reply);
         const mine = writes().writes[key]?.attempt === attempt; // a late answer of an older attempt changes nothing
@@ -4805,7 +4848,8 @@ export default class Console extends View {
             if (this.part === "pilot-chat") {
               // Shown at once as a pending bubble, until a reading gives it back; then read at once.
               this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
-              this.toNewest();
+              // The operator's own bubble comes on screen, unless they went up to read while it was on its way.
+              if (this.chatWheelUpAt < askedAt) this.toNewest();
               this.pollEvery = 1;
               this.readPilot(cx, true);
             }
@@ -5304,6 +5348,17 @@ export default class Console extends View {
         .child(div().mb(6).text_size(12.5).text_color("#8C93A6").child(time ? `Pilote · ${time}` : "Pilote"))
         .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#2A2F40").bg("#161923")
           .text_size(15.5).text_color("#E6E9F0").child(body))));
+  }
+
+  /** The app's zoom: sizes and positions of events are in window px, lengths written here are not. */
+  zoom(): number {
+    try { const zoom = Number(settings().zoom); return zoom > 0 ? zoom : 1; } catch { return 1; }
+  }
+
+  /** Whether the chat is at its end, by its handle when it says where it is (a scrollbar moves it too), else by the wheel's count. */
+  followsEnd(): boolean {
+    this.chatAway = distanceFromEnd(this.chatScroll) ?? this.chatAway;
+    return this.chatAway <= AWAY_PX;
   }
 
   /** The chat's end on screen, and the chat follows it again. */

@@ -10,7 +10,7 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), checking = () => true;"
+  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), checking = () => true;"
   + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, ScrollHandle = {};";
 registerHooks({
   resolve(specifier, context, next) {
@@ -22,8 +22,10 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, ...rest } = await import(screen) as {
-  messageKeys: (messages: { at: string }[]) => string[];
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, ...rest } = await import(screen) as {
+  messageKeys: (messages: { at: string; text: string }[]) => string[];
+  distanceFromEnd: (handle: object | null | undefined) => number | undefined;
+  endMark: (messages: { who: string; at: string; text: string; pending?: true }[]) => string;
   timeSeparator: (previous: string | undefined, at: string, now: number) => string;
   threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number) => { kind: string; text?: string; index?: number }[];
   scrolledAway: (away: number, deltaY: number) => number;
@@ -670,10 +672,31 @@ test("a table never hides a column: its widths fill the frame, or every column k
   assert.ok(replyWidth(360) <= Math.floor((360 - 86) * 0.7) - 32); // never wider than its bubble
 });
 
-test("a message keeps its key when the reading drops older ones", () => {
-  const read = [{ at: "t1" }, { at: "t2" }, { at: "t2" }, { at: "" }];
-  assert.deepEqual(messageKeys(read), ["t1#0", "t2#0", "t2#1", "pending#0"]);
-  assert.deepEqual(messageKeys(read.slice(1)).slice(0, 2), ["t2#0", "t2#1"]);
+test("a message keeps its key when the reading drops older ones, even one of the same instant", () => {
+  const read = [{ at: "t1", text: "a" }, { at: "t2", text: "b" }, { at: "t2", text: "c" }, { at: "t2", text: "c" }, { at: "", text: "d" }];
+  const keys = messageKeys(read);
+  assert.equal(new Set(keys).size, 5);
+  assert.deepEqual(messageKeys(read.slice(2)).slice(0, 1), [keys[2]]); // "b" left the window: "c" keeps its key
+});
+
+test("around a table, a quote, indented code and an escaped pipe in code keep their nature", () => {
+  assert.deepEqual(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n> Comparer A | B"), [
+    { kind: "table", head: ["a", "b"], align: ["left", "left"], rows: [["1", "2"]] }, { kind: "prose", text: "> Comparer A | B" }]);
+  assert.equal(splitBlocks("    | a | b |\n    | - | - |\n    | 1 | 2 |")[0]!.kind, "prose"); // indented code
+  assert.deepEqual(tableCells("| `a\\|b` | c |"), ["`a|b`", "c"]);
+});
+
+test("the chat follows its end by where its handle says it is, and by the end of the conversation, not its length", () => {
+  const handle = (y: number) => ({ offset: () => ({ y }), viewport_size: () => ({ height: 600 }), content_size: () => ({ height: 2000 }) });
+  assert.equal(distanceFromEnd(handle(1400)), 0);
+  assert.equal(distanceFromEnd(handle(1100)), 300);
+  assert.equal(distanceFromEnd({}), undefined); // a Herdr App whose handle has no position: the wheel's count
+  assert.equal(distanceFromEnd({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 0 }), content_size: () => ({ height: 0 }) }), undefined); // before the first frame
+  // A reading of 100 messages that drops its oldest and gains one keeps its length: its end still changed.
+  const full = Array.from({ length: 100 }, (_unused, i) => ({ who: "pilot", at: `t${i}`, text: `m${i}` }));
+  assert.notEqual(endMark(full), endMark([...full.slice(1), { who: "pilot", at: "t100", text: "m100" }]));
+  assert.equal(endMark(full), endMark([...full]));
+  assert.equal(endMark([]), "");
 });
 
 test("a code box is drawn as written: no markup read in it, its indentation and empty lines kept", () => {
