@@ -10,6 +10,7 @@
     - node --version
     - pnpm --version
     - claude --version
+    - codex --version
     - google-chrome-stable --version
     - chrome-devtools-mcp --version
     - docker --version

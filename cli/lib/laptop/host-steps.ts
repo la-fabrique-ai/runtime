@@ -2,8 +2,8 @@
 // the SSH alias: git identity, Claude login (or a cloud host's Claude token),
 // `forge setup`, `agent-base` image; and a cloud host's relay credentials, as
 // the admin.
-import { closeSync, constants, createReadStream, mkdtempSync, openSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, constants, createReadStream, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ForgeError, mustSucceed } from "../context.ts";
 import type { Context } from "../context.ts";
@@ -69,7 +69,10 @@ export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture:
     "get one now: forge runs claude setup-token here, which opens your browser",
     "paste one I already have",
     "stop here",
+    // A project whose agent is codex needs no Claude token (forge connect codex).
+    "none: this host runs Codex only",
   ]);
+  if (how === 4) return "already";
   if (how === null || how === 3) throw new ForgeError("no Claude token given: run forge install again, or paste the token claude setup-token prints");
   let token = how === 1 ? await capture(ctx) : null;
   if (how === 1 && token === null) ctx.out("forge did not find the token in what claude setup-token printed: paste it.");
@@ -83,6 +86,33 @@ export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture:
     ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${CLAUDE_TOKEN_FILE} && chmod 600 ${CLAUDE_TOKEN_FILE}`],
     `${token}\n`));
   return "stored";
+}
+
+// A host's Codex login: the auth.json `codex login` writes on this machine
+// (a ChatGPT sign-in, or an API key through `codex login --with-api-key`),
+// copied to the host through ssh's stdin, then into each container that runs
+// Codex. Relative to the forge user's home.
+export const CODEX_AUTH_FILE = ".config/agent-forge/codex-auth.json";
+
+export function localCodexAuthPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
+}
+
+// Reads this machine's Codex login, checks that it is a JSON object, and writes
+// it on the host. Never prints it.
+export async function storeCodexAuth(ctx: Context, host: LaptopHost, path = localCodexAuthPath()): Promise<void> {
+  if (!existsSync(path)) {
+    throw new ForgeError(`${path} not found: sign in to Codex on this machine first (codex login, or codex login --with-api-key), then run this again.`);
+  }
+  const text = readFileSync(path, "utf8");
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { parsed = null; }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new ForgeError(`${path} is not the JSON file codex login writes: sign in again with codex login.`);
+  }
+  await mustSucceed("writing the Codex login on the host", remoteExec(ctx, host,
+    ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${CODEX_AUTH_FILE} && chmod 600 ${CODEX_AUTH_FILE}`],
+    text));
 }
 
 // claude setup-token needs a terminal (its screen, the code pasted back from the

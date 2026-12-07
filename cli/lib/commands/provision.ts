@@ -12,7 +12,8 @@ import { ForgeError, mustSucceed } from "../context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../containers.ts";
 import { deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus.ts";
 import { HOST_GIT_CWD } from "../mirror.ts";
-import { CLAUDE_TOKEN_FILE } from "../laptop/host-steps.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE } from "../laptop/host-steps.ts";
+import type { AgentKind } from "../agent.ts";
 import { PROFILE } from "../objects.ts";
 import { forgeHome, workspacesDir } from "../paths.ts";
 
@@ -60,6 +61,34 @@ export function requireClaudeToken(): string {
     throw new ForgeError(`${tokenFile} not found or empty. Run 'forge install' from your machine to store the Claude token.`);
   }
   return tokenFile;
+}
+
+// La connexion Codex de l'hôte (le auth.json de `codex login`, forge connect
+// codex) : exigée avant de créer un container qui fait tourner Codex.
+export function requireCodexAuth(): string {
+  const authFile = join(forgeHome(), CODEX_AUTH_FILE);
+  if (!existsSync(authFile) || statSync(authFile).size === 0) {
+    throw new ForgeError(`${authFile} not found or empty. Run 'forge connect codex' from your machine to store your Codex login.`);
+  }
+  return authFile;
+}
+
+export function requireAgentCredential(kind: AgentKind): string {
+  return kind === "codex" ? requireCodexAuth() : requireClaudeToken();
+}
+
+// Le auth.json de Codex dans le container, à aiuser, mode 600 : Codex y
+// réécrit ses jetons quand il les rafraîchit. Poussé seulement s'il manque,
+// pour ne jamais remplacer un jeton rafraîchi par la copie de l'hôte, plus
+// ancienne ; `force` (une nouvelle connexion, forge connect codex) le remplace.
+export const CODEX_HOME = "/home/aiuser/.codex";
+export const CONTAINER_CODEX_AUTH = `${CODEX_HOME}/auth.json`;
+export async function pushCodexAuth(ctx: Context, container: string, opts: { force?: boolean } = {}): Promise<void> {
+  const source = requireCodexAuth();
+  if (!opts.force && (await execAsAgentArgv(ctx, container, ["test", "-s", CONTAINER_CODEX_AUTH])).code === 0) return;
+  ctx.out("Pushing the Codex login...");
+  await mustSucceed("create .codex directory", execAsAgentArgv(ctx, container, ["mkdir", "-p", "-m", "700", CODEX_HOME]));
+  await pushFile(ctx, "push Codex login", source, container, CONTAINER_CODEX_AUTH, 1001, "600");
 }
 
 // Le token est poussé comme fichier (incus file push lit le fichier hôte) :

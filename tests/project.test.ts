@@ -26,10 +26,11 @@ const HAS_HEADS = { match: "for-each-ref --count=1", stdout: "refs/heads/main\n"
 
 const project = (lfs = false): ProjectConfig => ({
   repositories: { web: { repo: "o/web", lfs, specDir: null, deployKey: null, base: null } },
-  executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
+  executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null, agent: "claude" },
   tickets: { base: "/t", prefix: "T", adapter: null },
   briefs: { dir: "~/.local/share/agent-forge/briefs" },
-  control: { memory: null },
+  control: { memory: null, agent: "claude" },
+  agent: "claude",
   gitIdentity: null,
 });
 

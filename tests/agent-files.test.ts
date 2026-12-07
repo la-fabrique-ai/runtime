@@ -28,7 +28,7 @@ function setup(rules: ExecRule[]) {
 }
 
 const files = (over: Partial<AgentFiles> = {}): AgentFiles =>
-  ({ name: NAME, strict: false, plugins: [], prompt: null, env: null, reference: null, ...over });
+  ({ name: NAME, strict: false, plugins: [], prompt: null, env: null, reference: null, agent: "claude", ...over });
 
 test("a plugin from a marketplace forge does not know is refused; one from the official marketplace passes", () => {
   assert.throws(() => requirePlugins(files({ plugins: ["tool@elsewhere"] })),

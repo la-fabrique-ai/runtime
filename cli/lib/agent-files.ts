@@ -12,8 +12,14 @@ import { repoRoot } from "./paths.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
 import { ensureApiAccess, type SocketOwner } from "./api/access.ts";
 import { installReferenceKit, type ReferenceKit } from "./reference-kit.ts";
+import { AGENT_KIND_PATH, type AgentKind } from "./agent.ts";
+import { CODEX_HOME } from "./commands/provision.ts";
 
 const CLAUDE_MD = "/home/aiuser/.claude/CLAUDE.md";
+// Codex lit ses instructions globales dans ~/.codex/AGENTS.md et ses réglages
+// dans ~/.codex/config.toml.
+const CODEX_AGENTS_MD = `${CODEX_HOME}/AGENTS.md`;
+export const CODEX_CONFIG = `${CODEX_HOME}/config.toml`;
 const OLD_HOOKS_DIR = "/home/aiuser/.claude/hooks";
 const OLD_HOOK = `${OLD_HOOKS_DIR}/pre-bash.sh`;
 // Le seul marché de plugins que forge sait ajouter ; un plugin `nom@autre` est
@@ -28,29 +34,51 @@ const MARKETPLACES: Record<string, string> = {
 export type AgentFiles = {
   name: string; strict: boolean; plugins: string[];
   prompt: string | null; env: string | null; reference: ReferenceKit | null;
+  agent: AgentKind;
 };
 
-// Rend vrai quand les instructions, le .env ou le kit ont changé : une session
-// déjà lancée ne les relit pas. `owner` : le propriétaire de la socket de l'API
-// dans le container (aiuser dans un exécuteur, forge-orch dans le contrôle).
-export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner): Promise<{ instructionsChanged: boolean }> {
-  ctx.out("Installing Claude instructions...");
+// Rend vrai quand les instructions, le .env, le kit ou l'agent ont changé : une
+// session déjà lancée ne les relit pas. `owner` : le propriétaire de la socket de
+// l'API dans le container (aiuser dans un exécuteur, forge-orch dans le
+// contrôle). `trusted` : les dossiers où une session démarre (Codex les lit
+// comme projets de confiance dans config.toml).
+export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner, trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
+  const codex = m.agent === "codex";
+  ctx.out(`Installing ${codex ? "Codex" : "Claude"} instructions...`);
   const rolePrompt = m.prompt === null ? "" : readPrompt(m);
   const instructions = readFileSync(join(repoRoot(), "container", "CLAUDE.md"), "utf8");
-  const text = [instructions, rolePrompt].filter((p) => p !== "").join("\n");
+  const text = [instructions, ...(codex ? [CODEX_NOTE] : []), rolePrompt].filter((p) => p !== "").join("\n");
   // Le .env, lu et vérifié avant que quoi que ce soit soit poussé.
   const env = m.env === null ? null : readEnvFile(m.env);
-  const before = await pullText(ctx, m.name, CLAUDE_MD);
-  await mustSucceed("push CLAUDE.md", pushText(ctx, m.name, CLAUDE_MD, text, { uid: 1001, gid: 1001, mode: "644" }));
+  if (codex) {
+    await mustSucceed("create .codex directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", CODEX_HOME]));
+  }
+  const instructionsPath = codex ? CODEX_AGENTS_MD : CLAUDE_MD;
+  const before = await pullText(ctx, m.name, instructionsPath);
+  await mustSucceed(`push ${instructionsPath}`, pushText(ctx, m.name, instructionsPath, text, { uid: 1001, gid: 1001, mode: "644" }));
   const envChanged = await installEnv(ctx, m, env);
   await pushFile(ctx, "push forge-agent", join(repoRoot(), "container", "forge-agent"),
     m.name, "/usr/local/bin/forge-agent", 0, "755");
+  // Le programme que forge-agent lance, à root : l'agent ne peut pas le changer.
+  const agentBefore = await pullText(ctx, m.name, AGENT_KIND_PATH);
+  await mustSucceed("record the agent", pushText(ctx, m.name, AGENT_KIND_PATH, `${m.agent}\n`, { uid: 0, gid: 0, mode: "644" }));
+  const agentChanged = (agentBefore ?? "claude\n") !== `${m.agent}\n`;
   await ensureApiAccess(ctx, m.name, owner);
 
-  // Les réglages appartiennent à root : l'agent ne peut pas les réécrire en place.
-  ctx.out("Installing Claude settings...");
-  await mustSucceed("push Claude settings",
-    pushText(ctx, m.name, "/home/aiuser/.claude/settings.json", settingsFor(m), { uid: 0, gid: 0, mode: "644" }));
+  let configChanged = false;
+  if (codex) {
+    // À aiuser : Codex peut y écrire (une confiance accordée en séance), forge
+    // la réécrit à chaque converge.
+    ctx.out("Installing Codex settings...");
+    const config = codexConfig(trusted);
+    configChanged = (await pullText(ctx, m.name, CODEX_CONFIG)) !== config;
+    await mustSucceed("push Codex settings", pushText(ctx, m.name, CODEX_CONFIG, config, { uid: 1001, gid: 1001, mode: "600" }));
+  } else {
+    // Les réglages appartiennent à root : l'agent ne peut pas les réécrire en place.
+    ctx.out("Installing Claude settings...");
+    await mustSucceed("push Claude settings",
+      pushText(ctx, m.name, "/home/aiuser/.claude/settings.json", settingsFor(m), { uid: 0, gid: 0, mode: "644" }));
+  }
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
   // s'il est vide. En root, comme le reste de ces fichiers (#196).
@@ -58,7 +86,42 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
     ctx.exec(incus("exec", m.name, "--", "rm", "-f", OLD_HOOK)));
   await ctx.exec(incus("exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR));
   const kitChanged = await installReferenceKit(ctx, m);
-  return { instructionsChanged: before !== text || envChanged || kitChanged };
+  return { instructionsChanged: before !== text || envChanged || kitChanged || agentChanged || configChanged };
+}
+
+// Ce que Codex doit savoir de plus que Claude Code en lisant container/CLAUDE.md.
+const CODEX_NOTE = `## Running as Codex
+
+You are OpenAI's Codex CLI, not Claude Code. These instructions were written for
+Claude Code: read "CLAUDE.md" as "AGENTS.md". Skills named here are in
+~/.codex/skills/<name>/SKILL.md: read the one a step names and follow it.
+Sub-agents (such as spec-reader) do not exist in Codex: where these instructions
+tell you to ask one, read their description in ~/.codex/forge-agents/<name>.md
+and do that work yourself. Run forge-team as these instructions say.
+`;
+
+const tomlString = (s: string) => JSON.stringify(s);
+
+// ~/.codex/config.toml : pas de vérification de mise à jour (le binaire est à
+// root, dans l'image), le serveur MCP de Chrome comme pour Claude Code
+// (container/claude.json), et la confiance de chaque dossier où une session
+// démarre (sans elle, Codex le demande à son écran).
+export function codexConfig(trusted: string[]): string {
+  const lines = [
+    "# Written by forge (cli/lib/agent-files.ts) at each converge.",
+    "check_for_update_on_startup = false",
+    "",
+    "[notice]",
+    "hide_full_access_warning = true",
+    "",
+    "[mcp_servers.chrome-devtools]",
+    'command = "chrome-devtools-mcp"',
+    'args = ["--headless", "--executablePath=/usr/bin/google-chrome-stable", "--isolated", "--no-usage-statistics"]',
+  ];
+  for (const dir of [...new Set(trusted)]) {
+    lines.push("", `[projects.${tomlString(dir)}]`, 'trust_level = "trusted"');
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 // Le .env : poussé (uid 1001, mode 600) quand le container en a un, retiré
@@ -89,6 +152,9 @@ function marketplaceOf(plugin: string): string {
 }
 
 export function requirePlugins(m: AgentFiles): void {
+  if (m.agent === "codex" && m.plugins.length > 0) {
+    throw new ForgeError(`${m.name}: plugins are Claude Code's, and ${m.name} runs Codex.`);
+  }
   for (const plugin of m.plugins) {
     if (!plugin.includes("@") || !(marketplaceOf(plugin) in MARKETPLACES)) {
       throw new ForgeError(
@@ -108,7 +174,7 @@ function readPrompt(m: AgentFiles): string {
 // En strict, un échec est un avertissement (GitHub n'est peut-être pas dans la
 // liste blanche).
 export async function installPlugins(ctx: Context, m: AgentFiles): Promise<void> {
-  if (m.plugins.length === 0) return;
+  if (m.plugins.length === 0 || m.agent === "codex") return;
   ctx.out("Installing Claude plugins...");
   for (const market of new Set(m.plugins.map(marketplaceOf))) {
     const added = await execAsAgentArgv(ctx, m.name, ["claude", "plugin", "marketplace", "add", MARKETPLACES[market]]);

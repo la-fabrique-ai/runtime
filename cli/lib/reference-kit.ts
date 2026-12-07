@@ -11,6 +11,17 @@ export const AGENTS_DIR = "/home/aiuser/.claude/agents";
 // Le manifeste vit dans SKILLS_DIR : il disparaît avec les skills qu'il décrit.
 export const KIT_MANIFEST = "/home/aiuser/.claude/skills/.forge-kit";
 
+// Codex lit ses skills dans ~/.codex/skills ; il n'a pas de sous-agents : leurs
+// descriptions vont à côté, ~/.codex/forge-agents, que ses instructions nomment.
+export const CODEX_SKILLS_DIR = "/home/aiuser/.codex/skills";
+export const CODEX_AGENTS_DIR = "/home/aiuser/.codex/forge-agents";
+
+function kitDirs(agent: "claude" | "codex" | undefined): { skills: string; agents: string; manifest: string } {
+  return agent === "codex"
+    ? { skills: CODEX_SKILLS_DIR, agents: CODEX_AGENTS_DIR, manifest: `${CODEX_SKILLS_DIR}/.forge-kit` }
+    : { skills: SKILLS_DIR, agents: AGENTS_DIR, manifest: KIT_MANIFEST };
+}
+
 // Ce qu'un rôle de référence reçoit en plus de son prompt (teams/reference/roles.json).
 export type ReferenceKit = { skills: string[]; agents: string[]; memory: boolean };
 
@@ -38,8 +49,9 @@ function readKitFile(rel: string, dest: string): KitFile {
 
 // Pose les skills et les sous-agents d'un container qui a un kit de référence.
 // Rend vrai quand il a poussé (une session lancée ne relit pas ses skills).
-export async function installReferenceKit(ctx: Context, m: { name: string; reference: ReferenceKit | null }): Promise<boolean> {
+export async function installReferenceKit(ctx: Context, m: { name: string; reference: ReferenceKit | null; agent?: "claude" | "codex" }): Promise<boolean> {
   if (m.reference === null) return false;
+  const { skills: SKILLS_DIR, agents: AGENTS_DIR, manifest: KIT_MANIFEST } = kitDirs(m.agent);
   // Tout est lu avant le moindre appel : un fichier manquant n'efface rien.
   const files = [
     ...m.reference.skills.map((s) => readKitFile(`skills/${s}/SKILL.md`, `${SKILLS_DIR}/${s}/SKILL.md`)),

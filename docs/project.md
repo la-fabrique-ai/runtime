@@ -449,6 +449,33 @@ multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`, `HOME`,
 be readable by group or others (`chmod 600`), or `converge` stops. **Its values
 reach the agent and every command it runs, in clear.**
 
+### Run Codex instead of Claude Code
+
+The agent is Claude Code by default. `"agent": "codex"` on `project` runs
+OpenAI's Codex CLI in every container instead; `project.executors.agent` and
+`project.control.agent` override it, so the executors can run Codex while the
+Pilot stays on Claude Code, or the reverse.
+
+1. Sign in to Codex on your machine (`codex login`, or
+   `codex login --with-api-key`), then run `forge connect codex`: it copies
+   `~/.codex/auth.json` to the host (`~/.config/agent-forge/codex-auth.json`,
+   mode 600) and converges the team. A host that runs only Codex needs no
+   Claude token: answer `none: this host runs Codex only` when `forge install`
+   asks for one.
+2. Set `"agent": "codex"` in the project and run `forge image build` once (the
+   image gains the `codex` binary), then `forge team up`.
+
+`forge team converge` writes `/etc/forge/agent`, which `forge-agent` reads,
+the instructions as `~/.codex/AGENTS.md`, the skills under `~/.codex/skills`
+and `~/.codex/config.toml` (the chrome-devtools MCP server and the trust of
+each clone). A container gets the login when it is created, or at a converge
+when it has none: Codex refreshes it in place, so converge never overwrites it.
+An executor runs with `--dangerously-bypass-approvals-and-sandbox`, the Pilot
+with `--sandbox danger-full-access --ask-for-approval on-request`: as for
+Claude Code, the container is the boundary. Codex has no plugins (`plugins` is
+refused) and no sub-agents (their descriptions are in `~/.codex/forge-agents`,
+for the agent to follow itself). This is experimental.
+
 ### The base branch
 
 A ticket's work starts from its repository's base branch. By default it is the
@@ -507,9 +534,11 @@ Both files live on the host and are optional; `forge setup` reads them.
       (a read-only key file on the host, `~/…` allowed, mode 600: see
       [Several tickets at once](tickets.md#several-tickets-at-once));
     - `executors`: `count` (1 to 16, required), `memory` (a size; the
-      profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`;
+      profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`, `agent`;
     - `control`: `memory`, the control container's limit (a size; the
-      profile's limit otherwise);
+      profile's limit otherwise), and `agent`;
+    - `agent`: `"claude"` (default) or `"codex"`, see
+      [Run Codex instead of Claude Code](#run-codex-instead-of-claude-code);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its
       own, default `~/.local/share/agent-forge/tickets`; forge refuses one that
       holds your home, its config, its mirrors, workspaces or memories) and

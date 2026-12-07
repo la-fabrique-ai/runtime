@@ -48,6 +48,29 @@ if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge install' || printf '
   FAIL=1
 fi
 
+# Codex (/etc/forge/agent dit codex) : le mode de permission traduit en options
+# de codex, l'instruction en dernier, aucun token Claude exporté ; sans
+# connexion Codex, un refus qui nomme forge connect codex.
+mkdir "$TMP/bin4" "$TMP/codex"
+cat > "$TMP/bin4/codex" <<'FAKE'
+#!/bin/bash
+echo "$CLAUDE_CODE_OAUTH_TOKEN|$*"
+FAKE
+chmod +x "$TMP/bin4/codex"
+printf 'codex\n' > "$TMP/agent"
+printf '{}' > "$TMP/codex/auth.json"
+out=$(PATH="$TMP/bin4:$PATH" FORGE_AGENT_FILE="$TMP/agent" CODEX_HOME="$TMP/codex" bash "$LAUNCHER" --forge-task agent-x-a --instruction-file "$TMP/instr" --permission-mode bypassPermissions) || true
+if [ "$out" != "|--dangerously-bypass-approvals-and-sandbox Fais X" ]; then
+  echo "FAIL: codex reçoit ses options et l'instruction, sans token Claude (sortie='$out')"
+  FAIL=1
+fi
+rc=0
+out=$(PATH="$TMP/bin4:$PATH" FORGE_AGENT_FILE="$TMP/agent" CODEX_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge connect codex'; then
+  echo "FAIL: sans connexion Codex, le lanceur doit refuser en nommant forge connect codex (rc=$rc)"
+  FAIL=1
+fi
+
 # Le .env du rôle : une valeur est du texte, jamais exécutée ; claude la voit,
 # et seul lui. Un faux claude qui montre deux variables.
 mkdir "$TMP/bin3"
