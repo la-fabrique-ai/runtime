@@ -481,7 +481,16 @@ mode 600) and converges the team. A host can run Codex only: answer
 Later, `forge add claude` adds or replaces the host's Claude token the same
 way (`claude setup-token`, run on your machine, or pasted), and converge copies
 it into each container. A mission set to Codex on a host without the login is
-refused before anything starts. The image gains the `codex` binary at its next build (`forge install`
+refused before anything starts, and so is one on strict executors whose
+allowlist does not reach Codex (`chatgpt.com` and `auth.openai.com` for a
+ChatGPT login, `api.openai.com` for an API key: the default list has them
+commented out).
+
+Every container gets the same login, and Codex refreshes it in place. A
+ChatGPT login's refresh token may be single-use: once one container has
+refreshed it, the copies in the others may stop working. This is not tried
+yet; with several containers on Codex, a login by API key
+(`codex login --with-api-key`) avoids the question. The image gains the `codex` binary at its next build (`forge install`
 rebuilds it).
 
 `forge team converge` gives each container both tools' files: for Codex, the
