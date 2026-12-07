@@ -132,7 +132,7 @@ forge user):
 | `connector` | the ticket base, or the adapter of another ticket manager, failed |
 | `control-unreachable` | the control container or the orchestrator does not answer |
 | `timeout` | the verb's budget ran out on the host |
-| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each, plus `pilot-open-unconfirmed` |
+| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each; `pilot-agent-credential` (the Pilot's tool has no login on the host, the message names the `forge add` to run) and `pilot-agent-settings` (the agents' settings cannot be read), where the Pilot's session cannot start; plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
 | `internal` | a bug |
 
 A verb lists which of these it can return.
@@ -142,9 +142,12 @@ A verb lists which of these it can return.
 - `ok: true`: applied. A gesture sent twice answers `ok: true` with
   `data.already: true`, as today: a replay is a success, not a refusal.
 - `usage`, `unknown-verb`, `version`, `phase`, `stale`, `not-found`,
-  `refused` and the `pilot-*` refusals: nothing was written.
+  `refused` and the other `pilot-*` refusals: nothing was written.
 - `timeout`, `connector`, `control-unreachable`, `internal`,
-  `pilot-open-unconfirmed` and any transport failure: the outcome is unknown. The client says so and
+  `pilot-send-unconfirmed`, `pilot-start-unconfirmed` (its message says
+  which: the session may have been replaced, or the brief may not have
+  arrived), `pilot-open-unconfirmed` and any transport failure: the outcome
+  is unknown. The client says so and
   reads the ticket again; it does not retry by itself, except a gesture
   that carries a `gesture` id, which is safe to send again.
 
@@ -152,7 +155,12 @@ A verb lists which of these it can return.
 is applied but the Pilot was not told, a Pilot clone reads older code, the
 answer is stored but the ticket manager's adapter failed afterwards) puts
 it in `data.warnings`, a list of `{code, message}`; nothing goes to stderr.
-This is the one addition to today's result shapes.
+This is the one addition to today's result shapes. One code per case:
+`pilot-not-told` (the gesture is applied, the Pilot was not told),
+`pilot-clone-stale` (a Pilot clone was not brought up to date),
+`pilot-mirror-empty` (a repository is empty), `pilot-mirror-lfs` (the LFS
+objects of some branches were not fetched) and `pilot-mirror-base` (a
+repository's default branch could not be read; the one known is kept).
 
 **Where the codes come from.** Today the reserved channel codes only
 `phase` and `stale`; "no such ticket", "already answered" and an adapter

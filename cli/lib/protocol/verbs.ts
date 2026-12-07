@@ -1,0 +1,95 @@
+// La table des verbes d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md, §4) :
+// pour chacun, lecture ou écriture, son budget, le schéma de ses paramètres (stricts :
+// un champ inconnu est `usage`), celui de son résultat, et les codes qu'il peut rendre.
+// Le canal réservé revérifie chaque geste : ces schémas ne disent que la forme.
+import { z } from "zod";
+import type { ErrorCode } from "./envelope.ts";
+import * as r from "./results.ts";
+
+// Les motifs d'isTicketId et d'isGesture (cli/lib/tickets/model.ts), recopiés : ce
+// dossier n'importe que node:* et zod.
+const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
+const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
+const seq = z.number().int().min(1).max(999_999_999);
+// CHANNEL_TEXT_MAX (cli/lib/orchestrator/channel.ts) ; le canal compte en octets et refuse au-delà.
+const text = z.string().min(1).max(65_536);
+const file = z.enum(["spec", "split"]);
+const TICKET_STATUSES = ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"] as const;
+
+const BASE: readonly ErrorCode[] = ["usage", "timeout", "internal"];
+const CONTROL: readonly ErrorCode[] = [...BASE, "control-unreachable"];
+const READ: readonly ErrorCode[] = [...CONTROL, "not-found", "refused", "connector"];
+const GESTURE: readonly ErrorCode[] = [...CONTROL, "phase", "stale", "not-found", "refused", "connector"];
+const PILOT_SEND: readonly ErrorCode[] = [
+  ...CONTROL, "pilot-message-empty", "pilot-message-too-long", "pilot-message-control", "pilot-message-command",
+  "pilot-message-reserved", "pilot-message-markup", "pilot-conversation-changed", "pilot-conversation-invalid",
+  "pilot-busy", "pilot-lock-error", "pilot-send-timeout", "pilot-session-absent", "pilot-session-blocked",
+  "pilot-session-unavailable",
+];
+// Le Pilote qui ne reçoit pas l'avis d'un brief ou d'un ticket : la session absente,
+// devant un dialogue, ou injoignable.
+const PILOT_NOTICE: readonly ErrorCode[] = ["pilot-session-absent", "pilot-session-blocked", "pilot-session-unavailable"];
+// La session du Pilote qui ne peut pas démarrer, avant rien de lancé.
+const PILOT_AGENT: readonly ErrorCode[] = ["pilot-agent-credential", "pilot-agent-settings"];
+// L'id d'une conversation du Pilote, celui d'isConversationId (cli/lib/pilot-transcript.ts) :
+// un UUID (Claude Code, Codex) ou une session OpenCode.
+const conversation = z.string().regex(/^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|ses_[\dA-Za-z]{26})$/i, "a session UUID, or an OpenCode session such as ses_…");
+
+export type VerbSpec = {
+  kind: "read" | "write";
+  budgetMs: number;
+  params: z.ZodType;
+  result: z.ZodType;
+  errors: readonly ErrorCode[];
+  // Le laptop lance ce verbe avec l'agent SSH transmis, et le refuse pour un hôte cloud.
+  forwardAgent?: true;
+};
+
+const read = <P extends z.ZodType, R extends z.ZodType>(budgetMs: number, params: P, result: R, errors: readonly ErrorCode[]) =>
+  ({ kind: "read" as const, budgetMs, params, result, errors });
+const write = <P extends z.ZodType, R extends z.ZodType>(budgetMs: number, params: P, result: R, errors: readonly ErrorCode[]) =>
+  ({ kind: "write" as const, budgetMs, params, result, errors });
+
+export const VERBS = {
+  "hello": read(5_000, z.strictObject({}), r.helloResult, BASE),
+  "status": read(30_000, z.strictObject({}), r.statusResult, CONTROL),
+  "tickets.list": read(30_000, z.strictObject({ statuses: z.array(z.enum(TICKET_STATUSES)).optional() }), r.ticketsListResult, READ),
+  "ticket.read": read(30_000, z.strictObject({ id: ticketId }), r.ticketReadResult, READ),
+  "ticket.revision": read(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.ticketRevisionResult, READ),
+  // Un jeu, ou `<jeu>/<chemin>` ; le magasin des briefs est sur l'hôte, pas dans le contrôle.
+  "brief.read": read(30_000, z.strictObject({ path: z.string().min(1).max(4096) }), r.briefReadResult, [...BASE, "not-found"]),
+  "ticket.new": write(30_000, z.strictObject({
+    title: z.string().min(1).max(200), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
+  }), r.gestureResult, GESTURE),
+  // Il rafraîchit les clones du Pilote (60 s aujourd'hui).
+  "ticket.prepare": write(90_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.note": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
+  "ticket.tell": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
+  "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
+  "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
+  "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
+  // `accept` ou `text`) : les deux formes de forge answer en un verbe.
+  "request.answer": write(30_000, z.strictObject({
+    id: ticketId, request: seq, text: text.optional(), accept: z.literal(true).optional(), revision: z.number().int().min(0).optional(),
+  }), r.gestureResult, GESTURE),
+  "pilot.messages": read(30_000, z.strictObject({}), r.pilotMessagesResult, [...CONTROL, "pilot-session-unverified"]),
+  "pilot.send": write(300_000, z.strictObject({
+    text: z.string().refine((s) => { const n = [...s].length; return n >= 1 && n <= 4096; }, "1 to 4096 characters"),
+    conversation: conversation.optional(),
+  }), r.pilotSendResult, [...PILOT_SEND, "pilot-send-unconfirmed"]),
+  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional() }), r.pilotStartResult,
+    [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
+  "pilot.open": {
+    ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,
+      [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
+    forwardAgent: true as const,
+  },
+} satisfies Record<string, VerbSpec>;
+
+export type VerbName = keyof typeof VERBS;
+export type Params<V extends VerbName> = z.infer<(typeof VERBS)[V]["params"]>;
+export type Result<V extends VerbName> = z.infer<(typeof VERBS)[V]["result"]>;
+export const isVerb = (v: string): v is VerbName => Object.hasOwn(VERBS, v);

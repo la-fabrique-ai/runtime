@@ -1,0 +1,68 @@
+// Ce que rend chaque verbe, écrit d'après docs/reading.md et ce que les fonctions de
+// l'hôte écrivent aujourd'hui, sans `version`. Jamais strict : un client ignore un
+// champ qu'il ne connaît pas, et ces schémas le gardent (looseObject).
+import { z } from "zod";
+
+const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
+const str = z.string();
+const strOrNull = z.string().nullable();
+const loose = z.looseObject({});
+
+export const helloResult = z.looseObject({ protocol: z.literal(1), commit: strOrNull, verbs: z.array(str) });
+
+// Celui de `forge team status --json --quick` (ProjectStatus, cli/lib/commands/team.ts).
+export const statusResult = z.looseObject({
+  members: z.array(loose),
+  problems: z.array(str).nullable(),
+  tickets: z.array(loose).nullable(),
+});
+
+export const ticketsListResult = z.looseObject({
+  tickets: z.array(z.looseObject({ id: str, title: str, status: str })),
+  problems: z.array(str),
+});
+
+export const ticketReadResult = z.looseObject({
+  ticket: z.looseObject({ id: str, title: str, status: str }),
+  subtasks: z.array(loose),
+  requests: z.array(loose),
+  comments: z.array(loose),
+  preparation: loose.nullable().optional(),
+  // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
+  actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
+});
+
+export const ticketRevisionResult = z.looseObject({
+  ticket: str,
+  file: z.enum(["spec", "split"]),
+  revision: z.number(),
+  text: strOrNull,
+});
+
+// Un jeu (ses fichiers), ou un fichier (son texte).
+export const briefReadResult = z.union([
+  z.looseObject({ set: str, files: z.array(z.looseObject({ path: str, bytes: z.number() })) }),
+  z.looseObject({ path: str, bytes: z.number(), text: strOrNull }),
+]);
+
+// Un geste : la ligne d'aujourd'hui, plus `warnings`. `comment`, `request`,
+// `revision`, `cleared`, `subtasks` selon le geste.
+export const gestureResult = z.looseObject({
+  ticket: str,
+  already: z.boolean(),
+  phase: strOrNull,
+  pilot: z.enum(["told", "started", "not told"]).nullable(),
+  warnings,
+});
+
+export const pilotMessagesResult = z.looseObject({
+  session: str,
+  conversation: str.optional(),
+  accepts: z.boolean(),
+  truncated: z.boolean(),
+  messages: z.array(z.looseObject({ who: str, at: str, text: str })),
+});
+
+export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
+export const pilotSendResult = z.looseObject({ warnings });
+export const pilotOpenResult = z.looseObject({ warnings });

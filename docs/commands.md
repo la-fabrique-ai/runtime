@@ -164,6 +164,7 @@ Run on the host, over `ssh`:
 | `forge team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
 | `forge team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
 | `forge team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
+| `forge rpc` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine |
 | `forge list` | Every container: repository, mode, egress, state, image build |
 | `forge stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
 | `forge delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
@@ -178,7 +179,7 @@ A bracketed argument left out is asked for, as a numbered menu.
 yours, grouped by moment (start, work, ship, machines); on the host, the ones
 a human runs there. `forge help host` and `forge help internal` show the
 host's list and the commands forge calls itself (`api serve`, `notify`,
-`upload-pack`, `hc-exec`, `hc-via`, the `forge team` verbs the laptop's
+`upload-pack`, `hc-exec`, `hc-via`, `call`, the `forge team` verbs the laptop's
 commands read). A host command typed on your machine says where it runs and
 what does it for you from here.
 

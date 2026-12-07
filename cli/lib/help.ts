@@ -142,6 +142,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
   team release <executor>           Free an executor (its branch and clone stay)
   team sync <repository>            Refresh a repository's origin mirror (needs the forwarded SSH agent)
   image build                       Build the agent-base image (Ansible, through Incus)
+  rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
+                                    docs/superpowers/specs/2026-12-06-host-rpc-design.md)
   egress [<owner/repo>] [strict|open]
                                     Show or switch a stopped container's egress
   egress log [<owner/repo>]         Show the proxy's recent requests (old lines may name the
@@ -164,6 +166,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   hc-exec <container> <line>        The host's end of a Herdr App machine (forge hc-via calls it)
   hc-via <host alias> <container> <line>
                                     The computer's end of a Herdr App machine (Herdr App runs it)
+  call <verb> [--params-file <file|->] [--by <name>] [--host <name>]
+                                    One request of the protocol to a host, its answer line (forge call hello)
   image commit                      Print the commit agent-base was built from (forge install reads it)
   completion repos                  List managed owner/repo, one per line (the completion reads it)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
