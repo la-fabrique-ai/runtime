@@ -101,12 +101,13 @@ export async function agentsRead(ctx: Context, withModels: boolean): Promise<Age
     credentials: { claude: hostHasCredential("claude"), codex: hostHasCredential("codex"), opencode: hostHasCredential("opencode") },
   };
   if (withModels) {
-    out.models = {
-      claude: CLAUDE_MODELS.map((name) => ({ name, efforts: [...EFFORTS] })),
-      codex: out.credentials.codex ? await codexModels(ctx) : [],
+    // Codex et OpenCode à la fois : chacun prend une à plusieurs secondes.
+    const [codex, opencode] = await Promise.all([
+      out.credentials.codex ? codexModels(ctx) : Promise.resolve([]),
       // Sans connexion, ses modèles gratuits (opencode/…).
-      opencode: await opencodeModels(ctx),
-    };
+      opencodeModels(ctx),
+    ]);
+    out.models = { claude: CLAUDE_MODELS.map((name) => ({ name, efforts: [...EFFORTS] })), codex, opencode };
   }
   return out;
 }

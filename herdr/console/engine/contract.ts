@@ -245,8 +245,9 @@ export interface Payloads {
   "briefs.list": OnHost & { set?: string };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
-  /** The agents' settings, what runs, and the models on offer. */
-  "agents.read": OnHost;
+  /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
+   * models take seconds: Codex and OpenCode are asked for theirs). */
+  "agents.read": OnHost & { models?: boolean };
   /** target: pilot, dev, qa, a ticket (T-3: both its roles) or T-3/dev, T-3/qa. profile null: back to the role's
    * (a ticket) or to Claude Code with its defaults (a role). */
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };

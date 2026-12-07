@@ -5242,9 +5242,14 @@ export default class Console extends View {
     if (state.loading) return;
     state.loading = true;
     cx.spawn(async (cx) => {
-      const reply = await call("agents.read", { host });
+      // The settings first, at once; then the models, which take seconds (Codex and OpenCode are asked for theirs).
+      const settings = await call("agents.read", { host, models: false });
+      if ("data" in settings) { state.view = { ...settings.data, models: state.view?.models }; state.error = ""; }
+      else if (!state.view) state.error = settings.error.message;
+      cx.notify();
+      const whole = await call("agents.read", { host });
       state.loading = false;
-      if ("data" in reply) { state.view = reply.data; state.error = ""; } else state.error = reply.error.message;
+      if ("data" in whole) { state.view = whole.data; state.error = ""; } else if (!state.view) state.error = whole.error.message;
       cx.notify();
     });
   }
@@ -5345,6 +5350,7 @@ export default class Console extends View {
     const models = [
       { key: "", label: "Par défaut", on: profile.model === null, act: set(nextProfile(view, profile, { model: null })) },
       ...modelChoices(view, profile).map((m) => ({ key: m, label: m, on: profile.model === m, act: set(nextProfile(view, profile, { model: m })) })),
+      ...(view.models ? [] : [{ key: "loading", label: "Chargement des modèles…", on: false }]),
     ];
     const efforts = [
       { key: "", label: "Par défaut", on: profile.effort === null, act: set(nextProfile(view, profile, { effort: null })) },

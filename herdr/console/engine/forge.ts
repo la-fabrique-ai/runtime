@@ -347,9 +347,10 @@ const AGENTS_REFUSED = (stderr: string) => {
   return new CommandError(last ? `Forge a refusé : ${last}` : REFUSED);
 };
 
-/** The settings, what runs and the models on offer (`forge agents models`: up to 20 s for Codex's and OpenCode's lists). */
-export async function readAgents(forge: Forge & { host: string }): Promise<AgentsView> {
-  return agentsOf(forge.host, await versionedOr(forge, ["agents", "models"], AGENTS_REFUSED));
+/** The settings, what runs and the models on offer (`forge agents models`: up to 20 s for Codex's and OpenCode's lists);
+ * without the models, `forge agents`: the settings alone, at once. */
+export async function readAgents(forge: Forge & { host: string }, models = true): Promise<AgentsView> {
+  return agentsOf(forge.host, await versionedOr(forge, models ? ["agents", "models"] : ["agents"], AGENTS_REFUSED));
 }
 
 export async function setAgents(forge: Forge & { host: string }, target: string, profile: AgentProfile | null): Promise<AgentsView> {
