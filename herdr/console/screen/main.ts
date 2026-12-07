@@ -1022,8 +1022,10 @@ export function threadEntries(messages: readonly ChatMessage[], truncated: boole
   return entries;
 }
 
-/** How far up from its end (px) the operator must be for the chat to stop following it. */
+/** How far up from its end (px) the operator must be for the button to the end to show (and, by the wheel's estimate, for the chat to stop following). */
 const AWAY_PX = 60;
+/** By the handle's own position: the thread is at its end within this (its bottom margin and a rounding). */
+const AT_END_PX = 20;
 
 /**
  * How far a scroll area is from its end, from what its handle says (px as written in the screen), 0 at the end;
@@ -2319,8 +2321,12 @@ export default class Console extends View {
   chatArrival: { when: number; seen: Record<string, Seen>; away: number | undefined } | null = null;
   /** When a reading sent the thread to the line of a return (ms), 0 once `moveChat` has done its second step. */
   chatToLine = 0;
-  /** When the thread was last sent to its end (ms). */
+  /** When the chat last moved the thread itself (ms): to its end, or to the line of a return. */
   chatEndAt = 0;
+  /** How far from its end (px) the last move the chat made itself left the thread; undefined while it is not known. */
+  chatExpected: number | undefined = undefined;
+  /** When the operator last moved the thread themselves, any way the chat hears of: the wheel, the button to the end. */
+  chatGestureAt = 0;
   /** The reading just applied is the one that decided it (the thread is not laid out at its end yet). */
   chatLineFresh = false;
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
@@ -4059,9 +4065,9 @@ export default class Console extends View {
           const was = this.chatAway > AWAY_PX;
           // The event is in window px, the handle in the px written here: the zoom is between the two.
           const delta = event.delta.y / this.zoom();
-          if (delta > 0) this.chatWheelUpAt = Date.now();
+          this.chatGestureAt = Date.now();
+          if (delta > 0) this.chatWheelUpAt = this.chatGestureAt;
           this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
-          if (delta < 0 && this.chatAway <= AWAY_PX) this.chatWheelUpAt = 0; // back at the end: the chat follows it again
           if (was !== this.chatAway > AWAY_PX) cx.notify();
         })
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
@@ -4088,7 +4094,7 @@ export default class Console extends View {
         .when(reading, (el) => el.child(h_flex().absolute().bottom(12).right(28)
           .child(h_flex().id("pilot-chat-newest").w(36).h(36).rounded_full().border_1().border_color("#8E9BFF").bg("#5563D8")
             .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
-            .on_click((_event, cx) => { this.chatWheelUpAt = 0; this.toNewest(); cx.notify(); }).child("↓")))))
+            .on_click((_event, cx) => { this.chatGestureAt = Date.now(); this.toNewest(); cx.notify(); }).child("↓")))))
       .child(v_flex().px(12).pb(10)
         .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
           .child(div().flex_1().min_w_0().child(line.text))
@@ -4957,8 +4963,10 @@ export default class Console extends View {
               const click = this.sendClick;
               const away = distanceFromEnd(this.chatScroll);
               // From where they were at the press, or from the end when a reading sent the thread there since.
-              const from = click && this.chatEndAt < click.at ? click.away ?? 0 : 0;
-              const wentUp = this.chatWheelUpAt >= (click?.at ?? Date.now()) || (away !== undefined && away > from + AWAY_PX);
+              // (the scroll bar is heard of only by where the thread is, against where the chat last left it).
+              const from = click && this.chatEndAt < click.at ? click.away : this.chatExpected;
+              const wheeled = this.chatWheelUpAt >= (click?.at ?? Date.now()) && this.chatWheelUpAt > this.chatEndAt;
+              const wentUp = wheeled || (away !== undefined && from !== undefined && away > from + AWAY_PX);
               if (!wentUp) this.toNewest();
               this.pollEvery = 1;
               this.readPilot(cx, true);
@@ -5467,8 +5475,11 @@ export default class Console extends View {
 
   /** Whether the chat is at its end, by its handle when it says where it is (a scrollbar moves it too), else by the wheel's count. */
   followsEnd(): boolean {
-    this.chatAway = distanceFromEnd(this.chatScroll) ?? this.chatAway;
-    return this.chatAway <= AWAY_PX;
+    const exact = distanceFromEnd(this.chatScroll);
+    this.chatAway = exact ?? this.chatAway;
+    // Where the handle says: at the end itself (its margin, a few px), or just sent there and not laid out yet. A
+    // passage chosen a little above the end is kept. Without it, the wheel's estimate and the button's threshold.
+    return exact === undefined ? this.chatAway <= AWAY_PX : exact <= AT_END_PX || (this.chatExpected === 0 && Date.now() - this.chatEndAt < 300);
   }
 
   /** The conversation the chat shows, as the key of what the operator saw of it; "" before any reading names one. */
@@ -5509,13 +5520,11 @@ export default class Console extends View {
     // Moved: by the wheel, or (the scroll bar) the handle no longer says where the thread was when they came.
     const now = distanceFromEnd(this.chatScroll);
     // The wheel counts from a little before the arrival was noticed (a tick may pass first), and until it is settled.
-    const moved = arrival !== null && (this.chatWheelUpAt >= arrival.when - 3500 || (now !== undefined && arrival.away !== undefined && Math.abs(now - arrival.away) > 4));
+    const moved = arrival !== null && (this.chatGestureAt >= arrival.when - 3500 || (now !== undefined && arrival.away !== undefined && Math.abs(now - arrival.away) > 4));
     if (now !== undefined) this.chatAway = now; // the button to the end, as the handle says
     const line = settles && this.arrive() && !moved;
     // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
-    // A wheel up of the last seconds, however short, keeps the thread where it is (the arrival may not be noticed yet).
-    const reading = this.chatWheelUpAt >= Date.now() - 4000;
-    if (other || line || (!moved && !reading && this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
+    if (other || line || (this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
     this.chatLineFresh = line;
     if (line) this.chatToLine = Date.now();
     else if (other) this.chatToLine = 0;
@@ -5535,17 +5544,19 @@ export default class Console extends View {
     const back = this.chatBack;
     // Asked late (by another reading than the one that decided): not when the thread has left its end meanwhile.
     const away = distanceFromEnd(this.chatScroll);
-    if (!back || !decided || this.chatWheelUpAt >= decided || (!this.chatLineFresh && away !== undefined && away > 4)) return;
+    if (!back || !decided || this.chatGestureAt >= decided || (!this.chatLineFresh && away !== undefined && away > AT_END_PX)) return;
     cx.timer.after(150, (cx) => {
-      if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatWheelUpAt >= decided) return;
+      if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatGestureAt >= decided) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
       if (line < 0) return;
       this.chatScroll?.scroll_to_item(line);
       this.chatAway = AWAY_PX + 1;
+      this.chatEndAt = Date.now();
+      this.chatExpected = undefined;
       cx.notify();
       cx.timer.after(150, (cx) => {
         const away = distanceFromEnd(this.chatScroll);
-        if (away !== undefined && this.chatBack === back) { this.chatAway = away; cx.notify(); }
+        if (away !== undefined && this.chatBack === back && this.chatGestureAt < decided) { this.chatAway = away; this.chatExpected = away; cx.notify(); }
       });
     });
   }
@@ -5627,6 +5638,7 @@ export default class Console extends View {
   toNewest() {
     this.chatAway = 0;
     this.chatEndAt = Date.now();
+    this.chatExpected = 0;
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
     const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now(), this.backShown()).length;
     if (count > 0) this.chatScroll?.scroll_to_item(count); // the thread's end, drawn after its entries
