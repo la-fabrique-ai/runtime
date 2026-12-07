@@ -2331,7 +2331,7 @@ export default class Console extends View {
   chatLineFresh = false;
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
   chatVisible: { thread: string; at: string; key: string; instant: string[] } | null = null;
-  /** The send under way: when its button was pressed, and how far from its end the thread was then. */
+  /** The send under way: when its button was pressed. */
   sendClick: { at: number } | null = null;
   /** When this copy last wrote what the operator saw (ms), and the message it wrote. */
   chatSeenAt = 0;
@@ -5477,7 +5477,7 @@ export default class Console extends View {
     this.chatAway = exact ?? this.chatAway;
     // Where the handle says: at the end itself (its margin, a few px), or just sent there and not laid out yet. A
     // passage chosen a little above the end is kept. Without it, the wheel's estimate and the button's threshold.
-    return exact === undefined ? this.chatAway <= AWAY_PX : exact <= AT_END_PX || (this.chatExpected === 0 && Date.now() - this.chatEndAt < 300 && this.chatGestureAt < this.chatEndAt);
+    return exact === undefined ? this.chatAway <= AWAY_PX : exact <= AT_END_PX || (this.chatExpected === 0 && Date.now() - this.chatEndAt < 300 && this.chatWheelUpAt <= this.chatEndAt);
   }
 
   /** The conversation the chat shows, as the key of what the operator saw of it; "" before any reading names one. */
