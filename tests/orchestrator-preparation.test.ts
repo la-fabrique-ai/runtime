@@ -75,7 +75,7 @@ test("a preparation from prepare to launched: questions, answers, the spec and i
   assert.deepEqual([q1!.answer, q1!.answeredBy, q2!.answer], ["20", "Ada", "No"]);
 
   const early = await human(d, { op: "spec-request", id: "T-1" });
-  assert.deepEqual([early.ok, early.code], [false, undefined], "refused: the interview is not ended");
+  assert.deepEqual([early.ok, early.code], [false, "refused"], "refused: the interview is not ended");
   assert.equal((await pilot(d, { op: "end-interview", id: "T-1" })).ok, true);
   const asked = await human(d, { op: "spec-request", id: "T-1" });
   assert.deepEqual([asked.ok, asked.phase, asked.wake], [true, "spec-writing", true]);
