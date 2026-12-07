@@ -4695,3 +4695,10 @@ test("the console page's tab names the open ticket, else the list shown", () => 
   assert.equal(consoleTabLabel("development", ""), "DEVELOPMENT");
   assert.equal(consoleTabLabel("issues", ""), "ISSUES");
 });
+
+test("an OpenCode conversation (ses_…) is named like a UUID: the chat sends to it", () => {
+  const read = rest.readConversation as (data: { conversation?: unknown }) => string | null;
+  assert.equal(read({ conversation: "ses_dae04f0dbffeGRmJjhXj1aqZ8U" }), "ses_dae04f0dbffegrmjjhxj1aqz8u");
+  assert.equal(read({ conversation: "01A25094-A6FF-7CC0-8F20-29AFEC8AB18D" }), "01a25094-a6ff-7cc0-8f20-29afec8ab18d");
+  assert.equal(read({ conversation: "ses_short" }), null);
+});

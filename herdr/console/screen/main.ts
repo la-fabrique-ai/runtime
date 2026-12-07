@@ -1310,7 +1310,8 @@ function pilotChannel(host: string | undefined): string {
 // session (`pilot_conversation_changed`). A reading without a well-formed UUID (an older forge, a session forge cannot
 // verify) names no conversation: nothing goes through the chat then, the operator writes in the terminal.
 
-const CONVERSATION_ID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+// A conversation of Claude Code or Codex (a UUID) or of OpenCode (ses_ and 26 letters and digits).
+const CONVERSATION_ID = /^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|ses_[\da-z]{26})$/i;
 
 /** The conversation a reading names: its UUID (lower case, as forge compares it), or null without a well-formed one. */
 export function readConversation(data: { conversation?: unknown }): string | null {
@@ -2152,8 +2153,15 @@ export default class Console extends View {
       this.watch("pilot", input); // a draft belongs to the conversation shown as it is typed
       this.inputs.pilot = input;
       if (this.part === "pilot-composer") {
-        // The fallback of Chat: the conversation is tried again every 30 s while Pilot's page is on screen.
-        cx.timer.every(30_000, (cx) => { if (shared("console.tab") === "pilot") this.probePilot(cx); });
+        // The fallback of Chat: the conversation is tried again while Pilot's page is on screen, every 3 s for the first
+        // two minutes (a session that is starting, such as OpenCode's before its status plugin speaks, is verified
+        // within seconds), then every 30 s.
+        let probes = 0;
+        cx.timer.every(3000, (cx) => {
+          if (shared("console.tab") !== "pilot") return;
+          probes++;
+          if (probes <= 40 || probes % 10 === 0) this.probePilot(cx);
+        });
       }
       if (this.part === "pilot-chat") {
         this.chatScroll = ScrollHandle.new();
