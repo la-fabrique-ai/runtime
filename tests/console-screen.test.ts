@@ -10,7 +10,7 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), checking = () => true;"
+  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => true;"
   + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, ScrollHandle = {};";
 registerHooks({
   resolve(specifier, context, next) {
@@ -22,12 +22,14 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, ...rest } = await import(screen) as {
+  backFrom: (seen: { at: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number) => { from: string; until: string; away: number } | null;
+  backText: (back: { from: string; until: string; away: number }, messages: { who: string; at: string; text: string }[]) => string;
   messageKeys: (messages: { at: string; text: string }[]) => string[];
   distanceFromEnd: (handle: object | null | undefined) => number | undefined;
   endMark: (messages: { who: string; at: string; text: string; pending?: true }[]) => string;
   timeSeparator: (previous: string | undefined, at: string, now: number) => string;
-  threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number) => { kind: string; text?: string; index?: number }[];
+  threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number, back?: { from: string; until: string; away: number } | null) => { kind: string; text?: string; index?: number }[];
   scrolledAway: (away: number, deltaY: number) => number;
   splitBlocks: (text: string) => ({ kind: string; text?: string; lang?: string; head?: string[]; align?: string[]; rows?: string[][] })[];
   tableCells: (line: string) => string[];
@@ -684,6 +686,29 @@ test("around a table, a quote, indented code and an escaped pipe in code keep th
     { kind: "table", head: ["a", "b"], align: ["left", "left"], rows: [["1", "2"]] }, { kind: "prose", text: "> Comparer A | B" }]);
   assert.equal(splitBlocks("    | a | b |\n    | - | - |\n    | 1 | 2 |")[0]!.kind, "prose"); // indented code
   assert.deepEqual(tableCells("| `a\\|b` | c |"), ["`a|b`", "c"]);
+});
+
+test("back after an absence, a line opens what Pilot wrote meanwhile; a short absence or a silent Pilot gets none", () => {
+  const at = (minutes: number) => new Date(2026, 11, 7, 14, minutes).toISOString();
+  const talk = [
+    { who: "pilot", at: at(0), text: "a" }, { who: "human", at: at(2), text: "b" },
+    { who: "pilot", at: at(4), text: "c" }, { who: "pilot", at: at(11), text: "d" }, { who: "pilot", at: at(12), text: "e" },
+  ];
+  const now = 1_000_000_000;
+  const back = backFrom({ at: at(2), when: now - 47 * 60_000 }, talk, now);
+  assert.deepEqual(back, { from: at(2), until: at(12), away: 47 * 60_000 });
+  assert.equal(backText(back!, talk), "Nouveau depuis votre départ · il y a 47 min · 3 messages");
+  assert.equal(backFrom({ at: at(2), when: now - 4 * 60_000 }, talk, now), null); // four minutes away
+  assert.equal(backFrom({ at: at(12), when: now - 47 * 60_000 }, talk, now), null); // nothing came
+  assert.equal(backFrom({ at: at(0), when: now - 47 * 60_000 }, talk.slice(0, 2), now), null); // only the operator wrote
+  assert.equal(backFrom(undefined, talk, now), null); // a first visit
+  // The line sits before the first message that came, over its time separator; a message that comes after the return is not counted.
+  const later = [...talk, { who: "pilot", at: at(50), text: "f" }];
+  const kinds = threadEntries(later, false, new Date(2026, 11, 7, 15, 0).getTime(), back).map((entry) => entry.kind === "message" ? entry.index : entry.kind);
+  assert.deepEqual(kinds, ["separator", 0, 1, "new", 2, 3, 4, "separator", 5]);
+  assert.equal(backText(back!, later), "Nouveau depuis votre départ · il y a 47 min · 3 messages");
+  // The messages it was about have left the reading: no line.
+  assert.ok(!threadEntries(later.slice(5), false, now, back).some((entry) => entry.kind === "new"));
 });
 
 test("the chat follows its end by where its handle says it is, and by the end of the conversation, not its length", () => {

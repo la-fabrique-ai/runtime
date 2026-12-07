@@ -5,7 +5,7 @@
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
-import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals } from "herdr";
+import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
 import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "issues" | "request" | "development";
@@ -918,17 +918,57 @@ export function timeSeparator(previous: string | undefined, at: string, now: num
   return `${DAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}${year} ${hour(at)}`;
 }
 
+/** An absence this long, with messages of Pilot at the return, gets the line that says what is new. */
+export const AWAY_MS = 5 * 60_000;
+
+/** What the operator last saw of a conversation: the time of its last message then (the host's clock), and when (this machine's). */
+export interface Seen { at: string; when: number }
+
+/**
+ * A return to the chat: the messages after `from` and up to `until` (their own times) came while the operator was
+ * away, `away` ms long. `thread` names the conversation it is about.
+ */
+export interface Back { thread: string; from: string; until: string; away: number }
+
+const pilotAfter = (messages: readonly ChatMessage[], from: string, until: string) => messages.filter((message) => !message.pending && message.who === "pilot"
+  && Date.parse(message.at) > Date.parse(from) && Date.parse(message.at) <= Date.parse(until));
+
+/**
+ * What a return to the chat shows, null for nothing: the operator was away AWAY_MS at least (by this machine's clock)
+ * and Pilot wrote since the last message they saw (by the messages' own times: the host's clock is another one).
+ */
+export function backFrom(seen: Seen | undefined, messages: readonly ChatMessage[], now: number): Omit<Back, "thread"> | null {
+  if (!seen || !Number.isFinite(Date.parse(seen.at)) || now - seen.when < AWAY_MS) return null;
+  const until = messages.findLast((message) => !message.pending && Number.isFinite(Date.parse(message.at)))?.at;
+  if (until === undefined || pilotAfter(messages, seen.at, until).length === 0) return null;
+  return { from: seen.at, until, away: now - seen.when };
+}
+
+/** The line of a return (provisional words, as the mockup): how long ago the operator left, and how many messages of Pilot came. */
+export function backText(back: Pick<Back, "from" | "until" | "away">, messages: readonly ChatMessage[]): string {
+  const count = pilotAfter(messages, back.from, back.until).length;
+  return `Nouveau depuis votre départ · il y a ${duration(Math.max(1, Math.round(back.away / 60_000)))} · ${count} message${count > 1 ? "s" : ""}`;
+}
+
+type ThreadEntry = { kind: "note" | "separator" | "new"; text: string } | { kind: "message"; message: ChatMessage; index: number };
+
 /**
  * What the chat's thread holds, in order: the history note when the reading was cut, then each message, a time
- * separator before those that get one. One entry is one child of the thread: the thread scrolls to an entry by its place.
+ * separator before those that get one, and the line of a return before the first message that came while the operator
+ * was away (none once that message has left the reading). One entry is one child of the thread: the thread scrolls to
+ * an entry by its place.
  */
-export function threadEntries(messages: readonly ChatMessage[], truncated: boolean | undefined, now: number):
-  ({ kind: "note"; text: string } | { kind: "separator"; text: string } | { kind: "message"; message: ChatMessage; index: number })[] {
-  const entries: ReturnType<typeof threadEntries> = [];
+export function threadEntries(messages: readonly ChatMessage[], truncated: boolean | undefined, now: number, back?: Pick<Back, "from" | "until" | "away"> | null): ThreadEntry[] {
+  const entries: ThreadEntry[] = [];
   if (historyNote(truncated)) entries.push({ kind: "note", text: historyNote(truncated) });
   let previous: string | undefined;
+  let placed = !back || pilotAfter(messages, back.from, back.until).length === 0;
   messages.forEach((message, index) => {
     if (!message.pending) {
+      if (!placed && Date.parse(message.at) > Date.parse(back!.from)) {
+        entries.push({ kind: "new", text: backText(back!, messages) });
+        placed = true;
+      }
       const text = timeSeparator(previous, message.at, now);
       if (text) entries.push({ kind: "separator", text });
       if (Number.isFinite(Date.parse(message.at))) previous = message.at;
@@ -2227,6 +2267,14 @@ export default class Console extends View {
   chatScroll: ScrollHandle | null = null;
   /** How far up from the chat's end the operator is, in px (`scrolledAway`); 0: the chat follows its end. */
   chatAway = 0;
+  /** The return whose line the chat shows (`Back`), until the next return or another conversation. */
+  chatBack: Back | null = null;
+  /** The chat is on screen in the app's front window; and it just came there: the next reading says what is new. */
+  chatPresent = false;
+  chatArriving = false;
+  /** When this copy last wrote what the operator saw (ms), and the message it wrote. */
+  chatSeenAt = 0;
+  chatSeenMark = "";
   /** When the operator last wheeled up in the chat (ms): a send answered after it does not take the view back down. */
   chatWheelUpAt = 0;
   /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
@@ -2292,6 +2340,7 @@ export default class Console extends View {
         this.chatScroll = ScrollHandle.new();
         // Read while Pilot's page is on screen; its copy stays alive (and its timer runs) while hidden.
         cx.timer.every(3000, (cx) => {
+          this.watchPresence();
           if (shared("console.tab") !== "pilot") return;
           if (--this.pollWait <= 0) this.readPilot(cx);
         });
@@ -3938,7 +3987,10 @@ export default class Console extends View {
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
     const keys = messageKeys(messages);
     const centred = (text: string) => h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7689").child(text));
-    const items = threadEntries(messages, this.pilotTalk?.truncated, now).map((entry) => { if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
+    // What came while the operator was away starts under a line in the accent colour (mockup "retour après une absence", B).
+    const rule = () => div().flex_1().h(1).bg("#5563D8");
+    const fresh = (text: string) => h_flex().items_center().gap(12).child(rule()).child(div().flex_none().text_size(12.5).font_semibold().text_color("#A9B4FF").child(text)).child(rule());
+    const items = threadEntries(messages, this.pilotTalk?.truncated, now, this.backShown()).map((entry) => { if (entry.kind === "new") return fresh(entry.text); if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
       ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
       : message.who === "forge" ? centred(message.text)
@@ -4235,7 +4287,14 @@ export default class Console extends View {
         // Another conversation opens at its end. In the same one, a new end (whatever the count: a reading holds 100
         // messages at most) comes on screen, unless the operator is reading older ones when it arrives.
         const after = endMark(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown);
-        if (thread !== `${this.pilotTalk?.host ?? ""}|${this.pilotTalk?.conversation ?? ""}`) this.toNewest();
+        if (this.chatArriving && this.chatPresent && this.arrive()) {
+          // Back after an absence: the chat opens on the line over what is new. The end first, then the line: a
+          // handle reveals an item by the smallest move, so the line comes to the top when what is new fills the
+          // thread, and nothing moves when it all fits under it.
+          this.toNewest();
+          const line = this.entries().findIndex((entry) => entry.kind === "new");
+          cx.timer.after(150, (cx) => { if (line >= 0 && this.chatBack) { this.chatScroll?.scroll_to_item(line); cx.notify(); } });
+        } else if (thread !== `${this.pilotTalk?.host ?? ""}|${this.pilotTalk?.conversation ?? ""}`) this.toNewest();
         else if (after !== before && this.followsEnd()) this.toNewest();
       } else if (this.part === "pilot-chat") this.setFallback(host, true); // never an empty page: the terminal and the prompt
       this.syncFields();
@@ -5361,11 +5420,71 @@ export default class Console extends View {
     return this.chatAway <= AWAY_PX;
   }
 
+  /** The conversation the chat shows, as the key of what the operator saw of it; "" before any reading names one. */
+  chatThread(): string {
+    return this.pilotTalk?.conversation ? `${this.pilotTalk.host ?? ""}|${this.pilotTalk.conversation}` : "";
+  }
+
+  /** The return to show in the thread: the one kept, while the chat still shows its conversation. */
+  backShown(): Back | null {
+    return this.chatBack && this.chatBack.thread === this.chatThread() ? this.chatBack : null;
+  }
+
+  /** The thread's entries, as drawn. */
+  entries(): ThreadEntry[] {
+    const now = Date.now();
+    return threadEntries(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown, this.pilotTalk?.truncated, now, this.backShown());
+  }
+
+  /**
+   * Every tick: whether the chat is on screen (Pilot's page, in the app's front window). Coming there is an arrival,
+   * which the next reading settles (`arrive`), asked at once; while there, what the operator sees is written down.
+   */
+  watchPresence() {
+    let front = true;
+    try { front = appWindow().active !== false; } catch { /* a Herdr App that does not say: the window counts as in front */ }
+    const present = shared("console.tab") === "pilot" && front;
+    if (present && !this.chatPresent) { this.chatArriving = true; this.pollWait = 0; }
+    this.chatPresent = present;
+    if (present && !this.chatArriving) this.markSeen();
+  }
+
+  /**
+   * The reading after an arrival: keeps the return to show when the operator was away long enough and Pilot wrote
+   * meanwhile (true then), drops the line of an earlier return, and counts the conversation as seen from now.
+   */
+  arrive(): boolean {
+    this.chatArriving = false;
+    const thread = this.chatThread();
+    const seen = thread ? (shared("console.chatSeen") as Record<string, Seen> | undefined)?.[thread] : undefined;
+    const back = thread ? backFrom(seen, this.pilotTalk?.messages ?? [], Date.now()) : null;
+    this.chatBack = back ? { ...back, thread } : null;
+    this.markSeen(true);
+    return back !== null;
+  }
+
+  /**
+   * Writes what the operator has seen of the conversation shown: its last message, now. Shared by every copy and kept
+   * by the app. At most every 20 s while nothing new came; the 20 last conversations are kept.
+   */
+  markSeen(force = false) {
+    const thread = this.chatThread();
+    const at = this.pilotTalk?.messages.findLast((message) => Number.isFinite(Date.parse(message.at)))?.at;
+    if (!thread || at === undefined) return;
+    const mark = `${thread}|${at}`;
+    const now = Date.now();
+    if (!force && mark === this.chatSeenMark && now - this.chatSeenAt < 20_000) return;
+    this.chatSeenMark = mark;
+    this.chatSeenAt = now;
+    const all = { ...(shared("console.chatSeen") as Record<string, Seen> | undefined), [thread]: { at, when: now } };
+    setShared("console.chatSeen", Object.fromEntries(Object.entries(all).sort((a, b) => b[1].when - a[1].when).slice(0, 20)));
+  }
+
   /** The chat's end on screen, and the chat follows it again. */
   toNewest() {
     this.chatAway = 0;
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
-    const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now()).length;
+    const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now(), this.backShown()).length;
     if (count > 0) this.chatScroll?.scroll_to_item(count); // the thread's end, drawn after its entries
   }
 
