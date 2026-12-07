@@ -699,10 +699,10 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
   const saw = (index: number, minutesAgo: number) => ({ at: talk[index]!.at, key: messageKey(talk[index]!), when: now - minutesAgo * 60_000 });
   const back = backFrom(saw(1, 47), talk, now);
   assert.deepEqual(back, { first: messageKey(talk[2]!), count: 3, away: 47 * 60_000 });
-  assert.equal(backText(back!), "3 nouveaux messages de Pilote · 47 min d’absence");
-  assert.equal(backText({ count: 1, away: 5 * 60_000 }), "1 nouveau message de Pilote · 5 min d’absence");
-  assert.equal(backText({ count: 2, away: 125 * 60_000 }), "2 nouveaux messages de Pilote · 2 h d’absence");
-  assert.equal(backText({ count: 4, away: 3 * 24 * 3_600_000 }), "4 nouveaux messages de Pilote · 3 jours d’absence");
+  assert.equal(backText(back!), "3 nouveaux messages de Pilote · 47\u00a0min d’absence");
+  assert.equal(backText({ count: 1, away: 5 * 60_000 }), "1 nouveau message de Pilote · 5\u00a0min d’absence");
+  assert.equal(backText({ count: 2, away: 125 * 60_000 }), "2 nouveaux messages de Pilote · 2\u00a0h d’absence");
+  assert.equal(backText({ count: 4, away: 3 * 24 * 3_600_000 }), "4 nouveaux messages de Pilote · 3\u00a0jours d’absence");
   assert.equal(backFrom(saw(1, 4), talk, now), null); // four minutes away
   assert.equal(backFrom(saw(4, 47), talk, now), null); // nothing came
   assert.equal(backFrom(saw(0, 47), talk.slice(0, 2), now), null); // only the operator wrote
@@ -716,7 +716,7 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
   const later = [...talk, { who: "pilot", at: at(12), text: "f" }, { who: "pilot", at: at(50), text: "g" }];
   const entries = threadEntries(later, false, new Date(2026, 11, 7, 15, 0).getTime(), back);
   assert.deepEqual(entries.map((entry) => entry.kind === "message" ? entry.index : entry.kind), ["separator", 0, 1, "new", 2, 3, 4, 5, "separator", 6]);
-  assert.equal(entries.find((entry) => entry.kind === "new")!.text, "3 nouveaux messages de Pilote · 47 min d’absence");
+  assert.equal(entries.find((entry) => entry.kind === "new")!.text, "3 nouveaux messages de Pilote · 47\u00a0min d’absence");
   // Its first message has left the reading: no line.
   assert.ok(!threadEntries(later.slice(5), false, now, back).some((entry) => entry.kind === "new"));
 });
@@ -724,12 +724,14 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
 test("a link's definition counts only where markdown reads one, and a name written twice goes to no other block", () => {
   const blocks = splitBlocks("Texte\n[doc]: /brouillon\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n[doc]: /publie");
   assert.deepEqual(blocks.filter((block) => block.kind === "prose").map((block) => block.text),
-    ["Texte\n[doc]: /brouillon", "Voir [le guide][doc].", "[doc]: /publie"]); // the name is written twice: passed to no block
+    ["Texte\n\\[doc]: /brouillon", "Voir [le guide][doc].", "\\[doc]: /publie"]); // the name is written in two blocks: it defines nothing
   assert.deepEqual(splitBlocks("Texte\n[x]: /non\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n[doc]: /publie").filter((block) => block.kind === "prose").map((block) => block.text),
     ["Texte\n[x]: /non\n\n[doc]: /publie", "Voir [le guide][doc].\n\n[doc]: /publie", "[doc]: /publie"]);
   // A name two lines may define goes to no other block: the link stays plain rather than pointing to the wrong one.
   const twice = splitBlocks("# Titre\n[doc]: /premier\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n\n[doc]: /second");
   assert.equal(twice.filter((block) => block.kind === "prose")[1]!.text, "Voir [le guide][doc].");
+  // The second one next to the link itself would win in that block alone: made plain text there.
+  assert.equal(splitBlocks("[doc]: /premier\n```\na\n```\nVoir [le guide][doc].\n\n[doc]: /second").at(-1)!.text, "Voir [le guide][doc].\n\n\\[doc]: /second");
   assert.notEqual(messageKey({ at: "t", text: "AB" }), messageKey({ at: "t", text: "B!" }));
   // A heading or a list item right after a table is not one of its rows.
   assert.equal(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n# Comparer A | B")[1]!.kind, "prose");

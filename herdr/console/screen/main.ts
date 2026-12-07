@@ -763,13 +763,16 @@ export function splitBlocks(text: string): ReplyBlock[] {
     // A definition opens a paragraph (a line after a blank one, or after another definition): elsewhere the same
     // words are text. The first definition of a name wins in markdown: those of the blocks before go above the
     // block's text, those of the blocks after under it, as the whole reply reads them.
-    // A name that two lines may define (the label alone counts: its address can be on the next line) goes to no
-    // other block: which one markdown keeps is not settled here, and the link stays plain rather than wrong.
+    // A name that lines of two blocks may define (the label alone counts: its address can be on the next line) goes
+    // to no other block: which one markdown keeps is not settled here, and the link stays plain rather than wrong.
     const label = (line: string) => /^ {0,3}\[([^\]]+)\]:/.exec(line)?.[1]?.trim().toLowerCase();
     const labels = new Map<string, number>();
-    for (const block of proses) for (const line of block.text.split("\n")) {
-      const name = label(line);
+    for (const block of proses) for (const name of new Set(block.text.split("\n").map(label))) {
       if (name !== undefined) labels.set(name, (labels.get(name) ?? 0) + 1);
+    }
+    // Such a name defines nothing in its own block either: its lines are made plain text there.
+    for (const block of proses) {
+      block.text = block.text.split("\n").map((line) => (labels.get(label(line) ?? "") ?? 0) > 1 ? line.replace("[", "\\[") : line).join("\n");
     }
     const definitions = proses.map((block) => block.text.split("\n").filter((line, at, lines) => {
       if (!DEFINITION.test(line) || labels.get(label(line)!) !== 1) return false;
@@ -980,7 +983,7 @@ export function backText(back: Pick<Back, "count" | "away">): string {
   const minutes = Math.max(1, Math.round(back.away / 60_000));
   const hours = Math.round(minutes / 60);
   const days = Math.round(hours / 24);
-  const away = minutes < 60 ? `${minutes} min` : hours < 24 ? `${hours} h` : `${days} jour${days > 1 ? "s" : ""}`;
+  const away = minutes < 60 ? `${minutes}\u00a0min` : hours < 24 ? `${hours}\u00a0h` : `${days}\u00a0jour${days > 1 ? "s" : ""}`;
   return `${back.count} ${back.count > 1 ? "nouveaux messages" : "nouveau message"} de Pilote · ${away} d’absence`;
 }
 
@@ -2307,10 +2310,10 @@ export default class Console extends View {
   chatPresent = false;
   /** An arrival not settled yet: when the chat came on screen, and what the operator had seen of each conversation then. */
   chatArrival: { when: number; seen: Record<string, Seen> } | null = null;
-  /** When a reading sent the thread to the line of a return (ms): `moveChat` does its second step, soon after only. */
+  /** When a reading sent the thread to the line of a return (ms), 0 once `moveChat` has done its second step. */
   chatToLine = 0;
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
-  chatVisible: { thread: string; at: string; key: string } | null = null;
+  chatVisible: { thread: string; at: string; key: string; instant: string[] } | null = null;
   /** The send under way: when its button was pressed, and how far from its end the thread was then. */
   sendClick: { at: number; away: number | undefined } | null = null;
   /** When this copy last wrote what the operator saw (ms), and the message it wrote. */
@@ -5485,25 +5488,30 @@ export default class Console extends View {
     const thread = this.chatThread();
     const other = thread !== was.thread;
     if (other) this.chatBack = null;
-    const settles = this.chatArrival !== null && this.chatPresent && readAt >= this.chatArrival.when;
-    const line = settles && this.arrive();
+    // Settled only while the chat is on screen at this very moment: the operator may have left again since the tick.
+    const arrival = this.chatArrival;
+    const settles = arrival !== null && this.chatPresent && this.onScreen() && readAt >= arrival.when;
+    // A line is shown wherever the thread is; the thread goes to it unless the operator has moved it since they came.
+    const line = settles && this.arrive() && this.chatWheelUpAt < arrival.when;
     // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
     if (other || line || (this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
-    this.chatToLine = line ? Date.now() : 0;
+    if (line) this.chatToLine = Date.now();
+    else if (other) this.chatToLine = 0;
     if (!this.chatArrival && this.onScreen()) this.noteVisible();
   }
 
   /**
    * The second step of a move to the line of a return (the first, to the end, is `decideMove`'s): a handle reveals an
    * item by the smallest move, so the line comes to the top when what is new fills the thread, and nothing moves when
-   * it all fits under it. For the return and the conversation it was decided for; the operator then reads from the
+   * it all fits under it. Asked by the next reading that can (not all have a timer at hand), unless the operator has moved
+   * the thread meanwhile. For the return and the conversation it was decided for; the operator then reads from the
    * line: the chat does not follow its end until the handle says they are there.
    */
   moveChat(cx: Pick<Context, "timer">) {
     const decided = this.chatToLine;
     this.chatToLine = 0;
     const back = this.chatBack;
-    if (!back || Date.now() - decided > 2000) return;
+    if (!back || !decided || this.chatWheelUpAt >= decided) return;
     cx.timer.after(150, (cx) => {
       if (this.chatBack !== back || this.chatThread() !== back.thread) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
@@ -5530,7 +5538,9 @@ export default class Console extends View {
     const thread = this.chatThread();
     if (!thread) return;
     const last = this.pilotTalk?.messages.findLast((message) => Number.isFinite(Date.parse(message.at)));
-    this.chatVisible = { thread, at: last?.at ?? "", key: last ? messageKey(last) : "" };
+    // `instant`: every message of the last one's instant that was on screen, to tell a mark that is further at that instant.
+    const instant = last ? this.pilotTalk!.messages.filter((message) => message.at === last.at).map(messageKey) : [];
+    this.chatVisible = { thread, at: last?.at ?? "", key: last ? messageKey(last) : "", instant };
   }
 
   /**
@@ -5575,7 +5585,7 @@ export default class Console extends View {
   markSeen(force = false) {
     const visible = this.chatVisible;
     if (!visible) return;
-    const { thread, at, key } = visible;
+    const { thread, at, key, instant } = visible;
     const mark = `${thread}|${key}`;
     const now = Date.now();
     if (!force && mark === this.chatSeenMark && now - this.chatSeenAt < 20_000) return;
@@ -5583,10 +5593,8 @@ export default class Console extends View {
     this.chatSeenAt = now;
     const store = shared("console.chatSeen") as Record<string, Seen> | undefined;
     const written = store?.[thread];
-    // The mark written is further when its message is later, or of the same instant and one this copy has not read.
-    const mine = thread === this.chatThread() ? this.pilotTalk?.messages ?? [] : [];
-    const ahead = written && written.at && (!at || Date.parse(written.at) > Date.parse(at)
-      || (written.at === at && written.key !== key && !mine.some((message) => messageKey(message) === written.key)));
+    // The mark written is further when its message is later, or of the same instant and one this copy has not shown.
+    const ahead = written && written.at && (!at || Date.parse(written.at) > Date.parse(at) || (written.at === at && !instant.includes(written.key)));
     const seen: Seen = ahead ? { ...written, when: now } : { at, key, when: now };
     setShared("console.chatSeen", Object.fromEntries(Object.entries({ ...store, [thread]: seen }).sort((a, b) => b[1].when - a[1].when).slice(0, 20)));
   }
