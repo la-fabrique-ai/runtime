@@ -1768,7 +1768,7 @@ function stageName(stage: Stage): string {
   return STAGES.find(([key]) => key === stage)?.[1] ?? stage;
 }
 
-// What the engine may take (its report 6g, herdr/console/engine/forge.ts and cli.ts). Change them with the engine.
+// What the engine may take (its report 6g, herdr/console/engine/forge.ts and engine.ts). Change them with the engine.
 /** One forge command: `run()` caps each at 30 s. */
 const FORGE_COMMAND = 30_000;
 /** The inventory of hosts (`forge team summary`): 60 s; the engine also runs it to pick the host when none is named. */

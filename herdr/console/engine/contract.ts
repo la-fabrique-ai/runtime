@@ -333,13 +333,16 @@ export interface Results {
 
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
-export type ErrorCode = "issue_not_allowed" | "failed" | "outcome_unknown" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+/** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
+export type ErrorCode = "issue_not_allowed" | "failed" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];
   problems?: A extends "pilot.send" ? never : string[];
   /** On projects.list, the last saved aliases are being returned because discovery failed. */
   stale?: A extends "pilot.send" ? never : true;
+  /** What the runtime said besides the data (a Pilot not told, a clone left behind…): the screen ignores it for now. */
+  warnings?: { code: string; message: string }[];
 } | { error: { code: ErrorCode; message: string } };
 
 /** Only fixed operator-facing messages cross the CLI boundary. */
