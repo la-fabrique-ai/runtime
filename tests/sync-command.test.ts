@@ -51,7 +51,7 @@ const WHOLE = hostSays("ticket-read", line({
 }));
 const GH_OK: ExecRule[] = [{ match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", stdout: "" }];
 const prs = (states: Record<string, string>): ExecRule[] => Object.entries(states).map(([branch, state]) => ({
-  match: `--head ${branch} --state`, stdout: JSON.stringify([{ url: "https://github.com/o/web/pull/x", state }]),
+  match: `--head ${branch} --state`, stdout: JSON.stringify([{ url: "https://github.com/o/web/pull/x", state, baseRefName: "main" }]),
 }));
 const PR_STATES = hostSays("pr-states", '{"done":false}\n');
 const joined = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
@@ -131,12 +131,24 @@ test("forge tickets says when a ticket's base moved, or while it is rebased", as
 // Relecture finale, 2 : une sous-tâche dont une PR plus récente est ouverte n'est pas fusionnée (la règle de forge ship).
 test("a sub-task with a merged pull request and a newer open one is not counted as merged", async () => {
   const both: ExecRule = { match: "--head agent/T-4.1 --state", stdout: JSON.stringify([
-    { url: "https://github.com/o/web/pull/1", state: "MERGED" }, { url: "https://github.com/o/web/pull/3", state: "OPEN" },
+    { url: "https://github.com/o/web/pull/1", state: "MERGED", baseRefName: "main" }, { url: "https://github.com/o/web/pull/3", state: "OPEN" },
   ]) };
   const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, both, ...prs({ "agent/T-4.2": "OPEN" }), PR_STATES] });
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
   assert.ok(!joined(ctx).some((c) => c.includes("'pr-states'")));
   assert.equal(ctx.out_lines.at(-1), "T-4: 0 of 2 merged");
+});
+
+test("a pull request merged into the branch below it is not merged: the ticket is not done, the pass says why", async () => {
+  const below: ExecRule = { match: "--head agent/T-4.2 --state", stdout: JSON.stringify([
+    { url: "https://github.com/o/web/pull/2", state: "MERGED", baseRefName: "agent/T-4.1" },
+  ]) };
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, below, ...prs({ "agent/T-4.1": "MERGED" }), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  const sent = joined(ctx).find((c) => c.includes("'pr-states'"));
+  assert.ok(sent !== undefined);
+  assert.ok(ctx.out_lines.some((l) => l.includes("T-4.2: merged into agent/T-4.1, not into main")), ctx.out_lines.join("\n"));
+  assert.equal(ctx.out_lines.at(-1), "T-4: 1 of 2 merged");
 });
 
 // Relecture finale, 4 : --json ne dit rien qu'il n'a pas lu.

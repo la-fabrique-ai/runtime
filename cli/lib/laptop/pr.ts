@@ -39,18 +39,34 @@ export async function requireGh(ctx: Context, root: string): Promise<void> {
 }
 
 // The open PR of `branch`, if any, and whether one was merged (`mergedUrl`: the first gh lists).
+// `mergedInto`: the branch each merged PR went into. A stacked PR merged before
+// GitHub retargeted it lands in the branch below, not in the repository's base:
+// merged for GitHub, yet its work is not in the base (mergedInBase).
 export async function prState(
   ctx: Context, root: string, ownerRepo: string, branch: string,
-): Promise<{ open?: string; merged: boolean; mergedUrl?: string }> {
+): Promise<{ open?: string; merged: boolean; mergedUrl?: string; mergedInto: string[] }> {
   const r = await ctx.exec(
-    ["gh", "pr", "list", "--repo", ownerRepo, "--head", branch, "--state", "all", "--json", "url,state"],
+    ["gh", "pr", "list", "--repo", ownerRepo, "--head", branch, "--state", "all", "--json", "url,state,baseRefName"],
     { cwd: root },
   );
   if (r.code !== 0) throw new ForgeError(`gh pr list failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
-  let prs: { url: string; state: string }[];
+  let prs: { url: string; state: string; baseRefName?: string }[];
   try { prs = JSON.parse(r.stdout || "[]"); } catch { throw new ForgeError(`gh pr list printed something unreadable: ${r.stdout.trim()}`); }
   const mergedUrl = prs.find((p) => p.state === "MERGED")?.url;
-  return { open: prs.find((p) => p.state === "OPEN")?.url, merged: mergedUrl !== undefined, mergedUrl };
+  const mergedInto = prs.filter((p) => p.state === "MERGED" && typeof p.baseRefName === "string").map((p) => p.baseRefName as string);
+  return { open: prs.find((p) => p.state === "OPEN")?.url, merged: mergedUrl !== undefined, mergedUrl, mergedInto };
+}
+
+// Whether a merged PR of the branch went into the repository's base.
+export function mergedInBase(pr: { merged: boolean; mergedInto: string[] }, base: string): boolean {
+  return pr.merged && pr.mergedInto.includes(base);
+}
+
+// What to tell the human when a branch's PR was merged elsewhere than the base.
+export function mergedElsewhere(pr: { merged: boolean; mergedInto: string[] }, base: string): string | null {
+  if (!pr.merged || mergedInBase(pr, base)) return null;
+  const into = pr.mergedInto.length ? pr.mergedInto.join(", ") : "another branch";
+  return `merged into ${into}, not into ${base}: its work is not in ${base}; open a pull request of that branch into ${base}`;
 }
 
 export async function ensurePr(

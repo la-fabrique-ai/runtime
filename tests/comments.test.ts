@@ -39,7 +39,7 @@ const ticket = (prs: (string | null)[]): ExecRule => ({
     fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null,
   }),
 });
-const state = (n: number, s: string): ExecRule => ({ match: `gh pr list --repo ${OR} --head agent/T-3.${n} --state`, stdout: JSON.stringify([{ url: url(n), state: s }]) });
+const state = (n: number, s: string): ExecRule => ({ match: `gh pr list --repo ${OR} --head agent/T-3.${n} --state`, stdout: JSON.stringify([{ url: url(n), state: s, baseRefName: "main" }]) });
 const member = (id: number, body: string) => JSON.stringify({ id, user: { login: "alice", type: "User" }, author_association: "MEMBER", body, created_at: `2026-11-28T10:0${id}:00Z` });
 const conversation = (n: number, ...bodies: string[]): ExecRule => ({ match: `repos/${OR}/issues/${n}/comments`, stdout: bodies.map((b, i) => member(n * 10 + i, b)).join("\n") + "\n" });
 // The human is `me`; alice writes to the repository, carol only reads it.
