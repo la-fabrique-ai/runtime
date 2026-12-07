@@ -1,5 +1,5 @@
 // Executed inside agent-control as aiuser. Keep this reader self-contained: only the projected messages leave it.
-import { closeSync, constants, fstatSync, openSync, readdirSync, readlinkSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PilotMessage } from "./pilot-conversation.ts";
@@ -17,7 +17,7 @@ export function isConversationId(value: unknown): value is string {
 
 // The Pilot's conversation: Claude Code's (an index per process, a journal per
 // session under ~/.claude/projects/-workspace) or Codex's (the rollout journal
-// the codex process keeps open, ~/.codex/sessions/…/rollout-<time>-<uuid>.jsonl).
+// codex writes, ~/.codex/sessions/…/rollout-<time>-<uuid>.jsonl).
 type PilotSession = { kind: "claude" | "codex"; id: string; path: string };
 
 function pilotSession(launcher: number, home: string, proc: string): PilotSession | undefined {
@@ -62,6 +62,49 @@ function codexSession(launcher: number, home: string, proc: string): PilotSessio
       if (m && target.startsWith(sessions) && isConversationId(m[1])) return { kind: "codex", id: m[1].toLowerCase(), path: target };
     }
   }
+  return newestRollout(sessions, startedAt(launcher, proc));
+}
+
+// When the launcher started, in ms since the epoch: its start in clock ticks
+// after boot (/proc/<pid>/stat, field 22), the boot time (/proc/stat, btime).
+// Linux counts 100 ticks a second.
+function startedAt(pid: number, proc: string): number | undefined {
+  try {
+    const stat = readFileSync(join(proc, String(pid), "stat"), "utf8");
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    const boot = Number(/^btime (\d+)$/m.exec(readFileSync(join(proc, "stat"), "utf8"))?.[1]);
+    return Number.isFinite(ticks) && Number.isFinite(boot) ? boot * 1000 + ticks * 10 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Codex 0.174 writes its journal and closes it, and its app-server daemon may
+// outlive the session that started it: no process holds the journal open. The
+// Pilot is the only Codex session in the control: its journal is the newest one
+// written since the launcher started (a /new in Codex starts a newer one).
+function newestRollout(sessions: string, since: number | undefined): PilotSession | undefined {
+  if (since === undefined) return;
+  const newest = (dir: string): string[] => {
+    try { return readdirSync(dir).filter((name) => /^\d+$/.test(name)).sort().reverse(); } catch { return []; }
+  };
+  let best: { name: string; path: string; id: string } | undefined;
+  // The two newest days are enough: a session that started earlier wrote to its
+  // own day's folder, and a later day has its own folder.
+  const days = newest(sessions).slice(0, 2).flatMap((y) => newest(join(sessions, y)).slice(0, 2).flatMap((m) =>
+    newest(join(sessions, y, m)).slice(0, 2).map((d) => join(sessions, y, m, d)))).sort().reverse().slice(0, 2);
+  for (const dir of days) {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      const path = join(dir, name);
+      const m = ROLLOUT.exec("/" + name);
+      if (!m || !isConversationId(m[1])) continue;
+      try { if (statSync(path).mtimeMs < since - 2000) continue; } catch { continue; }
+      if (!best || name > best.name) best = { name, path, id: m[1].toLowerCase() };
+    }
+  }
+  return best && { kind: "codex", id: best.id, path: best.path };
 }
 
 function claudeSessionId(launcher: number, home: string, proc: string): string | undefined {
