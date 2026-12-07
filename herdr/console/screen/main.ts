@@ -763,8 +763,16 @@ export function splitBlocks(text: string): ReplyBlock[] {
     // A definition opens a paragraph (a line after a blank one, or after another definition): elsewhere the same
     // words are text. The first definition of a name wins in markdown: those of the blocks before go above the
     // block's text, those of the blocks after under it, as the whole reply reads them.
+    // A name that two lines may define (the label alone counts: its address can be on the next line) goes to no
+    // other block: which one markdown keeps is not settled here, and the link stays plain rather than wrong.
+    const label = (line: string) => /^ {0,3}\[([^\]]+)\]:/.exec(line)?.[1]?.trim().toLowerCase();
+    const labels = new Map<string, number>();
+    for (const block of proses) for (const line of block.text.split("\n")) {
+      const name = label(line);
+      if (name !== undefined) labels.set(name, (labels.get(name) ?? 0) + 1);
+    }
     const definitions = proses.map((block) => block.text.split("\n").filter((line, at, lines) => {
-      if (!DEFINITION.test(line)) return false;
+      if (!DEFINITION.test(line) || labels.get(label(line)!) !== 1) return false;
       let above = at - 1;
       while (above >= 0 && DEFINITION.test(lines[above]!)) above--;
       return above < 0 || lines[above]!.trim() === "";
@@ -865,8 +873,12 @@ export function replyWidth(thread: number): number {
 /** One message's own mark: its time and a digest of its text (a message of the journal is written once, and never changes). */
 export function messageKey(message: { at: string; text: string }): string {
   let digest = 5381;
-  for (let i = 0; i < message.text.length; i++) digest = (digest * 33 + message.text.charCodeAt(i)) >>> 0;
-  return `${message.at || "pending"}#${digest.toString(36)}`;
+  let other = 2166136261;
+  for (let i = 0; i < message.text.length; i++) {
+    digest = (digest * 33 + message.text.charCodeAt(i)) >>> 0;
+    other = Math.imul(other ^ message.text.charCodeAt(i), 16777619) >>> 0;
+  }
+  return `${message.at || "pending"}#${digest.toString(36)}${other.toString(36)}`;
 }
 
 /**
@@ -2295,8 +2307,10 @@ export default class Console extends View {
   chatPresent = false;
   /** An arrival not settled yet: when the chat came on screen, and what the operator had seen of each conversation then. */
   chatArrival: { when: number; seen: Record<string, Seen> } | null = null;
-  /** Where the reading just applied sends the thread (`moveChat`): its end, or the line of a return. */
-  chatMove: "end" | "line" | null = null;
+  /** When a reading sent the thread to the line of a return (ms): `moveChat` does its second step, soon after only. */
+  chatToLine = 0;
+  /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
+  chatVisible: { thread: string; at: string; key: string } | null = null;
   /** The send under way: when its button was pressed, and how far from its end the thread was then. */
   sendClick: { at: number; away: number | undefined } | null = null;
   /** When this copy last wrote what the operator saw (ms), and the message it wrote. */
@@ -4820,7 +4834,6 @@ export default class Console extends View {
           const seq = readTicket(pilotChannel(host));
           const reading = await call("pilot.messages", { host });
           const fresh = this.applyPilotReading(host, seq, reading, readAt);
-          this.moveChat(cx);
           this.binding = false;
           // The field changed while the conversation was being named: the operator's newer text is not sent by the older click.
           if (fresh && "data" in reading && sentText(this.inputs.pilot?.value() ?? "") !== text) return void (cx as Context).notify();
@@ -5470,25 +5483,27 @@ export default class Console extends View {
    */
   decideMove(was: { thread: string; end: string }, readAt: number) {
     const thread = this.chatThread();
-    if (thread !== was.thread) { this.chatBack = null; this.chatMove = "end"; }
-    if (this.chatArrival && this.chatPresent && readAt >= this.chatArrival.when) {
-      if (this.arrive()) this.chatMove = "line";
-    } else if (thread === was.thread && this.chatEnd() !== was.end && this.followsEnd()) this.chatMove = "end";
+    const other = thread !== was.thread;
+    if (other) this.chatBack = null;
+    const settles = this.chatArrival !== null && this.chatPresent && readAt >= this.chatArrival.when;
+    const line = settles && this.arrive();
+    // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
+    if (other || line || (this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
+    this.chatToLine = line ? Date.now() : 0;
+    if (!this.chatArrival && this.onScreen()) this.noteVisible();
   }
 
   /**
-   * Moves the thread as the last reading decided. To the line of a return in two steps, the end first: a handle
-   * reveals an item by the smallest move, so the line comes to the top when what is new fills the thread, and nothing
-   * moves when it all fits under it. The second step is for the return and the conversation it was decided for; the
-   * operator then reads from the line: the chat does not follow its end until the handle says they are there.
+   * The second step of a move to the line of a return (the first, to the end, is `decideMove`'s): a handle reveals an
+   * item by the smallest move, so the line comes to the top when what is new fills the thread, and nothing moves when
+   * it all fits under it. For the return and the conversation it was decided for; the operator then reads from the
+   * line: the chat does not follow its end until the handle says they are there.
    */
   moveChat(cx: Pick<Context, "timer">) {
-    const move = this.chatMove;
-    this.chatMove = null;
-    if (!move) return;
-    this.toNewest();
+    const decided = this.chatToLine;
+    this.chatToLine = 0;
     const back = this.chatBack;
-    if (move !== "line" || !back) return;
+    if (!back || Date.now() - decided > 2000) return;
     cx.timer.after(150, (cx) => {
       if (this.chatBack !== back || this.chatThread() !== back.thread) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
@@ -5503,24 +5518,38 @@ export default class Console extends View {
     });
   }
 
+  /** Whether this copy's chat is on screen right now: Pilot's page of the project it reads, in the app's front window. */
+  onScreen(): boolean {
+    let front = true;
+    try { front = appWindow().active !== false; } catch { /* a Herdr App that does not say: the window counts as in front */ }
+    return shared("console.tab") === "pilot" && front && !this.closed && !this.layoutOutOfDate(this.pilotHostOf());
+  }
+
+  /** The operator has the conversation's last message on screen: kept for `markSeen`. */
+  noteVisible() {
+    const thread = this.chatThread();
+    if (!thread) return;
+    const last = this.pilotTalk?.messages.findLast((message) => Number.isFinite(Date.parse(message.at)));
+    this.chatVisible = { thread, at: last?.at ?? "", key: last ? messageKey(last) : "" };
+  }
+
   /**
    * Every tick: whether this copy's chat is on screen (Pilot's page of the project it reads, in the app's front
    * window). Coming there is an arrival, settled by a reading asked now (`decideMove`); leaving writes what the
    * operator saw, so that an absence counts from the departure; while there, it is written down now and then.
    */
   watchPresence(cx: Spawner) {
-    let front = true;
-    try { front = appWindow().active !== false; } catch { /* a Herdr App that does not say: the window counts as in front */ }
-    const present = shared("console.tab") === "pilot" && front && !this.layoutOutOfDate(this.pilotHostOf());
+    const present = this.onScreen();
     if (present && !this.chatPresent) {
       this.chatArrival = { when: Date.now(), seen: { ...(shared("console.chatSeen") as Record<string, Seen> | undefined) } };
       this.chatPresent = true;
       this.readPilot(cx, true);
       return;
     }
+    // Leaving: what was on screen at the last tick or reading there, not what a reading brought since.
     if (!present && this.chatPresent && !this.chatArrival) this.markSeen(true);
     this.chatPresent = present;
-    if (present && !this.chatArrival) this.markSeen();
+    if (present && !this.chatArrival) { this.noteVisible(); this.markSeen(); }
   }
 
   /**
@@ -5533,6 +5562,7 @@ export default class Console extends View {
     const thread = this.chatThread();
     const back = thread ? backFrom(arrival.seen[thread], this.pilotTalk?.messages ?? [], arrival.when) : null;
     this.chatBack = back ? { ...back, thread } : null;
+    this.noteVisible();
     this.markSeen(true);
     return back !== null;
   }
@@ -5543,18 +5573,21 @@ export default class Console extends View {
    * every 20 s while nothing new came; the 20 last conversations are kept.
    */
   markSeen(force = false) {
-    const thread = this.chatThread();
-    if (!thread) return;
-    const last = this.pilotTalk?.messages.findLast((message) => Number.isFinite(Date.parse(message.at)));
-    const mark = `${thread}|${last ? messageKey(last) : ""}`;
+    const visible = this.chatVisible;
+    if (!visible) return;
+    const { thread, at, key } = visible;
+    const mark = `${thread}|${key}`;
     const now = Date.now();
     if (!force && mark === this.chatSeenMark && now - this.chatSeenAt < 20_000) return;
     this.chatSeenMark = mark;
     this.chatSeenAt = now;
     const store = shared("console.chatSeen") as Record<string, Seen> | undefined;
     const written = store?.[thread];
-    const ahead = written && written.at && (!last || Date.parse(written.at) > Date.parse(last.at));
-    const seen: Seen = ahead ? { ...written, when: now } : { at: last?.at ?? "", key: last ? messageKey(last) : "", when: now };
+    // The mark written is further when its message is later, or of the same instant and one this copy has not read.
+    const mine = thread === this.chatThread() ? this.pilotTalk?.messages ?? [] : [];
+    const ahead = written && written.at && (!at || Date.parse(written.at) > Date.parse(at)
+      || (written.at === at && written.key !== key && !mine.some((message) => messageKey(message) === written.key)));
+    const seen: Seen = ahead ? { ...written, when: now } : { at, key, when: now };
     setShared("console.chatSeen", Object.fromEntries(Object.entries({ ...store, [thread]: seen }).sort((a, b) => b[1].when - a[1].when).slice(0, 20)));
   }
 
@@ -6638,6 +6671,7 @@ export default class Console extends View {
    * final cleanup"). What is on its way still settles in the shared store; its fields no longer write.
    */
   async close(_cx?: unknown) {
+    if (this.chatPresent && !this.chatArrival) this.markSeen(true); // the absence counts from here
     this.closed = true;
   }
 

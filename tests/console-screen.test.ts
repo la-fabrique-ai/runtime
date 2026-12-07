@@ -721,10 +721,16 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
   assert.ok(!threadEntries(later.slice(5), false, now, back).some((entry) => entry.kind === "new"));
 });
 
-test("a link's definition counts only where markdown reads one, and the first of a name wins as in the whole reply", () => {
+test("a link's definition counts only where markdown reads one, and a name written twice goes to no other block", () => {
   const blocks = splitBlocks("Texte\n[doc]: /brouillon\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n[doc]: /publie");
   assert.deepEqual(blocks.filter((block) => block.kind === "prose").map((block) => block.text),
-    ["Texte\n[doc]: /brouillon\n\n[doc]: /publie", "Voir [le guide][doc].\n\n[doc]: /publie", "[doc]: /publie"]);
+    ["Texte\n[doc]: /brouillon", "Voir [le guide][doc].", "[doc]: /publie"]); // the name is written twice: passed to no block
+  assert.deepEqual(splitBlocks("Texte\n[x]: /non\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n[doc]: /publie").filter((block) => block.kind === "prose").map((block) => block.text),
+    ["Texte\n[x]: /non\n\n[doc]: /publie", "Voir [le guide][doc].\n\n[doc]: /publie", "[doc]: /publie"]);
+  // A name two lines may define goes to no other block: the link stays plain rather than pointing to the wrong one.
+  const twice = splitBlocks("# Titre\n[doc]: /premier\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n\n[doc]: /second");
+  assert.equal(twice.filter((block) => block.kind === "prose")[1]!.text, "Voir [le guide][doc].");
+  assert.notEqual(messageKey({ at: "t", text: "AB" }), messageKey({ at: "t", text: "B!" }));
   // A heading or a list item right after a table is not one of its rows.
   assert.equal(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n# Comparer A | B")[1]!.kind, "prose");
   assert.equal(splitBlocks("| a | b |\n| - | - |\n- x | y").length, 2);
