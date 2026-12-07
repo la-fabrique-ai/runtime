@@ -766,8 +766,8 @@ export function splitBlocks(text: string): ReplyBlock[] {
     // A name goes to the other blocks only when one line of the whole reply may define it (the label alone counts:
     // its address can be on the next line). With more, which one markdown keeps is not settled here: the link stays
     // plain rather than wrong, and when those lines are in two blocks they are made plain text in their own too.
-    // A name as markdown compares them (case, runs of blanks), wherever a line may define it: in a quote too.
-    const label = (line: string) => /^[ >]*\[([^\]]+)\]:/.exec(line)?.[1]?.trim().replace(/\s+/g, " ").toLowerCase();
+    // A name as markdown compares them (case, runs of blanks), wherever a line may define it: in a quote or a list too.
+    const label = (line: string) => /^[\s>*+\-\d.)]*\[([^\]]+)\]:/.exec(line)?.[1]?.trim().replace(/\s+/g, " ").toLowerCase();
     const lines = new Map<string, number>();
     const spread = new Map<string, number>();
     for (const block of proses) {
@@ -2319,6 +2319,8 @@ export default class Console extends View {
   chatArrival: { when: number; seen: Record<string, Seen>; away: number | undefined } | null = null;
   /** When a reading sent the thread to the line of a return (ms), 0 once `moveChat` has done its second step. */
   chatToLine = 0;
+  /** The reading just applied is the one that decided it (the thread is not laid out at its end yet). */
+  chatLineFresh = false;
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
   chatVisible: { thread: string; at: string; key: string; instant: string[] } | null = null;
   /** The send under way: when its button was pressed, and how far from its end the thread was then. */
@@ -5506,7 +5508,10 @@ export default class Console extends View {
     if (now !== undefined) this.chatAway = now; // the button to the end, as the handle says
     const line = settles && this.arrive() && !moved;
     // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
-    if (other || line || (!moved && this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
+    // A wheel up of the last seconds, however short, keeps the thread where it is (the arrival may not be noticed yet).
+    const reading = this.chatWheelUpAt >= Date.now() - 4000;
+    if (other || line || (!moved && !reading && this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
+    this.chatLineFresh = line;
     if (line) this.chatToLine = Date.now();
     else if (other) this.chatToLine = 0;
     if (!this.chatArrival && this.onScreen()) this.noteVisible();
@@ -5525,7 +5530,7 @@ export default class Console extends View {
     const back = this.chatBack;
     // Asked late (by another reading than the one that decided): not when the thread has left its end meanwhile.
     const away = distanceFromEnd(this.chatScroll);
-    if (!back || !decided || this.chatWheelUpAt >= decided || (Date.now() - decided > 1000 && away !== undefined && away > AWAY_PX)) return;
+    if (!back || !decided || this.chatWheelUpAt >= decided || (!this.chatLineFresh && away !== undefined && away > AWAY_PX)) return;
     cx.timer.after(150, (cx) => {
       if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatWheelUpAt >= decided) return;
       const line = this.entries().findIndex((entry) => entry.kind === "new");
