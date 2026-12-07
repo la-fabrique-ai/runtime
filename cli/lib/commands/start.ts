@@ -19,12 +19,13 @@ export type StartDeps = {
   startVm(ctx: Context): Promise<number>;
   teamReady(ctx: Context, host: LaptopHost): Promise<boolean>;
   teamUp(ctx: Context, host: LaptopHost): Promise<number>;
-  pilot(ctx: Context, host: LaptopHost): Promise<number>;
+  pilot(ctx: Context, host: LaptopHost, fresh?: { fresh?: boolean; bypassPermissions?: boolean }): Promise<number>;
   consoleReady(): boolean;
   openConsole(): string;
 };
 
-export type StartOptions = { host?: string; platform?: NodeJS.Platform; deps?: Partial<StartDeps> };
+// `fresh`: the Pilot in a new session, as if nothing ran before (a demo, a clean start).
+export type StartOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; platform?: NodeJS.Platform; deps?: Partial<StartDeps> };
 
 const realDeps: StartDeps = {
   limaStatus: async (ctx) => (await limaInstance(ctx, LIMA_NAME))?.status ?? null,
@@ -32,7 +33,7 @@ const realDeps: StartDeps = {
   startVm: (ctx) => ctx.attach(["limactl", "start", "--tty=false", LIMA_NAME]),
   teamReady: (ctx, host) => teamReady(ctx, host),
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
-  pilot: (ctx, host) => startPilot(ctx, host, undefined),
+  pilot: (ctx, host, fresh) => startPilot(ctx, host, undefined, fresh),
   consoleReady: () => realConsoleReady(),
   openConsole: () => realOpenConsole(),
 };
@@ -77,7 +78,7 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
   }
 
   // 3. Le Pilote, puis la console ouverte sur lui.
-  const code = await deps.pilot(ctx, host);
+  const code = await deps.pilot(ctx, host, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions });
   if (code !== 0) return code;
   if (platform === "darwin" && deps.consoleReady()) {
     const log = deps.openConsole();

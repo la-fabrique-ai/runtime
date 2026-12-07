@@ -111,7 +111,7 @@ function dispatch(
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
-    case "start": return cmdStart(ctx, { host: laptop.host });
+    case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions });
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
@@ -224,9 +224,9 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   if (values.brief !== undefined && (pilotMessages || pilotSend)) {
     throw new UsageError(`--brief starts the Pilot with a brief and cannot be used with pilot ${positionals[1]}`);
   }
-  if (values.fresh && cmd !== "pilot") throw new ForgeError("--fresh only goes with pilot: forge pilot <ticket> --fresh");
-  if (values["bypass-permissions"] && (cmd !== "pilot" || !values.fresh)) {
-    throw new ForgeError("--bypass-permissions only goes with pilot --fresh: forge pilot --fresh --bypass-permissions");
+  if (values.fresh && cmd !== "pilot" && cmd !== "start") throw new ForgeError("--fresh only goes with pilot and start: forge pilot <ticket> --fresh, forge start --fresh");
+  if (values["bypass-permissions"] && ((cmd !== "pilot" && cmd !== "start") || !values.fresh)) {
+    throw new ForgeError("--bypass-permissions only goes with pilot --fresh and start --fresh: forge start --fresh --bypass-permissions");
   }
   if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");

@@ -86,3 +86,13 @@ test("a forge not installed, or a failure, stops there and says what to run", as
   assert.deepEqual(failing.ran, ["vm", "team"]);
   assert.match(ctx.err_lines.join("\n"), /forge start again/);
 });
+
+test("--fresh hands the Pilot a new session, with --bypass-permissions when asked", async () => {
+  saveHost(LOCAL);
+  const { deps } = world({ vm: "Running", team: true });
+  const asked: unknown[] = [];
+  deps.pilot = async (_ctx, _host, fresh) => { asked.push(fresh); return 0; };
+  assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux", fresh: true, bypassPermissions: true }), 0);
+  assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux" }), 0);
+  assert.deepEqual(asked, [{ fresh: true, bypassPermissions: true }, { fresh: undefined, bypassPermissions: undefined }]);
+});

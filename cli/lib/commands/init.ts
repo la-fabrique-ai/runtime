@@ -95,8 +95,12 @@ const realDeps: InitDeps = {
 // Le Pilote, sans l'agent : le démarrer ne touche pas GitHub. forge team up le
 // démarre déjà : une session qui tourne (code 3) est le cas courant, rien n'est
 // dit, et le message de l'hôte, qui demande un ticket, n'est pas montré.
-export async function startPilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number> {
-  const argv = await pilotStartupCommand(ctx, host, brief ? ["--brief", brief] : []);
+// `fresh` (forge start --fresh): a new session even when one runs, without auto
+// mode's checker when `bypassPermissions` says so.
+export async function startPilot(ctx: Context, host: LaptopHost, brief: string | undefined,
+  fresh: { fresh?: boolean; bypassPermissions?: boolean } = {}): Promise<number> {
+  const freshArgs = fresh.fresh ? ["--fresh", ...(fresh.bypassPermissions ? ["--bypass-permissions"] : [])] : [];
+  const argv = await pilotStartupCommand(ctx, host, [...(brief ? ["--brief", brief] : []), ...freshArgs]);
   const r = answered(host, await remoteExec(ctx, host, argv));
   if (r.code === PILOT_RUNNING) return 0;
   for (const line of r.stdout.trimEnd().split("\n")) if (line !== "") ctx.out(line);
