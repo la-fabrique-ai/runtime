@@ -62,14 +62,39 @@ export const RULES: ExecRule[] = [
 
 export const PROJECT = { project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } } };
 
+// The rules a control built by inControl(opts) brings with it.
+const controlRules = new WeakMap<FakeIncus, ExecRule[]>();
+const CLIENT = "/opt/forge/lib/orchestrator/human-client.ts";
+
 export function project(fake = FakeIncus.withRuntime(), rules: ExecRule[] = []) {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(PROJECT));
-  return { fake, ctx: fakeContext({ incus: fake, rules: [...rules, ...RULES] }) };
+  const ctx = fakeContext({ incus: fake, rules: [...rules, ...(controlRules.get(fake) ?? []), ...RULES] });
+  return {
+    fake, ctx,
+    // Each request the reserved channel's client received on stdin, in order.
+    get humanRequests(): Record<string, unknown>[] {
+      return ctx.calls.flatMap((c, i) => (c.join(" ").includes(CLIENT) ? [JSON.parse(ctx.execOptions[i]!.input!) as Record<string, unknown>] : []));
+    },
+  };
 }
 
-// A running control container.
-export const inControl = (): FakeIncus => {
+// A running control container. With options, its reserved channel answers `human`
+// (or its client exits `humanExit`), and the Pilot's session is idle; `hcSendFails`
+// makes typing in it fail.
+export type ControlOptions = { human?: Record<string, unknown>; humanExit?: number; hcSendFails?: boolean };
+export const inControl = (opts?: ControlOptions): FakeIncus => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  if (opts !== undefined) {
+    const refused = opts.human !== undefined && opts.human.ok === false;
+    const client: ExecRule = opts.humanExit !== undefined
+      ? { match: CLIENT, code: opts.humanExit, stderr: "no answer\n" }
+      : { match: CLIENT, stdout: `${JSON.stringify(opts.human ?? { ok: true })}\n`, code: refused ? 1 : 0, ...(refused ? { stderr: `${String(opts.human!.error)}\n` } : {}) };
+    controlRules.set(fake, [
+      { match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }, client,
+      { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' },
+      opts.hcSendFails ? { match: "-- hc send --json agent", code: 1, stderr: "hc: no such terminal\n" } : { match: "-- hc send --json agent", stdout: '{"turn":1}' },
+    ]);
+  }
   return fake;
 };

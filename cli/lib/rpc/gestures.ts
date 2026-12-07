@@ -1,0 +1,70 @@
+// Les gestes d'un écran (le protocole, §4), déplacés de `forge team gesture` : une
+// requête au canal réservé ; pour `prepare`, les clones du Pilote mis à jour depuis les
+// miroirs, sans atteindre l'origine (décision 94) ; quand la réponse dit `wake`, la
+// session du Pilote lancée si elle est morte (ses clones d'abord), puis la ligne fixe
+// qui le réveille, le ticket seul (décision 90).
+import type { Context } from "../context.ts";
+import { refreshPilotClones } from "../commands/pilot.ts";
+import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
+import { ensurePilot } from "../pilot.ts";
+import { printableText } from "../printable.ts";
+import { CONTROL } from "../project.ts";
+import type { ProjectConfig } from "../project-config.ts";
+import { RpcError, type Warning } from "../protocol/envelope.ts";
+import type { Result } from "../protocol/verbs.ts";
+import { isTicketId } from "../tickets/model.ts";
+import { humanCall } from "./control.ts";
+
+// Les gestes d'un écran sur un ticket, tels que le canal réservé les nomme. `new`,
+// `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
+export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "new", "cancel", "retry"] as const;
+export type GestureOp = (typeof GESTURE_OPS)[number];
+
+export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
+
+// La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
+const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
+
+// `tell: false` : la réponse n'est pas suivie du réveil du Pilote (`forge team answer`,
+// qui ne l'a jamais fait).
+export async function gesture(
+  ctx: Context, p: ProjectConfig, op: GestureOp, fields: Record<string, unknown>, by: string | null, opts: { tell?: boolean } = {},
+): Promise<Result<"ticket.note">> {
+  const req: Record<string, unknown> = { op, ...fields, ...(by === null ? {} : { by }) };
+  // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
+  if (op === "new" && req.repository === undefined) {
+    const repos = Object.keys(p.repositories);
+    if (repos.length !== 1) throw new RpcError("usage", `the project has several repositories: say which one with --repository (${repos.join(", ")})`);
+    req.repository = repos[0]!;
+  }
+  // Le canal attend un numéro de demande en texte.
+  if (typeof req.request === "number") req.request = String(req.request);
+  const reply = await humanCall(ctx, req);
+  // La réponse de `new` porte l'id du ticket créé.
+  const id = op === "new" ? reply.ticket : fields.id;
+  if (!isTicketId(id)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  if (op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
+  let pilot: "told" | "started" | "not told" | null = null;
+  const warnings: Warning[] = [];
+  if (reply.wake === true && opts.tell !== false) {
+    // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
+    // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
+    try {
+      let started = false;
+      if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+        if (op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
+        await ensurePilot(ctx);
+        started = true;
+      }
+      await typeNotice(ctx, CONTROL, wakeLine(id));
+      pilot = started ? "started" : "told";
+    } catch (e) {
+      warnings.push({
+        code: "pilot-not-told",
+        message: `${id}: the gesture is applied, but the Pilot was not told: ${printableText(e instanceof Error ? e.message : String(e))}; send the gesture again to tell it`,
+      });
+      pilot = "not told";
+    }
+  }
+  return { ...reply, ticket: id, pilot, ...(warnings.length > 0 ? { warnings } : {}) } as Result<"ticket.note">;
+}

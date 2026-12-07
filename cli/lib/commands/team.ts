@@ -16,7 +16,7 @@ import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { provisioningMarker } from "../containers.ts";
 import { readEnvFile } from "../dotenv.ts";
-import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
+import type { SessionState } from "../hc-session.ts";
 import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } from "../incus.ts";
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import { checkDeployKey } from "../deploy-key.ts";
@@ -26,7 +26,6 @@ import { configPath } from "../paths.ts";
 import { printableText } from "../printable.ts";
 import { noticeReceipt, PEER_COMMENT_BATCH, type PilotDelivery } from "../pilot-notice.ts";
 import { ensurePilot, tellPilot } from "../pilot.ts";
-import { refreshPilotClones } from "./pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
@@ -52,6 +51,7 @@ import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 import { writeStudio } from "../studio-write.ts";
 import { RpcError } from "../protocol/envelope.ts";
+import { gesture, GESTURE_OPS, type GestureOp } from "../rpc/gestures.ts";
 import { baseState, memberStatuses, readBrief, readRevision, readTicket, readTickets, ticketComments } from "../rpc/reads.ts";
 
 const USAGE = `Usage: forge team converge
@@ -160,12 +160,15 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
     case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
-    case "retry": return retryCommand(ctx, a);
+    case "retry": return retryCommand(ctx, p, a);
     // La réponse de l'humain sur stdin, jamais dans un argv (forge answer).
-    case "answer": return humanGesture(ctx, a, async (id) => {
+    case "answer": {
+      const id = requireTicketId(a);
       if (b === undefined || !/^[1-9][0-9]{0,8}$/.test(b)) throw new ForgeError("forge team answer <ticket> <n>: n is a request number");
-      return { op: "answer", id, request: b, text: (await (opts.stdin ?? readStdin)()).replace(/[\r\n]+$/, "") };
-    });
+      const text = (await (opts.stdin ?? readStdin)()).replace(/[\r\n]+$/, "");
+      // Comme avant : rien sur stdout, et le Pilote n'est pas réveillé.
+      return legacyGesture(ctx, () => gesture(ctx, p, "answer", { id, request: b, text }, null, { tell: false }), () => {}, false);
+    }
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "gesture": return gestureCommand(ctx, p, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
@@ -747,20 +750,12 @@ function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Pro
 // sur stdin, au canal réservé ; une ligne `{"done": …}`.
 // `forge team retry <ticket>` : l'orchestrateur oublie les attentes du ticket,
 // par le canal réservé ; `{"cleared":<n>}` sur stdout (lu par forge retry).
-async function retryCommand(ctx: Context, raw: string | undefined): Promise<number> {
+async function retryCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
-  const r = await humanClient(ctx, { op: "retry", id });
-  if (r.code !== 0) return r.code;
-  let cleared: unknown;
-  try {
-    cleared = (JSON.parse(r.reply) as { cleared?: unknown }).cleared;
-  } catch {}
-  if (typeof cleared !== "number") {
-    ctx.err("the reserved channel answered something unreadable");
-    return 2;
-  }
-  ctx.out(JSON.stringify({ cleared }));
-  return 0;
+  return legacyGesture(ctx, () => gesture(ctx, p, "retry", { id }, null), (data) => {
+    if (typeof data.cleared !== "number") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+    ctx.out(JSON.stringify({ cleared: data.cleared }));
+  }, false);
 }
 
 async function prStatesCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
@@ -833,18 +828,32 @@ async function humanClient(ctx: Context, req: object): Promise<{ code: number; r
   return { code: 0, reply: r.stdout.trim() };
 }
 
-// Les gestes d'un écran sur un ticket qu'il prépare (lot 4, §6), tels que le canal réservé les nomme.
-// `new`, `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
-const SCREEN_GESTURES = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "new", "cancel", "retry"];
-const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
+// Un ancien verbe sur un geste du protocole (cli/lib/rpc/gestures.ts) : sa ligne et son
+// code de sortie comme avant. Un refus dit sa phrase sur stderr (1) ; un contrôle qui ne
+// répond pas, 2 ; `diagnostic` : un refus `phase` ou `stale` finit stderr par la ligne
+// du diagnostic, que lit la machine de dev ; un avertissement va sur stderr.
+async function legacyGesture<T extends { warnings?: { message: string }[] }>(
+  ctx: Context, run: () => Promise<T>, print: (data: T) => void, diagnostic: boolean,
+): Promise<number> {
+  try {
+    const data = await run();
+    for (const w of data.warnings ?? []) ctx.err(`WARNING: ${w.message}`);
+    print(data);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    if (e.code === "usage") throw new ForgeError(e.message);
+    ctx.err(e.message);
+    if (e.code === "control-unreachable" || e.code === "timeout") return 2;
+    if (diagnostic && (e.code === "phase" || e.code === "stale")) {
+      ctx.err(JSON.stringify({ version: 1, error: { code: e.code, message: e.message, ...(e.current === undefined ? {} : { current: e.current }) } }));
+    }
+    return 1;
+  }
+}
 
-// `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et
-// les noms jamais dans un argv), au canal réservé. Puis, pour `prepare`, les
-// clones du Pilote mis à jour depuis les miroirs, sans atteindre l'origine
-// (décision 94) ; quand la réponse dit `wake`, la session du Pilote lancée si
-// elle est morte (ses clones d'abord), puis la ligne fixe qui le réveille, le
-// ticket seul (décision 90). Une ligne JSON. Un refus qui a un code (`phase`,
-// `stale`) finit stderr par la ligne du diagnostic, que lit la machine de dev.
+// `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et les noms
+// jamais dans un argv), par gesture() (cli/lib/rpc/gestures.ts). Une ligne JSON.
 async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promise<string>): Promise<number> {
   let req: unknown;
   try {
@@ -852,68 +861,18 @@ async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promi
   } catch {
     throw new ForgeError("forge team gesture reads a JSON object on stdin");
   }
-  const r0 = req as { op?: unknown; id?: unknown };
-  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !SCREEN_GESTURES.includes(r0.op)) {
-    throw new ForgeError(`forge team gesture: not a gesture of a screen (${SCREEN_GESTURES.join(", ")})`);
+  const r0 = req as { op?: unknown; id?: unknown; by?: unknown };
+  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !(GESTURE_OPS as readonly string[]).includes(r0.op)) {
+    throw new ForgeError(`forge team gesture: not a gesture of a screen (${GESTURE_OPS.join(", ")})`);
   }
-  // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
-  let id = r0.op === "new" ? null : requireTicketId(r0.id as string | undefined);
-  if (r0.op === "new" && (req as { repository?: unknown }).repository === undefined) {
-    const repos = Object.keys(p.repositories);
-    if (repos.length !== 1) throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
-    (req as { repository?: string }).repository = repos[0]!;
-  }
-  const r = await humanClient(ctx, req);
-  if (r.code === 2) return 2;
-  let reply: Record<string, unknown>;
-  try {
-    reply = JSON.parse(r.reply) as Record<string, unknown>;
-  } catch {
-    if (r.code === 1) return 1;
-    ctx.err("the reserved channel answered something unreadable");
-    return 2;
-  }
-  if (r.code === 1) {
-    const code = reply.code;
-    if ((code === "phase" || code === "stale") && typeof reply.error === "string") {
-      ctx.err(JSON.stringify({ version: 1, error: { code, message: reply.error, ...(Number.isSafeInteger(reply.current) ? { current: reply.current } : {}) } }));
-    }
-    return 1;
-  }
-  if (id === null) {
-    // La réponse de `new` porte l'id du ticket créé.
-    if (!isTicketId(reply.ticket)) {
-      ctx.err("the reserved channel answered something unreadable");
-      return 2;
-    }
-    id = reply.ticket;
-  }
-  if (r0.op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-  let pilot: "told" | "started" | "not told" | null = null;
-  if (reply.wake === true) {
-    // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
-    // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
-    try {
-      let started = false;
-      if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-        if (r0.op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-        await ensurePilot(ctx);
-        started = true;
-      }
-      await typeNotice(ctx, CONTROL, wakeLine(id));
-      pilot = started ? "started" : "told";
-    } catch (e) {
-      ctx.err(`WARNING: ${id}: the gesture is applied, but the Pilot was not told: ${printableText(e instanceof Error ? e.message : String(e))}; send the gesture again to tell it`);
-      pilot = "not told";
-    }
-  }
-  const { ok: _ok, ...rest } = reply;
-  ctx.out(JSON.stringify({ version: 1, ticket: id, ...rest, pilot }));
-  return 0;
+  const op = r0.op as GestureOp;
+  if (op !== "new") requireTicketId(r0.id as string | undefined);
+  // `by` va au canal tel quel, comme avant : il le vérifie.
+  const { op: _op, ...fields } = req as Record<string, unknown>;
+  return legacyGesture(ctx, () => gesture(ctx, p, op, fields, null), ({ warnings: _w, ...data }) => {
+    ctx.out(JSON.stringify({ version: 1, ...data }));
+  }, true);
 }
-
-// La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
-const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
 
 // `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
 // stdin, gardés par le canal réservé ; puis, s'il y en a de nouveaux, une ligne

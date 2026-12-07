@@ -1,7 +1,8 @@
 // Atteindre le contrôle depuis l'hôte, pour le protocole d'un écran : chaque échec
 // est une RpcError, son code dit ce qui s'est passé.
 import type { Context } from "../context.ts";
-import { execAsAgentArgv, listInstances } from "../incus.ts";
+import { execAsAgentArgv, incus, listInstances } from "../incus.ts";
+import { ORCH_DIR, ORCH_HOME, ORCH_USER } from "../project-provision.ts";
 import { printableText } from "../printable.ts";
 import { CONTROL } from "../project.ts";
 import { ERROR_CODES, RpcError, type ErrorCode } from "../protocol/envelope.ts";
@@ -47,4 +48,39 @@ export async function readControl(ctx: Context, argv: string[], timeoutMs: numbe
   } catch {
     throw new RpcError("control-unreachable", `${CONTROL} answered something that is not JSON`);
   }
+}
+
+// Le canal réservé, en forge-orch dans le contrôle, par human-client.ts (sa ligne de
+// requête sur stdin, jamais dans un argv). Rend la réponse sans `ok`. Lève
+// control-unreachable (ids illisibles, pas de réponse, sortie 2, une réponse qui n'est
+// pas du JSON), ou le code de la réponse (refused sans code), avec `current` s'il y est.
+export async function humanCall(ctx: Context, req: Record<string, unknown>, timeoutMs: number = CONTROL_MS): Promise<Record<string, unknown>> {
+  const ids: string[] = [];
+  for (const flag of ["-u", "-g"]) {
+    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs });
+    const n = r.stdout.trim();
+    if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
+      throw new RpcError("control-unreachable", `cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
+    }
+    ids.push(n);
+  }
+  const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
+    "/usr/bin/node", `${ORCH_DIR}/lib/orchestrator/human-client.ts`), { input: JSON.stringify(req), timeoutMs });
+  if (r.timedOut) throw new RpcError("control-unreachable", `${CONTROL} did not answer in ${timeoutMs / 1000} s`);
+  const said = printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`);
+  if (r.code !== 0 && r.code !== 1) throw new RpcError("control-unreachable", said);
+  let reply: unknown;
+  try {
+    reply = JSON.parse(r.stdout.trim());
+  } catch {
+    if (r.code === 1) throw new RpcError("refused", said);
+    throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  }
+  if (!isObject(reply)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  if (r.code === 1 || reply.ok === false) {
+    const message = typeof reply.error === "string" ? printableText(reply.error) : said;
+    throw new RpcError(refusalCode(reply), message, Number.isSafeInteger(reply.current) ? (reply.current as number) : undefined);
+  }
+  const { ok: _ok, ...rest } = reply;
+  return rest;
 }
