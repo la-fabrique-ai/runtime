@@ -84,7 +84,7 @@ export const VERBS = {
     [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
   "pilot.open": {
     ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,
-      [...CONTROL, "not-found", "refused", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
+      [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
 } satisfies Record<string, VerbSpec>;

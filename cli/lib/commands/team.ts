@@ -876,6 +876,11 @@ async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promi
   if (op !== "new") requireTicketId(r0.id as string | undefined);
   // `by` va au canal tel quel, comme avant : il le vérifie.
   const { op: _op, ...fields } = req as Record<string, unknown>;
+  // La commande nomme son option ; le protocole, son paramètre.
+  const repos = Object.keys(p.repositories);
+  if (op === "new" && fields.repository === undefined && repos.length !== 1) {
+    throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
+  }
   return legacyGesture(ctx, () => gesture(ctx, p, op, fields, null), ({ warnings: _w, ...data }) => {
     ctx.out(JSON.stringify({ version: 1, ...data }));
   }, true);

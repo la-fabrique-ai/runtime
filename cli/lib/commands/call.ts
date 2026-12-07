@@ -30,7 +30,11 @@ async function readParams(file: string | undefined, stdin: () => Promise<string>
   return v as Record<string, unknown>;
 }
 
-// 0 quand la réponse est ok ; 2 quand l'hôte ou le contrôle n'a pas répondu ; 1 sinon.
+// Les issues inconnues (le design, §3) et celles du client : le geste a peut-être eu lieu.
+const UNKNOWN = ["unreachable", "outcome-unknown", "timeout", "connector", "control-unreachable", "internal",
+  "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed"];
+
+// 0 quand la réponse est ok ; 2 pour une issue inconnue ; 1 sinon.
 export async function cmdCall(
   ctx: Context, verb: string | undefined, opts: { host?: string; paramsFile?: string; by?: string; stdin?: () => Promise<string> },
 ): Promise<number> {
@@ -42,5 +46,5 @@ export async function cmdCall(
   const a = await callHost(ctx, host, verb as VerbName, params as Params<VerbName>, { by: opts.by });
   ctx.out(JSON.stringify({ v: PROTOCOL, ...a }));
   if (a.ok) return 0;
-  return ["unreachable", "outcome-unknown", "control-unreachable"].includes(a.error.code) ? 2 : 1;
+  return UNKNOWN.includes(a.error.code) ? 2 : 1;
 }

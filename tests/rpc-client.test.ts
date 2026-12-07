@@ -68,3 +68,10 @@ test("forge call prints the answer line and maps the exit code", async () => {
   assert.equal(JSON.parse(down.out_lines[0]!).error.code, "unreachable");
   await assert.rejects(cmdCall(ok, "ticket.burn", {}), /ticket\.read/);
 });
+test("forge call exits 2 for every unknown outcome of the design", async () => {
+  for (const code of ["timeout", "connector", "control-unreachable", "internal", "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed"]) {
+    const ctx = answering(`{"v":1,"ok":false,"error":{"code":"${code}","message":"m"}}`);
+    assert.equal(await cmdCall(ctx, "tickets.list", {}), 2, code);
+  }
+  assert.equal(await cmdCall(answering('{"v":1,"ok":false,"error":{"code":"stale","message":"m"}}'), "tickets.list", {}), 1);
+});

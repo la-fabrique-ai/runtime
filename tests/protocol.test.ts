@@ -272,3 +272,40 @@ test("pilot.send takes an OpenCode session as its conversation", async () => {
   const a = await rpc(pilotUp(), { v: 1, verb: "pilot.send", params: { text: "Bonjour", conversation: "ses_0123456789abcdefghijABCDEF" } });
   assert.equal(a.error?.code, "pilot-conversation-changed", JSON.stringify(a));
 });
+
+// Un faux contrôle dont une commande prend `ms`, ou moins si l'appel borne son attente.
+const slow = (f: { ctx: ReturnType<typeof fakeContext> }, match: string, ms: number) => {
+  const inner = f.ctx.exec;
+  f.ctx.exec = async (argv, opts) => {
+    if (!argv.join(" ").includes(match)) return inner(argv, opts);
+    f.ctx.calls.push(argv);
+    const wait = Math.min(ms, opts?.timeoutMs ?? ms);
+    await new Promise((r) => setTimeout(r, wait));
+    return wait < ms ? { code: 124, stdout: "", stderr: "", timedOut: true } : { code: 0, stdout: "", stderr: "" };
+  };
+  return f;
+};
+const shortBudget = async (f: { ctx: ReturnType<typeof fakeContext> }, req: object) =>
+  JSON.parse(await answerLine(f.ctx, JSON.stringify(req), { handlers: HANDLERS, project: () => loadConfig(configPath()).project, commit: () => null, budgetMs: () => 6_000 }));
+
+test("a gesture applied answers ok even when waking a stopped Pilot outlasts the budget: pilot-not-told", async () => {
+  const f = project(inControl({ human: { ok: true, already: false, phase: "interview", wake: true } }),
+    [{ match: "-- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }]);
+  const a = await shortBudget(slow(f, "-- hc run ", 8_000), { v: 1, verb: "ticket.tell", params: { id: "T-1", text: "x", gesture: "g-3" } });
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.data.pilot, "not told");
+  assert.equal(a.data.warnings.at(-1).code, "pilot-not-told");
+});
+test("ticket.prepare whose clone refresh outlasts the budget answers ok, with pilot-clone-stale", async () => {
+  const f = project(inControl({ human: { ok: true, already: false, phase: "interview", wake: false } }));
+  const a = await shortBudget(slow(f, "fetch origin", 8_000), { v: 1, verb: "ticket.prepare", params: { id: "T-1" } });
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.data.warnings[0].code, "pilot-clone-stale");
+});
+test("ticket.new without a repository names the parameter; pilot.open can answer connector", async () => {
+  const a = await rpc(project(inControl({ human: { ok: true } })), { v: 1, verb: "ticket.new", params: { title: "t", text: "x", gesture: "g" } });
+  assert.equal(a.error.code, "usage");
+  assert.match(a.error.message, /the repository parameter \(web, api\)/);
+  assert.doesNotMatch(a.error.message, /--repository/);
+  assert.ok(VERBS["pilot.open"].errors.includes("connector"));
+});

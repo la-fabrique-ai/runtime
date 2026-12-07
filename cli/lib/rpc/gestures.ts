@@ -25,16 +25,38 @@ export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it
 // La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
 const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
 
+// Le temps qui reste avant `end` (Date.now()) borne chaque commande et chaque attente ;
+// passé `end`, une commande répond tout de suite comme expirée.
+function within(ctx: Context, end: number): Context {
+  const left = () => end - Date.now();
+  return {
+    ...ctx,
+    exec: (argv, o) => {
+      const ms = left();
+      if (ms < 1) return Promise.resolve({ code: 124, stdout: "", stderr: "no time left in the verb's budget", timedOut: true });
+      return ctx.exec(argv, { ...o, timeoutMs: Math.min(o?.timeoutMs ?? ms, ms) });
+    },
+    sleep: async (ms) => {
+      const wait = Math.max(0, Math.min(ms, left()));
+      if (ctx.sleep) await ctx.sleep(wait);
+      else await new Promise((resolve) => setTimeout(resolve, wait));
+    },
+  };
+}
+
 // `tell: false` : la réponse n'est pas suivie du réveil du Pilote (`forge team answer`,
-// qui ne l'a jamais fait).
+// qui ne l'a jamais fait). `deadline` (Date.now()) : celle du serveur ; ce qui suit le
+// geste appliqué (les clones de `prepare`, le réveil) tient avant elle, à 5 s près
+// comme les verbes du Pilote, ou devient un avertissement.
 export async function gesture(
-  ctx: Context, p: ProjectConfig, op: GestureOp, fields: Record<string, unknown>, by: string | null, opts: { tell?: boolean } = {},
+  ctx: Context, p: ProjectConfig, op: GestureOp, fields: Record<string, unknown>, by: string | null,
+  opts: { tell?: boolean; deadline?: number } = {},
 ): Promise<Result<"ticket.note">> {
   const req: Record<string, unknown> = { op, ...fields, ...(by === null ? {} : { by }) };
   // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
   if (op === "new" && req.repository === undefined) {
     const repos = Object.keys(p.repositories);
-    if (repos.length !== 1) throw new RpcError("usage", `the project has several repositories: say which one with --repository (${repos.join(", ")})`);
+    if (repos.length !== 1) throw new RpcError("usage", `the project has several repositories: say which one with the repository parameter (${repos.join(", ")})`);
     req.repository = repos[0]!;
   }
   // Le canal attend un numéro de demande en texte.
@@ -44,21 +66,22 @@ export async function gesture(
   const id = op === "new" ? reply.ticket : fields.id;
   if (!isTicketId(id)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
   const warnings: Warning[] = [];
+  const after = opts.deadline === undefined ? ctx : within(ctx, opts.deadline - 5_000);
   // Un clone du Pilote resté en arrière : un avertissement, jamais une ligne sur stderr.
   const warn = (w: Warning) => warnings.push(w);
-  if (op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories), warn);
+  if (op === "prepare") await refreshPilotClones(after, Object.keys(p.repositories), warn);
   let pilot: "told" | "started" | "not told" | null = null;
   if (reply.wake === true && opts.tell !== false) {
     // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
     // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
     try {
       let started = false;
-      if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-        if (op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories), warn);
-        await ensurePilot(ctx);
+      if (PILOT_DOWN.includes(await sessionState(after, CONTROL))) {
+        if (op !== "prepare") await refreshPilotClones(after, Object.keys(p.repositories), warn);
+        await ensurePilot(after);
         started = true;
       }
-      await typeNotice(ctx, CONTROL, wakeLine(id));
+      await typeNotice(after, CONTROL, wakeLine(id));
       pilot = started ? "started" : "told";
     } catch (e) {
       warnings.push({
