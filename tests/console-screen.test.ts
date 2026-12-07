@@ -699,7 +699,10 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
   const saw = (index: number, minutesAgo: number) => ({ at: talk[index]!.at, key: messageKey(talk[index]!), when: now - minutesAgo * 60_000 });
   const back = backFrom(saw(1, 47), talk, now);
   assert.deepEqual(back, { first: messageKey(talk[2]!), count: 3, away: 47 * 60_000 });
-  assert.equal(backText(back!), "Nouveau depuis votre départ · il y a 47 min · 3 messages");
+  assert.equal(backText(back!), "3 nouveaux messages de Pilote · 47 min d’absence");
+  assert.equal(backText({ count: 1, away: 5 * 60_000 }), "1 nouveau message de Pilote · 5 min d’absence");
+  assert.equal(backText({ count: 2, away: 125 * 60_000 }), "2 nouveaux messages de Pilote · 2 h d’absence");
+  assert.equal(backText({ count: 4, away: 3 * 24 * 3_600_000 }), "4 nouveaux messages de Pilote · 3 jours d’absence");
   assert.equal(backFrom(saw(1, 4), talk, now), null); // four minutes away
   assert.equal(backFrom(saw(4, 47), talk, now), null); // nothing came
   assert.equal(backFrom(saw(0, 47), talk.slice(0, 2), now), null); // only the operator wrote
@@ -713,7 +716,7 @@ test("back after an absence, a line opens what Pilot wrote meanwhile; a short ab
   const later = [...talk, { who: "pilot", at: at(12), text: "f" }, { who: "pilot", at: at(50), text: "g" }];
   const entries = threadEntries(later, false, new Date(2026, 11, 7, 15, 0).getTime(), back);
   assert.deepEqual(entries.map((entry) => entry.kind === "message" ? entry.index : entry.kind), ["separator", 0, 1, "new", 2, 3, 4, 5, "separator", 6]);
-  assert.equal(entries.find((entry) => entry.kind === "new")!.text, "Nouveau depuis votre départ · il y a 47 min · 3 messages");
+  assert.equal(entries.find((entry) => entry.kind === "new")!.text, "3 nouveaux messages de Pilote · 47 min d’absence");
   // Its first message has left the reading: no line.
   assert.ok(!threadEntries(later.slice(5), false, now, back).some((entry) => entry.kind === "new"));
 });
@@ -762,9 +765,9 @@ test("a time separator opens the chat, each day and each long silence, by this m
   assert.equal(timeSeparator(at(7, 15, 5), at(7, 15, 20), now), ""); // the same exchange
   assert.equal(timeSeparator(at(7, 15, 5), at(7, 15, 40), now), "15:40"); // a silence
   assert.equal(timeSeparator(at(6, 23, 55), at(7, 0, 5), now), "00:05"); // another day, ten minutes later
-  assert.equal(timeSeparator(undefined, at(6, 9, 12), now), "Hier 09:12");
-  assert.equal(timeSeparator(undefined, at(2, 18, 30), now), "mer. 2 déc. 18:30");
-  assert.equal(timeSeparator(undefined, new Date(2025, 10, 3, 8, 0).toISOString(), now), "lun. 3 nov. 2025 08:00");
+  assert.equal(timeSeparator(undefined, at(6, 9, 12), now), "Hier · 09:12");
+  assert.equal(timeSeparator(undefined, at(2, 18, 30), now), "2 déc. · 18:30");
+  assert.equal(timeSeparator(undefined, new Date(2025, 10, 3, 8, 0).toISOString(), now), "3 nov. 2025 · 08:00");
   assert.equal(timeSeparator(undefined, "", now), "");
   // The thread: the history note first, a separator before the messages that get one, none for a pending bubble.
   const entries = threadEntries([

@@ -912,12 +912,11 @@ export function resolvePending(messages: readonly ChatMessage[], pending: readon
 
 /** A silence this long between two messages gets a time separator, as a change of day does. */
 const SEPARATOR_GAP = 30 * 60_000;
-const DAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 
 /**
  * The time separator above a message of the chat, "" for none: before the first message, at a change of day, and after
- * a silence of SEPARATOR_GAP. Today: "15:05"; yesterday: "Hier 09:12"; before: "lun. 2 nov. 18:30" (the year added when
+ * a silence of SEPARATOR_GAP. Today: "15:05"; yesterday: "Hier · 09:12"; before: "2 nov. · 18:30" (the year added when
  * it is another one). By this machine's clock, as the hours of the chat. A message without a readable time gets none.
  */
 export function timeSeparator(previous: string | undefined, at: string, now: number): string {
@@ -929,9 +928,9 @@ export function timeSeparator(previous: string | undefined, at: string, now: num
   const date = new Date(time);
   const days = Math.round((day(now) - day(time)) / 86_400_000);
   if (days === 0) return hour(at);
-  if (days === 1) return `Hier ${hour(at)}`;
+  if (days === 1) return `Hier · ${hour(at)}`;
   const year = date.getFullYear() === new Date(now).getFullYear() ? "" : ` ${date.getFullYear()}`;
-  return `${DAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}${year} ${hour(at)}`;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}${year} · ${hour(at)}`;
 }
 
 /** An absence this long, with messages of Pilot at the return, gets the line that says what is new. */
@@ -964,9 +963,13 @@ export function backFrom(seen: Seen | undefined, messages: readonly ChatMessage[
   return count > 0 ? { first: messageKey(came[0]!), count, away: now - seen.when } : null;
 }
 
-/** The line of a return (provisional words, as the mockup): how long ago the operator left, and how many messages of Pilot came. */
+/** The line of a return: how many messages of Pilot came, and how long the operator was away ("47 min", "2 h", "3 jours"). */
 export function backText(back: Pick<Back, "count" | "away">): string {
-  return `Nouveau depuis votre départ · il y a ${duration(Math.max(1, Math.round(back.away / 60_000)))} · ${back.count} message${back.count > 1 ? "s" : ""}`;
+  const minutes = Math.max(1, Math.round(back.away / 60_000));
+  const hours = Math.round(minutes / 60);
+  const days = Math.round(hours / 24);
+  const away = minutes < 60 ? `${minutes} min` : hours < 24 ? `${hours} h` : `${days} jour${days > 1 ? "s" : ""}`;
+  return `${back.count} ${back.count > 1 ? "nouveaux messages" : "nouveau message"} de Pilote · ${away} d’absence`;
 }
 
 type ThreadEntry = { kind: "note" | "separator" | "new"; text: string } | { kind: "message"; message: ChatMessage; index: number };
