@@ -2332,7 +2332,7 @@ export default class Console extends View {
   /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
   chatVisible: { thread: string; at: string; key: string; instant: string[] } | null = null;
   /** The send under way: when its button was pressed, and how far from its end the thread was then. */
-  sendClick: { at: number; away: number | undefined } | null = null;
+  sendClick: { at: number } | null = null;
   /** When this copy last wrote what the operator saw (ms), and the message it wrote. */
   chatSeenAt = 0;
   chatSeenMark = "";
@@ -4834,7 +4834,7 @@ export default class Console extends View {
     const text = sentText(typed);
     if (!text) return;
     // The press itself, not the reading it may wait for: what the operator does from here on counts.
-    if (!prior) this.sendClick = { at: Date.now(), away: distanceFromEnd(this.chatScroll) };
+    if (!prior) { this.sendClick = { at: Date.now() }; this.chatGestureAt = this.sendClick.at; }
     const host = this.pilotTarget();
     if (!host) {
       this.requestError = "La conversation du Pilote n’est pas encore lue : rien n’est envoyé.";
@@ -4959,15 +4959,13 @@ export default class Console extends View {
             if (this.part === "pilot-chat") {
               // Shown at once as a pending bubble, until a reading gives it back; then read at once.
               this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
-              // The operator's own bubble comes on screen, unless they went up to read while it was on its way.
-              const click = this.sendClick;
+              // The operator's own bubble comes on screen, unless they wheeled up while it was on its way and are
+              // still up there (the scroll bar is not heard of: the thread's height changes under it, and a distance
+              // alone does not tell a gesture). Sending is their move: the line of a return no longer takes the thread.
               const away = distanceFromEnd(this.chatScroll);
-              // From where they were at the press, or from the end when a reading sent the thread there since.
-              // (the scroll bar is heard of only by where the thread is, against where the chat last left it).
-              const from = click && this.chatEndAt < click.at ? click.away : this.chatExpected;
-              const wheeled = this.chatWheelUpAt >= (click?.at ?? Date.now()) && this.chatWheelUpAt > this.chatEndAt;
-              const wentUp = wheeled || (away !== undefined && from !== undefined && away > from + AWAY_PX);
-              if (!wentUp) this.toNewest();
+              const up = away === undefined ? this.chatAway > AWAY_PX : away > AT_END_PX;
+              if (!(this.chatWheelUpAt >= (this.sendClick?.at ?? Date.now()) && up)) this.toNewest();
+              this.chatToLine = 0;
               this.pollEvery = 1;
               this.readPilot(cx, true);
             }
@@ -5479,7 +5477,7 @@ export default class Console extends View {
     this.chatAway = exact ?? this.chatAway;
     // Where the handle says: at the end itself (its margin, a few px), or just sent there and not laid out yet. A
     // passage chosen a little above the end is kept. Without it, the wheel's estimate and the button's threshold.
-    return exact === undefined ? this.chatAway <= AWAY_PX : exact <= AT_END_PX || (this.chatExpected === 0 && Date.now() - this.chatEndAt < 300);
+    return exact === undefined ? this.chatAway <= AWAY_PX : exact <= AT_END_PX || (this.chatExpected === 0 && Date.now() - this.chatEndAt < 300 && this.chatGestureAt < this.chatEndAt);
   }
 
   /** The conversation the chat shows, as the key of what the operator saw of it; "" before any reading names one. */
