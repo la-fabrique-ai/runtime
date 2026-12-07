@@ -1,0 +1,6 @@
+# Supply-chain settings (docs/superpowers/specs/2026-12-06-host-rpc-design.md, §6b).
+# No version younger than a week (minutes).
+minimumReleaseAge: 10080
+# A package whose publishing trust dropped since its earlier releases is refused.
+trustPolicy: no-downgrade
+# allowBuilds stays empty: no dependency runs an install script.
