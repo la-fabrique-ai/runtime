@@ -23,6 +23,8 @@ export type TicketRole = (typeof TICKET_ROLES)[number];
 // Les niveaux communs à `claude --effort` et au `model_reasoning_effort` de codex.
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
+// Ceux de chaque outil : le model_reasoning_effort de Codex s'arrête à xhigh.
+export const EFFORTS_OF: Record<AgentKind, readonly Effort[]> = { claude: EFFORTS, codex: ["low", "medium", "high", "xhigh"] };
 
 // `model` null : le modèle par défaut de l'outil ; `effort` null : le sien aussi.
 export type AgentProfile = { agent: AgentKind; model: string | null; effort: Effort | null };
@@ -54,7 +56,9 @@ export function parseProfile(v: unknown, at: string): AgentProfile {
   const model = v.model ?? null;
   if (model !== null && (typeof model !== "string" || !MODEL.test(model))) throw bad("model must be null or a model name such as opus or gpt-6.2-sol");
   const effort = v.effort ?? null;
-  if (effort !== null && !(EFFORTS as readonly unknown[]).includes(effort)) throw bad(`effort must be null or one of ${EFFORTS.join(", ")}`);
+  if (effort !== null && !(EFFORTS_OF[v.agent] as readonly unknown[]).includes(effort)) {
+    throw bad(`effort must be null or, for ${v.agent}, one of ${EFFORTS_OF[v.agent].join(", ")}`);
+  }
   return { agent: v.agent, model: model as string | null, effort: effort as Effort | null };
 }
 

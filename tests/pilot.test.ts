@@ -15,13 +15,23 @@ import { saveHost } from "../cli/lib/laptop/state.ts";
 
 const previousDataHome = process.env.XDG_DATA_HOME;
 let dataHome: string;
+const previousForgeHome = process.env.FORGE_HOME;
+// The Pilot starts only with its tool's credential on the host: a Claude token here.
+const withToken = (home: string) => {
+  mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
+  writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-pilot\n");
+};
 beforeEach(() => {
   dataHome = mkdtempSync(join(tmpdir(), "forge-pilot-data-"));
   process.env.XDG_DATA_HOME = dataHome;
+  process.env.FORGE_HOME = dataHome;
+  withToken(dataHome);
 });
 afterEach(() => {
   if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME;
   else process.env.XDG_DATA_HOME = previousDataHome;
+  if (previousForgeHome === undefined) delete process.env.FORGE_HOME;
+  else process.env.FORGE_HOME = previousForgeHome;
   rmSync(dataHome, { recursive: true, force: true });
 });
 
@@ -114,6 +124,7 @@ function withProject(fn: () => Promise<void>): () => Promise<void> {
     process.env.XDG_CONFIG_HOME = home;
     process.env.FORGE_HOME = home;
     process.env.FORGE_MIRRORS = join(home, "mirrors");
+    withToken(home);
     try {
       await fn();
     } finally {

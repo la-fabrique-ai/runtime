@@ -13,12 +13,13 @@ import { ForgeError, type Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
 import { isAgentKind, type AgentKind } from "../agent.ts";
 import {
-  applyChange, describeProfile, EFFORTS, MODEL, parseProfile, parseTarget, readAgentSettings, ROLES, writeAgentSettings,
+  applyChange, describeProfile, EFFORTS, EFFORTS_OF, MODEL, parseProfile, parseTarget, readAgentSettings, ROLES, writeAgentSettings,
   type AgentProfile, type AgentSettings, type Effort,
 } from "../agent-settings.ts";
 import { AGENT_PROFILE_KEY } from "../hc-session.ts";
 import { execAsAgentArgv, listInstances } from "../incus.ts";
 import { CONTROL } from "../project.ts";
+import { MISSION_KEY } from "../api/missions.ts";
 import { hostHasCredential } from "./provision.ts";
 import { hostLine } from "../laptop/host-line.ts";
 import { selectHost } from "../laptop/state.ts";
@@ -48,7 +49,7 @@ async function codexModels(ctx: Context): Promise<{ name: string; efforts: Effor
     return models.flatMap((m) => {
       if (typeof m?.slug !== "string" || !MODEL.test(m.slug) || m.visibility !== "list") return [];
       const efforts = Array.isArray(m.supported_reasoning_levels)
-        ? m.supported_reasoning_levels.map((l: { effort?: unknown }) => l?.effort).filter((e: unknown): e is Effort => (EFFORTS as readonly unknown[]).includes(e))
+        ? m.supported_reasoning_levels.map((l: { effort?: unknown }) => l?.effort).filter((e: unknown): e is Effort => (EFFORTS_OF.codex as readonly unknown[]).includes(e))
         : [];
       return [{ name: m.slug, efforts }];
     });
@@ -62,7 +63,9 @@ export async function agentsRead(ctx: Context, withModels: boolean): Promise<Age
   const running: Record<string, AgentProfile> = {};
   for (const i of await listInstances(ctx)) {
     const raw = i.config[AGENT_PROFILE_KEY];
-    if (!raw) continue;
+    // La clé reste après la fin d'une session : un exécuteur ne tourne que
+    // tant qu'il tient une mission, le contrôle tant qu'il est démarré.
+    if (!raw || i.status !== "Running" || (i.name !== CONTROL && !i.config[MISSION_KEY])) continue;
     try {
       running[i.name] = parseProfile(JSON.parse(raw), i.name);
     } catch {
@@ -122,7 +125,9 @@ export async function cmdAgents(ctx: Context, args: string[], opts: AgentsOption
   if (sub === "set") {
     if (!isAgentKind(tool) || rest.length > 0) throw new UsageError(USAGE);
     if (opts.model !== undefined && !MODEL.test(opts.model)) throw new UsageError(`${opts.model} is not a model name such as opus or gpt-6.2-sol`);
-    if (opts.effort !== undefined && !(EFFORTS as readonly string[]).includes(opts.effort)) throw new UsageError(`--effort is one of ${EFFORTS.join(", ")}`);
+    if (opts.effort !== undefined && !(EFFORTS_OF[tool] as readonly string[]).includes(opts.effort)) {
+      throw new UsageError(`--effort for ${tool} is one of ${EFFORTS_OF[tool].join(", ")}`);
+    }
     profile = { agent: tool, model: opts.model ?? null, effort: (opts.effort as Effort | undefined) ?? null };
   } else if (tool !== undefined) {
     throw new UsageError(USAGE);

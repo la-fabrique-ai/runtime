@@ -1,8 +1,8 @@
----
-# OpenAI's Codex CLI, for the containers whose project says "agent": "codex"
-# (cli/lib/agent.ts). Like Claude Code, a root-owned binary the agent cannot
-# modify; forge-agent picks one or the other from /etc/forge/agent.
+# OpenAI's Codex CLI, at the pinned version (defaults/main.yml), for the
+# sessions forge agents sets to codex (cli/lib/agent-settings.ts). Like Claude
+# Code, a root-owned binary the agent cannot modify; forge-agent picks one or
+# the other from its --forge-agent option.
 - name: Install the Codex CLI
   ansible.builtin.command:
-    cmd: npm install -g @openai/codex
+    cmd: "npm install -g @openai/codex@{{ forge_image_codex_version }}"
     creates: /usr/bin/codex

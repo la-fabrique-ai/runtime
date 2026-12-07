@@ -96,6 +96,9 @@ beforeEach(() => {
   process.env.XDG_DATA_HOME = join(home, "data");
   process.env.FORGE_WORKSPACES = join(home, "workspaces");
   process.env.FORGE_MIRRORS = join(home, "mirrors");
+  // A mission starts only with its tool's credential on the host: a Claude token here.
+  mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
+  writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-123\n");
   fake = FakeIncus.withRuntime();
   for (const name of [CONTROL, E1, E2]) fake.addInstance("agent-forge", name, { status: "Running" });
   sessions = {};
@@ -202,6 +205,25 @@ test("a ticket set to Codex: its mission runs codex with its model; without a Co
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
   const run = joined().find((c) => c.includes("hc run"))!;
   assert.ok(run.includes("--forge-agent codex --forge-model gpt-6.2-sol --permission-mode bypassPermissions"), run);
+});
+
+test("strict executors: a Codex mission is refused until the allowlist reaches Codex's hosts", async (t) => {
+  const xdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(home, ".config");
+  cfg.project!.executors.strict = true;
+  t.after(() => {
+    cfg.project!.executors.strict = false;
+    if (xdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = xdg;
+  });
+  writeAgentSettings(applyChange(defaultSettings(), parseTarget("dev"), { agent: "codex", model: null, effort: null }), agentSettingsPath());
+  writeFileSync(join(home, ".config", "agent-forge", "codex-auth.json"), JSON.stringify({ tokens: { access_token: "a".repeat(30) } }));
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+  assert.match((refused as { error: string }).error, /chatgpt\.com, auth\.openai\.com/);
+  assert.ok(!joined().some((c) => c.includes("hc run")));
+  writeFileSync(join(home, ".config", "agent-forge", "egress-allowlist"), "api.anthropic.com\nchatgpt.com\n.openai.com\n");
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
 });
 
 // Le défaut de la recette R1 : la session démarrait dans un dossier que le

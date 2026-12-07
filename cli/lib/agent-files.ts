@@ -66,8 +66,9 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
     pushText(ctx, m.name, "/home/aiuser/.claude/settings.json", settingsFor(m), { uid: 0, gid: 0, mode: "644" }));
   // Ceux de Codex, à aiuser : Codex peut y écrire (une confiance accordée en
   // séance), forge les réécrit à chaque converge.
+  // Codex le réécrit en séance : qu'il diffère ne dit pas que les instructions
+  // ont changé, il n'entre pas dans instructionsChanged.
   const config = codexConfig(trusted);
-  const configChanged = (await pullText(ctx, m.name, CODEX_CONFIG)) !== config;
   await mustSucceed("push Codex settings", pushText(ctx, m.name, CODEX_CONFIG, config, { uid: 1001, gid: 1001, mode: "600" }));
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
@@ -77,7 +78,7 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   await ctx.exec(incus("exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR));
   const kitChanged = await installReferenceKit(ctx, m);
   const codexKitChanged = await installReferenceKit(ctx, { ...m, agent: "codex" });
-  return { instructionsChanged: before !== text || codexBefore !== codexText || envChanged || kitChanged || codexKitChanged || configChanged };
+  return { instructionsChanged: before !== text || codexBefore !== codexText || envChanged || kitChanged || codexKitChanged };
 }
 
 // Ce que Codex doit savoir de plus que Claude Code en lisant container/CLAUDE.md.

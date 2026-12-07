@@ -22,7 +22,10 @@ export function handedOutSecrets(_ctx: Context): string[] {
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
   }
-  // La connexion Codex : ses jetons et sa clé d'API, les longues chaînes du auth.json.
+  // La connexion Codex : ses jetons et sa clé d'API. Seulement ceux de la copie
+  // de l'hôte, lue au démarrage du service : un container qui a rafraîchi les
+  // siens en détient d'autres, que ce filtre ne connaît pas. La frontière reste
+  // le container ; ce filtre arrête la copie la plus probable, pas toutes.
   try {
     secrets.push(...codexSecrets(JSON.parse(readFileSync(requireCodexAuth(), "utf8"))));
   } catch (e) {
@@ -31,12 +34,14 @@ export function handedOutSecrets(_ctx: Context): string[] {
   return secrets;
 }
 
-const CODEX_SECRET_MIN = 20;
+// Les champs du auth.json de `codex login` qui sont des secrets : la clé d'API
+// et les jetons. L'identifiant du compte et l'heure du dernier rafraîchissement
+// n'en sont pas.
 export function codexSecrets(v: unknown): string[] {
-  if (typeof v === "string") return v.length >= CODEX_SECRET_MIN && !/\s/.test(v) ? [v] : [];
-  if (Array.isArray(v)) return v.flatMap(codexSecrets);
-  if (typeof v === "object" && v !== null) return Object.values(v).flatMap(codexSecrets);
-  return [];
+  const a = (typeof v === "object" && v !== null ? v : {}) as { OPENAI_API_KEY?: unknown; tokens?: Record<string, unknown> | null };
+  const tokens = typeof a.tokens === "object" && a.tokens !== null ? a.tokens : {};
+  return [a.OPENAI_API_KEY, tokens.id_token, tokens.access_token, tokens.refresh_token]
+    .filter((s): s is string => typeof s === "string" && s.length > 0);
 }
 
 export async function cmdApi(ctx: Context, sub: string | undefined): Promise<number> {

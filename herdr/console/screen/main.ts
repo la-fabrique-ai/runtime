@@ -1898,6 +1898,8 @@ function isReply(value: unknown): boolean {
 // ---- the agents' settings (forge agents) ---------------------------------------
 export const TOOL_NAMES: Record<AgentProfile["agent"], string> = { claude: "Claude Code", codex: "Codex" };
 export const AGENT_EFFORTS: AgentEffort[] = ["low", "medium", "high", "xhigh", "max"];
+/** Each tool's efforts: Codex's model_reasoning_effort stops at xhigh. */
+const EFFORTS_OF: Record<AgentProfile["agent"], AgentEffort[]> = { claude: AGENT_EFFORTS, codex: ["low", "medium", "high", "xhigh"] };
 const EFFORT_NAMES: Record<AgentEffort, string> = { low: "bas", medium: "moyen", high: "haut", xhigh: "très haut", max: "max" };
 export const ROLE_NAMES: Record<AgentRole, string> = { pilot: "Pilote", dev: "Développement", qa: "QA" };
 
@@ -1915,7 +1917,8 @@ export function modelChoices(view: AgentsView, p: AgentProfile): string[] {
 /** The efforts a profile may take: those its model supports when the list knows it, else all. */
 export function effortChoices(view: AgentsView, p: AgentProfile): AgentEffort[] {
   const known = p.model ? view.models?.[p.agent]?.find((m) => m.name === p.model) : undefined;
-  return known && known.efforts.length > 0 ? AGENT_EFFORTS.filter((e) => known.efforts.includes(e)) : AGENT_EFFORTS;
+  const tool = EFFORTS_OF[p.agent];
+  return known && known.efforts.length > 0 ? tool.filter((e) => known.efforts.includes(e)) : tool;
 }
 
 /**
@@ -1923,7 +1926,10 @@ export function effortChoices(view: AgentsView, p: AgentProfile): AgentEffort[] 
  * effort it does not support.
  */
 export function nextProfile(view: AgentsView, p: AgentProfile, change: { agent: AgentProfile["agent"] } | { model: string | null } | { effort: AgentEffort | null }): AgentProfile {
-  if ("agent" in change) return change.agent === p.agent ? p : { agent: change.agent, model: null, effort: p.effort };
+  if ("agent" in change) {
+    if (change.agent === p.agent) return p;
+    return { agent: change.agent, model: null, effort: p.effort && EFFORTS_OF[change.agent].includes(p.effort) ? p.effort : null };
+  }
   if ("model" in change) {
     const next = { ...p, model: change.model };
     return next.effort && !effortChoices(view, next).includes(next.effort) ? { ...next, effort: null } : next;
@@ -5318,7 +5324,7 @@ export default class Console extends View {
     if (inherited) tools.push(this.agentChip(`agents-${id}-role`, `Comme le rôle (${TOOL_NAMES[inherited.agent]})`, profile === undefined, set(null)));
     for (const tool of ["claude", "codex"] as const) {
       const can = view.credentials[tool];
-      const next = profile ? nextProfile(view, profile, { agent: tool }) : { agent: tool, model: inherited?.agent === tool ? inherited.model : null, effort: inherited?.effort ?? null };
+      const next = profile ? nextProfile(view, profile, { agent: tool }) : { agent: tool, model: inherited?.agent === tool ? inherited.model : null, effort: inherited?.effort && EFFORTS_OF[tool].includes(inherited.effort) ? inherited.effort : null };
       tools.push(this.agentChip(`agents-${id}-${tool}`, TOOL_NAMES[tool], profile?.agent === tool, can ? set(next) : undefined,
         can ? undefined : tool === "codex" ? "Pas de connexion Codex sur l’hôte : forge add codex" : "Pas de token Claude sur l’hôte : forge add claude"));
     }

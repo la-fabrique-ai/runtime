@@ -115,7 +115,7 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   return withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
     const profile = resolveProfile(readAgentSettings(), "pilot");
-    if (profile.agent === "codex") requireAgentCredential("codex");
+    requireAgentCredential(profile.agent);
     await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
     return "started";
   }, budget === undefined);

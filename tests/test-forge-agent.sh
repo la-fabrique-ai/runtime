@@ -43,8 +43,8 @@ fi
 
 rc=0
 out=$(PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a 2>&1) || rc=$?
-if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge install' || printf '%s' "$out" | grep -q 'tok-123'; then
-  echo "FAIL: sans token, le lanceur doit refuser en nommant forge install (rc=$rc)"
+if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add claude' || printf '%s' "$out" | grep -q 'tok-123'; then
+  echo "FAIL: sans token, le lanceur doit refuser en nommant forge add claude (rc=$rc)"
   FAIL=1
 fi
 
