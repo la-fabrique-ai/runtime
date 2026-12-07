@@ -132,7 +132,7 @@ forge user):
 | `connector` | the ticket base, or the adapter of another ticket manager, failed |
 | `control-unreachable` | the control container or the orchestrator does not answer |
 | `timeout` | the verb's budget ran out on the host |
-| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each, plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
+| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each; `pilot-agent-credential` (the Pilot's tool has no login on the host, the message names the `forge add` to run) and `pilot-agent-settings` (the agents' settings cannot be read), where the Pilot's session cannot start; plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
 | `internal` | a bug |
 
 A verb lists which of these it can return.

@@ -29,6 +29,11 @@ const PILOT_SEND: readonly ErrorCode[] = [
 // Le Pilote qui ne reçoit pas l'avis d'un brief ou d'un ticket : la session absente,
 // devant un dialogue, ou injoignable.
 const PILOT_NOTICE: readonly ErrorCode[] = ["pilot-session-absent", "pilot-session-blocked", "pilot-session-unavailable"];
+// La session du Pilote qui ne peut pas démarrer, avant rien de lancé.
+const PILOT_AGENT: readonly ErrorCode[] = ["pilot-agent-credential", "pilot-agent-settings"];
+// L'id d'une conversation du Pilote, celui d'isConversationId (cli/lib/pilot-transcript.ts) :
+// un UUID (Claude Code, Codex) ou une session OpenCode.
+const conversation = z.string().regex(/^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|ses_[\dA-Za-z]{26})$/i, "a session UUID, or an OpenCode session such as ses_…");
 
 export type VerbSpec = {
   kind: "read" | "write";
@@ -73,13 +78,13 @@ export const VERBS = {
   "pilot.messages": read(30_000, z.strictObject({}), r.pilotMessagesResult, [...CONTROL, "pilot-session-unverified"]),
   "pilot.send": write(300_000, z.strictObject({
     text: z.string().refine((s) => { const n = [...s].length; return n >= 1 && n <= 4096; }, "1 to 4096 characters"),
-    conversation: z.uuid().optional(),
+    conversation: conversation.optional(),
   }), r.pilotSendResult, [...PILOT_SEND, "pilot-send-unconfirmed"]),
   "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional() }), r.pilotStartResult,
-    [...CONTROL, ...PILOT_NOTICE, "pilot-start-unconfirmed"]),
+    [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
   "pilot.open": {
     ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,
-      [...CONTROL, "not-found", "refused", ...PILOT_NOTICE, "pilot-open-unconfirmed"]),
+      [...CONTROL, "not-found", "refused", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
 } satisfies Record<string, VerbSpec>;

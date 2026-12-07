@@ -17,6 +17,9 @@ export const ERROR_CODES = [
   "pilot-busy", "pilot-lock-error", "pilot-send-timeout", "pilot-session-absent", "pilot-session-blocked",
   "pilot-session-unavailable",
   "pilot-session-unverified",
+  // La session du Pilote ne démarre pas, rien n'est lancé : l'outil choisi n'a pas son
+  // login sur l'hôte (forge add …), ou les réglages des agents sont illisibles.
+  "pilot-agent-credential", "pilot-agent-settings",
   // Un geste du Pilote dont l'issue est inconnue, un code par geste : le client relit et
   // ne renvoie pas.
   "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed",

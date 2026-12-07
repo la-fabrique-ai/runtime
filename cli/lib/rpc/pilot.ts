@@ -6,7 +6,7 @@ import { isBriefPath, isSetName } from "../briefs.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { SessionStartUnconfirmed, sessionInfo } from "../hc-session.ts";
 import { execAsAgentArgv, instanceStatus } from "../incus.ts";
-import { ensurePilot, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../pilot.ts";
+import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../pilot.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../pilot-conversation.ts";
 import { hostUptimeMs } from "../pilot-deadline.ts";
 import type { PilotSendRefusal } from "../pilot-diagnostics.ts";
@@ -104,13 +104,17 @@ async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig
   }
 }
 
-// La session du Pilote, sondée ou lancée : un délai écoulé est `timeout`, une session
-// que l'on ne peut pas vérifier `control-unreachable`.
+// La session du Pilote, sondée ou lancée : un délai écoulé est `timeout`, un outil sans
+// login ou des réglages illisibles leur code, une session que l'on ne peut pas vérifier
+// `control-unreachable`.
 async function probe<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {
     if (e instanceof RpcError || e instanceof SessionStartUnconfirmed || !(e instanceof ForgeError)) throw e;
+    // Ce que l'humain répare : le login de l'outil (le message garde la commande), les réglages.
+    if (e instanceof PilotAgentCredential) throw new RpcError("pilot-agent-credential", e.message);
+    if (e instanceof PilotAgentSettings) throw new RpcError("pilot-agent-settings", e.message);
     throw new RpcError(e instanceof PilotDeadlineExpired ? "timeout" : "control-unreachable", e.message);
   }
 }

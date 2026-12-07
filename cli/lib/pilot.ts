@@ -36,6 +36,11 @@ export class PilotRefusal extends ForgeError {
   }
 }
 
+// La session du Pilote ne peut pas démarrer, rien n'est lancé : son outil n'a pas de
+// login sur l'hôte, ou les réglages des agents sont illisibles (le protocole les code).
+export class PilotAgentCredential extends ForgeError {}
+export class PilotAgentSettings extends ForgeError {}
+
 // Le délai de démarrage du Pilote écoulé : `timeout` pour le protocole.
 export class PilotDeadlineExpired extends ForgeError {
   constructor() {
@@ -126,8 +131,17 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   budget?.remaining();
   return withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
-    const profile = resolveProfile(readAgentSettings(), "pilot");
-    requireAgentCredential(profile.agent);
+    let profile;
+    try {
+      profile = resolveProfile(readAgentSettings(), "pilot");
+    } catch (e) {
+      throw e instanceof ForgeError ? new PilotAgentSettings(e.message) : e;
+    }
+    try {
+      requireAgentCredential(profile.agent);
+    } catch (e) {
+      throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
+    }
     await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
     return "started";
   }, budget === undefined);

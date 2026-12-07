@@ -259,3 +259,16 @@ test("pilot.open: one warning code per case, an empty mirror, a LFS fetch left s
   // Sans base de repli, learnBase rend null, que refreshOriginMirror dit vide (comme avant).
   assert.equal((await code([{ match: "ls-remote --symref", code: 2, stderr: "no route\n" }]))[0], "pilot-mirror-base");
 });
+test("pilot.start: the Pilot's tool without its login, or unreadable agent settings, says what to repair", async () => {
+  const settings = join(home, "agent-forge", "agents.json");
+  writeFileSync(settings, JSON.stringify({ version: 1, roles: { pilot: { agent: "codex", model: null, effort: null } } }));
+  const login = await rpc(pilotDown(), { v: 1, verb: "pilot.start" });
+  assert.equal(login.error?.code, "pilot-agent-credential", JSON.stringify(login));
+  assert.match(login.error.message, /forge add codex/);
+  writeFileSync(settings, "{ not json");
+  assert.equal((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).error?.code, "pilot-agent-settings");
+});
+test("pilot.send takes an OpenCode session as its conversation", async () => {
+  const a = await rpc(pilotUp(), { v: 1, verb: "pilot.send", params: { text: "Bonjour", conversation: "ses_0123456789abcdefghijABCDEF" } });
+  assert.equal(a.error?.code, "pilot-conversation-changed", JSON.stringify(a));
+});
