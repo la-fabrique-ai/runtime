@@ -5,7 +5,7 @@ import { VERBS } from "../cli/lib/protocol/verbs.ts";
 import { answerLine, type RpcDeps } from "../cli/lib/rpc/server.ts";
 import { HANDLERS } from "../cli/lib/rpc/handlers.ts";
 import type { ProjectConfig } from "../cli/lib/project-config.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeIncus } from "./lib/fake-incus.ts";
@@ -165,4 +165,81 @@ test("each write verb sends its op", async () => {
   assert.equal(await sent("ticket.cancel", { id: "T-1" }), "cancel");
   assert.equal(await sent("ticket.retry", { id: "T-1" }), "retry");
   assert.equal(await sent("request.answer", { id: "T-1", request: 2, text: "x" }), "answer");
+});
+
+// Le Pilote du faux contrôle : une session au repos, l'id de sa conversation et
+// son transcript ; `send` dit ce que répond hc send.
+const CONV = "00000000-0000-4000-8000-000000000001";
+const IDLE = '{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"status":{"state":"idle"}}';
+const SAID = [{ who: "human", at: "2026-12-07T09:00:00.000Z", text: "Bonjour" }];
+const pilotRules = (send: ExecRule = { match: " hc send", stdout: '{"turn":1}' }, more: ExecRule[] = []): ExecRule[] => [
+  ...more,
+  { match: "-- hc get agent", stdout: IDLE },
+  { match: "sessionId(Number", stdout: JSON.stringify(CONV) },
+  { match: "readPilotTranscript(Number", stdout: JSON.stringify({ current: true, conversation: CONV, truncated: false, messages: SAID }) },
+  { match: "forge-team ticket T-1 --json", stdout: '{"preparation":null}' },
+  { match: "forge-team ticket T-404 --json", code: 1, stdout: '{"ok":false,"error":"ticket not found: T-404","code":"not-found"}\n' },
+  send,
+];
+const pilotUp = (send?: ExecRule, more?: ExecRule[]) => project(inControl(), pilotRules(send, more));
+// Aucune session jusqu'à `hc run`, au repos ensuite.
+const pilotDown = (send?: ExecRule) => {
+  const f = project(inControl(), pilotRules(send, [{ match: "-- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }]));
+  const inner = f.ctx.exec;
+  let started = false;
+  f.ctx.exec = async (argv, opts) => {
+    const l = argv.join(" ");
+    if (l.includes("-- hc run ")) started = true;
+    if (started && l.includes("-- hc get agent")) {
+      f.ctx.calls.push(argv);
+      return { code: 0, stdout: IDLE, stderr: "" };
+    }
+    return inner(argv, opts);
+  };
+  return f;
+};
+const typed = (f: { ctx: ReturnType<typeof fakeContext> }) => f.ctx.calls.filter((argv) => argv.includes("send"));
+const UNCONFIRMED: ExecRule = { match: " hc send", stdout: "invalid" };
+const CLONE_FAILS: ExecRule = { match: "checkout --detach origin/HEAD", code: 1, stderr: "fatal: no origin/HEAD\n" };
+
+test("pilot.messages: the conversation; a stopped control is control-unreachable", async () => {
+  const ok = await rpc(pilotUp(), { v: 1, verb: "pilot.messages" });
+  assert.deepEqual(ok.data, { session: "idle", conversation: CONV, accepts: true, truncated: false, messages: SAID });
+  assert.equal((await rpc(project(stoppedControl()), { v: 1, verb: "pilot.messages" })).error.code, "control-unreachable");
+});
+test("pilot.send: a message is typed in the session; a command is refused before anything is sent", async () => {
+  const f = pilotUp();
+  assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.send", params: { text: "Shorter, please." } })).data, {});
+  assert.equal(typed(f).at(-1)!.at(-1), "Shorter, please.");
+  const g = pilotUp();
+  assert.equal((await rpc(g, { v: 1, verb: "pilot.send", params: { text: "/clear" } })).error.code, "pilot-message-command");
+  assert.deepEqual(typed(g), [], "nothing reached hc");
+});
+test("pilot.start: running when a session is there, started otherwise", async () => {
+  assert.deepEqual((await rpc(pilotUp(), { v: 1, verb: "pilot.start" })).data, { running: true });
+  assert.deepEqual((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).data, { running: false });
+});
+test("pilot.open: the ticket is told to the Pilot; an unknown ticket is not-found", async () => {
+  const f = pilotUp();
+  assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } })).data, {});
+  assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+  const g = pilotUp();
+  assert.equal((await rpc(g, { v: 1, verb: "pilot.open", params: { id: "T-404" } })).error.code, "not-found");
+  assert.deepEqual(typed(g), [], "nothing typed");
+});
+test("an outcome in doubt names the gesture: pilot-send-unconfirmed, pilot-start-unconfirmed", async () => {
+  assert.equal((await rpc(pilotUp(UNCONFIRMED), { v: 1, verb: "pilot.send", params: { text: "Bonjour" } })).error.code, "pilot-send-unconfirmed");
+  const brief = await rpc(pilotDown(UNCONFIRMED), { v: 1, verb: "pilot.start", params: { brief: "shop/story.md" } });
+  assert.equal(brief.error.code, "pilot-start-unconfirmed");
+  assert.match(brief.error.message, /brief/i);
+});
+test("a Pilot clone left behind is a warning in the data, for pilot.open and ticket.prepare, never on stderr", async () => {
+  const open = pilotUp(undefined, [CLONE_FAILS]);
+  const a = await rpc(open, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+  assert.equal(a.data.warnings[0].code, "pilot-clone-stale", JSON.stringify(a));
+  assert.deepEqual(open.ctx.err_lines, []);
+  const prep = project(inControl({ human: { ok: true, already: false, phase: "interview", wake: false } }), [CLONE_FAILS]);
+  const b = await rpc(prep, { v: 1, verb: "ticket.prepare", params: { id: "T-1" } });
+  assert.equal(b.data.warnings[0].code, "pilot-clone-stale", JSON.stringify(b));
+  assert.deepEqual(prep.ctx.err_lines, []);
 });

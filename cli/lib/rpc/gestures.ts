@@ -4,7 +4,6 @@
 // session du Pilote lancée si elle est morte (ses clones d'abord), puis la ligne fixe
 // qui le réveille, le ticket seul (décision 90).
 import type { Context } from "../context.ts";
-import { refreshPilotClones } from "../commands/pilot.ts";
 import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
 import { ensurePilot } from "../pilot.ts";
 import { printableText } from "../printable.ts";
@@ -14,6 +13,7 @@ import { RpcError, type Warning } from "../protocol/envelope.ts";
 import type { Result } from "../protocol/verbs.ts";
 import { isTicketId } from "../tickets/model.ts";
 import { humanCall } from "./control.ts";
+import { refreshPilotClones, warningsTo } from "./pilot.ts";
 
 // Les gestes d'un écran sur un ticket, tels que le canal réservé les nomme. `new`,
 // `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
@@ -43,16 +43,18 @@ export async function gesture(
   // La réponse de `new` porte l'id du ticket créé.
   const id = op === "new" ? reply.ticket : fields.id;
   if (!isTicketId(id)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
-  if (op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-  let pilot: "told" | "started" | "not told" | null = null;
   const warnings: Warning[] = [];
+  // Un clone du Pilote resté en arrière : un avertissement, jamais une ligne sur stderr.
+  const quiet = warningsTo(ctx, "pilot-clone-stale", (w) => warnings.push(w));
+  if (op === "prepare") await refreshPilotClones(quiet, Object.keys(p.repositories));
+  let pilot: "told" | "started" | "not told" | null = null;
   if (reply.wake === true && opts.tell !== false) {
     // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
     // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
     try {
       let started = false;
       if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-        if (op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
+        if (op !== "prepare") await refreshPilotClones(quiet, Object.keys(p.repositories));
         await ensurePilot(ctx);
         started = true;
       }

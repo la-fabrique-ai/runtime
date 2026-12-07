@@ -1,18 +1,17 @@
-// Verbe → handler. Les tâches suivantes du plan remplacent chaque bouchon par la
-// fonction d'aujourd'hui, déplacée derrière la table.
-import { PROTOCOL, RpcError } from "../protocol/envelope.ts";
-import { VERBS, type VerbName } from "../protocol/verbs.ts";
-import type { Handler, Handlers } from "./server.ts";
+// Verbe → handler : chacun, la fonction d'aujourd'hui déplacée derrière la table.
+import { PROTOCOL } from "../protocol/envelope.ts";
+import { hostUptimeMs } from "../pilot-deadline.ts";
+import { VERBS } from "../protocol/verbs.ts";
+import type { Handlers } from "./server.ts";
 import { actionsOf } from "./actions.ts";
 import { readBrief, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
 import { gesture } from "./gestures.ts";
+import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
 
 // Ce que rend hello : ni projet ni état, seulement ce que ce forge sait de lui-même.
 export const helloData = (commit: string | null) => ({ protocol: PROTOCOL as 1, commit, verbs: Object.keys(VERBS) });
 
-const stub = <V extends VerbName>(verb: V): Handler<V> => async () => {
-  throw new RpcError("internal", `${verb} is not implemented yet`);
-};
+const expiresAt = (deadline: number) => hostUptimeMs() + (deadline - Date.now()) - 5_000;
 
 export const HANDLERS: Handlers = {
   // Le serveur répond à hello lui-même, avec le commit de la release, sans projet.
@@ -36,8 +35,10 @@ export const HANDLERS: Handlers = {
   "ticket.cancel": (ctx, p, params, by) => gesture(ctx, p, "cancel", params, by),
   "ticket.retry": (ctx, p, params, by) => gesture(ctx, p, "retry", params, by),
   "request.answer": (ctx, p, params, by) => gesture(ctx, p, "answer", params, by),
-  "pilot.messages": stub("pilot.messages"),
-  "pilot.send": stub("pilot.send"),
-  "pilot.start": stub("pilot.start"),
-  "pilot.open": stub("pilot.open"),
+  // Le Pilote : son délai sur l'horloge de l'hôte, 5 s avant la fin du budget, pour
+  // que la réponse parte avant le timeout du serveur.
+  "pilot.messages": (ctx) => pilotMessages(ctx),
+  "pilot.send": (ctx, _p, params, _by, deadline) => pilotSend(ctx, params, expiresAt(deadline)),
+  "pilot.start": (ctx, p, params, _by, deadline) => pilotStart(ctx, p, params, expiresAt(deadline)),
+  "pilot.open": (ctx, p, params, _by, deadline) => pilotOpen(ctx, p, params, expiresAt(deadline)),
 };

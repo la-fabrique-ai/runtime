@@ -26,6 +26,9 @@ const PILOT_SEND: readonly ErrorCode[] = [
   "pilot-busy", "pilot-lock-error", "pilot-send-timeout", "pilot-session-absent", "pilot-session-blocked",
   "pilot-session-unavailable",
 ];
+// Le Pilote qui ne reçoit pas l'avis d'un brief ou d'un ticket : la session absente,
+// devant un dialogue, ou injoignable.
+const PILOT_NOTICE: readonly ErrorCode[] = ["pilot-session-absent", "pilot-session-blocked", "pilot-session-unavailable"];
 
 export type VerbSpec = {
   kind: "read" | "write";
@@ -71,11 +74,12 @@ export const VERBS = {
   "pilot.send": write(300_000, z.strictObject({
     text: z.string().refine((s) => { const n = [...s].length; return n >= 1 && n <= 4096; }, "1 to 4096 characters"),
     conversation: z.uuid().optional(),
-  }), r.pilotSendResult, PILOT_SEND),
-  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional() }), r.pilotStartResult, CONTROL),
+  }), r.pilotSendResult, [...PILOT_SEND, "pilot-send-unconfirmed"]),
+  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional() }), r.pilotStartResult,
+    [...CONTROL, ...PILOT_NOTICE, "pilot-start-unconfirmed"]),
   "pilot.open": {
     ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,
-      [...CONTROL, "not-found", "refused", "pilot-open-unconfirmed"]),
+      [...CONTROL, "not-found", "refused", ...PILOT_NOTICE, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
 } satisfies Record<string, VerbSpec>;

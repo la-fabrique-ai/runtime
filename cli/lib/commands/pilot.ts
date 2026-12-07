@@ -1,25 +1,19 @@
 // The human opens a ticket, starts a first meeting or sends a chat message.
 // Only opening a ticket forwards the SSH agent to refresh the origin mirrors.
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import { isBriefPath, isSetName } from "../briefs.ts";
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { loadConfig } from "../config.ts";
-import { execAsAgentArgv } from "../incus.ts";
 import { remoteAttach, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
 import { configPath } from "../paths.ts";
-import { SessionStartUnconfirmed } from "../hc-session.ts";
-import { ensurePilot, pilotRunning, PilotRefusal, tellPilot } from "../pilot.ts";
+import { PilotRefusal } from "../pilot.ts";
 import { hostPilotDeadline, hostUptimeMs, pilotHostUnreachable, PILOT_CLOCK_FAILURE, remotePilotEnv } from "../pilot-deadline.ts";
 import { pilotSendRefusal } from "../pilot-diagnostics.ts";
-import { printableText } from "../printable.ts";
-import { isConversationId, isConversationText } from "../pilot-transcript.ts";
-import type { ProjectConfig } from "../project-config.ts";
-import { CONTROL } from "../project.ts";
-import { cloneDir } from "../project-provision.ts";
+import { isConversationId } from "../pilot-transcript.ts";
+import { RpcError } from "../protocol/envelope.ts";
+import { checkPilotMessage, isBriefName, openPilot, pilotSend } from "../rpc/pilot.ts";
 import { isTicketId } from "../tickets/model.ts";
-import { refreshOriginMirror } from "./team.ts";
 
 const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
 // Le code d'un forge pilot sans ticket quand une session tourne déjà : la
@@ -33,13 +27,9 @@ const freshArgs = (opts: PilotOptions): string[] =>
 
 // Un brief nommé par forge init : <jeu>/<chemin>, vérifié avant d'être tapé.
 function briefArg(brief: string): string {
-  const slash = brief.indexOf("/");
-  if (slash < 0 || !isSetName(brief.slice(0, slash)) || !isBriefPath(brief.slice(slash + 1))) {
-    throw new ForgeError(`${brief} is not a brief, such as product/first-brief.md`);
-  }
+  if (!isBriefName(brief)) throw new ForgeError(`${brief} is not a brief, such as product/first-brief.md`);
   return brief;
 }
-const TICKET_MS = 15_000;
 
 function ticketArg(args: string[]): string {
   const [id, ...rest] = args;
@@ -88,13 +78,7 @@ export async function cmdPilotSend(ctx: Context, side: "host" | "laptop", alias?
     }
     input = Buffer.concat(chunks).toString("utf8");
   }
-  const trimmed = input.trimStart();
-  if ([...input].length > 4096) throw new PilotRefusal("pilot_message_too_long");
-  if (printableText(input) !== input) throw new PilotRefusal("pilot_message_control");
-  if (!trimmed) throw new PilotRefusal("pilot_message_empty");
-  if (/^[!/]/u.test(trimmed)) throw new PilotRefusal("pilot_message_command");
-  if (trimmed.startsWith("[forge] ")) throw new PilotRefusal("pilot_message_reserved");
-  if (!isConversationText(input)) throw new PilotRefusal("pilot_message_markup");
+  checkPilotMessage(input);
 
   if (side === "laptop") {
     const host = await selectHost(ctx, alias);
@@ -111,65 +95,20 @@ export async function cmdPilotSend(ctx: Context, side: "host" | "laptop", alias?
       return 1;
     }
   } else {
-    let delivery;
+    // pilotSend (cli/lib/rpc/pilot.ts) ; ses refus écrits comme aujourd'hui, `code: phrase`.
     try {
-      const deadline = await hostPilotDeadline(ctx);
-      delivery = await tellPilot(ctx, input, conversation, deadline);
+      await pilotSend(ctx, { text: input, conversation }, await hostPilotDeadline(ctx));
+      return 0;
     } catch (error) {
-      if (!(error instanceof PilotRefusal)) throw error;
-      ctx.err(error.message);
-      return 1;
-    }
-    if (delivery === "told") return 0;
-    if (delivery !== "unconfirmed") {
-      const code = { changed: "pilot_conversation_changed", "not running": "pilot_session_absent", blocked: "pilot_session_blocked", "not told": "pilot_session_unavailable" } as const;
-      ctx.err(new PilotRefusal(code[delivery]).message);
-      return 1;
+      if (!(error instanceof RpcError)) throw error;
+      if (error.code !== "pilot-send-unconfirmed") {
+        ctx.err(`${error.code.replaceAll("-", "_")}: ${error.message}`);
+        return 1;
+      }
     }
   }
   ctx.err("Message delivery unconfirmed. Check the Pilot conversation.");
   return 2;
-}
-
-// Les clones du Pilote restent sinon au commit de leur création : chacun, en
-// aiuser, va chercher son origine (le miroir que l'on vient de rafraîchir) et
-// se place, détaché, sur origin/HEAD. Le Pilote ne commite pas dans ces clones.
-// Un échec est un avertissement : le Pilote lit alors un code plus ancien.
-const CLONE_MS = 60_000;
-export async function refreshPilotClones(ctx: Context, repos: string[]): Promise<void> {
-  for (const repo of repos) {
-    const dir = cloneDir(repo);
-    for (const args of [["fetch", "origin"], ["checkout", "--detach", "origin/HEAD"]]) {
-      const r = await execAsAgentArgv(ctx, CONTROL, ["git", "-C", dir, ...args], { timeoutMs: CLONE_MS });
-      if (r.timedOut || r.code !== 0) {
-        const why = r.timedOut ? `timed out after ${CLONE_MS / 1000} s` : r.stderr.trim().split("\n")[0] || `exit code ${r.code}`;
-        ctx.err(`WARNING: the Pilot's clone ${dir} was not brought up to date (git ${args[0]}: ${why}): it reads older code.`);
-        break;
-      }
-    }
-  }
-}
-
-// Only opening a ticket refreshes the mirrors using the human's SSH agent.
-async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig): Promise<void> {
-  const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id, "--json"], { timeoutMs: TICKET_MS });
-  if (r.timedOut || r.code !== 0) {
-    const why = r.timedOut ? `no answer from the control container in ${TICKET_MS / 1000} s` : r.stderr.trim().split("\n")[0] || `exit code ${r.code}`;
-    throw new ForgeError(`ticket ${id}: ${why}`);
-  }
-  // Décision 84 : un ticket préparé sur un écran, jusqu'à son lancement, ne s'ouvre
-  // pas dans le terminal. Un contrôle d'avant le lot 4 ne dit aucune préparation.
-  let phase: unknown = null;
-  try {
-    phase = (JSON.parse(r.stdout) as { preparation?: { phase?: unknown } | null }).preparation?.phase ?? null;
-  } catch {
-    throw new ForgeError(`ticket ${id}: the control container answered something that is not JSON`);
-  }
-  if (phase !== null && phase !== "launched") {
-    throw new ForgeError(`${id} is prepared on a screen (phase ${typeof phase === "string" ? phase : "unknown"}): the ticket goes on there; ` +
-      "the Pilot's terminal stays open in Herdr App to talk it over");
-  }
-  for (const repo of Object.keys(project.repositories)) await refreshOriginMirror(ctx, project, repo);
 }
 
 export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions): Promise<number> {
@@ -179,41 +118,25 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
   if (expiresAt !== undefined && hostUptimeMs() >= expiresAt) throw new ForgeError("The Pilot startup deadline expired. Try again in a moment.");
   const project = loadConfig(configPath()).project;
   if (project === null) throw new ForgeError(`no project in ${configPath()}: declare it from your machine with forge project.`);
-  const onlyStart = !id && !brief && !opts.fresh;
-  const alreadyRunning = () => {
-    ctx.err("The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.");
-    return PILOT_RUNNING;
-  };
-  if (onlyStart && await pilotRunning(ctx, expiresAt)) return alreadyRunning();
-  if (id) await refreshForTicket(ctx, id, project);
-  await refreshPilotClones(ctx, Object.keys(project.repositories));
-  let session;
+  // openPilot (cli/lib/rpc/pilot.ts) ; ses avertissements sur stderr, ses refus comme
+  // aujourd'hui : une issue inconnue sort en 2, le reste est une ForgeError.
+  let r;
   try {
-    session = await ensurePilot(ctx, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions, expiresAt, confirmRunning: onlyStart });
+    r = await openPilot(ctx, project, { id, brief, fresh: opts.fresh, bypassPermissions: opts.bypassPermissions }, expiresAt,
+      (w) => ctx.err(`WARNING: ${w.message}`));
   } catch (error) {
-    if (!(error instanceof SessionStartUnconfirmed)) throw error;
-    const retry = id ? "opening the ticket again" : "trying again";
-    ctx.err(`The Pilot session may have been replaced. Check its terminal before ${retry}. ${error.message}`);
-    return 2;
-  }
-  if (onlyStart && session === "running") return alreadyRunning();
-  const notice = id ? `[forge] ticket ${id}: the human opens it with you`
-    : brief ? `[forge] brief ${brief}: the human wrote what they want to build; read it and start with them` : undefined;
-  if (notice !== undefined) {
-    let delivery;
-    try {
-      delivery = await tellPilot(ctx, notice, undefined, expiresAt);
-    } catch (error) {
-      if (!(error instanceof PilotRefusal)) throw error;
-      delivery = "not told";
-    }
-    if (delivery !== "told") {
-      if (session === "running" && delivery !== "unconfirmed") throw new ForgeError(`could not confirm the Pilot session to receive the ${id ? "ticket" : "brief"}`);
-      ctx.err(id ? "Ticket opening unconfirmed. Check the Pilot terminal before opening the ticket again."
-        : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
+    if (!(error instanceof RpcError)) throw error;
+    if (error.code === "pilot-open-unconfirmed" || error.code === "pilot-start-unconfirmed") {
+      ctx.err(error.message);
       return 2;
     }
+    throw new ForgeError(error.message);
   }
+  if (r.running) {
+    ctx.err("The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.");
+    return PILOT_RUNNING;
+  }
+  const session = r.session;
   if (session === "started" && opts.bypassPermissions) {
     ctx.err("WARNING: the Pilot runs without permission checks (bypassPermissions) until its next restart; forge pilot --fresh puts it back in auto mode.");
   }

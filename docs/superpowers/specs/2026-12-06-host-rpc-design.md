@@ -132,7 +132,7 @@ forge user):
 | `connector` | the ticket base, or the adapter of another ticket manager, failed |
 | `control-unreachable` | the control container or the orchestrator does not answer |
 | `timeout` | the verb's budget ran out on the host |
-| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each, plus `pilot-open-unconfirmed` |
+| `pilot-*` | the Pilot refusals of `cli/lib/pilot-diagnostics.ts`, one code each, plus `pilot-send-unconfirmed`, `pilot-start-unconfirmed` and `pilot-open-unconfirmed`: the gesture whose outcome is in doubt |
 | `internal` | a bug |
 
 A verb lists which of these it can return.
@@ -142,9 +142,12 @@ A verb lists which of these it can return.
 - `ok: true`: applied. A gesture sent twice answers `ok: true` with
   `data.already: true`, as today: a replay is a success, not a refusal.
 - `usage`, `unknown-verb`, `version`, `phase`, `stale`, `not-found`,
-  `refused` and the `pilot-*` refusals: nothing was written.
+  `refused` and the other `pilot-*` refusals: nothing was written.
 - `timeout`, `connector`, `control-unreachable`, `internal`,
-  `pilot-open-unconfirmed` and any transport failure: the outcome is unknown. The client says so and
+  `pilot-send-unconfirmed`, `pilot-start-unconfirmed` (its message says
+  which: the session may have been replaced, or the brief may not have
+  arrived), `pilot-open-unconfirmed` and any transport failure: the outcome
+  is unknown. The client says so and
   reads the ticket again; it does not retry by itself, except a gesture
   that carries a `gesture` id, which is safe to send again.
 

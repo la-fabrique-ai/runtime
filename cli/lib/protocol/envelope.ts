@@ -16,7 +16,10 @@ export const ERROR_CODES = [
   "pilot-message-reserved", "pilot-message-markup", "pilot-conversation-changed", "pilot-conversation-invalid",
   "pilot-busy", "pilot-lock-error", "pilot-send-timeout", "pilot-session-absent", "pilot-session-blocked",
   "pilot-session-unavailable",
-  "pilot-session-unverified", "pilot-open-unconfirmed",
+  "pilot-session-unverified",
+  // Un geste du Pilote dont l'issue est inconnue, un code par geste : le client relit et
+  // ne renvoie pas.
+  "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
