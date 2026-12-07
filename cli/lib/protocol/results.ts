@@ -63,6 +63,14 @@ export const pilotMessagesResult = z.looseObject({
   messages: z.array(z.looseObject({ who: str, at: str, text: str })),
 });
 
+// Les réglages des agents : la ligne de forge team agents-read, sans `version`.
+export const agentsResult = z.looseObject({
+  settings: z.looseObject({ roles: loose, tickets: loose }),
+  credentials: loose,
+  running: loose,
+  models: loose.optional(),
+});
+
 export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
 export const pilotOpenResult = z.looseObject({ warnings });

@@ -30,7 +30,11 @@ const PILOT_SEND: readonly ErrorCode[] = [
 // devant un dialogue, ou injoignable.
 const PILOT_NOTICE: readonly ErrorCode[] = ["pilot-session-absent", "pilot-session-blocked", "pilot-session-unavailable"];
 // La session du Pilote qui ne peut pas démarrer, avant rien de lancé.
-const PILOT_AGENT: readonly ErrorCode[] = ["pilot-agent-credential", "pilot-agent-settings"];
+const PILOT_AGENT: readonly ErrorCode[] = ["pilot-agent-credential", "agent-settings"];
+// Une cible des réglages des agents : un rôle, un ticket, ou le rôle d'un ticket (parseTarget).
+const agentProfile = z.strictObject({
+  agent: z.enum(["claude", "codex", "opencode"]), model: z.string().min(1).max(100).nullable(), effort: z.string().min(1).max(20).nullable(),
+});
 // L'id d'une conversation du Pilote, celui d'isConversationId (cli/lib/pilot-transcript.ts) :
 // un UUID (Claude Code, Codex) ou une session OpenCode.
 const conversation = z.string().regex(/^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|ses_[\dA-Za-z]{26})$/i, "a session UUID, or an OpenCode session such as ses_…");
@@ -80,13 +84,19 @@ export const VERBS = {
     text: z.string().refine((s) => { const n = [...s].length; return n >= 1 && n <= 4096; }, "1 to 4096 characters"),
     conversation: conversation.optional(),
   }), r.pilotSendResult, [...PILOT_SEND, "pilot-send-unconfirmed"]),
-  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional() }), r.pilotStartResult,
+  // `fresh` : une session neuve même quand une tourne (le « redémarrer le Pilote » de la console).
+  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional(), fresh: z.boolean().optional() }), r.pilotStartResult,
     [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
   "pilot.open": {
     ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,
       [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
+  // Les réglages des agents (la page Agents de la console) : l'outil, le modèle et l'effort
+  // de chaque rôle et ticket. Un réglage s'applique à la session suivante.
+  "agents.read": read(30_000, z.strictObject({ models: z.boolean().optional() }), r.agentsResult, [...CONTROL, "agent-settings"]),
+  "agents.write": write(30_000, z.strictObject({ target: z.string().min(1).max(40), profile: agentProfile.nullable() }), r.agentsResult,
+    [...BASE, "agent-settings"]),
 } satisfies Record<string, VerbSpec>;
 
 export type VerbName = keyof typeof VERBS;

@@ -17,7 +17,7 @@ import { configPath } from "../cli/lib/paths.ts";
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "brief.read", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "request.answer", "status",
+    "agents.read", "agents.write", "brief.read", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "request.answer", "status",
     "ticket.approve", "ticket.cancel", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
@@ -266,7 +266,7 @@ test("pilot.start: the Pilot's tool without its login, or unreadable agent setti
   assert.equal(login.error?.code, "pilot-agent-credential", JSON.stringify(login));
   assert.match(login.error.message, /forge add codex/);
   writeFileSync(settings, "{ not json");
-  assert.equal((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).error?.code, "pilot-agent-settings");
+  assert.equal((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).error?.code, "agent-settings");
 });
 test("pilot.send takes an OpenCode session as its conversation", async () => {
   const a = await rpc(pilotUp(), { v: 1, verb: "pilot.send", params: { text: "Bonjour", conversation: "ses_0123456789abcdefghijABCDEF" } });
@@ -308,4 +308,28 @@ test("ticket.new without a repository names the parameter; pilot.open can answer
   assert.match(a.error.message, /the repository parameter \(web, api\)/);
   assert.doesNotMatch(a.error.message, /--repository/);
   assert.ok(VERBS["pilot.open"].errors.includes("connector"));
+});
+
+// Les réglages des agents (la page Agents de la console).
+test("agents.read: the settings, the logins and what runs; unreadable settings are agent-settings", async () => {
+  const a = await rpc(project(inControl()), { v: 1, verb: "agents.read" });
+  assert.equal(a.data.settings.roles.pilot.agent, "claude", JSON.stringify(a));
+  assert.equal(a.data.credentials.claude, true);
+  assert.equal(a.data.models, undefined);
+  writeFileSync(join(home, "agent-forge", "agents.json"), "{ not json");
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "agents.read" })).error?.code, "agent-settings");
+});
+test("agents.write: a profile is written and the settings answered; an unknown target is usage", async () => {
+  const profile = { agent: "codex", model: null, effort: "high" };
+  const a = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "T-3/qa", profile } });
+  assert.deepEqual(a.data?.settings.tickets["T-3"].qa, profile, JSON.stringify(a));
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "agents.read" })).data.settings.tickets["T-3"].qa, profile);
+  const back = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "T-3/qa", profile: null } });
+  assert.equal(back.data.settings.tickets["T-3"], undefined);
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "nobody", profile } })).error?.code, "usage");
+});
+test("pilot.start with fresh starts a new session even when one runs", async () => {
+  const f = pilotUp();
+  assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.start", params: { fresh: true } })).data, { running: false });
+  assert.equal(f.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ")).length, 1);
 });

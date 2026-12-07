@@ -119,8 +119,13 @@ export function agentsWrite(text: string): AgentSettings {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new ForgeError("forge team agents-write: a JSON object is expected");
   const { target, profile } = v as { target?: unknown; profile?: unknown };
   if (typeof target !== "string") throw new ForgeError("forge team agents-write: target must be a string");
-  const parsed = profile === null || profile === undefined ? null : parseProfile(profile, "profile");
-  const next = applyChange(readAgentSettings(), parseTarget(target), parsed);
+  return agentsChange({ target, profile });
+}
+
+// Le changement, déjà lu (forge team agents-write, et le verbe agents.write du protocole).
+export function agentsChange(change: { target: string; profile: unknown }): AgentSettings {
+  const parsed = change.profile === null || change.profile === undefined ? null : parseProfile(change.profile, "profile");
+  const next = applyChange(readAgentSettings(), parseTarget(change.target), parsed);
   writeAgentSettings(next);
   return next;
 }
