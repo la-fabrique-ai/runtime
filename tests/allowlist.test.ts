@@ -40,8 +40,8 @@ test("every commented entry of the default list is valid once uncommented, Docke
   const entries = parseAllowlist("f", uncommented);
   assert.ok(entries.includes("docker-images-prod.s3.dualstack.us-east-1.amazonaws.com"));
   assert.ok(["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"].every((e) => entries.includes(e)));
-  // 3 Anthropic, 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
-  assert.equal(entries.length, 17);
+  // 3 Anthropic, 3 OpenAI (Codex), 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
+  assert.equal(entries.length, 20);
   assert.ok(entries.includes("mcp-proxy.anthropic.com"));
   // The storage host comes with the reason it is needed, in the Docker Hub group.
   assert.match(DEFAULT_ALLOWLIST, /# Docker Hub[^]*storage host[^]*forge egress log[^]*\n#docker-images-prod\.s3\.dualstack\.us-east-1\.amazonaws\.com\n/);

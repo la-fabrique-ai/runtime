@@ -5,14 +5,16 @@
 // aucun credential GitHub, aucune clé de signature, aucun compte bot dans le
 // container. Les chemins hôte restent surchargeables par variable
 // d'environnement (paths.ts) pour que les tests ne touchent jamais un vrai home.
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, mustSucceed } from "../context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../containers.ts";
-import { deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus.ts";
+import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus.ts";
 import { HOST_GIT_CWD } from "../mirror.ts";
-import { CLAUDE_TOKEN_FILE } from "../laptop/host-steps.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE } from "../laptop/host-steps.ts";
+import type { AgentKind } from "../agent.ts";
 import { PROFILE } from "../objects.ts";
 import { forgeHome, workspacesDir } from "../paths.ts";
 
@@ -57,9 +59,62 @@ export async function discardHalfProvisioned(ctx: Context, container: string): P
 export function requireClaudeToken(): string {
   const tokenFile = join(forgeHome(), CLAUDE_TOKEN_FILE);
   if (!existsSync(tokenFile) || statSync(tokenFile).size === 0) {
-    throw new ForgeError(`${tokenFile} not found or empty. Run 'forge install' from your machine to store the Claude token.`);
+    throw new ForgeError(`${tokenFile} not found or empty. Run 'forge add claude' from your machine to store a Claude token.`);
   }
   return tokenFile;
+}
+
+// La connexion Codex de l'hôte (le auth.json de `codex login`, forge connect
+// codex) : exigée avant de créer un container qui fait tourner Codex.
+export function requireCodexAuth(): string {
+  const authFile = join(forgeHome(), CODEX_AUTH_FILE);
+  if (!existsSync(authFile) || statSync(authFile).size === 0) {
+    throw new ForgeError(`${authFile} not found or empty. Run 'forge add codex' from your machine to store your Codex login.`);
+  }
+  return authFile;
+}
+
+const present = (file: string) => existsSync(file) && statSync(file).size > 0;
+export const hostHasCredential = (kind: AgentKind): boolean =>
+  present(join(forgeHome(), kind === "codex" ? CODEX_AUTH_FILE : CLAUDE_TOKEN_FILE));
+
+// Avant de créer un container : au moins une connexion, Claude ou Codex. Un
+// container reçoit celles que l'hôte a ; une session de l'autre outil s'arrête
+// en le disant (forge-agent), et l'API refuse avant de la lancer.
+export function requireSomeAgentCredential(): void {
+  if (hostHasCredential("claude") || hostHasCredential("codex")) return;
+  throw new ForgeError(`neither ${join(forgeHome(), CLAUDE_TOKEN_FILE)} nor ${join(forgeHome(), CODEX_AUTH_FILE)} is there: ` +
+    "run 'forge add claude' or 'forge add codex' from your machine.");
+}
+
+export function requireAgentCredential(kind: AgentKind): void {
+  if (kind === "codex") requireCodexAuth(); else requireClaudeToken();
+}
+
+// Le auth.json de Codex dans le container, à aiuser, mode 600 : Codex y
+// réécrit ses jetons quand il les rafraîchit, et la copie de l'hôte, plus
+// ancienne, ne doit jamais les remplacer. Le container garde l'empreinte du
+// login de l'hôte qu'il a reçu (CODEX_AUTH_KEY) : le fichier n'est poussé que
+// s'il manque, ou si l'hôte en a un autre (un nouveau forge add codex).
+export const CODEX_HOME = "/home/aiuser/.codex";
+export const CONTAINER_CODEX_AUTH = `${CODEX_HOME}/auth.json`;
+export const CODEX_AUTH_KEY = "user.forge.codex_auth";
+export async function pushCodexAuth(ctx: Context, container: string): Promise<void> {
+  const source = requireCodexAuth();
+  const sum = createHash("sha256").update(readFileSync(source)).digest("hex");
+  const present = (await execAsAgentArgv(ctx, container, ["test", "-s", CONTAINER_CODEX_AUTH])).code === 0;
+  const pushed = present ? await configGet(ctx, container, CODEX_AUTH_KEY) : "";
+  if (present && pushed === sum) return;
+  // Un container d'avant cette empreinte : son login vient de cette copie et
+  // Codex l'a peut-être rafraîchi depuis ; il est gardé, l'empreinte notée.
+  if (present && pushed === "") {
+    await mustSucceed("record the Codex login pushed", configSet(ctx, container, CODEX_AUTH_KEY, sum));
+    return;
+  }
+  ctx.out(present ? "Replacing the Codex login (a new one on the host)..." : "Pushing the Codex login...");
+  await mustSucceed("create .codex directory", execAsAgentArgv(ctx, container, ["mkdir", "-p", "-m", "700", CODEX_HOME]));
+  await pushFile(ctx, "push Codex login", source, container, CONTAINER_CODEX_AUTH, 1001, "600");
+  await mustSucceed("record the Codex login pushed", configSet(ctx, container, CODEX_AUTH_KEY, sum));
 }
 
 // Le token est poussé comme fichier (incus file push lit le fichier hôte) :

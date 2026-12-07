@@ -21,6 +21,13 @@ api.anthropic.com      # API, Remote Control, feature flags, WebFetch's domain c
 platform.claude.com    # OAuth token refresh
 downloads.claude.ai    # Claude Code's apt repository (refresh at provisioning) and update check
 
+# OpenAI: Codex needs these when a strict executor runs it (forge agents). A
+# ChatGPT login uses the first two (the backend, then the token refresh); a
+# login by API key, the third.
+#chatgpt.com
+#auth.openai.com
+#api.openai.com
+
 # claude.ai connectors: the MCP servers configured on your claude.ai account
 # (mail, drive, chat...) go through this host. Claude Code works without it and
 # shows it refused in \`forge egress log\`. Allowing it hands a hijacked agent
@@ -126,4 +133,18 @@ export function loadAllowlist(path: string): { entries: string[]; created: boole
     throw new ForgeError(`${path}: cannot create it: ${(w as Error).message}`);
   }
   return { entries: parseAllowlist(path, DEFAULT_ALLOWLIST), created: true };
+}
+
+// Whether the list lets a strict container reach `host`: the host itself, or a
+// ".domain" entry above it.
+export function allowlistReaches(entries: readonly string[], host: string): boolean {
+  return entries.some((e) => e === host || (e.startsWith(".") && (host === e.slice(1) || host.endsWith(e))));
+}
+
+// The hosts Codex reaches with the host's login: a ChatGPT login (its tokens)
+// talks to its backend and refreshes there; an API key, to the API.
+export function codexHosts(auth: unknown): string[] {
+  const a = (typeof auth === "object" && auth !== null ? auth : {}) as { tokens?: unknown; OPENAI_API_KEY?: unknown };
+  const chatgpt = typeof a.tokens === "object" && a.tokens !== null;
+  return chatgpt ? ["chatgpt.com", "auth.openai.com"] : typeof a.OPENAI_API_KEY === "string" ? ["api.openai.com"] : ["chatgpt.com", "auth.openai.com", "api.openai.com"];
 }
