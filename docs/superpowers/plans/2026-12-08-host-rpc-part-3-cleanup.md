@@ -197,3 +197,12 @@ From the inventory of the tests that reach a removed verb (§9: those pinning a 
    - (a) the protocol's answer line, as `forge call` prints it (`{"v":1,"ok":…}`); `docs/reading.md` then describes one format, and the `version: 1` lines remain only for the commands that do not move;
    - (b) today's `version: 1` lines, rebuilt from the answer's `data`.
    My proposal: (a); no client of this repository reads those lines any more (the engine is on the protocol, the Herdr bar reads `team summary`).
+
+## Decided with the maintainer
+
+1. `forge team cancel` goes with the others (Task 5); the design's §5 ("The host") lists it, in the same commit.
+2. (b): `forge pilot [<ticket>]`, `forge start` and `forge init` stay on the host command, with `--bounded-pilot` and `pilot-deadline.ts`; no `bypassPermissions` in the protocol. The design's §5 ("Rewritten on the protocol") says `pilot [<ticket>]` is left to the second chantier; the pull request notes the deviation.
+3. (a): `--json` of the moved commands prints the protocol's answer line, as `forge call` does, with the same exit codes. `docs/reading.md` describes one format for them, and says in one sentence that their `version: 1` lines are gone.
+4. Task 1, step 2b: the retry with `ControlPath=none` happens only when stderr holds exactly `mux_client_request_session: session request failed` and no answer line came. Another error of the multiplexer (an interrupted read, a dead master) may come after `forge rpc` started, and a write is not replayed then: a test for that case (no retry, `outcome-unknown`). Step 1's measure also notes what happens when the new connection asks for a touch of a hardware key under `BatchMode`.
+5. `forge pilot send` gets the verb's 300 s. At the limit, it says in one sentence whether the message left, did not, or is unknown, by the code returned; a test for that case.
+6. The pull request has a table per file of the kept tests: their count before and after, and for each difference the test's name and the reason. None becomes a removal without a protocol test in its place.
