@@ -1263,12 +1263,12 @@ export function scrolledAway(away: number, deltaY: number): number {
 }
 
 /**
- * Whether the thread was at its end before it lost height (the field under it grew by a line): `away` is how far the
- * handle says it is from its end now, the height lost included. The thread is then brought back to its end; an
- * operator who had gone up in the history is left where they read.
+ * Whether a thread that loses height (the field under it grew by a line) is brought back to its end: only when it
+ * was there at the last drawing, before this layout. `away` is how far it then was from its end, so a change of the
+ * content's own height in the same layout does not count, and an operator gone up in the history is left there.
  */
 export function wasAtEnd(away: number, before: number, after: number): boolean {
-  return after < before && away - (before - after) <= AT_END_PX;
+  return after < before && away <= AT_END_PX;
 }
 
 /** "à l’instant", "il y a 2 min", else the hour. */
@@ -2658,6 +2658,7 @@ export default class Console extends View {
   /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
   chatWidth = 0;
   chatHeight = 0; // the thread's, in px: it loses some when the field under it grows
+  chatDrawnAway = 0; // how far the thread was from its end when last drawn
   /** What the operator sent from here and no reading has given back yet. */
   pendingSends: PendingSend[] = [];
   /** Ticks between two readings of the conversation, and ticks left before the next one. */
@@ -4673,6 +4674,8 @@ export default class Console extends View {
       : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${keys[index]}`, message.text)); });
     const state = chatState(this.pilotTalk !== null, messages.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
     const reading = this.chatAway > AWAY_PX && state === "messages";
+    // Where the thread is as it is drawn, before the layout that follows: what a change of its height goes by.
+    this.chatDrawnAway = distanceFromEnd(this.chatScroll) ?? this.chatAway;
     return v_flex().id("console-pilot-chat").size_full().bg("#1C2029").text_color("#EAEDF1").text_size(14)
       .child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
         // The chat follows its end until the operator scrolls up; drawn again only when the button comes or goes.
@@ -4688,11 +4691,10 @@ export default class Console extends View {
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
         // Its height changes when the field under it takes a line: a thread at its end stays there.
         .on_size_change((size, cx) => {
-          const width = Math.round(size.width / this.zoom()), height = Math.round(size.height / this.zoom());
-          const lost = this.chatHeight - height;
+          const width = Math.round(size.width / this.zoom()), height = size.height / this.zoom();
           const before = this.chatHeight;
           this.chatHeight = height;
-          if (before > 0 && lost > 0 && wasAtEnd(distanceFromEnd(this.chatScroll) ?? this.chatAway + lost, before, height)) { this.toNewest(); cx.notify(); }
+          if (before > 0 && wasAtEnd(this.chatDrawnAway, before, height)) { this.toNewest(); cx.notify(); }
           if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); }
         })
         .children(state === "messages"

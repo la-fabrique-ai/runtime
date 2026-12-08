@@ -4975,10 +4975,12 @@ test("a new line the field put in on Enter is told apart from any other change",
 });
 
 test("a thread at its end stays there when the field under it grows; one gone up in the history is left", () => {
-  assert.equal(wasAtEnd(80, 600, 520), true); // at the end, 80 px lost
-  assert.equal(wasAtEnd(100, 600, 520), true); // within the margin of the end
-  assert.equal(wasAtEnd(101, 600, 520), false);
-  assert.equal(wasAtEnd(480, 600, 520), false); // 400 px up in the history
+  // The distance is the one of the last drawing, before the layout: what the content gains or loses meanwhile does not count.
+  assert.equal(wasAtEnd(0, 600, 520), true);
+  assert.equal(wasAtEnd(20, 600, 520.5), true); // the margin of the end, a height not rounded
+  assert.equal(wasAtEnd(21, 600, 520), false);
+  assert.equal(wasAtEnd(80, 600, 520), false); // 80 px up, whatever the content became (2,000 px, then 1,940)
+  assert.equal(wasAtEnd(400, 600, 520), false);
   assert.equal(wasAtEnd(0, 520, 600), false); // the thread gains height: nothing to bring back
   assert.equal(wasAtEnd(0, 600, 600), false);
 });
