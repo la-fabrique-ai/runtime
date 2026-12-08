@@ -1,6 +1,7 @@
 // Le client du protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md,
 // §3) : une requête sur l'entrée de `forge rpc` sur l'hôte, par SSH, et sa ligne de
 // réponse. Ce que seul un client peut dire a ses propres codes.
+import { pilotConversation } from "../pilot-reading.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { parseAnswer, PROTOCOL, type ErrorCode } from "../protocol/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../protocol/verbs.ts";
@@ -45,7 +46,7 @@ export async function callHost<V extends VerbName>(
     if (!data.success) {
       return { ok: false, error: { code: "host-outdated", message: `${host.name} answered ${verb} in another shape: update forge on both sides (forge update --host ${host.name})` } };
     }
-    return { ok: true, data: data.data as Result<V> };
+    return { ok: true, data: (verb === "pilot.messages" ? checkedActions(data.data) : data.data) as Result<V> };
   }
   if (r.code === 127 || (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr))) {
     return { ok: false, error: { code: "host-outdated", message: `${host.name} runs a forge without the protocol: forge update --host ${host.name}` } };
@@ -56,4 +57,14 @@ export async function callHost<V extends VerbName>(
   return spec.kind === "read"
     ? { ok: false, error: { code: "unreachable", message } }
     : { ok: false, error: { code: "outcome-unknown", message: `${message}; whether it was applied is unknown: read the ticket again before retrying` } };
+}
+
+// What the Pilot did with its tools is checked again by whoever receives it (docs/reading.md): the actions stay only
+// as the reading's own validator gives them (a verified conversation, kinds and plain relative paths); otherwise the
+// field is left whole, and the messages stay. Done here: the protocol's schemas depend on nothing of forge.
+function checkedActions(data: unknown): unknown {
+  if (typeof data !== "object" || data === null || !("actions" in data)) return data;
+  const { actions: _sent, ...reading } = data as Record<string, unknown>;
+  const actions = pilotConversation({ version: 1, ...data })?.actions;
+  return actions ? { ...reading, actions } : reading;
 }

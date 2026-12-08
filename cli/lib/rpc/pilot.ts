@@ -225,7 +225,8 @@ export async function readPilotMessages(ctx: Context): Promise<Record<string, un
   try { transcript = JSON.parse(result.stdout); } catch { return unreadable(latest.state); }
   if (transcript?.current !== true || !isConversationId(transcript.conversation)) return unreadable(latest.state);
   const accepts = acceptsPilotInput(latest.state) && latest.address !== undefined;
-  return ({ version: 1, session: latest.state, conversation: transcript.conversation, accepts, truncated: transcript.truncated, messages: transcript.messages });
+  // Whoever shows this reading projects the reader's actions again (`pilotConversation`): only kinds and plain relative paths go on.
+  return ({ version: 1, session: latest.state, conversation: transcript.conversation, accepts, truncated: transcript.truncated, messages: transcript.messages, actions: transcript.actions });
 }
 
 // La conversation telle que la machine de dev l'affiche (pilotConversation), sans
