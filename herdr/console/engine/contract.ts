@@ -334,7 +334,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

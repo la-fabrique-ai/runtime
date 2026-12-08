@@ -30,10 +30,14 @@ test("a read the host does not answer says so; a write it does not answer is out
 test("a host without forge rpc, or that answers another shape, says to update it", async (t) => {
   const r = runtime(t);
   writeFileSync(r.path("outdated"), "");
-  assert.match((await r.action("issues.list", {})).error.message, /forge update --host/);
+  const said = (await r.action("issues.list", {})).error;
+  assert.match(said.message, /forge update --host/);
+  assert.equal(said.code, "host_outdated"); // the screen says so in the projects list too, never "injoignable"
   const s = runtime(t);
   s.put("tickets.list", { tickets: "none" });
-  assert.match((await s.action("issues.list", {})).error.message, /mis à jour/);
+  const shape = (await s.action("issues.list", {})).error;
+  assert.match(shape.message, /mis à jour/);
+  assert.equal(shape.code, "host_outdated");
 });
 
 test("a refusal where nothing was written says refused; an unknown ticket too, and never shows data", async (t) => {

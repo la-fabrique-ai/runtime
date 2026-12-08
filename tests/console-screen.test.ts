@@ -22,7 +22,7 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, hostAnswer, ...rest } = await import(screen) as {
   [name: string]: unknown;
   pilotSendOutcome: (reply: unknown) => { kind: string; text: string };
   deliveredIn: (messages: { who: string; at: string; text: string }[], text: string, marker: { who: string; at: string; text: string } | null) => boolean;
@@ -36,7 +36,8 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   listProblems: (problems: string[]) => string[];
   nobodyAtWork: (team?: "unavailable") => string;
   ticketId: (host: string | undefined, key: string) => string;
-  projectLine: (project: { host: string; reachable: boolean }, missions: number | null) => string;
+  projectLine: (project: { host: string; reachable: boolean; outdated?: boolean }, missions: number | null) => string;
+  hostAnswer: (reply: object) => { up: boolean; outdated: boolean };
   projectList: (lists: Record<string, unknown> | undefined, kind: "issues" | "missions", reachable: boolean) => { rows: unknown[] | undefined; error: string; problems: string[] };
   hostsToRead: (projects: { host: string; name: string; reachable: boolean }[] | null, failed: boolean) => (string | undefined)[];
   engineTimeout: (action: string, withAlias?: boolean) => number;
@@ -273,6 +274,11 @@ test("several hosts: one project per host, its missions and host under its name,
   assert.equal(projectLine({ host: "ai-dev", reachable: true }, 3), "3 missions · ai-dev");
   assert.equal(projectLine({ host: "forge-local", reachable: true }, 0), "Aucune mission en cours · forge-local");
   assert.equal(projectLine({ host: "cloud", reachable: false }, 0), "injoignable · cloud");
+  // A host without forge rpc answers: it is up, and its line says what the other pages say, the update.
+  assert.deepEqual(hostAnswer({ error: { code: "host_outdated", message: "forge doit être mis à jour sur l’hôte" } }), { up: true, outdated: true });
+  assert.deepEqual(hostAnswer({ error: { code: "failed", message: "L’hôte du runtime ne répond pas." } }), { up: false, outdated: false });
+  assert.deepEqual(hostAnswer({ data: [] }), { up: true, outdated: false });
+  assert.equal(projectLine({ host: "old", reachable: true, outdated: true }, null), "forge à mettre à jour · old");
   const projects = [{ host: "ai-dev", name: "FlashGolf", reachable: true }, { host: "cloud", name: "LBA", reachable: false }, { host: "forge-local", name: "Jiroo", reachable: true }];
   assert.deepEqual(hostsToRead(projects, false), ["ai-dev", "cloud", "forge-local"]); // the unreachable one is tried again
   assert.deepEqual(hostsToRead(null, false), []); // not known yet: nothing read on a guess

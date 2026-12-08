@@ -17,7 +17,7 @@ import { pilotConversation } from "../../../cli/lib/pilot-reading.ts";
 import { isConversationId } from "../../../cli/lib/pilot-transcript.ts";
 import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../cli/lib/tickets/model.ts";
 import { CommandError, type Project, type Results } from "./contract.ts";
-import { call, hostMessage, OUTDATED, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
+import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
 export type { TicketLine };
@@ -71,10 +71,10 @@ export async function tickets(forge: Forge): Promise<{ tickets: TicketLine[]; pr
 
 export async function ticket(forge: Forge, id: string): Promise<TicketWhole> {
   const whole = (await call(forge.host, "ticket.read", { id })).data as unknown as TicketWhole;
-  if (!whole.ticket || !Array.isArray(whole.subtasks) || !Array.isArray(whole.requests) || !Array.isArray(whole.comments) || !whole.mission) throw new CommandError(OUTDATED);
-  if (!whole.requests.every(r => r && typeof r.id === "string" && (r.answer === null || typeof r.answer === "string"))) throw new CommandError(OUTDATED);
+  if (!whole.ticket || !Array.isArray(whole.subtasks) || !Array.isArray(whole.requests) || !Array.isArray(whole.comments) || !whole.mission) throw outdated();
+  if (!whole.requests.every(r => r && typeof r.id === "string" && (r.answer === null || typeof r.answer === "string"))) throw outdated();
   if (whole.ticket.id !== id) throw new CommandError("Le ticket reçu ne correspond pas au ticket demandé.");
-  if (!whole.subtasks.every((s) => SUBTASK_STATUSES.includes(s.status) && (s.kind === "implementation" || s.kind === "fix"))) throw new CommandError(OUTDATED);
+  if (!whole.subtasks.every((s) => SUBTASK_STATUSES.includes(s.status) && (s.kind === "implementation" || s.kind === "fix"))) throw outdated();
   if (!Array.isArray(whole.qa)) delete whole.qa;
   return whole;
 }
@@ -88,7 +88,7 @@ export async function members(forge: Forge): Promise<Member[]> {
 export async function pilotMessages(forge: Forge): Promise<Results["pilot.messages"]> {
   const { data } = await call(forge.host, "pilot.messages", {}, { pilot: true });
   const reply = pilotConversation({ version: 1, ...data });
-  if (!reply) throw new CommandError(OUTDATED);
+  if (!reply) throw outdated();
   const { version: _v, ...conversation } = reply;
   return { host: forge.host, ...conversation };
 }
@@ -188,9 +188,9 @@ export async function listBriefs(forge: Forge, set?: string): Promise<Results["b
   if (set === undefined) throw new CommandError("Pour voir les fichiers, indiquez le nom du jeu. Retrouvez les jeux dans le terminal avec « forge briefs --host <hôte> ».", "brief_inventory_unavailable");
   const { data } = await call(forge.host, "brief.read", { path: briefName(set) });
   const reply = data as { set?: unknown; files?: unknown };
-  if (reply.set !== set || !Array.isArray(reply.files)) throw new CommandError(OUTDATED);
+  if (reply.set !== set || !Array.isArray(reply.files)) throw outdated();
   const files = reply.files.map((file) => {
-    if (!isBriefPath(file?.path) || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.text !== "boolean") throw new CommandError(OUTDATED);
+    if (!isBriefPath(file?.path) || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.text !== "boolean") throw outdated();
     return { path: file.path as string, bytes: file.bytes as number, text: file.text as boolean };
   });
   return { host: forge.host, set, files };
@@ -209,19 +209,19 @@ function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
   const settings = value.settings as { roles?: Record<string, unknown>; tickets?: Record<string, Record<string, unknown>> } | undefined;
   const credentials = value.credentials as Record<string, unknown> | undefined;
   const running = (value.running ?? {}) as Record<string, unknown>;
-  if (!settings?.roles || !settings.tickets || !credentials) throw new CommandError(OUTDATED);
+  if (!settings?.roles || !settings.tickets || !credentials) throw outdated();
   const roles = {} as AgentsView["roles"];
   for (const role of ["pilot", "dev", "qa"] as const) {
-    if (!isProfile(settings.roles[role])) throw new CommandError(OUTDATED);
+    if (!isProfile(settings.roles[role])) throw outdated();
     roles[role] = settings.roles[role] as AgentProfile;
   }
   const tickets: AgentsView["tickets"] = {};
   for (const [id, entry] of Object.entries(settings.tickets)) {
-    if (!/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(id) || typeof entry !== "object" || entry === null) throw new CommandError(OUTDATED);
+    if (!/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(id) || typeof entry !== "object" || entry === null) throw outdated();
     tickets[id] = {};
     for (const role of ["dev", "qa"] as const) {
       if (entry[role] === undefined) continue;
-      if (!isProfile(entry[role])) throw new CommandError(OUTDATED);
+      if (!isProfile(entry[role])) throw outdated();
       tickets[id][role] = entry[role] as AgentProfile;
     }
   }
