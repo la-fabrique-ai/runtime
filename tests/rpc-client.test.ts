@@ -52,6 +52,9 @@ test("pilot.messages: the actions a host sends are checked again here, and left 
   // Without a verified conversation there are no actions.
   const { conversation: _c, ...unverified } = base;
   assert.deepEqual(await call({ ...unverified, actions: good }), unverified);
+  for (const other of [{ conversation: "not-an-id" }, { session: "lost", accepts: false }, { session: "unknown", accepts: false }]) {
+    assert.deepEqual(await call({ ...base, ...other, actions: good }), { ...base, ...other });
+  }
 });
 test("a host without forge rpc is host-outdated", async () => {
   const old = fakeContext({ rules: [{ match: RPC, code: 1, stderr: "Error: unknown command 'rpc'\nUsage: forge …" }] });

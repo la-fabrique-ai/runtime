@@ -2,7 +2,6 @@
 // l'hôte écrivent aujourd'hui, sans `version`. Jamais strict : un client ignore un
 // champ qu'il ne connaît pas, et ces schémas le gardent (looseObject).
 import { z } from "zod";
-import { pilotActions } from "../pilot-reading.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -62,11 +61,6 @@ export const pilotMessagesResult = z.looseObject({
   accepts: z.boolean(),
   truncated: z.boolean(),
   messages: z.array(z.looseObject({ who: str, at: str, text: str })),
-  // What the Pilot did with its tools is checked again by whoever receives it (docs/reading.md): kinds and plain
-  // relative paths, for a verified conversation, or the field is left whole. The messages stay.
-}).transform(({ actions: sent, ...reading }) => {
-  const actions = reading.conversation === undefined ? undefined : pilotActions(sent, reading.messages.length);
-  return actions ? { ...reading, actions } : reading;
 });
 
 export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
