@@ -4,7 +4,7 @@
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
-import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
 import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
@@ -728,6 +728,14 @@ export function sameText(sent: string, read: string): boolean {
 }
 
 /** What a field sends: its value without leading and trailing blanks, as every prompt of the screen sends it. */
+/** `after` is `before` with one new line put in somewhere: what a multi-line field does on Enter. */
+export function newLineAdded(before: string, after: string): boolean {
+  if (after.length !== before.length + 1) return false;
+  let i = 0;
+  while (i < before.length && before[i] === after[i]) i++;
+  return after[i] === "\n" && after.slice(i + 1) === before.slice(i);
+}
+
 export function sentText(value: string): string {
   return value.trim();
 }
@@ -2560,7 +2568,10 @@ export default class Console extends View {
   away = false;
   /** The question the operator chose to look at; none: the first one still open. */
   viewing = "";
-  inputs: Partial<Record<Field, InputState>> = {};
+  /** Pilot's field, in the copies that draw it: several lines. */
+  pilotArea: TextareaState | undefined;
+  /** The fields; Pilot's holds several lines (Shift+Enter), the others one. */
+  inputs: Partial<Record<Exclude<Field, "pilot">, InputState>> & { pilot?: InputState | TextareaState } = {};
   /** The request or question each answer field shows now, as last drawn: what a text typed in it is for. */
   shown: Partial<Record<Field, DraftTarget>> = {};
   /** The ticket whose Demande page last drew the précision field, and the ticket the field's text was typed for. */
@@ -2687,7 +2698,10 @@ export default class Console extends View {
     this.part = (props() as { part?: Part }).part;
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
-      const input = InputState.new({ placeholder: FIELDS.pilot });
+      // Several lines: Enter sends, Shift+Enter goes to the next line; the field grows up to eight of them.
+      const input = TextareaState.new({ placeholder: FIELDS.pilot });
+      input.set_auto_grow(1, 8);
+      this.pilotArea = input;
       this.watch("pilot", input); // a draft belongs to the conversation shown as it is typed
       this.inputs.pilot = input;
       if (this.part === "pilot-composer") {
@@ -2762,7 +2776,7 @@ export default class Console extends View {
   }
 
   /** Each keystroke in a field: its text is bound to what the field shows now, and kept (`typed`); then drawn again. */
-  watch(field: Field | "brief", input: Pick<InputState, "on">) {
+  watch(field: Field | "brief", input: Pick<InputState, "on" | "value" | "replace" | "set_value">) {
     if (field === "brief") {
       // The set name typed for a folder: kept in the shared store at once, under its host and folder, until deposited or cancelled.
       input.on("change", (_event, cx) => {
@@ -2772,11 +2786,25 @@ export default class Console extends View {
       });
       return;
     }
+    // Pilot's field: the last change, to tell a new line the field put in itself on Enter from one typed before.
+    const last = { before: input.value(), after: input.value(), at: 0 };
     input.on("change", (_event, cx) => {
+      if (field === "pilot") Object.assign(last, { before: last.after, after: input.value(), at: Date.now() });
       this.typed(field);
       cx.notify();
     });
-    if (field === "pilot") input.on("submit", (_event, cx) => { if (this.pilotDrawn) this.sendPilotField(this.pilotDrawn, cx); });
+    if (field === "pilot") input.on("submit", (event, cx) => {
+      const now = input.value();
+      const inserted = Date.now() - last.at < 250 && now === last.after && newLineAdded(last.before, now);
+      // Shift+Enter: the next line, whether the field put it in or not.
+      if (event.shift) {
+        if (!inserted) input.replace("\n");
+        return;
+      }
+      // Enter (or Cmd+Enter): sends as the arrow does, without the new line the field may have put in.
+      if (inserted) input.set_value(last.before);
+      if (this.pilotDrawn) this.sendPilotField(this.pilotDrawn, cx);
+    });
   }
 
   /**
@@ -4550,7 +4578,12 @@ export default class Console extends View {
       .child(this.abandonLink(key, entry.attempt, "message"))];
   }
 
-  pilotPrompt(input: InputState | undefined, text: string): NativeElement {
+  /** A field drawn as what it holds: Pilot's lines in a Textarea, any other in an Input. */
+  fieldElement(input: InputState | TextareaState): NativeElement {
+    return input === this.pilotArea ? Textarea.new(this.pilotArea) : Input.new(input as InputState);
+  }
+
+  pilotPrompt(input: InputState | TextareaState | undefined, text: string): NativeElement {
     const phase = writeState(writes(), this.pilotKey(), Date.now());
     // A text typed for an earlier conversation never goes to the current one without the operator's decision.
     const stale = phase === "free" && this.staleDraft();
@@ -4579,7 +4612,7 @@ export default class Console extends View {
           .on_click((_event, cx) => { if (!this.rebindDraft()) this.readPilot(cx, true); cx.notify(); }).child("L’adresser à la conversation actuelle"))))
       .child(v_flex().rounded(18).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").pt(14).pr(16).pb(12).pl(20)
       .child(div().min_h(40).text_size(15.5).text_color("#EAEDF1")
-        .child(input !== undefined && action !== "wait" ? Input.new(input) : div().text_color("#6F7883").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
+        .child(input !== undefined && action !== "wait" ? this.fieldElement(input) : div().text_color("#6F7883").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
       .child(h_flex().items_center()
         .child(this.pilotPlus())
         .child(div().flex_1())
@@ -6140,7 +6173,7 @@ export default class Console extends View {
       .child(v_flex().rounded(14).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").overflow_hidden()
         .child(div().min_h(66).px(18).pt(16).pb(18).text_size(15).text_color("#EAEDF1")
           // No field while a gesture is on its way: nothing can be written that the answer would erase.
-          .child(input && send && !this.busy() ? Input.new(input) : div().text_color("#6F7883").child(field ? FIELDS[field] : "")))
+          .child(input && send && !this.busy() ? this.fieldElement(input) : div().text_color("#6F7883").child(field ? FIELDS[field] : "")))
         .child(h_flex().items_center().gap(12).pl(18).pr(10).py(10).border_t_1().border_color("#262A33").bg("#1C2029")
           .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F1C25B" : "#9AA2AD")
             .child(this.pageNotice() || (text ? sendHint : hint)))
@@ -6758,7 +6791,7 @@ export default class Console extends View {
       .children(target ? this.answerWayOut(target) : [])
       .child(v_flex().rounded(18).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").pt(16).pr(16).pb(12).pl(20)
         .child(div().min_h(46).text_size(15.5).text_color("#EAEDF1")
-          .child(open ? Input.new(input!) : div().text_color(held && value ? "#EAEDF1" : "#6F7883").child(held && value ? value : off || FIELDS[field])))
+          .child(open ? this.fieldElement(input!) : div().text_color(held && value ? "#EAEDF1" : "#6F7883").child(held && value ? value : off || FIELDS[field])))
         .child(h_flex().items_center()
           // Drawn and inert: nothing can be attached yet.
           .child(h_flex().flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#9AA2AD").child("+"))

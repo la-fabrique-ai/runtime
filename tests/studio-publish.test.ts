@@ -161,6 +161,15 @@ test("one moved, deleted or replaced task does not prevent cancellation reaching
   assert.equal(removed.comments.length, 0);
 });
 
+test("a task under another epic of the backlog still receives its publications", async t => {
+  const { db, ids: [id], items: [item], publish } = fixture(t);
+  const other = { id: randomUUID(), key: "PLAN-40", backlog: item.backlog, type: "epic" };
+  Object.assign(item, { parentId: other.id, parent: other });
+  await db.setTicketStatus({ id, status: "dev" });
+  assert.deepEqual((await publish()).problems, []);
+  assert.ok(item.comments.length > 0);
+});
+
 test("a disabled Markdown base creates no publication state even for an imported ticket", async t => {
   const { dir, ids: [id] } = fixture(t);
   const plain = openMarkdownBase(dir);

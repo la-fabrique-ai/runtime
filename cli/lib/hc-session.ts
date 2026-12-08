@@ -87,7 +87,7 @@ export async function sessionInfo(
     const state = t.status?.state;
     const known = acceptsPilotInput(state) || state === "blocked";
     const pid = typeof t.pid === "number" && Number.isSafeInteger(t.pid) && t.pid > 0 ? t.pid : undefined;
-    const address = typeof t.address === "string" && /^t[0-9]+$/.test(t.address) ? t.address : undefined;
+    const address = typeof t.address === "string" && /^t[0-9a-z]{1,16}$/.test(t.address) ? t.address : undefined;
     return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address };
   } catch {
     return { state: "unknown", exitCode: null };

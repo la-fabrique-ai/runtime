@@ -249,6 +249,8 @@ test("host Pilot messages read as aiuser in the running control, distinguish an 
   for (const [mode, first, last, session, accepts] of [
     ["live", live, live, "working", true],
     ["done", live, { ...live, status: { state: "done" } }, "done", true],
+    // hc names its sessions past t9 with letters too (t1c): the address still counts.
+    ["done-t1c", { ...live, address: "t1c" }, { ...live, address: "t1c", status: { state: "done" } }, "done", true],
     ["blocked", live, { ...live, status: { state: "blocked" } }, "blocked", false],
     ["missing-pid", { ...live, pid: null }, live, null, false],
     ["lost-pid", live, { ...live, pid: null }, null, false],
@@ -282,7 +284,7 @@ test("host Pilot messages read as aiuser in the running control, distinguish an 
       continue;
     }
     assert.deepEqual(ctx.out_lines.map(line => JSON.parse(line)), [{
-      version: 1, session, accepts, ...(["live", "done", "blocked"].includes(mode) ? { conversation } : {}), truncated: ["live", "done", "blocked"].includes(mode), messages: ["live", "done", "blocked"].includes(mode) ? messages : [],
+      version: 1, session, accepts, ...(["live", "done", "done-t1c", "blocked"].includes(mode) ? { conversation } : {}), truncated: ["live", "done", "done-t1c", "blocked"].includes(mode), messages: ["live", "done", "done-t1c", "blocked"].includes(mode) ? messages : [],
     }], mode);
     if (mode === "live") assert.match(reads[0]!.join(" "), /exec agent-control --user 1001 --group 1001/);
   }

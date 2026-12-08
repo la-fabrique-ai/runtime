@@ -1,6 +1,6 @@
 import type { MarkdownBase } from "../tickets/markdown-base.ts";
 import { commentHash, studioText, type Publication, StudioOutbox } from "../tickets/studio-outbox.ts";
-import { studioId, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
+import { studioId, studioKey, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
 import { readStudioCredential } from "./studio-credential.ts";
 import type { ImportResult } from "./studio.ts";
 import { object, StudioError, studioRequest } from "./studio-http.ts";
@@ -23,9 +23,10 @@ function destination(value: unknown, source: StudioSource, settings: StudioSetti
   const task = object(value);
   const parent = object(task.parent);
   if (task.id !== source.id || task.key !== source.key || task.type !== "tache" ||
-      object(task.backlog).key !== settings.backlog || parent.key !== settings.epic ||
+      object(task.backlog).key !== settings.backlog || !studioKey(parent.key, settings.backlog) ||
       !studioId(parent.id) || task.parentId !== parent.id) {
-    throw new StudioError("task moved or identity changed. Restore the original task and epic to resume publication.");
+    // Une tâche se publie sous tout epic de son backlog : l'import les suit tous.
+    throw new StudioError("task moved or identity changed. Restore the original task under an epic of the backlog to resume publication.");
   }
   if (!Array.isArray(task.comments) || task.comments.some(c => typeof object(c).body !== "string" || !studioId(object(c).id))) {
     throw new StudioError("cannot verify the task’s comments. Publication will retry.");

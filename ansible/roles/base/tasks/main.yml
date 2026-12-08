@@ -101,3 +101,22 @@
     mode: "0644"
     owner: root
     group: root
+
+# chrony, Ubuntu's time service, steps the clock only at boot and slews after:
+# a host paused for hours (a Lima VM while the laptop sleeps) stays behind for
+# days. The drop-in is read after chrony.conf's makestep, so it wins. A host
+# without chrony (systemd-timesyncd steps on its own) is left as it is.
+- name: Read whether chrony is installed
+  ansible.builtin.stat:
+    path: /etc/chrony/conf.d
+  register: base_chrony_confdir
+
+- name: Let chrony step a clock that is off by more than a second
+  ansible.builtin.copy:
+    src: chrony-agent-forge.conf
+    dest: /etc/chrony/conf.d/agent-forge.conf
+    mode: "0644"
+    owner: root
+    group: root
+  when: base_chrony_confdir.stat.isdir | default(false)
+  notify: Restart chrony for agent-forge's settings
