@@ -189,6 +189,13 @@ The ticket takes its title and description from Studio and its repository
 from the configuration. Studio priorities 4, 3, 2, 1 map
 to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
 
+The sprint a task is in and its rank in the backlog's order follow the task at
+every pass, whether it is open or done: the bridge writes them in `ticket.md`
+(`studio-sprint`, `studio-sprint-state`, `studio-rank`, empty outside a sprint),
+and the console's Issues page lists the sprint under way first, in the
+backlog's order, then the sprint to come, then the tickets outside any sprint.
+A Studio too old to give them leaves these lines out.
+
 From your computer, run:
 
 ```sh

@@ -38,6 +38,10 @@ export interface IssueSummary extends OnHost {
   waits?: string;
   /** Since when it waits (ISO 8601), when forge wrote that time. */
   waitingSince?: string;
+  /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
+  sprint?: { name: string; state: string };
+  /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
+  rank?: string;
 }
 
 export interface IssueDetail extends IssueSummary {

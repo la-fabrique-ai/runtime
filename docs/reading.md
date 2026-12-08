@@ -206,6 +206,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
               "repositories": ["web"],
               "awaits": "answer", "waitingSince": "2026-11-30T09:12:00.000Z",
               "updatedAt": "2026-11-30T09:40:00.000Z", "createdBy": null,
+              "sprint": {"name": "Sprint 12", "state": "active"}, "rank": "0|hzzzzz:",
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
               "preparing": null, "pilot": null,
               "problems": [{"code": "branch-missing",
@@ -234,6 +235,8 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket prepared in the terminal |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
 | `createdBy` | string or `null` | the name a screen gave when it created the ticket (`forge ticket new --by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
+| `sprint` | `{name, state}` or `null` | the sprint its ticket manager put it in (the Studio bridge): `state` `active`, `planned`, or a newer word to show as it is; `null` outside any sprint, or when the manager says nothing of sprints; absent from an older host |
+| `rank` | string or `null` | its rank in its manager's backlog order: sort by it byte by byte (`<` in JavaScript), and only between tickets of one host; `null` when the manager gives none; absent from an older host |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
 | `problems` | strings | tickets the base could not read, one line each |

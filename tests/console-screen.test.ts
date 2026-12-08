@@ -5235,3 +5235,18 @@ test("the thread's size changes: a thread at its end is brought back, a reader g
   assert.equal(still.resize(2000, 600), 1);
   assert.equal(still.resize(2000, 600), 1);
 });
+
+test("Issues: the sprint under way first in backlog order, then the one to come, then the tickets outside any sprint", () => {
+  const issueSections = more.issueSections as (issues: object[]) => { title: string | null; issues: { key: string }[] }[];
+  const keys = (sections: ReturnType<typeof issueSections>) => sections.map((s) => [s.title, s.issues.map((i) => i.key)]);
+  // No sprint anywhere: the list as forge gives it, without a heading.
+  assert.deepEqual(keys(issueSections([{ key: "T-2" }, { key: "T-1" }])), [[null, ["T-2", "T-1"]]]);
+  const active = { name: "S12", state: "active" }, next = { name: "S13", state: "planned" };
+  assert.deepEqual(keys(issueSections([
+    { key: "T-1" }, { key: "T-2", sprint: next, rank: "a" }, { key: "T-3", sprint: active, rank: "b" },
+    { key: "T-4", sprint: active, rank: "B" }, { key: "T-5", sprint: active }, { key: "T-6" },
+  ])), [["Sprint en cours · S12", ["T-4", "T-3", "T-5"]], ["Sprint à venir · S13", ["T-2"]], ["Hors sprint", ["T-1", "T-6"]]]);
+  // Two projects: one sprint each, named with its project.
+  assert.deepEqual(keys(issueSections([{ key: "A-1", host: "a", sprint: active }, { key: "B-1", host: "b", sprint: active }])),
+    [["Sprint en cours · S12 · a", ["A-1"]], ["Sprint en cours · S12 · b", ["B-1"]]]);
+});

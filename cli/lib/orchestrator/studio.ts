@@ -5,8 +5,8 @@ import { briefChanged } from "./channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
-import { StudioBaseError, type MarkdownBase } from "../tickets/markdown-base.ts";
-import { isGitRef, isTitle, type Ticket } from "../tickets/model.ts";
+import { StudioBaseError, type MarkdownBase, type StudioPlanning } from "../tickets/markdown-base.ts";
+import { isGitRef, isRank, isSprint, isTitle, type Ticket } from "../tickets/model.ts";
 import type { HostApi } from "./host.ts";
 import { readStudioCredential } from "./studio-credential.ts";
 
@@ -36,6 +36,23 @@ function eligible(item: Obj, backlog: string, epics: Epics): boolean {
   if (category === "done") return false;
   if (category !== "todo" && category !== "in_progress") throw new StudioError("unreadable Studio status category.");
   return true;
+}
+
+// Le sprint (`{ id, name, state } | null`) et le rang d'une tâche, dans sa ligne de
+// la liste. Un Studio d'avant ne les donne pas : le ticket garde ce qu'il avait.
+function planningOf(item: Obj): StudioPlanning | null {
+  if (!("sprint" in item) && !("rank" in item)) return null;
+  const sprint = item.sprint === null ? null : object(item.sprint);
+  const planning = { sprint: sprint === null ? null : { name: sprint.name, state: sprint.state }, rank: item.rank ?? null };
+  if ((planning.sprint !== null && !isSprint(planning.sprint)) || !(planning.rank === null || isRank(planning.rank))) {
+    throw new StudioError("invalid sprint or rank.");
+  }
+  return planning as StudioPlanning;
+}
+
+function keepPlanning(db: MarkdownBase, origin: string, ticket: string, item: Obj) {
+  const planning = planningOf(item);
+  if (planning !== null) db.setStudioPlanning(origin, ticket, item.id as string, planning);
 }
 
 export type ImportResult = { problems: string[]; retryAfterMs: number; quota?: boolean; afterReport?: () => void };
@@ -138,7 +155,11 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         const key = studioKey(summary.key, backlog) ? summary.key : null;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
-          if (eligible(summary, backlog, state.epics!) && !imports.hasTicket(summary.id) && !db.resumeStudioTicket(origin, summary.id)) {
+          // Le sprint et le rang suivent la tâche à chaque passe, qu'elle soit
+          // ouverte ou finie : seule une tâche déjà importée a un ticket à tenir.
+          const known = imports.ticketOf(summary.id);
+          if (known !== undefined) keepPlanning(db, origin, known, summary);
+          if (eligible(summary, backlog, state.epics!) && known === undefined && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
             if (!eligible(task, backlog, state.epics!)) {
@@ -155,10 +176,11 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
               if (!resolved.present || !isGitRef(resolved.base)) throw new StudioError(`base branch unavailable for ${repository}. Run forge sync.`);
               branch = resolved.base;
             }
-            db.importStudioTicket({ origin, id: summary.id, key, backlog }, {
+            const id = db.importStudioTicket({ origin, id: summary.id, key, backlog }, {
               title, description: description ?? "", priority: (priority === 0 ? 0 : 5 - priority) as Ticket["priority"],
               repositories: [{ name: repository, base: branch }],
             });
+            keepPlanning(db, origin, id, summary);
           }
         } catch (error) {
           if (error instanceof StudioBaseError || (error instanceof StudioError && [401, 429].includes(error.status))) throw error;

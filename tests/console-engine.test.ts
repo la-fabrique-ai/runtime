@@ -444,6 +444,10 @@ test("what a ticket waits for is forge's own word: held first, then `awaits`; an
   assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
   const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.equal("waits" in quiet || "waitingSince" in quiet, false);
+  // The sprint and the rank pass to the screen as forge says them; outside a sprint, neither is set.
+  const planned = issueOf({ id: "T-3", title: "Trois", status: "todo", sprint: { name: "S12", state: "active" }, rank: "0|a" } as any);
+  assert.deepEqual([planned.sprint, planned.rank], [{ name: "S12", state: "active" }, "0|a"]);
+  assert.equal("sprint" in quiet || "rank" in quiet, false);
 });
 
 test("two hosts can use the same ticket key without sharing its opened state or its actions", async (t) => {
