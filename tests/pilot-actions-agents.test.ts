@@ -279,17 +279,22 @@ test("an OpenCode Pilot: each tool part of an assistant is one action; the human
   assert.deepEqual(one({ type: "tool", tool: "read" }), [[{ kind: "read" }]]);
   assert.deepEqual(one({ type: "tool", tool: "read", state: "SECRET" }), [[{ kind: "read" }]]);
 
-  // A request older than the messages read tells nothing, and is read no further: its shells are left.
-  fill((db) => {
-    db.message("m000", "user");
-    db.part("p0000", "m000", text("ancienne demande"));
-    for (let at = 1; at <= 400; at++) {
-      const id = `m${String(at).padStart(3, "0")}`;
-      db.message(id, "assistant", { parentID: at === 400 ? "m399" : "m000" });
-      db.part(`p${id}`, id, at === 399 ? text("b") : tool("bash"));
-    }
-  });
-  assert.deepEqual(c.read().actions, [[]]);
+  // A request older than the messages read tells nothing, and is read no further: its shells are left. The same
+  // request, once among the messages read, tells its shell is the Pilot's.
+  const old = (steps: number) => {
+    fill((db) => {
+      db.message("m000", "user");
+      db.part("p0000", "m000", text("ancienne demande"));
+      for (let at = 1; at <= steps; at++) { db.message(`m${String(at).padStart(3, "0")}`, "assistant", { parentID: "m000" }); db.part(`p${String(at).padStart(4, "0")}`, `m${String(at).padStart(3, "0")}`, { type: "step-start" }); }
+      db.message("m998", "assistant", { parentID: "m000" });
+      db.part("p9980", "m998", text("b"));
+      db.message("m999", "assistant", { parentID: "m000" });
+      db.part("p9990", "m999", tool("bash"));
+    });
+    return c.read().actions!.at(-1);
+  };
+  assert.deepEqual(old(397), [{ kind: "command" }]); // the request is the 400th message from the newest
+  assert.deepEqual(old(398), []); // the 401st
 
   // 201 calls: the 200 most recent, in order; the human's shells and the calls left take none of the room, nor open a file.
   fill((db) => {

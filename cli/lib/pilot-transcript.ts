@@ -139,19 +139,29 @@ function opencodeTurns(path: string, id: string): { turns: Turn[]; truncated: bo
   try {
     db.all("BEGIN"); // one state of the database for the messages and their parts
     const rows = db.all("SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?", id, MAX_MESSAGES * 4 + 1);
-    const window = rows.slice(0, MAX_MESSAGES * 4).map((row) => {
-      const parts = db.all("SELECT data FROM part WHERE message_id = ? ORDER BY id", row.id).map((p) => String(p.data));
-      let data: any, read: any[] | undefined;
-      try { data = JSON.parse(String(row.data)); } catch { /* unreadable: no role */ }
-      try { read = parts.map((p) => JSON.parse(p)); } catch { /* unreadable: no calls, and no known origin */ }
-      return { id: String(row.id), row, parts, data, read };
-    });
-    const byId = new Map(window.map((one) => [one.id, one]));
+    // The parts of a message are read when it is reached, or asked as a request, and once: the walk stops at the
+    // hundred-and-first visible message, and what lies beyond is not loaded.
+    type Loaded = { parts: string[]; data: any; read: any[] | undefined };
+    const window = new Map(rows.slice(0, MAX_MESSAGES * 4).map((row) => [String(row.id), row]));
+    const loaded = new Map<string, Loaded>();
+    const load = (id: string): Loaded | undefined => {
+      const row = window.get(id);
+      if (!row) return;
+      let one = loaded.get(id);
+      if (!one) {
+        const parts = db.all("SELECT data FROM part WHERE message_id = ? ORDER BY id", id).map((p) => String(p.data));
+        let data: any, read: any[] | undefined;
+        try { data = JSON.parse(String(row.data)); } catch { /* unreadable: no role */ }
+        try { read = parts.map((p) => JSON.parse(p)); } catch { /* unreadable: no calls, and no known origin */ }
+        loaded.set(id, one = { parts, data, read });
+      }
+      return one;
+    };
     const shells = new Map<string, boolean | undefined>(); // each request told once
     const userShell = (parent: unknown) => {
       if (typeof parent !== "string") return;
       if (!shells.has(parent)) {
-        const request = byId.get(parent);
+        const request = load(parent);
         shells.set(parent, request?.read ? opencodeUserShell(request.data, request.read) : undefined);
       }
       return shells.get(parent);
@@ -159,7 +169,8 @@ function opencodeTurns(path: string, id: string): { turns: Turn[]; truncated: bo
     const turns: Turn[] = [];
     let later: Call[] = [];
     let truncated = rows.length > MAX_MESSAGES * 4;
-    for (const { row, parts, data, read } of window) {
+    for (const [id, row] of window) {
+      const { parts, data, read } = load(id)!;
       const message = visibleOpencode({ data: String(row.data), time_created: Number(row.time_created) }, parts);
       if (message && turns.length === MAX_MESSAGES) { truncated = true; break; }
       const before: Call[] = [], after: Call[] = [];
