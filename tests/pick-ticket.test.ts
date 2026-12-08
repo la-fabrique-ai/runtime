@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pickTicket } from "../cli/lib/laptop/pick-ticket.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -29,9 +30,8 @@ const host: LaptopHost = {
 };
 const counts = { ready: 0, inDev: 0, done: 2, cancelled: 0 };
 const ticket = (id: string, title: string) => ({ id, title, status: "human-review", priority: 1, waiting: 0, held: false, lastQa: "ok", prs: [], subtasks: counts });
-const hostWith = (...tickets: object[]): ExecRule => ({
-  match: "'forge' 'team' 'tickets-read' 'human-review'", stdout: `${JSON.stringify({ version: 1, tickets, problems: [] })}\n`,
-});
+// The host's tickets in human-review: the request asks for that status only.
+const hostWith = (...tickets: object[]): ExecRule => ({ ...rpcAnswers("tickets.list", { tickets, problems: [] }), input: '"params":{"statuses":["human-review"]}' });
 const SHIP = { statuses: ["human-review"], verb: "ship", usage: "forge ship <ticket>" };
 
 test("one ticket in human-review is offered to ship, and taken on yes; no is nothing done", async () => {

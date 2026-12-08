@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { cmdAnswer } from "../cli/lib/commands/answer.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext } from "./lib/fake-context.ts";
+import { rpcAnswers } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -45,17 +46,16 @@ test("an empty answer is refused before any call", async () => {
 // Au terminal, par un vrai flux (pas un stdin injecté) : la réponse finit par
 // une ligne « . », et la confirmation se lit ensuite sur le même flux. Un flux
 // terminé (Ctrl-D) envoie ce qui a été tapé sans demander : plus rien à lire.
-const WHOLE = `${JSON.stringify({
-  version: 1,
+const WHOLE = {
   ticket: { id: "T-3", title: "Cart", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
   held: false, lastQa: null, briefs: [],
   subtasks: [{ id: "T-3.1", repository: "web", position: 1, rank: 1, status: "ready", kind: "implementation", fixes: null, reason: null, branch: null, pr: null, text: "t" }],
   requests: [{ id: "2", subtask: "T-3.1", text: "Which limit?", recommended: "100", answer: null }],
-  comments: [], mission: { spec: null, answers: null, split: null },
-})}\n`;
+  comments: [], mission: { spec: null, answers: null, split: null }, actions: [],
+};
 const terminal = (): PassThrough & { isTTY: boolean } => Object.assign(new PassThrough(), { isTTY: true });
 const rules = () => [
-  { match: "'forge' 'team' 'ticket-read' 'T-3'", stdout: WHOLE },
+  rpcAnswers("ticket.read", WHOLE),
   { match: "'forge' 'team' 'answer' 'T-3' '2'", stdout: "" },
 ];
 const sent = (ctx: ReturnType<typeof fakeContext>) => {

@@ -10,6 +10,7 @@ import { BRIEF_BOUNDS, hashFile, isBriefPath, isSetName, listSet } from "../brie
 import { receiveSet, writeArchive, type SetDiff, type SentFile } from "../briefs-transfer.ts";
 import { noticeProblem } from "../pilot-notice.ts";
 import { printable, printableText } from "../printable.ts";
+import { onProtocol } from "../laptop/answered.ts";
 import { readBrief, Unreachable } from "../laptop/reading.ts";
 import { remoteExec, remoteExecFiles } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
@@ -246,6 +247,7 @@ async function listCommand(ctx: Context, opts: BriefsOptions): Promise<number> {
 async function show(ctx: Context, target: string, opts: BriefsOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);
   try {
+    return await onProtocol(ctx, opts.json, async () => {
     const { raw, reply } = await readBrief(ctx, host, target);
     if (opts.json) {
       ctx.out(raw);
@@ -262,6 +264,7 @@ async function show(ctx: Context, target: string, opts: BriefsOptions): Promise<
     }
     for (const l of printableText(reply.text).replace(/\n$/, "").split("\n")) ctx.out(l);
     return 0;
+    });
   } catch (e) {
     if (!(e instanceof Unreachable)) throw e;
     ctx.err(e.message);

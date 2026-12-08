@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTicket, cmdTickets } from "../cli/lib/commands/tickets.ts";
 import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
-import { runWithDiagnostic, VersionMismatch } from "../cli/lib/diagnostic.ts";
+import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
 import { laptopPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { RPC, rpcFails, rpcRefuses, requests } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -60,7 +61,10 @@ test("Pilot messages request JSON without forwarding the agent and preserve the 
   assert.doesNotMatch(down.err_lines.join(" "), /^pilot_session_unverified:/);
   assert.deepEqual(down.out_lines, []);
 });
-const line = (o: object) => `${JSON.stringify({ version: 1, ...o })}\n`;
+// What the host's handler gives (the data of the protocol's answer).
+const line = (o: object) => `${JSON.stringify(o)}\n`;
+// The protocol's answer line around it, as --json prints it.
+const answer = (data: string) => JSON.stringify({ v: 1, ok: true, data: JSON.parse(data) });
 const TICKETS = line({
   tickets: [
     { id: "T-1", title: "Held", status: "human-review", priority: 1, waiting: 1, held: true, lastQa: "ko", prs: [], subtasks: counts },
@@ -71,7 +75,10 @@ const TICKETS = line({
   ],
   problems: [],
 });
-const hostSays = (cmd: string, stdout: string, code = 0, stderr = ""): ExecRule => ({ match: `'forge' 'team' '${cmd}'`, stdout, code, stderr });
+const VERB: Record<string, string> = { "tickets-read": "tickets.list", "ticket-read": "ticket.read", "revision-read": "ticket.revision", "brief-read": "brief.read" };
+// The host answers the verb with `data` (a line of JSON), or fails with ssh's exit code.
+const hostSays = (cmd: string, data: string, code = 0, stderr = ""): ExecRule =>
+  code === 0 ? { match: RPC, input: `"verb":"${VERB[cmd]}"`, stdout: `${answer(data)}\n` } : rpcFails(VERB[cmd]!, code, stderr);
 
 test("forge tickets shows what waits for the human, in its order of precedence, then a count; --json is the host's line alone", async () => {
   const ctx = fakeContext({ rules: [hostSays("tickets-read", TICKETS)] });
@@ -86,7 +93,7 @@ test("forge tickets shows what waits for the human, in its order of precedence, 
   ]);
   const json = fakeContext({ rules: [hostSays("tickets-read", TICKETS)] });
   assert.equal(await cmdTickets(json, [], { host: "forge-local", json: true }), 0);
-  assert.deepEqual(json.out_lines, [TICKETS.trim()]);
+  assert.deepEqual(json.out_lines, [answer(TICKETS)]);
   const none = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [], problems: [] }))] });
   await cmdTickets(none, [], { host: "forge-local" });
   assert.deepEqual(none.out_lines, ["no ticket under way"]);
@@ -99,7 +106,7 @@ const WHOLE = line({
   subtasks: [{ id: "T-3.1", repository: "web", position: 1, rank: 1, status: "ready", kind: "implementation", fixes: null, reason: null, branch: null, pr: null, text: "The API\nmore" }],
   requests: [{ id: "2", subtask: "T-3.1", text: "Which limit?", recommended: "100", answer: null }],
   comments: [{ id: "000001", author: "agent-executor-1", kind: "note", at: "2026-11-29T10:00:00Z", text: "Did x." }],
-  mission: { spec: "# Spec\n", answers: null, split: null },
+  mission: { spec: "# Spec\n", answers: null, split: null }, actions: [],
 });
 
 test("forge ticket shows an open request with the command that answers it, a title without its escape sequence, a missing brief", async () => {
@@ -144,14 +151,21 @@ test("forge briefs show: a file that is not text gets its size and a hint, never
   assert.deepEqual(ctx.out_lines, ["shop/mock.pdf: 2048 bytes, not text (pull it to open it)"]);
 });
 
-test("a reply of another version is refused with the update hint; a host exit 2 gives 2 and nothing on stdout", async () => {
-  const v2 = fakeContext({ rules: [hostSays("tickets-read", `${JSON.stringify({ version: 2, tickets: [], problems: [] })}\n`)] });
-  await assert.rejects(cmdTickets(v2, [], { host: "forge-local" }), (e: unknown) =>
-    e instanceof VersionMismatch && e.expected === 1 && e.received === 2 && /update forge on this machine or on forge-local/.test(e.message));
-  const down = fakeContext({ rules: [hostSays("tickets-read", "", 2, "agent-control is not running: forge team up\n")] });
-  assert.equal(await cmdTickets(down, [], { host: "forge-local", json: true }), 2);
+// Step 3 of forge rpc: the reads go through the protocol, whose answer line --json prints, as forge call.
+test("a host without forge rpc says to update it; with --json a host's no is the protocol's line and forge call's exit code", async () => {
+  const old = fakeContext({ rules: [{ match: RPC, code: 1, stderr: "Error: unknown command 'rpc'\n" }] });
+  await assert.rejects(cmdTickets(old, [], { host: "forge-local" }), /forge update --host forge-local/);
+  const down = fakeContext({ rules: [hostSays("tickets-read", "", 255, "ssh: connect to host: Connection refused\n")] });
+  assert.equal(await cmdTickets(down, [], { host: "forge-local" }), 2);
   assert.deepEqual(down.out_lines, []);
-  assert.ok(down.err_lines.some((l) => l.includes("agent-control is not running")), down.err_lines.join("\n"));
+  const json = fakeContext({ rules: [hostSays("tickets-read", "", 255, "ssh: connect to host: Connection refused\n")] });
+  assert.equal(await runWithDiagnostic(json, true, (c) => cmdTickets(c, [], { host: "forge-local", json: true })), 2);
+  assert.equal(JSON.parse(json.out_lines[0]!).error.code, "unreachable");
+  assert.deepEqual(json.err_lines, []); // no version 1 diagnostic any more
+  const refused = fakeContext({ rules: [rpcRefuses("ticket.read", "not-found", "ticket not found: T-9")] });
+  assert.equal(await runWithDiagnostic(refused, true, (c) => cmdTicket(c, "T-9", { host: "forge-local", json: true })), 1);
+  assert.deepEqual(JSON.parse(refused.out_lines[0]!), { v: 1, ok: false, error: { code: "not-found", message: "ticket not found: T-9" } });
+  assert.deepEqual(requests(refused)[0], { v: 1, verb: "ticket.read", params: { id: "T-9" } });
 });
 
 // Première installation, plan 1, tâche 3 : un ticket bloqué dit pourquoi, et quand l'orchestrateur réessaie.
@@ -178,12 +192,12 @@ test("a problem's code is checked by its form: a known or unknown code passes, a
     assert.equal(await cmdTickets(fakeContext({ rules: [hostSays("tickets-read", at(ok))] }), [], { host: "forge-local", json: true }), 0, ok);
   }
   for (const bad of ["Branch Missing", "x; reboot", 3, null]) {
-    await assert.rejects(cmdTickets(fakeContext({ rules: [hostSays("tickets-read", at(bad))] }), [], { host: "forge-local", json: true }), /not a list of tickets/, String(bad));
+    await assert.rejects(cmdTickets(fakeContext({ rules: [hostSays("tickets-read", at(bad))] }), [], { host: "forge-local", }), /not a list of tickets/, String(bad));
   }
   // The same in a ticket's detail.
   const whole = (code: unknown) => line({ ...JSON.parse(WHOLE), problems: [{ code, text: "T-3: x", retryAt: null }] });
   assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole("base-error"))] }), "T-3", { host: "forge-local", json: true }), 0);
-  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole("x; reboot"))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole("x; reboot"))] }), "T-3", { host: "forge-local", }), /not a ticket/);
 });
 
 // Relecture de la PR 226, point 3.
@@ -203,7 +217,7 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
     { working: [{ subtask: "T-2.1", executor: "../x", kind: "dev" }] }, { working: [{ subtask: "T-2.1", executor: null, kind: "nap" }] },
     { heldReason: "tired" }]) {
     const ctx = fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [{ ...ok, ...bad }], problems: [] }))] });
-    await assert.rejects(cmdTickets(ctx, [], { host: "forge-local", json: true }), /not a list of tickets/, JSON.stringify(bad));
+    await assert.rejects(cmdTickets(ctx, [], { host: "forge-local", }), /not a list of tickets/, JSON.stringify(bad));
   }
   const pass = { verdict: "ko", event: 7, outcome: "fixes", at: "2026-12-02T10:00:00Z", subtask: "T-3.1", ran: ["npm test"],
     defects: [{ subtask: null, text: "slow" }], fixes: ["T-3.2"] };
@@ -212,14 +226,14 @@ test("awaits, working and qa are checked: valid ones pass, a wrong value is refu
   assert.equal(await cmdTicket(g, "T-3", { host: "forge-local", json: true }), 0);
   for (const bad of [{ verdict: "maybe" }, { fixes: ["T-3.2 x"] }, { defects: [{ subtask: 3, text: "x" }] }, { at: 5 }, { reportId: "12; rm" }]) {
     const ctx = fakeContext({ rules: [hostSays("ticket-read", whole([{ ...pass, ...bad }]))] });
-    await assert.rejects(cmdTicket(ctx, "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify(bad));
+    await assert.rejects(cmdTicket(ctx, "T-3", { host: "forge-local", }), /not a ticket/, JSON.stringify(bad));
   }
   // Le complément de la relecture : reportId et heldReason, valides puis faux.
   const held = (reason: unknown) => line({ ...JSON.parse(WHOLE), held: true, heldReason: reason, qa: [{ ...pass, reportId: "000004" }] });
   for (const r of ["two-kos", "no-defect", null]) {
     assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", held(r))] }), "T-3", { host: "forge-local", json: true }), 0, String(r));
   }
-  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", held("bored"))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", held("bored"))] }), "T-3", { host: "forge-local", }), /not a ticket/);
   const okLine = { ...ok, held: true, heldReason: "two-kos" };
   assert.equal(await cmdTickets(fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [okLine], problems: [] }))] }), [], { host: "forge-local", json: true }), 0);
 });
@@ -245,7 +259,7 @@ test("forge ticket --json checks a preparation; forge ticket <id> revision spec 
   const whole = (p: unknown) => line({ ...JSON.parse(WHOLE), preparation: p });
   assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(prep))] }), "T-3", { host: "forge-local", json: true }), 0);
   assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(null))] }), "T-3", { host: "forge-local", json: true }), 0);
-  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole({ ...prep, phase: 4 }))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+  await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole({ ...prep, phase: 4 }))] }), "T-3", { host: "forge-local", }), /not a ticket/);
   const shown = fakeContext({ rules: [hostSays("ticket-read", whole(prep))] });
   assert.equal(await cmdTicket(shown, "T-3", { host: "forge-local" }), 0);
   assert.match(shown.out_lines.join("\n"), /Preparation: spec-review/);
@@ -257,7 +271,8 @@ test("forge ticket --json checks a preparation; forge ticket <id> revision spec 
     note: "Two steps.", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null };
   const r = fakeContext({ rules: [hostSays("revision-read", line(v))] });
   assert.equal(await cmdTicket(r, "T-3", { host: "forge-local", json: true, revision: { file: "split", n: "1" } }), 0);
-  assert.deepEqual(JSON.parse(r.out_lines.at(-1)!), { version: 1, ...v });
+  assert.deepEqual(JSON.parse(r.out_lines.at(-1)!), { v: 1, ok: true, data: v });
+  assert.deepEqual(requests(r)[0]!.params, { id: "T-3", file: "split", revision: 1 });
   const text = fakeContext({ rules: [hostSays("revision-read", line(v))] });
   assert.equal(await cmdTicket(text, "T-3", { host: "forge-local", revision: { file: "split", n: "1" } }), 0);
   assert.match(text.out_lines.join("\n"), /The pager[\s\S]*covers: 20 rows/);
@@ -270,7 +285,7 @@ test("forge ticket --json checks base, baseBranch and repository: valid ones pas
     assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(ok))] }), "T-3", { host: "forge-local", json: true }), 0, JSON.stringify(ok));
   }
   for (const bad of [{ base: "stale" }, { baseBranch: 3 }, { repository: ["o/web"] }]) {
-    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(bad))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify(bad));
+    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", whole(bad))] }), "T-3", { host: "forge-local", }), /not a ticket/, JSON.stringify(bad));
   }
 });
 
@@ -281,7 +296,7 @@ test("forge ticket --json checks each comment's sub-task: an id or null passes, 
     assert.equal(await cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(ok))] }), "T-3", { host: "forge-local", json: true }), 0, String(ok));
   }
   for (const bad of ["T-3.1; rm", 3]) {
-    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(bad))] }), "T-3", { host: "forge-local", json: true }), /not a ticket/, String(bad));
+    await assert.rejects(cmdTicket(fakeContext({ rules: [hostSays("ticket-read", withSub(bad))] }), "T-3", { host: "forge-local", }), /not a ticket/, String(bad));
   }
 });
 
@@ -306,7 +321,7 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
     assert.equal(await cmdTickets(list(good), [], { host: "forge-local", json: true }), 0, JSON.stringify(good));
   }
   for (const bad of [{ updatedAt: "yesterday" }, { waitingSince: 5 }, { waitingSince: "soon" }]) {
-    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local", json: true }), /not a list of tickets/, JSON.stringify(bad));
+    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local", }), /not a list of tickets/, JSON.stringify(bad));
   }
   const run = { id: "1", executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-03T09:00:00Z", endedAt: "2026-12-03T10:00:00Z", outcome: "done" };
   const whole = (top: object, sub: object) => {
@@ -321,12 +336,12 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
   for (const [top, sub] of [[{ awaits: 3 }, {}], [{ waitingSince: "x" }, {}], [{}, { title: 3 }], [{}, { title: "two\nlines" }],
     [{}, { runs: [{ ...run, kind: "nap" }] }], [{}, { runs: [{ ...run, outcome: "won" }] }], [{}, { runs: [{ ...run, executor: "../x" }] }],
     [{}, { runs: [{ ...run, startedAt: "now" }] }], [{}, { runs: [{ ...run, endedAt: null }] }]] as const) {
-    await assert.rejects(cmdTicket(one(whole(top, sub)), "T-3", { host: "forge-local", json: true }), /not a ticket/, JSON.stringify([top, sub]));
+    await assert.rejects(cmdTicket(one(whole(top, sub)), "T-3", { host: "forge-local", }), /not a ticket/, JSON.stringify([top, sub]));
   }
   // A ticket's updatedAt that is not a date.
   const w = JSON.parse(whole({}, {}));
   w.ticket.updatedAt = "late";
-  await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", json: true }), /not a ticket/);
+  await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", }), /not a ticket/);
 });
 
 test("Pilot messages recognize both structured host diagnostics across SSH", async () => {

@@ -5,6 +5,7 @@
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
+import { onProtocol } from "../laptop/answered.ts";
 import { readRevision, readTicketWhole, readTickets, Unreachable, type Stuck, type TicketLine } from "../laptop/reading.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
@@ -50,10 +51,11 @@ export function stuckLines(problems: Stuck[] | undefined, now: number = Date.now
   });
 }
 
-// A host or a control container that does not answer: exit 2, nothing on stdout.
-async function guarded(ctx: Context, run: () => Promise<number>): Promise<number> {
+// A host or a control container that does not answer: exit 2, nothing on stdout. With --json,
+// the host's answer line instead, as forge call prints it.
+async function guarded(ctx: Context, json: boolean | undefined, run: () => Promise<number>): Promise<number> {
   try {
-    return await run();
+    return await onProtocol(ctx, json, run);
   } catch (e) {
     if (!(e instanceof Unreachable)) throw e;
     ctx.err(e.message);
@@ -66,7 +68,7 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
     if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${p(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
   }
   const host = await selectHost(ctx, opts.host);
-  return guarded(ctx, async () => {
+  return guarded(ctx, opts.json, async () => {
     const { raw, reply } = await readTickets(ctx, host, statuses);
     if (opts.json) {
       ctx.out(raw);
@@ -102,7 +104,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     if ((version.file !== "spec" && version.file !== "split") || !/^[1-9][0-9]{0,8}$/.test(version.n)) {
       throw new ForgeError("forge ticket <id> revision takes spec or split and a revision number: forge ticket T-3 revision spec 2");
     }
-    return guarded(ctx, async () => {
+    return guarded(ctx, opts.json, async () => {
       const { raw, reply: v } = await readRevision(ctx, host, id!, version.file, version.n);
       if (opts.json) {
         ctx.out(raw);
@@ -120,7 +122,7 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
       return 0;
     });
   }
-  return guarded(ctx, async () => {
+  return guarded(ctx, opts.json, async () => {
     const { raw, reply } = await readTicketWhole(ctx, host, id);
     if (opts.json) {
       ctx.out(raw);

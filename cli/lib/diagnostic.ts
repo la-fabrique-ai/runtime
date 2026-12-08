@@ -5,6 +5,8 @@
 import type { Context } from "./context.ts";
 import { ForgeError } from "./context.ts";
 import { HostUnreachable } from "./laptop/remote.ts";
+import { Answered, HostAnswered } from "./laptop/answered.ts";
+export { Answered };
 
 // A reply of another version than the one this forge reads.
 export class VersionMismatch extends ForgeError {
@@ -44,6 +46,7 @@ function failureOf(e: unknown): { code: FailureCode; message: string; expected?:
   if (e instanceof VersionMismatch) return { code: "version-mismatch", message, expected: e.expected, received: e.received };
   if (e instanceof UsageError) return { code: "usage", message };
   if (e instanceof HostUnreachable) return { code: "unreachable", message };
+  if (e instanceof HostAnswered) return { code: e.exit === 2 ? "unreachable" : "failed", message };
   // Not a ForgeError: forge did not expect it, a bug.
   if (!(e instanceof ForgeError)) return { code: "internal", message };
   return { code: "failed", message };
@@ -78,10 +81,11 @@ export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: 
     }
     return code;
   } catch (e) {
+    if (e instanceof Answered) return e.code;
     // The "Error: " prefix is added here, once: a ForgeError carries its message alone.
     if (json) ctx.err(line(failureOf(e)));
     else ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);
     // A host that does not answer: 2, as forge tickets.
-    return e instanceof HostUnreachable ? 2 : 1;
+    return e instanceof HostUnreachable ? 2 : e instanceof HostAnswered ? e.exit : 1;
   }
 }

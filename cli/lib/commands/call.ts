@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import type { Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
-import { PROTOCOL } from "../protocol/envelope.ts";
 import { isVerb, VERBS, type Params, type VerbName } from "../protocol/verbs.ts";
+import { answerLine, exitOf } from "../laptop/answered.ts";
 import { callHost } from "../laptop/rpc-client.ts";
 import { selectHost } from "../laptop/state.ts";
 
@@ -30,10 +30,6 @@ async function readParams(file: string | undefined, stdin: () => Promise<string>
   return v as Record<string, unknown>;
 }
 
-// Les issues inconnues (le design, §3) et celles du client : le geste a peut-être eu lieu.
-const UNKNOWN = ["unreachable", "outcome-unknown", "timeout", "connector", "control-unreachable", "internal",
-  "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed"];
-
 // 0 quand la réponse est ok ; 2 pour une issue inconnue ; 1 sinon.
 export async function cmdCall(
   ctx: Context, verb: string | undefined, opts: { host?: string; paramsFile?: string; by?: string; stdin?: () => Promise<string> },
@@ -44,7 +40,6 @@ export async function cmdCall(
   const params = await readParams(opts.paramsFile, opts.stdin ?? readStdin);
   const host = await selectHost(ctx, opts.host);
   const a = await callHost(ctx, host, verb as VerbName, params as Params<VerbName>, { by: opts.by });
-  ctx.out(JSON.stringify({ v: PROTOCOL, ...a }));
-  if (a.ok) return 0;
-  return UNKNOWN.includes(a.error.code) ? 2 : 1;
+  ctx.out(answerLine(a));
+  return exitOf(a);
 }

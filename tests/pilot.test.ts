@@ -2,6 +2,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { rpcRefuses } from "./lib/fake-rpc.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../cli/lib/context.ts";
@@ -839,7 +840,7 @@ test("from the laptop, forge pilot without a ticket goes without the agent; a ru
   assert.equal(await cmdPilotLaptop(ctx, [], {}), 0);
   const sent = lines(ctx).find((c) => c.endsWith("'forge' 'pilot'"))!;
   assert.ok(sent && !sent.includes(" -A "), lines(ctx).join("\n"));
-  const busy = fakeContext({ attachRules: [{ match: "'forge' 'pilot'", code: 3 }], rules: [{ match: "'tickets-read'", code: 1, stderr: "no ticket" }] });
+  const busy = fakeContext({ attachRules: [{ match: "'forge' 'pilot'", code: 3 }], rules: [rpcRefuses("tickets.list", "refused", "no ticket")] });
   await assert.rejects(cmdPilotLaptop(busy, [], {}), /no ticket/);
 }));
 
