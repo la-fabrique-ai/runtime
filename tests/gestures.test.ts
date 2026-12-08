@@ -71,6 +71,19 @@ test("forge tell --body-file sends the file's text and the gesture id; forge ans
 });
 
 // Créer un ticket depuis un écran ; forge cancel par le geste avec --json (décisions 97 et 98).
+test("forge ticket new on a project of several repositories: the terminal names --repository, --json keeps the host's line", async () => {
+  const file = join(tmp, "req.md");
+  writeFileSync(file, "A CSV of the cart.\n");
+  const message = "the project has several repositories: say which one with the repository parameter (shop, api)";
+  const opts = { host: "forge-local", title: "Export", bodyFile: file, gesture: "new-1" };
+  const term = fakeContext({ rules: [rpcRefuses("ticket.new", "usage", message)] });
+  assert.equal(await runWithDiagnostic(term, false, (c) => cmdGesture(c, "new", [], opts)), 1);
+  assert.match(term.err_lines.join("\n"), /say which one with --repository \(shop, api\)/);
+  const json = fakeContext({ rules: [rpcRefuses("ticket.new", "usage", message)] });
+  assert.equal(await runWithDiagnostic(json, true, (c) => cmdGesture(c, "new", [], { ...opts, json: true }), true), 1);
+  assert.equal(JSON.parse(json.out_lines[0]!).error.message, message);
+});
+
 test("forge ticket new sends its title, its text and its gesture, and prints the new ticket; forge cancel --json needs --yes", async () => {
   const { cmdCancel } = await import("../cli/lib/commands/cancel.ts");
   const file = join(tmp, "req.md");

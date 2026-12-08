@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
-import { Answered, answerLine, exitOf, failure } from "../laptop/answered.ts";
+import { Answered, HostAnswered, answerLine, exitOf, failure } from "../laptop/answered.ts";
 import { callHost } from "../laptop/rpc-client.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
 import type { Params, Result, VerbName } from "../protocol/verbs.ts";
@@ -148,5 +148,13 @@ export async function sendRequest<V extends VerbName>(
 export async function cmdGesture(ctx: Context, kind: GestureKind, args: string[], opts: GestureOptions = {}): Promise<number> {
   const { verb, params } = requestOf(kind, args, opts);
   const by = byOf(opts.by);
-  return sendRequest(ctx, opts.host, verb, params as never, { ...by, json: opts.json }, (d) => said(verb, d as Record<string, unknown>));
+  try {
+    return await sendRequest(ctx, opts.host, verb, params as never, { ...by, json: opts.json }, (d) => said(verb, d as Record<string, unknown>));
+  } catch (e) {
+    // At the terminal, the host's "repository parameter" is the --repository option (the line of --json stays the host's).
+    if (kind === "new" && opts.repository === undefined && e instanceof HostAnswered && e.message.includes("the repository parameter")) {
+      throw new HostAnswered(e.message.replace("the repository parameter", "--repository"), e.line, e.exit);
+    }
+    throw e;
+  }
 }
