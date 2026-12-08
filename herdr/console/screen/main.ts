@@ -347,7 +347,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "agents" ? "MODÈLES" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "agents" ? "MODÈLES" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -2782,7 +2782,7 @@ export default class Console extends View {
     // at each tick, so whatever the order of the engine's answers, what is shown is at most one tick late.
     cx.timer.every(3000, (cx) => {
       this.openPilotAtStart(cx);
-      this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden
+      this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden (Pilot's page is set right there too)
       if (this.page === "request" && this.detail?.development) cx.notify(); // the time spent goes on
       this.follow(cx);
       this.ticks++;
@@ -3062,6 +3062,10 @@ export default class Console extends View {
         // the project's may be open (from the Inbox of all), and the last server may leave.
         if (this.page === "request" && this.requestedHost !== undefined && !this.freshHosts.includes(this.requestedHost)) this.page = "issues";
       }
+      // A ticket opened without an alias, the hosts now known by theirs (a fresh inventory, or the aliases the engine
+      // saved): it could be another project's ticket of the same key, and what is written from its page would go
+      // there. The page leaves it.
+      if (this.page === "request" && this.requestedHost === undefined && !this.within(undefined)) this.page = "issues";
       // The project on screen is one the window still offers, whatever this inventory said or failed to say: an alias
       // only remembered is never taken back, and none is kept once the last server left.
       const offered = this.servers();
@@ -3225,10 +3229,35 @@ export default class Console extends View {
     return this.offered(host) && onServer(this.serverNow(), host);
   }
 
+  /**
+   * The one project the ticket on screen surely belongs to, for a gesture that writes or opens its Pilot: `false` when
+   * its readings name different projects, when its project is not among those known by alias, or when no host is
+   * known on an engine that has an inventory; `undefined` only for an engine without one.
+   */
+  firstHost: string | undefined = undefined;
+
+  /** Whether a button drawn on a ticket may still act: the same ticket is on screen, for the project it was drawn for. */
+  stillOn(key: string | null, project: string | undefined | false): boolean {
+    return project !== false && this.page === "request" && this.requested === key && this.ticketProject() === project;
+  }
+
+  ticketProject(): string | undefined | false {
+    // The first project a reading named since the ticket was opened is kept: a later reading that replaces it by
+    // another one (a ticket of the same key elsewhere) contradicts it, even once the first reading is gone.
+    const seen = [...new Set([this.firstHost, this.requestedHost, this.detail?.host, this.issue?.host].filter((host): host is string => !!host))];
+    if (seen.length > 1) return false;
+    const host = seen[0];
+    this.firstHost = host;
+    if (!host) return this.projects === null && withoutInventory(this.projectsError) ? undefined : false;
+    const named = (this.projects ?? []).filter((project) => project.host);
+    return named.length && !named.some((project) => project.host === host) ? false : host;
+  }
+
   open(key: string, cx: Context, host?: string) {
     if (!this.within(host)) { this.refused = true; return void cx.notify(); } // a line drawn before its server left or another was chosen
     const turn = ++this.opens;
     this.page = "request";
+    this.firstHost = undefined;
     this.requested = key;
     this.requestedHost = host;
     this.issue = null;
@@ -3276,7 +3305,7 @@ export default class Console extends View {
         if (!this.issue && !this.issueError) this.readIssue(turn, key, host, cx);
         return void cx.notify();
       }
-      if ("data" in reply) this.issue = reply.data;
+      if ("data" in reply) { this.issue = reply.data; this.ticketProject(); }
       else this.issueError = reply.error.message;
       this.follow(cx); // a mission that already left the list is known from its issue's stage
       cx.notify();
@@ -3387,6 +3416,7 @@ export default class Console extends View {
       }
     }
     this.detail = detail;
+    this.ticketProject(); // the first project named is kept as soon as a reading is accepted, whatever tab draws next
   }
 
   /**
@@ -3399,7 +3429,8 @@ export default class Console extends View {
     this.stamps.set(id, stamp);
     const moved = this.mission(mission.issueKey, mission.host)?.stage !== mission.stage;
     const lists = this.listsOf(mission.host);
-    lists.missions = (lists.missions ?? []).map((known) => (ticketId(known.host, known.issueKey) === id ? { ...known, stage: mission.stage } : known));
+    // A list not read yet stays unknown: one mission's page is not the whole list.
+    if (lists.missions) lists.missions = lists.missions.map((known) => (ticketId(known.host, known.issueKey) === id ? { ...known, stage: mission.stage } : known));
     this.rebuild();
     return moved; // the menu must be drawn again
   }
@@ -4015,7 +4046,8 @@ export default class Console extends View {
     // The last gestures, in order: one sent before the page copy took the previous one does not replace it.
     const sent = commandsSent();
     setShared("console.command", [...sent.slice(-7), { ...command, seq: Math.max(Date.now(), (sent.at(-1)?.seq ?? 0) + 1) }]);
-    if (command.kind !== "pilot") this.showConsoleTab();
+    // The console's page comes in front at once, unless the line is one this menu itself knows gone (the page decides for the others).
+    if (command.kind !== "pilot" && !((command.kind === "project" || command.kind === "open") && !this.within(command.host || undefined))) this.showConsoleTab();
     run("console.sync");
   }
 
@@ -4031,6 +4063,7 @@ export default class Console extends View {
       if (command.kind === "pilot") pilot = true;
       else if (pilot && !this.refused) { pilot = false; this.showConsoleTab(); }
     }
+    this.leavePilot();
   }
 
   carryOut(command: NavGesture, cx: Context) {
@@ -4068,10 +4101,12 @@ export default class Console extends View {
       this.project = command.host || undefined;
       this.scope = "project";
       if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
-      else if (this.page === "request" || this.page === "inbox") this.page = "issues"; // the project is what the page shows
+      // The project is what the page shows; unfolded to find the line of its ticket on screen, that ticket stays.
+      else if (this.page === "inbox" || (this.page === "request" && (this.requestedHost ?? "") !== command.host)) this.page = "issues";
       this.refresh(cx);
       cx.notify();
-    } else if (this.offered(command.host) && onServer(this.serverNow(), command.host) && !(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
+    } else if (!this.within(command.host)) this.refused = true;
+    else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
   }
 
   /** What the side menu and the tab strip draw from, told once each time it changes. */
@@ -4136,8 +4171,10 @@ export default class Console extends View {
 
   /** Pilot's tab: its live terminal in the page area, beside the side menu, under the tab strip. */
   /**
-   * Pilot's page on screen is the one of a server the window no longer offers: the Pilot of the project now on screen
-   * takes its place (its own terminal and chat), or the console's page when it has none. Nothing typed goes to the one that left.
+   * Pilot's page on screen is not the one of the project the page shows (its server left, or another copy opened it
+   * from an older publication, before a gesture of the rail was taken): the Pilot of the project on screen takes its
+   * place, its own terminal and chat, or the console's page when it has none. Nothing typed under a project's name
+   * goes to another's Pilot.
    */
   leavePilot() {
     if (this.part !== "page" || shared("console.tab") !== "pilot") return;
@@ -4145,11 +4182,17 @@ export default class Console extends View {
     const shown = layout();
     const mounted = pilotInLayout(shown);
     const open = terminals();
-    // Still offered: the terminal mounted is the Pilot of a server offered, and so is the host of its chat.
-    const offered = this.servers().filter((project) => pilotAddress(open, pilotOfHost(project.host)) === mounted);
-    if (!mounted || (offered.length && (!hostInLayout(shown) || offered.some((project) => project.host === hostInLayout(shown))))) return;
+    if (!mounted) return;
     const host = this.hostOnScreen();
-    const address = pilotAddress(terminals(), pilotOfHost(host));
+    const address = pilotAddress(open, pilotOfHost(host));
+    // Right when the chat mounted is this project's (if a chat is mounted) and so is the terminal: its live Pilot, or,
+    // while that one is not seen, a terminal that is no other offered server's Pilot.
+    const chat = hostInLayout(shown);
+    // Whose Pilot was mounted is remembered when it is (a terminal alone carries no alias): a server that left is told
+    // from the project on screen even when that one has no terminal yet.
+    const owner = shared("console.pilotOwner") as string | undefined;
+    const other = owner !== undefined ? owner !== host : this.servers().some((project) => project.host !== host && pilotAddress(open, pilotOfHost(project.host)) === mounted);
+    if (host !== undefined && (!chat || chat === host) && (address ? address === mounted : !other)) return;
     if (address) this.openPilot(address, `Pilot · ${this.projectName(host) || host || ""}`);
     else this.showConsoleTab();
   }
@@ -4163,6 +4206,9 @@ export default class Console extends View {
     const host = this.part === "page" ? this.hostOnScreen() : state?.pilotHost;
     const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
     const fallback = pilotFallback(host);
+    // Whose terminal it is, by its address when a server offered has it; else the project it is opened for.
+    const all = terminals();
+    setShared("console.pilotOwner", this.servers().find((project) => pilotAddress(all, pilotOfHost(project.host)) === address)?.host ?? host ?? "");
     // The layout holds one Pilot terminal: set it again only when the terminal (a restarted session) or the drawing changed.
     const shown = layout();
     if (pilotInLayout(shown) !== address || modeInLayout(shown) !== mode || (mode === "chat" && fallbackInLayout(shown) !== fallback) || hostInLayout(shown) !== (host ?? "")) {
@@ -4535,7 +4581,7 @@ export default class Console extends View {
     // mode is remembered, nothing is mounted.
     if (this.part && (((shared("console.state") as ConsoleState | undefined)?.pilotHost ?? "") !== (host ?? "") || shared("console.tab") !== "pilot")) return;
     // Pilot's page on screen: drawn again for that mode, on Pilot's live terminal (a new conversation may have replaced it).
-    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
+    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? (hostInLayout(layout()) === (host ?? "") ? pilotInLayout(layout()) : undefined) : undefined; // the one mounted only if it is this project's
     if (address && this.part) run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, "pilot", mode, pilotFallback(host), host, browsersInLayout(layout()), currentBrowser()) });
   }
 
@@ -5002,7 +5048,7 @@ export default class Console extends View {
     const fallbacks = (shared("console.pilotFallback") as Record<string, boolean> | undefined) ?? {};
     if ((fallbacks[host ?? ""] === true) === on) return;
     setShared("console.pilotFallback", { ...fallbacks, [host ?? ""]: on });
-    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? pilotInLayout(layout()) : undefined;
+    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? (hostInLayout(layout()) === (host ?? "") ? pilotInLayout(layout()) : undefined) : undefined; // the one mounted only if it is this project's
     const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
     if (!address || !this.part || mode !== "chat") return;
     const active = tabOf(shared("console.tab"));
@@ -5414,7 +5460,7 @@ export default class Console extends View {
       const why = verdict === "unreadable" ? `${openingUnknownLine(entry.object)} Le ticket n’a pas pu être relu : ${"error" in again ? again.error.message : ""}` : openingUnknownLine(entry.object);
       editWrites((ledger) => patchWrite(ledger, key, attempt, { why }));
     }
-    if (fresh && "data" in again && this.page === "request" && this.here() === ticketId(entry.host, entry.object)) this.issue = again.data;
+    if (fresh && "data" in again && this.page === "request" && this.here() === ticketId(entry.host, entry.object)) { this.issue = again.data; this.ticketProject(); }
   }
 
   /** Relire, after an unconfirmed opening: the openings drawn unknown, each for its own attempt. */
@@ -6212,10 +6258,15 @@ export default class Console extends View {
    */
   pilotButton(detail: MissionDetail, id = "open-pilot"): NativeElement {
     const address = this.pilotTerminalOf(detail);
+    const [drawnKey, drawnFor] = [this.requested, this.ticketProject()];
     if (!address) return div().flex_none().text_size(13.5).text_color("#9AA2AD").child("Terminal de Pilot pas encore disponible");
     return h_flex().id(id).flex_none().h(40).px(18).items_center().rounded(10).border_1().border_color("#4DD4AE").bg("#224C43")
       .text_size(14.5).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#2A5C51"))
-      .on_click(() => this.openPilot(address, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)).child("Ouvrir le terminal de Pilot");
+      .on_click(() => {
+        if (!this.within(detail.host) || !this.stillOn(drawnKey, drawnFor)) return; // drawn before its server left or another was chosen
+        this.openPilot(address, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
+        this.leavePilot(); // never a ticket's Pilot under another project's name
+      }).child("Ouvrir le terminal de Pilot");
   }
 
   /** The main card: what the step shows, then the composer. */
@@ -7326,8 +7377,13 @@ export default class Console extends View {
     const shippable = canShip(detail, this.detailError !== "", this.freshStage(detail));
     const readable = canRead(detail, this.freshStage(detail));
     const previewable = canPreview(detail, this.freshStage(detail));
+    const [drawnKey, drawnFor] = [this.requested, this.ticketProject()];
     const validateBanner = (): Banner => detail.delivery === "held" ? ["amber", "!", "Retenu : le test a échoué",
-        "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`)] : null]
+        "Le runtime ne relance plus le test : voyez avec Pilot, dans son terminal", pilot ? ["open-pilot", "Ouvrir le terminal de Pilot", () => {
+          if (!this.within(detail.host) || !this.stillOn(drawnKey, drawnFor)) return; // drawn before its server left or another was chosen
+          this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
+          this.leavePilot();
+        }] : null]
       : detail.delivery === "human-review" ? ["blue", "✓", "À vous : relisez, puis livrez",
         `Test réussi${qa.pass > 1 ? ` au ${ordinal(qa.pass)} passage` : ""} · ${branches === 1 ? "1 branche prête" : `${branches} branches prêtes`} · rien n’est poussé sans vous`,
         readable ? ["fetch", "Relire", (cx) => this.deliver("fetch", detail, cx)] : null]
@@ -7698,7 +7754,7 @@ export default class Console extends View {
    */
   closeControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
     if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
-    const mine = this.closing && this.closing.key === key && this.closing.host === host ? this.closing : null;
+    const mine = this.closing && this.closing.key === key && (host === undefined || this.closing.host === host) ? this.closing : null;
     const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
         .border_color(warn ? "#6B5218" : "#262A33").bg(warn ? "#54461F" : "#20242D").text_size(13.5).font_semibold()
@@ -7714,24 +7770,34 @@ export default class Console extends View {
     }
     return h_flex().flex_none().items_center().gap(10)
       .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.closeError)))
-      .child(button("ticket-close", "Close", false, (cx) => { this.closing = { key, host, phase: "confirm" }; this.closeError = ""; cx.notify(); }));
+      .child(button("ticket-close", "Close", false, (cx) => {
+        const project = this.ticketProject();
+        if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
+        this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
+      }));
   }
 
   /** The confirmed Close: forge cancel, then the ticket read again, whatever the answer. */
   closeTicket(key: string, host: string | undefined, cx: Context) {
     if (this.page !== "request" || this.requested !== key || this.closing?.key !== key || this.closing.phase !== "confirm") return void cx.notify();
-    this.closing = { key, host, phase: "sending" };
+    // The ticket is cancelled where it was read: a page opened without an alias names the host its detail gave, so the
+    // engine never picks another project's ticket of the same key; with no host known at all, only while the lists
+    // themselves are read without one.
+    // The project is the one of the first click: a reading that names another one since makes the confirmation void.
+    const target = this.closing.host;
+    if (this.ticketProject() !== target) { this.closing = null; return void cx.notify(); }
+    this.closing = { key, host: target, phase: "sending" };
     this.closeError = "";
     cx.notify();
     const turn = this.opens;
     cx.spawn(async (cx) => {
-      const reply = await call("tickets.cancel", { issueKey: key, ...(host ? { host } : {}) });
+      const reply = await call("tickets.cancel", { issueKey: key, ...(target ? { host: target } : {}) });
       if (turn !== this.opens) return; // the operator opened another page meanwhile
       this.closing = null;
       const outcome = gestureOutcome(reply);
       if (outcome === "unknown") this.closeError = "Forge n’a pas confirmé la fermeture : la console relit le ticket.";
       else if ("error" in reply) this.closeError = reply.error.message;
-      this.readIssue(turn, key, host, cx);
+      this.readIssue(turn, key, target, cx);
       cx.notify();
     });
   }
