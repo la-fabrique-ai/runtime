@@ -82,10 +82,11 @@ Ship
   ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
                                     sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
   comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
-  sync [--watch [<minutes>]] [--json] [--host <name>]
+  sync [--watch [<minutes>|<seconds>s]] [--json] [--host <name>]
                                     Refresh the host's mirrors (those without a deploy key, through
                                     your SSH agent) and tell it which pull requests are merged; --watch
-                                    repeats it every 5 minutes (or <minutes>, 1 to 60)
+                                    repeats it every 5 minutes (or <minutes>, 1 to 60, or <seconds>s, 10s to 3600s;
+                                    the mirrors at most once a minute)
 
 Machines
   hosts [--json]                    The forge hosts of this computer and their project, without connecting

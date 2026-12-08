@@ -25,13 +25,15 @@ the root of this checkout:
 For another location, export `CONSOLE_INSTALL` before running `forge init`
 or the launcher.
 
-While the console it starts is open, the launcher runs `forge sync --watch 1`
-in the background for each host that `forge hosts` lists, a pass a minute. A
-pull request merged on GitHub then moves its ticket within a minute, without a
-manual `forge sync`. Each
-sync uses the launcher's SSH agent, writes to `sync-<host>.log` in the
-installation, and stops when the app closes. A console that was already open
-starts no sync.
+While the console it starts is open, the launcher runs `forge sync --watch 10s`
+in the background for each host that `forge hosts` lists: a pass every ten
+seconds, which reads the pull requests, and fetches the mirrors at most once a
+minute. A pull request merged on GitHub then moves its ticket within about ten
+seconds, without a manual `forge sync`. Each sync uses the launcher's SSH
+agent and writes to `sync-<host>.log` in the installation. One watch runs per
+installation (`sync.pid`): launching a console that is already open starts it
+if none runs. The watch survives Herdr restarting itself after an update, and
+stops once no Herdr of the installation runs.
 
 At each start, the launcher runs the installer (`herdr/console/install.ts`)
 first, so the screens follow this checkout. The installer strips the
