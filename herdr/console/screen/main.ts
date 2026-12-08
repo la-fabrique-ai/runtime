@@ -5,7 +5,7 @@
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
-import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
+import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
 import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "agents";
@@ -747,6 +747,291 @@ export function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
+// The reading of a reply as blocks and the sizes of a table's columns are adapted from Flockbook's Herdr App mod
+// (github.com/minchenlee/flockbook: herdr-app/mods/flockbook/blocks.js, mdblocks.js and estimate.js), under its
+// licence, kept here as it asks:
+//
+// MIT License
+//
+// Copyright (c) 2026 Minchen Lee
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+// Why: the markdown view draws code and tables square and takes no style, so the chat draws those two itself and
+// leaves the rest to the markdown view.
+
+/** One block of a reply: prose for the markdown view, a code fence, or a table. */
+export type ReplyBlock =
+  | { kind: "prose"; text: string }
+  | { kind: "code"; lang: string; text: string }
+  | { kind: "table"; head: string[]; align: ("left" | "center" | "right")[]; rows: string[][] };
+
+// A fence is indented three spaces at most: deeper, the line is text (of a code block, or indented code).
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
+const TILDE_OPEN = /^ {0,3}(~{3,})\s*(\S*).*$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** A link reference definition, "[doc]: https://…": kept with every prose block of a reply cut in blocks. */
+const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*\S/;
+
+/**
+ * A table row as its cells, the outer pipes optional. A pipe stays in its cell when escaped, and inside a code span
+ * (a run of backticks closed by a run as long); an escaped backtick opens no span.
+ */
+export function tableCells(line: string): string[] {
+  let text = line.trim();
+  if (text.startsWith("|")) text = text.slice(1);
+  if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1);
+  const cells: string[] = [];
+  let cell = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\\" && text[i + 1] === "|") { cell += "|"; i++; continue; }
+    if (c === "\\" && text[i + 1] === "`") { cell += "\\`"; i++; continue; }
+    if (c === "`") {
+      let run = 1;
+      while (text[i + run] === "`") run++;
+      // The span's end: the next run of exactly as many backticks; none: the run is text.
+      let end = -1;
+      for (let j = i + run; j < text.length; j++) {
+        if (text[j] !== "`") continue;
+        let other = 1;
+        while (text[j + other] === "`") other++;
+        if (other === run) { end = j + other; break; }
+        j += other - 1;
+      }
+      const upTo = end < 0 ? i + run : end;
+      // In a table a pipe is escaped even in code: the cell's own view gets it bare, as a table's markdown shows it.
+      cell += text.slice(i, upTo).replaceAll("\\|", "|");
+      i = upTo - 1;
+      continue;
+    }
+    if (c === "|") { cells.push(cell.trim()); cell = ""; continue; }
+    cell += c;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/**
+ * Whether a line can be a table's: it holds a pipe, is indented three spaces at most (deeper is indented code), and
+ * starts no other block (a quote, a heading, a list item, a fence).
+ */
+function tableLine(line: string): boolean {
+  return line.includes("|") && !/^( {4}|\t)/.test(line) && !/^ {0,3}(>|#{1,6}(\s|$)|[-*+]\s|\d{1,9}[.)]\s)/.test(line) && !FENCE_OPEN.test(line) && !TILDE_OPEN.test(line);
+}
+
+/**
+ * Whether a table starts at a line: it holds a pipe, and the line under it is a rule with as many cells (a rule of
+ * one cell needs its pipe: "---" alone under a line underlines a heading).
+ */
+function tableStarts(lines: readonly string[], i: number): boolean {
+  const head = lines[i]!;
+  const rule = lines[i + 1];
+  if (!tableLine(head) || rule === undefined || !tableLine(rule)) return false;
+  if (!head.includes("|") || rule === undefined || !TABLE_RULE.test(rule) || !rule.includes("|")) return false;
+  return tableCells(head).length === tableCells(rule).length;
+}
+
+/**
+ * A reply split into the blocks the chat draws, in order. A fence is closed by the same character, at least as long,
+ * alone on its line; one left open runs to the end (Pilot is still writing it). A table (`tableStarts`) runs to the
+ * first line that is not a table's (`tableLine`: a blank line, a quote, a fence, prose without a pipe). Prose of blank lines only is left out. In a reply of several blocks
+ * each prose block gets the link definitions of the others, which its own markdown view could not see (those written
+ * on one line at the start of a paragraph: a definition spread over two lines stays where it is, and its link plain).
+ */
+export function splitBlocks(text: string): ReplyBlock[] {
+  const lines = text.split("\n");
+  const blocks: ReplyBlock[] = [];
+  let prose: string[] = [];
+  const flush = () => { if (prose.join("\n").trim()) blocks.push({ kind: "prose", text: prose.join("\n") }); prose = []; };
+  for (let i = 0; i < lines.length; i++) {
+    const open = FENCE_OPEN.exec(lines[i]!) ?? TILDE_OPEN.exec(lines[i]!);
+    if (open) {
+      flush();
+      const fence = open[1]!;
+      const closes = (line: string) => { const m = FENCE_CLOSE.exec(line); return !!m && m[1]![0] === fence[0] && m[1]!.length >= fence.length; };
+      const body: string[] = [];
+      for (i++; i < lines.length && !closes(lines[i]!); i++) body.push(lines[i]!);
+      blocks.push({ kind: "code", lang: open[2] ?? "", text: body.join("\n") });
+      continue;
+    }
+    if (tableStarts(lines, i)) {
+      flush();
+      const head = tableCells(lines[i]!);
+      const align = tableCells(lines[i + 1]!).map((rule) => rule.startsWith(":") && rule.endsWith(":") ? "center" as const : rule.endsWith(":") ? "right" as const : "left" as const);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && tableLine(lines[i]!); i++) rows.push(tableCells(lines[i]!));
+      i--;
+      blocks.push({ kind: "table", head, align, rows });
+      continue;
+    }
+    prose.push(lines[i]!);
+  }
+  flush();
+  const proses = blocks.filter((block) => block.kind === "prose");
+  if (blocks.length > 1 && proses.length > 1) {
+    // A definition opens a paragraph (a line after a blank one, or after another definition): elsewhere the same
+    // words are text. The first definition of a name wins in markdown: those of the blocks before go above the
+    // block's text, those of the blocks after under it, as the whole reply reads them.
+    // A name goes to the other blocks only when one line of the whole reply may define it (the label alone counts:
+    // its address can be on the next line). With more, which one markdown keeps is not settled here: the link stays
+    // plain rather than wrong, and when those lines are in two blocks they are made plain text in their own too.
+    // A name as markdown compares them (case, runs of blanks), wherever a line may define it: in a quote or a list too.
+    const label = (line: string) => /^[\s>*+\-\d.)]*\[([^\]]+)\]:/.exec(line)?.[1]?.trim().replace(/\s+/g, " ").toLowerCase();
+    const lines = new Map<string, number>();
+    const spread = new Map<string, number>();
+    for (const block of proses) {
+      const names = block.text.split("\n").map(label).filter((name) => name !== undefined);
+      for (const name of names) lines.set(name, (lines.get(name) ?? 0) + 1);
+      for (const name of new Set(names)) spread.set(name, (spread.get(name) ?? 0) + 1);
+    }
+    const definitions = proses.map((block) => block.text.split("\n").filter((line, at, all) => {
+      if (!DEFINITION.test(line) || lines.get(label(line)!) !== 1) return false;
+      let above = at - 1;
+      while (above >= 0 && DEFINITION.test(all[above]!)) above--;
+      return above < 0 || all[above]!.trim() === "";
+    }));
+    // A definition stops being one when its opening bracket, the first of the line, is escaped: the others are its text.
+    const undefine = (line: string) => { const at = line.indexOf("["); return at < 0 ? line : `${line.slice(0, at)}\\${line.slice(at)}`; };
+    for (const block of proses) {
+      block.text = block.text.split("\n").map((line) => { const name = label(line); return name !== undefined && (spread.get(name) ?? 0) > 1 ? undefine(line) : line; }).join("\n");
+    }
+    const texts = proses.map((block) => block.text);
+    proses.forEach((block, at) => {
+      const before = definitions.slice(0, at).flat();
+      const after = definitions.slice(at + 1).flat();
+      block.text = [before.join("\n"), texts[at]!, after.join("\n")].filter((part) => part !== "").join("\n\n");
+    });
+  }
+  return blocks;
+}
+
+/**
+ * A code block as one markdown paragraph, so that a drag selects across its lines: every ASCII punctuation escaped
+ * (text, never markup), leading blanks as no-break spaces (markdown drops them), a tab as four, an empty line as one
+ * no-break space (else the paragraph ends), the lines joined by hard breaks.
+ */
+export function codeMarkdown(text: string): string {
+  return text.split("\n").map((raw) => {
+    const line = raw.replace(/\r$/, "");
+    if (line === "") return " ";
+    let out = "";
+    let lead = true;
+    for (const c of line) {
+      if (c === " " || c === "\t") { out += (lead ? " " : " ").repeat(c === "\t" ? 4 : 1); continue; }
+      lead = false;
+      out += /[!-/:-@[-`{-~]/.test(c) ? `\\${c}` : c;
+    }
+    return out;
+  }).join("\\\n");
+}
+
+/** A guess of one line's width in px at a font size, markdown marks left out: a wide (CJK) character counts a full size. */
+export function textWidth(text: string, size: number): number {
+  let width = 0;
+  for (const char of text.replace(/\*\*|__|`/g, "")) {
+    const c = char.codePointAt(0)!;
+    const wide = c >= 0x1100 && (c <= 0x115f || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff)
+      || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6));
+    width += wide ? size : size * 0.58;
+  }
+  return Math.ceil(width);
+}
+
+/** The text size of a table drawn in the chat, and the narrowest a column gets. */
+const TABLE_TEXT = 13.5;
+const MIN_COLUMN = 64;
+
+/**
+ * The widths of a table's columns for a frame `width` px wide (1 px of border each side), as an HTML table sizes
+ * them: each column wants its longest cell on one line. When all fit, the room left is shared in proportion. When
+ * not, the columns that fit an equal share keep their width, and the others get MIN_COLUMN each and split the rest in
+ * proportion to what they want beyond it. The widths add up to the frame's inside, except for a table with more
+ * columns than the frame holds at MIN_COLUMN each: every column gets MIN_COLUMN then, and the table is wider than its
+ * frame (the chat scrolls it sideways). A markdown view in a flexible cell keeps its one-line width and spills out of
+ * the table: hence fixed widths.
+ */
+export function columnWidths(width: number, rows: readonly (readonly string[])[], count: number): number[] {
+  if (count <= 0) return [];
+  const inner = width - 2;
+  if (inner <= count * MIN_COLUMN) return Array.from({ length: count }, () => MIN_COLUMN);
+  const want = Array.from({ length: count }, (_unused, c) => Math.max(MIN_COLUMN, ...rows.map((row) => textWidth(row[c] ?? "", TABLE_TEXT) + 28)));
+  const total = want.reduce((a, b) => a + b, 0);
+  let widths: number[];
+  if (total <= inner) widths = want.map((w) => w + (inner - total) * w / total);
+  else {
+    // Each column kept takes its equal share at most, so the share of those left never shrinks: it stays over MIN_COLUMN.
+    const kept = new Set<number>();
+    for (;;) {
+      const room = inner - [...kept].reduce((a, c) => a + want[c]!, 0);
+      const open = want.map((_w, c) => c).filter((c) => !kept.has(c));
+      const fits = open.filter((c) => want[c]! <= room / open.length);
+      if (!fits.length) {
+        const beyond = open.reduce((a, c) => a + want[c]! - MIN_COLUMN, 0);
+        const spare = room - open.length * MIN_COLUMN;
+        widths = want.map((w, c) => kept.has(c) ? w : MIN_COLUMN + spare * (w - MIN_COLUMN) / beyond);
+        break;
+      }
+      fits.forEach((c) => kept.add(c));
+    }
+  }
+  const out = widths.map(Math.floor);
+  out[count - 1]! += Math.max(0, inner - out.reduce((a, b) => a + b, 0));
+  return out;
+}
+
+/**
+ * The room a reply's text has in Pilot's bubble, for a thread `thread` px wide: the thread's padding (20 each side),
+ * the avatar and its gap (46), 70 % of the rest for the bubble, less its padding and border (32). Before the first
+ * layout the thread's width is unknown (0): a usual window's. Never wider than the bubble, whatever the window.
+ */
+export function replyWidth(thread: number): number {
+  return Math.max(1, Math.floor(((thread > 0 ? thread : 900) - 86) * 0.7) - 32);
+}
+
+/** One message's own mark: its time and a digest of its text (a message of the journal is written once, and never changes). */
+export function messageKey(message: { at: string; text: string }): string {
+  let digest = 5381;
+  let other = 2166136261;
+  for (let i = 0; i < message.text.length; i++) {
+    digest = (digest * 33 + message.text.charCodeAt(i)) >>> 0;
+    other = Math.imul(other ^ message.text.charCodeAt(i), 16777619) >>> 0;
+  }
+  return `${message.at || "pending"}#${digest.toString(36)}${other.toString(36)}`;
+}
+
+/**
+ * A key for each message that stays the same while the message is in the reading: its time and a digest of its text,
+ * then its rank among the messages alike. The place in the reading moves when the window of 100 messages drops its
+ * oldest, and so would a rank among the messages of one time.
+ */
+export function messageKeys(messages: readonly { at: string; text: string }[]): string[] {
+  const seen = new Map<string, number>();
+  return messages.map((message) => {
+    const key = messageKey(message);
+    const rank = seen.get(key) ?? 0;
+    seen.set(key, rank + 1);
+    return rank ? `${key}#${rank}` : key;
+  });
+}
+
 /** How long a sent message may stay pending before the screen says it could not be confirmed. */
 const PENDING_LIMIT = 3 * 60_000;
 
@@ -773,7 +1058,228 @@ export function resolvePending(messages: readonly ChatMessage[], pending: readon
   return { shown: [...messages, ...left.map((one) => ({ who: "human" as const, at: "", text: one.text, pending: true as const }))], pending: left, unconfirmed };
 }
 
-/** "à l'instant", "il y a 2 min", else the hour. */
+/** A silence this long between two messages gets a time separator, as a change of day does. */
+const SEPARATOR_GAP = 30 * 60_000;
+const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+
+/**
+ * The time separator above a message of the chat, "" for none: before the first message, at a change of day, and after
+ * a silence of SEPARATOR_GAP. Today: "15:05"; yesterday: "Hier · 09:12"; before: "2 nov. · 18:30" (the year added when
+ * it is another one). By this machine's clock, as the hours of the chat. A message without a readable time gets none.
+ */
+export function timeSeparator(previous: string | undefined, at: string, now: number): string {
+  const time = Date.parse(at);
+  if (!Number.isFinite(time)) return "";
+  const day = (ms: number) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const before = previous === undefined ? NaN : Date.parse(previous);
+  if (Number.isFinite(before) && day(before) === day(time) && time - before < SEPARATOR_GAP) return "";
+  const date = new Date(time);
+  const days = Math.round((day(now) - day(time)) / 86_400_000);
+  if (days === 0) return hour(at);
+  if (days === 1) return `Hier · ${hour(at)}`;
+  const year = date.getFullYear() === new Date(now).getFullYear() ? "" : ` ${date.getFullYear()}`;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}${year} · ${hour(at)}`;
+}
+
+/** An absence this long, with messages of Pilot at the return, gets the line that says what is new. */
+export const AWAY_MS = 5 * 60_000;
+
+/**
+ * What the operator last saw of a conversation: its last message then (`key`, and its time by the host's clock; both
+ * "" for a conversation seen empty), and when they were last there (this machine's clock).
+ */
+export interface Seen { at: string; key: string; when: number }
+
+/**
+ * A return to the chat, settled once: the first message that came while the operator was away (`first`, its
+ * `messageKey`), how many of Pilot's came, and how long the absence was. `thread` names the conversation it is about.
+ * Kept as it was at the return: a message that comes later, or one that leaves the reading, changes neither.
+ */
+export interface Back { thread: string; first: string; count: number; away: number }
+
+/**
+ * What a return to the chat shows, null for nothing: the operator was away AWAY_MS at least (by this machine's clock)
+ * and Pilot wrote after the last message they saw. That message is found by its mark; once it has left the reading,
+ * by the messages' own times (never against this machine's clock: the host's is another one), and only in a reading
+ * that holds the whole journal: none is shown when what came may have been cut.
+ */
+export function backFrom(seen: Seen | undefined, messages: readonly ChatMessage[], now: number, truncated = false): Omit<Back, "thread"> | null {
+  if (!seen || now - seen.when < AWAY_MS) return null;
+  const read = messages.filter((message) => !message.pending);
+  const last = seen.key ? read.findLastIndex((message) => messageKey(message) === seen.key) : -1;
+  // The message seen is not in a reading that was cut: what came before the cut is unknown, and no count would be true.
+  if (last < 0 && truncated) return null;
+  const came = last >= 0 ? read.slice(last + 1) : seen.at ? read.filter((message) => Date.parse(message.at) > Date.parse(seen.at)) : read;
+  const count = came.filter((message) => message.who === "pilot").length;
+  return count > 0 ? { first: messageKey(came[0]!), count, away: now - seen.when } : null;
+}
+
+/** The line of a return: how many messages of Pilot came, and how long the operator was away ("47 min", "2 h", "3 jours"). */
+export function backText(back: Pick<Back, "count" | "away">): string {
+  const minutes = Math.max(1, Math.round(back.away / 60_000));
+  const hours = Math.round(minutes / 60);
+  const days = Math.round(hours / 24);
+  const away = minutes < 60 ? `${minutes}\u00a0min` : hours < 24 ? `${hours}\u00a0h` : `${days}\u00a0jour${days > 1 ? "s" : ""}`;
+  return `${back.count} ${back.count > 1 ? "nouveaux messages" : "nouveau message"} de Pilote · ${away} d’absence`;
+}
+
+/** What Pilot did with a tool, as forge gives it: a kind, and the project file's path for a read or a write. */
+export interface PilotAction { kind: "read" | "write" | "command" | "search" | "agent" | "web" | "other"; path?: string }
+
+/** One action in words. The path, when there is one, is shown after them, as code. */
+export function actionLabel(action: PilotAction): string {
+  const path = action.path !== undefined;
+  return { read: path ? "Lecture de" : "Lecture d’un fichier", write: path ? "Écriture dans" : "Écriture dans un fichier", command: "Commande", search: "Recherche",
+    agent: "Appel à un sous-agent", web: "Consultation du Web", other: "Autre outil" }[action.kind] ?? "Autre outil";
+}
+
+/** An action's words after "Dernier appel —": its first letter alone goes to lower case ("consultation du Web"). */
+export function lastCall(action: PilotAction): string {
+  const label = actionLabel(action);
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** A number of actions of one kind: "2 lectures", "1 commande"; "3 actions" for the tools without a name. */
+function counted(kind: PilotAction["kind"] | "any", count: number): string {
+  const [one, many] = ({ read: ["lecture", "lectures"], write: ["écriture", "écritures"], command: ["commande", "commandes"], search: ["recherche", "recherches"],
+    agent: ["appel à un sous-agent", "appels à un sous-agent"], web: ["consultation du Web", "consultations du Web"] } as Record<string, [string, string]>)[kind] ?? ["action", "actions"];
+  return `${count}\u00A0${count > 1 ? many : one}`;
+}
+
+/**
+ * The folded line of a group of actions: its kind when it has one only ("2 lectures"), else how many, with the reads
+ * and the writes among them ("5 actions · 2 lectures · 1 écriture").
+ */
+export function actionsSummary(actions: readonly PilotAction[]): string {
+  const first = actions[0]?.kind ?? "other";
+  if (actions.every((action) => action.kind === first)) return counted(first, actions.length);
+  const parts = [counted("any", actions.length)];
+  for (const kind of ["read", "write"] as const) {
+    const count = actions.filter((action) => action.kind === kind).length;
+    if (count > 0) parts.push(counted(kind, count));
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * What Pilot is doing while its session works, from the actions after the last message: the last one known and how
+ * many so far. Null when it is not working, or has called no tool since (the session's own line says it thinks).
+ */
+export function activity(session: string | undefined, messages: number, actions: readonly (readonly PilotAction[])[] | undefined): { last: PilotAction; count: number } | null {
+  const group = session === "working" && messages > 0 ? actions?.[messages - 1] : undefined;
+  return group && group.length > 0 ? { last: group.at(-1)!, count: group.length } : null;
+}
+
+/**
+ * The groups of a reading, one per message, as the reading gives them; only a group it gives empty is taken from
+ * those already shown (`before`, by message mark): forge keeps the most recent actions, and a line of the thread does
+ * not go while the operator reads near it. Only for a message alone of its time and text in the reading: the mark of
+ * one among several alike passes to another when the window of messages moves. A reading without actions (an older
+ * host, a list forge refused) shows none and forgets those shown.
+ */
+export function mergeActions(before: ReadonlyMap<string, PilotAction[]>, messages: readonly { at: string; text: string }[], actions: PilotAction[][] | undefined): { groups: PilotAction[][] | undefined; kept: Map<string, PilotAction[]> } {
+  const kept = new Map<string, PilotAction[]>();
+  if (!actions) return { groups: undefined, kept };
+  const alike = new Map<string, number>();
+  for (const message of messages) alike.set(messageKey(message), (alike.get(messageKey(message)) ?? 0) + 1);
+  const groups = messages.map((message, at) => {
+    const key = messageKey(message);
+    const now = actions[at] ?? [];
+    if (alike.get(key) !== 1) return now;
+    const group = now.length > 0 ? now : before.get(key) ?? [];
+    if (group.length > 0) kept.set(key, group);
+    return group;
+  });
+  return { groups, kept };
+}
+
+type ThreadEntry = { kind: "note" | "separator" | "new"; text: string } | { kind: "message"; message: ChatMessage; index: number }
+  | { kind: "actions"; actions: readonly PilotAction[]; after: number };
+
+/**
+ * What the chat's thread holds, in order: the history note when the reading was cut, then each message, a time
+ * separator before those that get one, and the line of a return before the first message that came while the operator
+ * was away (none once that message has left the reading), and under a message what Pilot did with its tools after it.
+ * One entry is one child of the thread: the thread scrolls to an entry by its place.
+ */
+export function threadEntries(messages: readonly ChatMessage[], truncated: boolean | undefined, now: number, back?: Pick<Back, "first" | "count" | "away"> | null,
+  did?: { actions?: readonly (readonly PilotAction[])[]; session?: string; read: number }): ThreadEntry[] {
+  // The actions that follow a message of the reading (`did.read` of them: the bubbles in wait after have none) are one
+  // entry under it. Those after the last message while Pilot works are its activity, said near the prompt, not here.
+  const live = did && activity(did.session, did.read, did.actions) ? did.read - 1 : -1;
+  const entries: ThreadEntry[] = [];
+  if (historyNote(truncated)) entries.push({ kind: "note", text: historyNote(truncated) });
+  let previous: string | undefined;
+  let placed = !back;
+  messages.forEach((message, index) => {
+    if (!message.pending) {
+      if (!placed && messageKey(message) === back!.first) {
+        entries.push({ kind: "new", text: backText(back!) });
+        placed = true;
+      }
+      const text = timeSeparator(previous, message.at, now);
+      if (text) entries.push({ kind: "separator", text });
+      if (Number.isFinite(Date.parse(message.at))) previous = message.at;
+    }
+    entries.push({ kind: "message", message, index });
+    const actions = did && index < did.read && index !== live ? did.actions?.[index] : undefined;
+    if (actions && actions.length > 0) entries.push({ kind: "actions", actions, after: index });
+  });
+  return entries;
+}
+
+/** How far up from its end (px) the operator must be for the button to the end to show (and, by the wheel's estimate, for the chat to stop following). */
+const AWAY_PX = 60;
+/** By the handle's own position: the thread is at its end within this (its bottom margin and a rounding). */
+const AT_END_PX = 20;
+
+/**
+ * How far a scroll area is from its end, from what its handle says (px as written in the screen), 0 at the end;
+ * undefined when the handle says nothing: before the first frame (all zero), or a Herdr App whose handle has no position.
+ */
+export function distanceFromEnd(handle: object | null | undefined): number | undefined {
+  // The position is in the handle of a recent Herdr App only, and not in the types this screen is checked against.
+  const position = handle as { offset?: () => { y: number }; viewport_size?: () => { height: number }; content_size?: () => { height: number } } | null | undefined;
+  if (typeof position?.offset !== "function" || typeof position.viewport_size !== "function" || typeof position.content_size !== "function") return undefined;
+  const content = position.content_size().height;
+  const viewport = position.viewport_size().height;
+  if (!(content > 0) || !(viewport > 0)) return undefined;
+  return Math.max(0, content - viewport - position.offset().y);
+}
+
+/** What says a conversation's end changed, whatever its length (a reading holds 100 messages at most): its last message. */
+export function endMark(messages: readonly ChatMessage[]): string {
+  const last = messages.at(-1);
+  return last ? `${last.who}|${last.at}|${last.pending ? "pending" : ""}|${last.text.length}|${last.text.slice(-40)}` : "";
+}
+
+/** How far a thread can be scrolled at all: its content beyond what shows. Undefined as `distanceFromEnd` is. */
+function travel(handle: object | null | undefined): number | undefined {
+  const position = handle as { viewport_size?: () => { height: number }; content_size?: () => { height: number } } | null | undefined;
+  if (typeof position?.viewport_size !== "function" || typeof position.content_size !== "function") return undefined;
+  const content = position.content_size().height, viewport = position.viewport_size().height;
+  return content > 0 && viewport > 0 ? Math.max(0, content - viewport) : undefined;
+}
+
+/**
+ * How far the operator is from the chat's end after a wheel event: a wheel up adds, a wheel down takes away, never
+ * under 0. Counted from where the handle says the thread was (`distanceFromEnd`); without it, from the last count,
+ * a guess that runs ahead past the top of the thread, which the button to the last message sets right.
+ */
+export function scrolledAway(away: number, deltaY: number): number {
+  return Math.max(0, away + deltaY);
+}
+
+/**
+ * Whether a thread that loses height (the field under it grew by a line) is brought back to its end: only when it
+ * was there at the last drawing, before this layout. `away` is how far it then was from its end, so a change of the
+ * content's own height in the same layout does not count, and an operator gone up in the history is left there.
+ */
+export function wasAtEnd(away: number, before: number, after: number): boolean {
+  return after < before && away <= AT_END_PX;
+}
+
+/** "à l’instant", "il y a 2 min", else the hour. */
 export function relativeTime(at: string, now: number): string {
   const minutes = Math.floor((now - Date.parse(at)) / 60_000);
   if (!Number.isFinite(minutes)) return "";
@@ -2123,9 +2629,44 @@ export default class Console extends View {
    */
   drawnTalk: { host: string; conversation: string | null } | undefined = undefined;
   /** Pilot's conversation as the engine last gave it, or why it could not be read. */
-  pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[] } | null = null;
+  pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[]; actions?: PilotAction[][] } | null = null;
+  /** The groups of actions the operator unfolded, by the mark of the message they follow. */
+  chatUnfolded = new Set<string>();
+  /** The groups of actions shown so far in this conversation, by the mark of the message they follow (`keptActions`). */
+  chatActions = new Map<string, PilotAction[]>();
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
+  /** How far up from the chat's end the operator is, in px (`scrolledAway`); 0: the chat follows its end. */
+  chatAway = 0;
+  /** The return whose line the chat shows (`Back`), until the next return or another conversation. */
+  chatBack: Back | null = null;
+  /** The chat is on screen in the app's front window; and it just came there: the next reading says what is new. */
+  chatPresent = false;
+  /** An arrival not settled yet: when the chat came on screen, and what the operator had seen of each conversation then. */
+  chatArrival: { when: number; seen: Record<string, Seen>; away: number | undefined } | null = null;
+  /** When a reading sent the thread to the line of a return (ms), 0 once `moveChat` has done its second step. */
+  chatToLine = 0;
+  /** When the chat last moved the thread itself (ms): to its end, or to the line of a return. */
+  chatEndAt = 0;
+  /** How far from its end (px) the last move the chat made itself left the thread; undefined while it is not known. */
+  chatExpected: number | undefined = undefined;
+  /** When the operator last moved the thread themselves, any way the chat hears of: the wheel, the button to the end. */
+  chatGestureAt = 0;
+  /** The reading just applied is the one that decided it (the thread is not laid out at its end yet). */
+  chatLineFresh = false;
+  /** The last message the operator had on screen (and its conversation): what `markSeen` writes. */
+  chatVisible: { thread: string; at: string; key: string; instant: string[] } | null = null;
+  /** The send under way: when its button was pressed. */
+  sendClick: { at: number } | null = null;
+  /** When this copy last wrote what the operator saw (ms), and the message it wrote. */
+  chatSeenAt = 0;
+  chatSeenMark = "";
+  /** When the operator last wheeled up in the chat (ms): a send answered after it does not take the view back down. */
+  chatWheelUpAt = 0;
+  /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
+  chatWidth = 0;
+  chatHeight = 0; // the thread's, in px: it loses some when the field under it grows
+  chatDrawnAway = 0; // how far the thread was from its end when last drawn, or after a wheel event since
   /** What the operator sent from here and no reading has given back yet. */
   pendingSends: PendingSend[] = [];
   /** Ticks between two readings of the conversation, and ticks left before the next one. */
@@ -2197,6 +2738,7 @@ export default class Console extends View {
         this.chatScroll = ScrollHandle.new();
         // Read while Pilot's page is on screen; its copy stays alive (and its timer runs) while hidden.
         cx.timer.every(3000, (cx) => {
+          this.watchPresence(cx);
           if (shared("console.tab") !== "pilot") return;
           if (--this.pollWait <= 0) this.readPilot(cx);
         });
@@ -4159,18 +4701,44 @@ export default class Console extends View {
     // Only the bubbles sent to the conversation drawn: one sent to an earlier conversation never shows in this one.
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown;
     const line = sessionLine(this.pilotTalk?.session);
+    const doing = activity(this.pilotTalk?.session, this.pilotTalk?.messages.length ?? 0, this.pilotTalk?.actions);
     const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#B7B8FF").cursor_pointer()
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
-    const items = messages.map((message, index) => message.pending
+    const keys = messageKeys(messages);
+    const centred = (text: string) => h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7883").child(text));
+    // What came while the operator was away starts under a line in the accent colour (mockup "retour après une absence", B).
+    const rule = () => div().flex_1().h(1).bg("#6B6CF5");
+    const fresh = (text: string) => h_flex().items_center().gap(12).child(rule()).child(div().flex_none().text_size(12.5).font_semibold().text_color("#B7B8FF").child(text)).child(rule());
+    // What Pilot did after a message: one grey line under it, unfolded into the list by a click (mockup "actions de Pilote", B).
+    const done = (actions: readonly PilotAction[], key: string) => {
+      const open = this.chatUnfolded.has(key);
+      const row = (action: PilotAction, at: number) => h_flex().id(`pilot-actions-${key}-${at}`).gap(6).items_center().text_size(13).text_color("#C0C6CF")
+        .child(div().flex_none().font_semibold().child(actionLabel(action)))
+        .children(action.path === undefined ? [] : [div().min_w_0().font_family("Menlo").text_size(12).text_color("#EAEDF1").child(action.path)]);
+      return v_flex().ml(46).gap(8)
+        .child(h_flex().id(`pilot-actions-${key}`).gap(8).items_center().cursor_pointer().text_size(13).text_color("#9AA2AD")
+          .on_click((_event, cx) => { if (open) this.chatUnfolded.delete(key); else this.chatUnfolded.add(key); cx.notify(); })
+          .child(div().flex_none().text_color("#B7B8FF").child(open ? "▾" : "▸")).child(actionsSummary(actions)))
+        .children(open ? [v_flex().gap(6).pl(14).border_l_2().border_color("#262A33").children(actions.map(row))] : []);
+    };
+    const items = threadEntries(messages, this.pilotTalk?.truncated, now, this.backShown(), this.did()).map((entry) => { if (entry.kind === "new") return fresh(entry.text); if (entry.kind === "actions") return done(entry.actions, keys[entry.after]!); if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
       ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#9AA2AD").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
-      : message.who === "forge" ? h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7883").child(message.text))
-      : this.pilotMessage(relativeTime(message.at, now), TextView.markdown(`pilot-message-${index}`, message.text)));
-    const state = chatState(this.pilotTalk !== null, items.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
+      : message.who === "forge" ? centred(message.text)
+      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${keys[index]}`, message.text)); });
+    const state = chatState(this.pilotTalk !== null, messages.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
+    const reading = this.chatAway > AWAY_PX && state === "messages";
+    // Where the thread is as it is drawn, before the layout that follows: what a change of its height goes by.
+    this.chatDrawnAway = distanceFromEnd(this.chatScroll) ?? this.chatAway;
     return v_flex().id("console-pilot-chat").size_full().bg("#1C2029").text_color("#EAEDF1").text_size(14)
-      .child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
+      .child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
+        // The chat follows its end until the operator scrolls up; drawn again only when the button comes or goes.
+        .on_scroll_wheel((event, cx) => this.chatWheel(event.delta.y, cx))
+        .on_size_change((size, cx) => this.chatResized(size, cx))
         .children(state === "messages"
-          ? [...(historyNote(this.pilotTalk?.truncated) ? [h_flex().justify_center().child(div().text_size(12.5).text_color("#6F7883").child(historyNote(true)))] : []), ...items]
+          // After the messages, the thread's end: a line the chat scrolls to. A last message taller than the thread, already
+          // partly on screen, would be brought to its top, not to its end (a scroll handle reveals an item by its near edge).
+          ? [...items, div().id("pilot-chat-end").flex_none().h(1)]
           // Pilot waits for an answer in its terminal and no history could be verified: said in the card, no invitation to write.
           : state === "blocked"
             ? [v_flex().flex_1().items_center().justify_center().gap(10).py(40)
@@ -4184,9 +4752,21 @@ export default class Console extends View {
               .child(div().text_size(17).font_semibold().text_color("#ffffff").child("Écrivez à Pilote pour commencer"))
               .child(div().max_w(460).text_size(14).text_color("#9AA2AD").child("Il peut créer un ticket, en ouvrir un avec vous, ou répondre à une question sur le projet."))]
             : [div().text_size(14).text_color("#9AA2AD").child(this.conversationError || "Lecture de la conversation…")]))
+        // Back to the last message, while the operator reads older ones.
+        // On the right, in the accent colour: never the tone of the operator's bubble it may lie over.
+        .when(reading, (el) => el.child(h_flex().absolute().bottom(12).right(28)
+          .child(h_flex().id("pilot-chat-newest").w(36).h(36).rounded_full().border_1().border_color("#8E9BFF").bg("#6B6CF5")
+            .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
+            .on_click((_event, cx) => { this.chatGestureAt = Date.now(); this.toNewest(); cx.notify(); }).child("↓")))))
       .child(v_flex().px(12).pb(10)
         .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#C0C6CF")
-          .child(div().flex_1().min_w_0().child(line.text))
+          // While Pilot works, the one line that says so also says its last tool call and how many so far.
+          .children(doing ? [h_flex().id("pilot-activity").flex_1().min_w_0().gap(6).items_center()
+            .child(div().flex_none().text_color("#B7B8FF").child("Pilote travaille"))
+            .child(div().flex_none().text_color("#9AA2AD").child(`· ${counted("any", doing.count)} · Dernier appel — ${lastCall(doing.last)}`))
+            // One line whatever the path: it comes last and is cut to the room left.
+            .children(doing.last.path === undefined ? [] : [div().min_w_0().truncate().font_family("Menlo").text_size(12).text_color("#EAEDF1").child(doing.last.path)])]
+            : [div().flex_1().min_w_0().child(line.text)])
           .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
         // Forge's reason for a refusal can run long (a markup refusal says how to write it): wrapped, never cut.
         .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F1C25B").child(this.pilotLine())))
@@ -4376,7 +4956,10 @@ export default class Console extends View {
       this.pilotBound(); // a draft typed under the conversation shown keeps that host and conversation, whatever this reading shows
       const conversation = readConversation(reply.data);
       noteConversation(reply.data.host, conversation);
-      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages };
+      const was = { thread: this.chatThread(), end: this.chatEnd() };
+      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages,
+        actions: this.part === "pilot-chat" ? this.keptActions(was.thread === `${reply.data.host ?? ""}|${conversation ?? ""}`, reply.data.messages, reply.data.actions) : reply.data.actions };
+      if (this.part === "pilot-chat") this.decideMove(was, readAt);
       this.yieldProvisional(reply.data.host, conversation);
       // A text typed before this copy's first reading is kept already (`PILOT_PENDING`, at the keystroke); the next
       // drawing places it (`settlePending`). Nothing is written from the field here: a copy Herdr replaced meanwhile
@@ -4423,7 +5006,6 @@ export default class Console extends View {
       const reply = await call("pilot.messages", host ? { host } : {});
       this.pilotReads--;
       if (this.readingOutOfDate(host)) return void cx.notify();
-      const before = this.pilotTalk?.messages.length ?? 0;
       const changed = "data" in reply && JSON.stringify(reply.data.messages) !== JSON.stringify(this.pilotTalk?.messages ?? []);
       this.pollEvery = nextPollTicks(this.pollEvery, changed, "data" in reply ? reply.data.session : "");
       this.pollWait = this.pollEvery;
@@ -4434,7 +5016,7 @@ export default class Console extends View {
         const resolved = resolvePending(reply.data.messages, this.pendingOf(this.pilotTalk), Date.now());
         this.pendingSends = resolved.pending;
         if (resolved.unconfirmed.length) this.requestError = `Votre message « ${resolved.unconfirmed[0]!.slice(0, 60)} » n’a pas pu être confirmé dans la conversation : vérifiez en mode Terminal.`;
-        if (reply.data.messages.length > before) this.chatScroll?.scroll_to_item(reply.data.messages.length - 1);
+        this.moveChat(cx);
       } else if (this.part === "pilot-chat") this.setFallback(host, true); // never an empty page: the terminal and the prompt
       this.syncFields();
       cx.notify();
@@ -4484,7 +5066,7 @@ export default class Console extends View {
       const reply = await call("pilot.messages", host ? { host } : {});
       this.pilotReads--;
       if (this.readingOutOfDate(host)) return;
-      if (this.applyPilotReading(host, seq, reply, readAt) && "data" in reply) this.setFallback(host, false);
+      if (this.applyPilotReading(host, seq, reply, readAt) && "data" in reply) this.setFallback(host, false); // the composer's copy draws no thread: nothing to move
     });
   }
 
@@ -4921,6 +5503,8 @@ export default class Console extends View {
     // Normalized once: the text sent, the text the ledger keeps and the text compared to the readings are this one.
     const text = sentText(typed);
     if (!text) return;
+    // The press itself, not the reading it may wait for: what the operator does from here on counts.
+    if (!prior) { this.sendClick = { at: Date.now() }; this.chatGestureAt = this.sendClick.at; }
     const host = this.pilotTarget();
     if (!host) {
       this.requestError = "La conversation du Pilote n’est pas encore lue : rien n’est envoyé.";
@@ -5045,7 +5629,14 @@ export default class Console extends View {
             if (this.part === "pilot-chat") {
               // Shown at once as a pending bubble, until a reading gives it back; then read at once.
               this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
-              this.chatScroll?.scroll_to_item((this.pilotTalk?.messages.length ?? 0) + this.pendingSends.length - 1);
+              // The operator's own bubble comes on screen, unless they wheeled up while it was on its way and are
+              // still up there (the scroll bar is not heard of: the thread's height changes under it, and a distance
+              // alone does not tell a gesture). Sending is their move: the line of a return no longer takes the thread.
+              const away = distanceFromEnd(this.chatScroll);
+              const up = away === undefined ? this.chatAway > AWAY_PX : away > AT_END_PX;
+              // A wheel up from before the last move to the end (the button to it, pressed since) no longer counts.
+              if (!(this.chatWheelUpAt >= (this.sendClick?.at ?? Date.now()) && this.chatWheelUpAt > this.chatEndAt && up)) this.toNewest();
+              this.chatToLine = 0;
               this.pollEvery = 1;
               this.readPilot(cx, true);
             }
@@ -5875,6 +6466,264 @@ export default class Console extends View {
         .child(div().mb(6).text_size(12.5).text_color("#9AA2AD").child(time ? `Pilote · ${time}` : "Pilote"))
         .child(h_flex().child(div().max_w("70%").px(15).py(11).rounded(16).rounded_bl(4).border_1().border_color("#262A33").bg("#20242D")
           .text_size(15.5).text_color("#EAEDF1").child(body))));
+  }
+
+  /** The app's zoom: sizes and positions of events are in window px, lengths written here are not. */
+  zoom(): number {
+    try { const zoom = Number(settings().zoom); return zoom > 0 ? zoom : 1; } catch { return 1; }
+  }
+
+  /** Whether the chat is at its end, by its handle when it says where it is (a scrollbar moves it too), else by the wheel's count. */
+  followsEnd(): boolean {
+    const exact = distanceFromEnd(this.chatScroll);
+    this.chatAway = exact ?? this.chatAway;
+    // Where the handle says: at the end itself (its margin, a few px), or just sent there and not laid out yet. A
+    // passage chosen a little above the end is kept. Without it, the wheel's estimate and the button's threshold.
+    return exact === undefined ? this.chatAway <= AWAY_PX : exact <= AT_END_PX || (this.chatExpected === 0 && Date.now() - this.chatEndAt < 300 && this.chatWheelUpAt <= this.chatEndAt);
+  }
+
+  /** The conversation the chat shows, as the key of what the operator saw of it; "" before any reading names one. */
+  chatThread(): string {
+    return this.pilotTalk?.conversation ? `${this.pilotTalk.host ?? ""}|${this.pilotTalk.conversation}` : "";
+  }
+
+  /** The return to show in the thread: the one kept, while the chat still shows its conversation. */
+  backShown(): Back | null {
+    return this.chatBack && this.chatBack.thread === this.chatThread() ? this.chatBack : null;
+  }
+
+  /**
+   * The actions of a reading, with those this copy already showed under the same messages: forge keeps the most
+   * recent only, and a line of the thread does not go while the operator reads near it (`mergeActions`).
+   * Another conversation starts from nothing, and folds its groups again.
+   */
+  keptActions(same: boolean, messages: readonly { at: string; text: string }[], actions: PilotAction[][] | undefined): PilotAction[][] | undefined {
+    if (!same) { this.chatActions.clear(); this.chatUnfolded.clear(); }
+    const merged = mergeActions(this.chatActions, messages, actions);
+    // A group stays unfolded while its message is one the groups are kept for, in the reading before as in this one:
+    // the mark of one of two messages alike passes to the other when the first leaves, and its unfolding must not.
+    for (const key of this.chatUnfolded) if (!merged.kept.has(key) || !this.chatActions.has(key)) this.chatUnfolded.delete(key);
+    this.chatActions = merged.kept;
+    return merged.groups;
+  }
+
+  /** What Pilot did, for the thread's entries. */
+  did() {
+    return { actions: this.pilotTalk?.actions, session: this.pilotTalk?.session, read: this.pilotTalk?.messages.length ?? 0 };
+  }
+
+  /** The thread's entries, as drawn. */
+  entries(): ThreadEntry[] {
+    const now = Date.now();
+    return threadEntries(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown, this.pilotTalk?.truncated, now, this.backShown(), this.did());
+  }
+
+  /** What says the thread's end changed: the last message drawn, a pending bubble included. */
+  chatEnd(): string {
+    // The groups of actions in the thread count: one that comes under the last message (the turn is over) is a new end.
+    const groups = this.entries().filter((entry) => entry.kind === "actions").length;
+    return `${endMark(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown)}|${groups}`;
+  }
+
+  /**
+   * After a reading, whichever way it was asked: where the thread goes. Another conversation opens at its end, and
+   * the line of a return in the one left goes. An arrival is settled by a reading asked after it (one asked before
+   * may miss what Pilot wrote meanwhile, or count what came after): to the line when there is one. Else a new end
+   * comes on screen, unless the operator is reading older messages when it arrives.
+   */
+  decideMove(was: { thread: string; end: string }, readAt: number) {
+    const thread = this.chatThread();
+    const other = thread !== was.thread;
+    if (other) this.chatBack = null;
+    // Settled only while the chat is on screen at this very moment: the operator may have left again since the tick.
+    const arrival = this.chatArrival;
+    const settles = arrival !== null && this.chatPresent && this.onScreen() && readAt >= arrival.when;
+    // A line is shown wherever the thread is; the thread goes to it unless the operator has moved it since they came.
+    // Moved: by the wheel, or (the scroll bar) the handle no longer says where the thread was when they came.
+    const now = distanceFromEnd(this.chatScroll);
+    // The wheel counts from a little before the arrival was noticed (a tick may pass first), and until it is settled.
+    const moved = arrival !== null && (this.chatGestureAt >= arrival.when - 3500 || (now !== undefined && arrival.away !== undefined && Math.abs(now - arrival.away) > 4));
+    if (now !== undefined) this.chatAway = now; // the button to the end, as the handle says
+    const line = settles && this.arrive() && !moved;
+    // The move is made here, by the reading that decides it: what the operator does afterwards is theirs.
+    if (other || line || (this.chatEnd() !== was.end && this.followsEnd())) this.toNewest();
+    this.chatLineFresh = line;
+    if (line) this.chatToLine = Date.now();
+    else if (other) this.chatToLine = 0;
+    if (!this.chatArrival && this.onScreen()) this.noteVisible();
+  }
+
+  /**
+   * The second step of a move to the line of a return (the first, to the end, is `decideMove`'s): a handle reveals an
+   * item by the smallest move, so the line comes to the top when what is new fills the thread, and nothing moves when
+   * it all fits under it. Asked by the next reading that can (not all have a timer at hand), unless the operator has moved
+   * the thread meanwhile. For the return and the conversation it was decided for; the operator then reads from the
+   * line: the chat does not follow its end until the handle says they are there.
+   */
+  moveChat(cx: Pick<Context, "timer">) {
+    const decided = this.chatToLine;
+    this.chatToLine = 0;
+    const back = this.chatBack;
+    // Asked late (by another reading than the one that decided): not when the thread has left its end meanwhile.
+    const away = distanceFromEnd(this.chatScroll);
+    if (!back || !decided || this.chatGestureAt >= decided || (!this.chatLineFresh && away !== undefined && away > AT_END_PX)) return;
+    cx.timer.after(150, (cx) => {
+      if (this.chatBack !== back || this.chatThread() !== back.thread || this.chatGestureAt >= decided) return;
+      const line = this.entries().findIndex((entry) => entry.kind === "new");
+      if (line < 0) return;
+      this.chatScroll?.scroll_to_item(line);
+      this.chatAway = AWAY_PX + 1;
+      this.chatEndAt = Date.now();
+      this.chatExpected = undefined;
+      cx.notify();
+      cx.timer.after(150, (cx) => {
+        const away = distanceFromEnd(this.chatScroll);
+        if (away !== undefined && this.chatBack === back && this.chatGestureAt < decided) { this.chatAway = away; this.chatExpected = away; cx.notify(); }
+      });
+    });
+  }
+
+  /** Whether this copy's chat is on screen right now: Pilot's page of the project it reads, in the app's front window. */
+  onScreen(): boolean {
+    let front = true;
+    try { front = appWindow().active !== false; } catch { /* a Herdr App that does not say: the window counts as in front */ }
+    return shared("console.tab") === "pilot" && front && !this.closed && !this.layoutOutOfDate(this.pilotHostOf());
+  }
+
+  /** The operator has the conversation's last message on screen: kept for `markSeen`. */
+  noteVisible() {
+    const thread = this.chatThread();
+    if (!thread) return;
+    const last = this.pilotTalk?.messages.findLast((message) => Number.isFinite(Date.parse(message.at)));
+    // `instant`: every message of the last one's instant that was on screen, to tell a mark that is further at that instant.
+    const instant = last ? this.pilotTalk!.messages.filter((message) => message.at === last.at).map(messageKey) : [];
+    this.chatVisible = { thread, at: last?.at ?? "", key: last ? messageKey(last) : "", instant };
+  }
+
+  /**
+   * Every tick: whether this copy's chat is on screen (Pilot's page of the project it reads, in the app's front
+   * window). Coming there is an arrival, settled by a reading asked now (`decideMove`); leaving writes what the
+   * operator saw, so that an absence counts from the departure; while there, it is written down now and then.
+   */
+  watchPresence(cx: Spawner) {
+    const present = this.onScreen();
+    if (present && !this.chatPresent) {
+      this.chatArrival = { when: Date.now(), seen: { ...(shared("console.chatSeen") as Record<string, Seen> | undefined) }, away: distanceFromEnd(this.chatScroll) };
+      this.chatPresent = true;
+      this.readPilot(cx, true);
+      return;
+    }
+    // Leaving: what was on screen at the last tick or reading there, not what a reading brought since.
+    if (!present && this.chatPresent && !this.chatArrival) this.markSeen(true);
+    this.chatPresent = present;
+    if (present && !this.chatArrival) { this.noteVisible(); this.markSeen(); }
+  }
+
+  /**
+   * Settles an arrival: keeps the return to show when the operator was away long enough and Pilot wrote meanwhile
+   * (true then), drops the line of an earlier return, and counts the conversation as seen from now.
+   */
+  arrive(): boolean {
+    const arrival = this.chatArrival!;
+    this.chatArrival = null;
+    const thread = this.chatThread();
+    const back = thread ? backFrom(arrival.seen[thread], this.pilotTalk?.messages ?? [], arrival.when, this.pilotTalk?.truncated === true) : null;
+    this.chatBack = back ? { ...back, thread } : null;
+    this.noteVisible();
+    this.markSeen(true);
+    return back !== null;
+  }
+
+  /**
+   * Writes what the operator has seen of the conversation shown: its last message (none for an empty one), now.
+   * Shared by every copy and kept by the app: never back to an older message than the one written there. At most
+   * every 20 s while nothing new came; the 20 last conversations are kept.
+   */
+  markSeen(force = false) {
+    const visible = this.chatVisible;
+    if (!visible) return;
+    const { thread, at, key, instant } = visible;
+    const mark = `${thread}|${key}`;
+    const now = Date.now();
+    if (!force && mark === this.chatSeenMark && now - this.chatSeenAt < 20_000) return;
+    this.chatSeenMark = mark;
+    this.chatSeenAt = now;
+    const store = shared("console.chatSeen") as Record<string, Seen> | undefined;
+    const written = store?.[thread];
+    // The mark written is further when its message is later, or of the same instant and one this copy has not shown.
+    const ahead = written && written.at && (!at || Date.parse(written.at) > Date.parse(at) || (written.at === at && !instant.includes(written.key)));
+    const seen: Seen = ahead ? { ...written, when: now } : { at, key, when: now };
+    setShared("console.chatSeen", Object.fromEntries(Object.entries({ ...store, [thread]: seen }).sort((a, b) => b[1].when - a[1].when).slice(0, 20)));
+  }
+
+  /** A wheel event on the thread: how far the operator now is from its end, kept for the button and for a change of height. */
+  chatWheel(deltaY: number, cx: Pick<Context, "notify">) {
+    const was = this.chatAway > AWAY_PX;
+    // The event is in window px, the handle in the px written here: the zoom is between the two.
+    const delta = deltaY / this.zoom();
+    this.chatGestureAt = Date.now();
+    if (delta > 0) this.chatWheelUpAt = this.chatGestureAt;
+    this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
+    // A gesture short of the button asks for no drawing: where the thread is, all the same, and no further than the
+    // thread can go (a short one stops at its top, whatever the wheel asked).
+    this.chatDrawnAway = Math.min(this.chatAway, travel(this.chatScroll) ?? Infinity);
+    if (was !== this.chatAway > AWAY_PX) cx.notify();
+  }
+
+  /**
+   * The thread changed size. A table's columns are sized in px: the width is kept, and the chat is drawn again when it
+   * changes. The height changes when the field under it takes a line: a thread at its end stays there.
+   */
+  chatResized(size: { width: number; height: number }, cx: Pick<Context, "notify">) {
+    const width = Math.round(size.width / this.zoom()), height = size.height / this.zoom();
+    const before = this.chatHeight;
+    this.chatHeight = height;
+    if (before > 0 && wasAtEnd(this.chatDrawnAway, before, height)) { this.toNewest(); cx.notify(); }
+    if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); }
+  }
+
+  /** The chat's end on screen, and the chat follows it again. */
+  toNewest() {
+    this.chatAway = 0;
+    this.chatEndAt = Date.now();
+    this.chatExpected = 0;
+    const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
+    const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now(), this.backShown(), this.did()).length;
+    if (count > 0) this.chatScroll?.scroll_to_item(count); // the thread's end, drawn after its entries
+  }
+
+  /**
+   * A reply of Pilot: its prose in markdown views, its code in rounded boxes (monospace, selectable across lines) and
+   * its tables in rounded frames (a header row, a line between rows, columns sized to their content). A reply of prose
+   * alone is one markdown view, as before.
+   */
+  reply(id: string, text: string): NativeElement {
+    const blocks = splitBlocks(text);
+    if (blocks.length <= 1 && blocks[0]?.kind !== "code" && blocks[0]?.kind !== "table") return TextView.markdown(id, text);
+    const width = replyWidth(this.chatWidth);
+    // The first block's prose keeps the reply's own key: its view (and a selection in it) stays when a block comes after it.
+    return v_flex().w(width).gap(14).children(blocks.map((block, index) => block.kind === "code"
+      ? div().w_full().px(14).py(10).rounded(12).border_1().border_color("#262A33").bg("#0C0E12").font_family("Menlo").text_size(13).text_color("#EAEDF1")
+        .child(TextView.markdown(`${id}-code-${index}`, codeMarkdown(block.text)).selectable(true))
+      : block.kind === "table" ? this.replyTable(`${id}-table-${index}`, block, width)
+      : TextView.markdown(index === 0 ? id : `${id}-prose-${index}`, block.text)));
+  }
+
+  /** A table of a reply, `width` px wide. */
+  replyTable(id: string, table: Extract<ReplyBlock, { kind: "table" }>, width: number): NativeElement {
+    const count = Math.max(table.head.length, ...table.rows.map((row) => row.length));
+    const widths = columnWidths(width, [table.head, ...table.rows], count);
+    const row = (cells: readonly string[], key: string, head: boolean) => h_flex().w_full().items_start()
+      .when(head, (el) => el.bg("#262A33").font_semibold().text_color("#ffffff"))
+      .when(!head, (el) => el.border_t_1().border_color("#262A33"))
+      .children(Array.from({ length: count }, (_unused, c) => div().w(widths[c]!).flex_none().overflow_hidden().px(12).py(8)
+        .when(table.align[c] === "right", (el) => el.text_right()).when(table.align[c] === "center", (el) => el.text_center())
+        .child(TextView.markdown(`${id}-${key}-${c}`, cells[c] ?? "").selectable(true))));
+    // More columns than the frame holds: the rows are wider than it, and the frame scrolls them sideways.
+    const inside = widths.reduce((a, b) => a + b, 0);
+    const rows = v_flex().w(inside).child(row(table.head, "head", true)).children(table.rows.map((cells, index) => row(cells, `row-${index}`, false)));
+    const frame = div().id(`${id}-frame`).w(width).rounded(12).border_1().border_color("#262A33").text_size(TABLE_TEXT);
+    return (inside > width - 2 ? frame.overflow_x_scrollbar() : frame.overflow_hidden()).child(rows);
   }
 
   /** The page shown at a launch while the console waits for Pilot's terminal. */
@@ -6958,6 +7807,7 @@ export default class Console extends View {
    * final cleanup"). What is on its way still settles in the shared store; its fields no longer write.
    */
   async close(_cx?: unknown) {
+    if (this.chatPresent && !this.chatArrival) this.markSeen(true); // the absence counts from here
     this.closed = true;
   }
 

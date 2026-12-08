@@ -31,6 +31,31 @@ test("no answer: unreachable for a read, outcome-unknown for a write", async () 
   const write = await callHost(down(), host, "ticket.cancel", { id: "T-1" });
   assert.equal(write.ok === false && write.error.code, "outcome-unknown");
 });
+test("pilot.messages: the actions a host sends are checked again here, and left whole when they do not fit; the messages stay", async () => {
+  const conversation = "11111111-2222-4333-8444-555555555555";
+  const messages = [{ who: "human", at: "2026-12-07T10:00:00.000Z", text: "a" }, { who: "pilot", at: "2026-12-07T10:01:00.000Z", text: "b" }];
+  const base = { session: "idle", conversation, accepts: true, truncated: false, messages };
+  const call = async (data: unknown) => {
+    const answer = await callHost(answering(JSON.stringify({ v: 1, ok: true, data })), host, "pilot.messages", {});
+    assert.ok(answer.ok);
+    return answer.data as Record<string, unknown>;
+  };
+  const good = [[{ kind: "read", path: "src/a.js" }, { kind: "command" }], []];
+  assert.deepEqual(await call({ ...base, actions: good }), { ...base, actions: good });
+  assert.deepEqual(await call(base), base); // an older host
+  for (const actions of [[[{ kind: "command", command: "SECRET" }], []], [[{ kind: "read", path: "/etc/SECRET" }], []], [[{ kind: "read", path: "../SECRET" }], []],
+    [[{ kind: "shell" }], []], [[{ kind: "command" }]], "SECRET", [[{ kind: "read", path: "a", at: "SECRET" }], []]]) {
+    const data = await call({ ...base, actions });
+    assert.deepEqual(data, base);
+    assert.doesNotMatch(JSON.stringify(data), /SECRET/);
+  }
+  // Without a verified conversation there are no actions.
+  const { conversation: _c, ...unverified } = base;
+  assert.deepEqual(await call({ ...unverified, actions: good }), unverified);
+  for (const other of [{ conversation: "not-an-id" }, { session: "lost", accepts: false }, { session: "unknown", accepts: false }]) {
+    assert.deepEqual(await call({ ...base, ...other, actions: good }), { ...base, ...other });
+  }
+});
 test("a host without forge rpc is host-outdated", async () => {
   const old = fakeContext({ rules: [{ match: RPC, code: 1, stderr: "Error: unknown command 'rpc'\nUsage: forge …" }] });
   const a = await callHost(old, host, "hello", {});

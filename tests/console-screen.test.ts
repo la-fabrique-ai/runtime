@@ -10,7 +10,7 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), checking = () => !globalThis.consoleStarts;"
+  + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => !globalThis.consoleStarts;"
   + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = {}, ScrollHandle = {}, Popover = { new: (...args) => none('popover')(...args) };";
 registerHooks({
   resolve(specifier, context, next) {
@@ -22,7 +22,27 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, ...rest } = await import(screen) as {
+const { wasAtEnd, newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, lastCall, actionsSummary, activity, mergeActions, ...rest } = await import(screen) as {
+  actionLabel: (action: { kind: string; path?: string }) => string;
+  lastCall: (action: { kind: string; path?: string }) => string;
+  mergeActions: (before: Map<string, { kind: string; path?: string }[]>, messages: { at: string; text: string }[], actions: { kind: string }[][] | undefined) => { groups: { kind: string }[][] | undefined; kept: Map<string, { kind: string }[]> };
+  actionsSummary: (actions: { kind: string; path?: string }[]) => string;
+  activity: (session: string | undefined, messages: number, actions: { kind: string; path?: string }[][] | undefined) => { last: { kind: string; path?: string }; count: number } | null;
+  backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number, truncated?: boolean) => { first: string; count: number; away: number } | null;
+  backText: (back: { count: number; away: number }) => string;
+  messageKey: (message: { at: string; text: string }) => string;
+  messageKeys: (messages: { at: string; text: string }[]) => string[];
+  distanceFromEnd: (handle: object | null | undefined) => number | undefined;
+  endMark: (messages: { who: string; at: string; text: string; pending?: true }[]) => string;
+  timeSeparator: (previous: string | undefined, at: string, now: number) => string;
+  threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number, back?: { first: string; count: number; away: number } | null, did?: { actions?: { kind: string; path?: string }[][]; session?: string; read: number }) => { kind: string; text?: string; index?: number }[];
+  scrolledAway: (away: number, deltaY: number) => number;
+  wasAtEnd: (away: number, before: number, after: number) => boolean;
+  splitBlocks: (text: string) => ({ kind: string; text?: string; lang?: string; head?: string[]; align?: string[]; rows?: string[][] })[];
+  tableCells: (line: string) => string[];
+  codeMarkdown: (text: string) => string;
+  columnWidths: (width: number, rows: string[][], count: number) => number[];
+  replyWidth: (thread: number) => number;
   [name: string]: unknown;
   newLineAdded: (before: string, after: string) => boolean;
   pilotSendOutcome: (reply: unknown) => { kind: string; text: string };
@@ -642,6 +662,233 @@ test("Chat falls back to the terminal with the prompt when the conversation cann
   assert.equal(chatDrawing("chat", true), "conversation");
   assert.equal(chatDrawing("chat", false), "terminal-and-prompt"); // pilot_messages_unavailable, or any failed reading
   assert.equal(chatDrawing("terminal", true), "terminal");
+});
+
+test("a reply is split into prose, code boxes and tables, in order", () => {
+  const blocks = splitBlocks("Voici le plan.\n\n```ts title=a.ts\nconst a = 1;\n\n  b();\n```\n\n| Étape | Durée |\n| :-- | --: |\n| Spec | 2 h |\n| Dev \\| QA | `a|b` |\nFin.");
+  assert.deepEqual(blocks, [
+    { kind: "prose", text: "Voici le plan.\n" },
+    { kind: "code", lang: "ts", text: "const a = 1;\n\n  b();" },
+    { kind: "table", head: ["Étape", "Durée"], align: ["left", "right"], rows: [["Spec", "2 h"], ["Dev | QA", "`a|b`"]] },
+    { kind: "prose", text: "Fin." },
+  ]);
+  // Prose alone stays one block: the chat draws it as before.
+  assert.deepEqual(splitBlocks("Un **mot** et `du code`."), [{ kind: "prose", text: "Un **mot** et `du code`." }]);
+  // Two definitions with a blank label in two blocks: a plain line among them is left as it is.
+  const blank = splitBlocks("[ ]: /a\nhello\n\n```\nx\n```\n\n[ ]: /b\nworld [Guide](/guide)").filter((block) => block.kind === "prose").map((block) => block.text).join("\n");
+  assert.ok(blank.includes("hello") && blank.includes("world") && !blank.includes("hell\\o") && !blank.includes("worl\\d") && blank.includes("world [Guide](/guide)"), blank);
+  // A pipe line without a rule under it is prose; a fence closes only on its own character, at least as long.
+  assert.equal(splitBlocks("| pas | un tableau |\nsuite").length, 1);
+  assert.deepEqual(splitBlocks("````\n```\ndedans\n````"), [{ kind: "code", lang: "", text: "```\ndedans" }]);
+  // A fence Pilot is still writing runs to the end.
+  assert.deepEqual(splitBlocks("avant\n```sh\nnpm test"), [{ kind: "prose", text: "avant" }, { kind: "code", lang: "sh", text: "npm test" }]);
+  assert.deepEqual(tableCells("| a | b |"), ["a", "b"]);
+});
+
+test("a table is one only under a rule of as many cells, its outer pipes optional; a heading underlined is prose", () => {
+  assert.deepEqual(splitBlocks("| Janvier | Février |\n---"), [{ kind: "prose", text: "| Janvier | Février |\n---" }]);
+  assert.deepEqual(splitBlocks("Nom | État\n--- | ---\nAPI | prêt\n\nsuite"), [
+    { kind: "table", head: ["Nom", "État"], align: ["left", "left"], rows: [["API", "prêt"]] }, { kind: "prose", text: "\nsuite" }]);
+  assert.equal(splitBlocks("Titre\n---").length, 1);
+  // A backtick escaped opens no code span; a span of two backticks keeps its pipe.
+  assert.deepEqual(tableCells("| a \\` | b |"), ["a \\`", "b"]);
+  assert.deepEqual(tableCells("| ``x | y`` | z |"), ["``x | y``", "z"]);
+  // A fence indented four spaces is a line of the code, not its end.
+  assert.deepEqual(splitBlocks("```md\n    ```\nencore\n```\nfin"), [{ kind: "code", lang: "md", text: "    ```\nencore" }, { kind: "prose", text: "fin" }]);
+  // A link's definition written after a block still reaches the prose before it.
+  assert.deepEqual(splitBlocks("Voir [la doc][doc].\n```\nx\n```\n[doc]: https://example.com/doc"), [
+    { kind: "prose", text: "Voir [la doc][doc].\n\n[doc]: https://example.com/doc" }, { kind: "code", lang: "", text: "x" }, { kind: "prose", text: "[doc]: https://example.com/doc" }]);
+});
+
+test("a table never hides a column: its widths fill the frame, or every column keeps its floor and the frame scrolls", () => {
+  const sum = (widths: number[]) => widths.reduce((a, b) => a + b, 0);
+  assert.equal(sum(columnWidths(302, [["x".repeat(32), "y".repeat(200)]], 2)), 300); // was 319: a column cut off
+  assert.equal(sum(columnWidths(702, [["a", "b", "c", "x".repeat(300), "y".repeat(300)]], 5)), 700);
+  assert.deepEqual(columnWidths(302, [Array.from({ length: 10 }, () => "a")], 10), Array.from({ length: 10 }, () => 64)); // 640 px in a frame of 300: scrolled
+  assert.ok(replyWidth(360) <= Math.floor((360 - 86) * 0.7) - 32); // never wider than its bubble
+});
+
+test("a message keeps its key when the reading drops older ones, even one of the same instant", () => {
+  const read = [{ at: "t1", text: "a" }, { at: "t2", text: "b" }, { at: "t2", text: "c" }, { at: "t2", text: "c" }, { at: "", text: "d" }];
+  const keys = messageKeys(read);
+  assert.equal(new Set(keys).size, 5);
+  assert.deepEqual(messageKeys(read.slice(2)).slice(0, 1), [keys[2]]); // "b" left the window: "c" keeps its key
+});
+
+test("around a table, a quote, indented code and an escaped pipe in code keep their nature", () => {
+  assert.deepEqual(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n> Comparer A | B"), [
+    { kind: "table", head: ["a", "b"], align: ["left", "left"], rows: [["1", "2"]] }, { kind: "prose", text: "> Comparer A | B" }]);
+  assert.equal(splitBlocks("    | a | b |\n    | - | - |\n    | 1 | 2 |")[0]!.kind, "prose"); // indented code
+  assert.deepEqual(tableCells("| `a\\|b` | c |"), ["`a|b`", "c"]);
+});
+
+test("what Pilot did with its tools is one entry under the message it follows; while it works, the last group is its activity", () => {
+  const at = (minutes: number) => new Date(2026, 11, 7, 14, minutes).toISOString();
+  const talk = [{ who: "human", at: at(0), text: "a" }, { who: "pilot", at: at(1), text: "b" }, { who: "pilot", at: at(2), text: "c" }];
+  const shown = [...talk, { who: "human", at: "", text: "en attente", pending: true as const }];
+  const actions = [[{ kind: "command" }, { kind: "read", path: "src/a.js" }], [], [{ kind: "read" }, { kind: "search" }, { kind: "write", path: "spec.md" }]];
+  const kinds = (session: string) => threadEntries(shown, false, new Date(2026, 11, 7, 15, 0).getTime(), null, { actions, session, read: 3 })
+    .map((entry) => entry.kind === "message" ? entry.index : entry.kind);
+  assert.deepEqual(kinds("done"), ["separator", 0, "actions", 1, 2, "actions", 3]); // an empty group is no entry; a bubble in wait has none
+  assert.deepEqual(kinds("working"), ["separator", 0, "actions", 1, 2, 3]); // the last group is said near the prompt instead
+  assert.deepEqual(activity("working", 3, actions), { last: { kind: "write", path: "spec.md" }, count: 3 });
+  assert.equal(activity("done", 3, actions), null);
+  assert.equal(activity("working", 2, actions), null); // no tool since its last message: the session's line says it thinks
+  assert.equal(activity("working", 3, undefined), null); // a host that sends no actions
+  assert.equal(activity("working", 0, []), null);
+  const n = "\u00A0";
+  assert.equal(actionsSummary(actions[0]!), `2${n}actions · 1${n}lecture`);
+  assert.equal(actionsSummary(actions[2]!), `3${n}actions · 1${n}lecture · 1${n}écriture`);
+  assert.equal(actionsSummary([{ kind: "command" }]), `1${n}commande`);
+  assert.equal(actionsSummary([{ kind: "read" }, { kind: "read" }]), `2${n}lectures`);
+  assert.equal(actionsSummary([{ kind: "other" }, { kind: "other" }]), `2${n}actions`);
+  assert.equal(actionsSummary([{ kind: "command" }, { kind: "search" }, { kind: "agent" }]), `3${n}actions`);
+  assert.deepEqual(["read", "write", "command", "search", "agent", "web", "other"].map((kind) => actionLabel({ kind })),
+    ["Lecture d’un fichier", "Écriture dans un fichier", "Commande", "Recherche", "Appel à un sous-agent", "Consultation du Web", "Autre outil"]);
+  assert.equal(actionLabel({ kind: "read", path: "src/a.js" }), "Lecture de");
+  assert.equal(actionLabel({ kind: "write", path: "spec.md" }), "Écriture dans");
+  assert.deepEqual([{ kind: "web" }, { kind: "write" }, { kind: "read", path: "a.js" }].map(lastCall), ["consultation du Web", "écriture dans un fichier", "lecture de"]);
+  // No actions at all: the thread is as before.
+  assert.deepEqual(threadEntries(shown, false, 0, null, { actions: undefined, session: "done", read: 3 }).filter((entry) => entry.kind === "actions"), []);
+});
+
+test("a group of actions shown under a message stays there when forge no longer sends it, and only then", () => {
+  const c = { kind: "command" }, r = { kind: "read" }, w = { kind: "write", path: "bilan.md" };
+  const m = (text: string, at = "2026-12-07T10:00:00.000Z") => ({ at, text });
+  const first = mergeActions(new Map(), [m("a"), m("b")], [[c], [r, r]]);
+  assert.deepEqual(first.groups, [[c], [r, r]]);
+  // The window of 200 slid: the old group is gone from the reading, the live one grew.
+  const next = mergeActions(first.kept, [m("a"), m("b")], [[], [r, r, c]]);
+  assert.deepEqual(next.groups, [[c], [r, r, c]]);
+  // A shorter group with a new action: the reading is shown, not what was kept.
+  assert.deepEqual(mergeActions(next.kept, [m("a"), m("b")], [[], [r, c, w]]).groups, [[c], [r, c, w]]);
+  // A message that left the reading takes its group with it.
+  assert.deepEqual(mergeActions(next.kept, [m("b"), m("d")], [[r], []]).kept.size, 1);
+  // A reading without actions shows none, whatever was shown, and forgets it.
+  assert.equal(mergeActions(new Map(), [m("a")], undefined).groups, undefined);
+  const none = mergeActions(first.kept, [m("a"), m("b")], undefined);
+  assert.equal(none.groups, undefined);
+  assert.equal(none.kept.size, 0);
+  // Two messages alike: nothing is kept for them, so the one that stays never takes the other's group.
+  const twins = mergeActions(new Map(), [m("OK"), m("OK")], [[r, c], [w]]);
+  assert.deepEqual(twins.groups, [[r, c], [w]]);
+  assert.equal(twins.kept.size, 0);
+  assert.deepEqual(mergeActions(twins.kept, [m("OK")], [[w]]).groups, [[w]]);
+  assert.deepEqual(mergeActions(twins.kept, [m("OK")], [[]]).groups, [[]]);
+});
+
+test("back after an absence, a line opens what Pilot wrote meanwhile; a short absence or a silent Pilot gets none", () => {
+  const at = (minutes: number) => new Date(2026, 11, 7, 14, minutes).toISOString();
+  const talk = [
+    { who: "pilot", at: at(0), text: "a" }, { who: "human", at: at(2), text: "b" },
+    { who: "pilot", at: at(4), text: "c" }, { who: "pilot", at: at(11), text: "d" }, { who: "pilot", at: at(12), text: "e" },
+  ];
+  const now = 1_000_000_000;
+  const saw = (index: number, minutesAgo: number) => ({ at: talk[index]!.at, key: messageKey(talk[index]!), when: now - minutesAgo * 60_000 });
+  const back = backFrom(saw(1, 47), talk, now);
+  assert.deepEqual(back, { first: messageKey(talk[2]!), count: 3, away: 47 * 60_000 });
+  assert.equal(backText(back!), "3 nouveaux messages de Pilote · 47\u00a0min d’absence");
+  assert.equal(backText({ count: 1, away: 5 * 60_000 }), "1 nouveau message de Pilote · 5\u00a0min d’absence");
+  assert.equal(backText({ count: 2, away: 125 * 60_000 }), "2 nouveaux messages de Pilote · 2\u00a0h d’absence");
+  assert.equal(backText({ count: 4, away: 3 * 24 * 3_600_000 }), "4 nouveaux messages de Pilote · 3\u00a0jours d’absence");
+  assert.equal(backFrom(saw(1, 4), talk, now), null); // four minutes away
+  assert.equal(backFrom(saw(4, 47), talk, now), null); // nothing came
+  assert.equal(backFrom(saw(0, 47), talk.slice(0, 2), now), null); // only the operator wrote
+  assert.equal(backFrom(undefined, talk, now), null); // a first visit
+  // A conversation seen empty: everything is new. A message of the very instant of the last one seen is new too.
+  assert.equal(backFrom({ at: "", key: "", when: now - 600_000 }, talk, now)!.count, 4);
+  assert.equal(backFrom(saw(1, 47), [...talk.slice(0, 2), { who: "pilot", at: at(2), text: "même instant" }], now)!.count, 1);
+  // The message seen has left the reading: by the messages' times.
+  assert.deepEqual(backFrom(saw(1, 47), talk.slice(3), now), { first: messageKey(talk[3]!), count: 2, away: 47 * 60_000 });
+  // ... but not in a reading that was cut: what came before the cut is unknown.
+  assert.equal(backFrom(saw(1, 47), talk.slice(3), now, true), null);
+  assert.equal(backFrom(saw(1, 47), talk, now, true)!.count, 3);
+  // The line sits before the first message that came, over its time separator; what comes after the return changes nothing.
+  const later = [...talk, { who: "pilot", at: at(12), text: "f" }, { who: "pilot", at: at(50), text: "g" }];
+  const entries = threadEntries(later, false, new Date(2026, 11, 7, 15, 0).getTime(), back);
+  assert.deepEqual(entries.map((entry) => entry.kind === "message" ? entry.index : entry.kind), ["separator", 0, 1, "new", 2, 3, 4, 5, "separator", 6]);
+  assert.equal(entries.find((entry) => entry.kind === "new")!.text, "3 nouveaux messages de Pilote · 47\u00a0min d’absence");
+  // Its first message has left the reading: no line.
+  assert.ok(!threadEntries(later.slice(5), false, now, back).some((entry) => entry.kind === "new"));
+});
+
+test("a link's definition counts only where markdown reads one, and a name written twice goes to no other block", () => {
+  const blocks = splitBlocks("Texte\n[doc]: /brouillon\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n[doc]: /publie");
+  assert.deepEqual(blocks.filter((block) => block.kind === "prose").map((block) => block.text),
+    ["Texte\n\\[doc]: /brouillon", "Voir [le guide][doc].", "\\[doc]: /publie"]); // the name is written in two blocks: it defines nothing
+  assert.deepEqual(splitBlocks("Texte\n[x]: /non\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n[doc]: /publie").filter((block) => block.kind === "prose").map((block) => block.text),
+    ["Texte\n[x]: /non\n\n[doc]: /publie", "Voir [le guide][doc].\n\n[doc]: /publie", "[doc]: /publie"]);
+  // A name two lines may define goes to no other block: the link stays plain rather than pointing to the wrong one.
+  const twice = splitBlocks("# Titre\n[doc]: /premier\n```\na\n```\nVoir [le guide][doc].\n```\nb\n```\n\n[doc]: /second");
+  assert.equal(twice.filter((block) => block.kind === "prose")[1]!.text, "Voir [le guide][doc].");
+  // The second one next to the link itself would win in that block alone: made plain text there.
+  assert.equal(splitBlocks("[doc]: /premier\n```\na\n```\nVoir [le guide][doc].\n\n[doc]: /second").at(-1)!.text, "Voir [le guide][doc].\n\n\\[doc]: /second");
+  assert.notEqual(messageKey({ at: "t", text: "AB" }), messageKey({ at: "t", text: "B!" }));
+  // Two lines of one block: left to that block's markdown, passed to no other.
+  assert.equal(splitBlocks("# Sources\n[doc]: /premier\n\n[doc]: /second\n```\na\n```\nVoir [le guide][doc].").at(-1)!.text, "Voir [le guide][doc].");
+  // A name made plain text does not stop the definition written right under it.
+  assert.equal(splitBlocks("[d]: /a\n[bon]: /valide\n```\na\n```\n[d]: /b\n\nVoir [le guide][bon].").at(-1)!.text, "[bon]: /valide\n\n\\[d]: /b\n\nVoir [le guide][bon].");
+  // The same name with other blanks, or in a quote, is the same name.
+  assert.equal(splitBlocks("# Sources\n[Guide  API]: /premier\n\n[Guide API]: /second\n```\na\n```\nVoir [le guide][Guide API].").at(-1)!.text, "Voir [le guide][Guide API].");
+  assert.equal(splitBlocks("> [doc]: /premier\n\n[doc]: /second\n```\na\n```\nVoir [le guide][doc].").at(-1)!.text, "Voir [le guide][doc].");
+  assert.equal(splitBlocks("Documentation :\n- [1]: /docs/v2\n\n```sh\nexemple\n```\nVoir [le guide][1].\n\n[1]: /docs/v1").at(-1)!.text, "Voir [le guide][1].\n\n\\[1]: /docs/v1");
+  // A heading or a list item right after a table is not one of its rows.
+  assert.equal(splitBlocks("| a | b |\n| - | - |\n| 1 | 2 |\n# Comparer A | B")[1]!.kind, "prose");
+  assert.equal(splitBlocks("| a | b |\n| - | - |\n- x | y").length, 2);
+});
+
+test("the chat follows its end by where its handle says it is, and by the end of the conversation, not its length", () => {
+  const handle = (y: number) => ({ offset: () => ({ y }), viewport_size: () => ({ height: 600 }), content_size: () => ({ height: 2000 }) });
+  assert.equal(distanceFromEnd(handle(1400)), 0);
+  assert.equal(distanceFromEnd(handle(1100)), 300);
+  assert.equal(distanceFromEnd({}), undefined); // a Herdr App whose handle has no position: the wheel's count
+  assert.equal(distanceFromEnd({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 0 }), content_size: () => ({ height: 0 }) }), undefined); // before the first frame
+  // A reading of 100 messages that drops its oldest and gains one keeps its length: its end still changed.
+  const full = Array.from({ length: 100 }, (_unused, i) => ({ who: "pilot", at: `t${i}`, text: `m${i}` }));
+  assert.notEqual(endMark(full), endMark([...full.slice(1), { who: "pilot", at: "t100", text: "m100" }]));
+  assert.equal(endMark(full), endMark([...full]));
+  assert.equal(endMark([]), "");
+});
+
+test("a code box is drawn as written: no markup read in it, its indentation and empty lines kept", () => {
+  assert.equal(codeMarkdown("if (a < b) {\n\treturn *p;\n\n  }"), "if \\(a \\< b\\) \\{\\\n    return \\*p\\;\\\n \\\n  \\}");
+});
+
+test("a table's columns fill its width, follow their content, and never go under their floor", () => {
+  const fits = columnWidths(602, [["Étape", "Durée"], ["Spec", "2 h"]], 2);
+  assert.equal(fits.reduce((a, b) => a + b, 0), 600); // the frame's two px left out
+  const tight = columnWidths(302, [["id", "x".repeat(200)], ["1", "court"]], 2);
+  assert.equal(tight.reduce((a, b) => a + b, 0), 300);
+  assert.ok(tight[0]! >= 64 && tight[0]! < tight[1]!); // the short column keeps its width, the long one wraps
+  assert.deepEqual(columnWidths(100, [["a", "b", "c"]], 3), [64, 64, 64]); // narrower than its floors: the floors
+  assert.equal(replyWidth(1086), 668);
+  assert.equal(replyWidth(0), replyWidth(900)); // before the first layout
+});
+
+test("a time separator opens the chat, each day and each long silence, by this machine's clock", () => {
+  const at = (day: number, hours: number, minutes: number) => new Date(2026, 11, day, hours, minutes).toISOString();
+  const now = new Date(2026, 11, 7, 16, 0).getTime();
+  assert.equal(timeSeparator(undefined, at(7, 15, 5), now), "15:05");
+  assert.equal(timeSeparator(at(7, 15, 5), at(7, 15, 20), now), ""); // the same exchange
+  assert.equal(timeSeparator(at(7, 15, 5), at(7, 15, 40), now), "15:40"); // a silence
+  assert.equal(timeSeparator(at(6, 23, 55), at(7, 0, 5), now), "00:05"); // another day, ten minutes later
+  assert.equal(timeSeparator(undefined, at(6, 9, 12), now), "Hier · 09:12");
+  assert.equal(timeSeparator(undefined, at(2, 18, 30), now), "2 déc. · 18:30");
+  assert.equal(timeSeparator(undefined, new Date(2025, 10, 3, 8, 0).toISOString(), now), "3 nov. 2025 · 08:00");
+  assert.equal(timeSeparator(undefined, "", now), "");
+  // The thread: the history note first, a separator before the messages that get one, none for a pending bubble.
+  const entries = threadEntries([
+    { who: "pilot", at: at(7, 15, 5), text: "a" }, { who: "human", at: at(7, 15, 6), text: "b" },
+    { who: "pilot", at: at(7, 15, 50), text: "c" }, { who: "human", at: "", text: "d", pending: true },
+  ], true, now);
+  assert.deepEqual(entries.map((entry) => entry.kind === "message" ? entry.index : entry.text),
+    ["L’historique plus ancien n’est pas affiché.", "15:05", 0, 1, "15:50", 2, 3]);
+});
+
+test("the chat stops following its end once the operator scrolls up, and follows again at the end", () => {
+  assert.equal(scrolledAway(0, 120), 120);
+  assert.equal(scrolledAway(120, -50), 70);
+  assert.equal(scrolledAway(70, -500), 0); // never under the end
 });
 
 test("an empty conversation shows a quiet invitation to write, not a blank card", () => {
@@ -4916,4 +5163,53 @@ test("a new line the field put in on Enter is told apart from any other change",
   assert.equal(newLineAdded("Bonjour", "Bonjours"), false);
   assert.equal(newLineAdded("Bonjour", "Bonjour\n\n"), false);
   assert.equal(newLineAdded("", "\n"), true);
+});
+
+test("a thread at its end stays there when the field under it grows; one gone up in the history is left", () => {
+  // The distance is the one of the last drawing, before the layout: what the content gains or loses meanwhile does not count.
+  assert.equal(wasAtEnd(0, 600, 520), true);
+  assert.equal(wasAtEnd(20, 600, 520.5), true); // the margin of the end, a height not rounded
+  assert.equal(wasAtEnd(21, 600, 520), false);
+  assert.equal(wasAtEnd(80, 600, 520), false); // 80 px up, whatever the content became (2,000 px, then 1,940)
+  assert.equal(wasAtEnd(400, 600, 520), false);
+  assert.equal(wasAtEnd(0, 520, 600), false); // the thread gains height: nothing to bring back
+  assert.equal(wasAtEnd(0, 600, 600), false);
+});
+
+test("the thread's size changes: a thread at its end is brought back, a reader gone up is left, whatever the content does", () => {
+  const h = harness();
+  const cx = { notify() {} };
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 2, 3, 0, n)).toISOString();
+  const start = (away: number, content = 2000) => {
+    const chat = h.view({ part: "pilot-chat", host: "a" });
+    chat.pilotTalk = { session: "idle", messages: Array.from({ length: 100 }, (_, n) => ({ who: n % 2 ? "pilot" : "human", at: at(n), text: `m${n}` })) };
+    const g = { content, height: 600, top: content - 600 - away, moves: 0 };
+    chat.chatScroll = { offset: () => ({ y: g.top }), viewport_size: () => ({ height: g.height }), content_size: () => ({ height: g.content }), scroll_to_item: () => { g.moves++; } };
+    chat.chatResized({ width: 800, height: 600 }, cx); // the first size: nothing to compare
+    h.draw(chat);
+    const resize = (content: number, height: number) => { g.content = content; g.height = height; chat.chatResized({ width: 800, height }, cx); return g.moves; };
+    return { chat, g, resize };
+  };
+  assert.equal(distanceFromEnd(start(80).chat.chatScroll), 80); // the stand-in handle reads as the real one
+  // The field grows while the content changes: both end 100 px from the end, and are told apart by where they were.
+  assert.equal(start(80).resize(1940, 520), 0);
+  assert.equal(start(0).resize(2020, 520), 1);
+  assert.equal(start(20).resize(2000, 520.5), 1);
+  assert.equal(start(20.5).resize(2000, 520.5), 0);
+  // A wheel up of 40 px, short of the button (no drawing), then the window shrinks: the reader is left there.
+  const up = start(0);
+  up.chat.chatWheel(40, cx);
+  up.g.top -= 40;
+  assert.equal(up.resize(2000, 520), 0);
+  // A short thread stops at its top: 10 px of travel, whatever the wheel asked, is still at the end.
+  const short = start(0, 610);
+  short.chat.chatWheel(40, cx);
+  short.g.top = 0;
+  assert.equal(short.resize(610, 520), 1);
+  // The same size again, more height, a first size: nothing moves; and a move is not made twice.
+  const still = start(0);
+  assert.equal(still.resize(2000, 600), 0);
+  assert.equal(still.resize(2000, 680), 0);
+  assert.equal(still.resize(2000, 600), 1);
+  assert.equal(still.resize(2000, 600), 1);
 });

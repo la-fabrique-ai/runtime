@@ -1,14 +1,23 @@
 // Executed inside agent-control as aiuser. Keep this reader self-contained: only the projected messages leave it.
-import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { PilotMessage } from "./pilot-conversation.ts";
+import type { PilotAction, PilotMessage } from "./pilot-conversation.ts";
 
 const JOURNAL_BYTES = 1024 * 1024;
 const IDENTITY_BYTES = 64 * 1024; // per lookup, shared by /proc and all candidate session indices
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const MAX_MESSAGES = 100;
 const MAX_CHARS = 4096;
+const MAX_ACTIONS = 200;
+const MAX_PATH = 200;
+// A tool call leaves the control as one of these kinds, by its exact name; any other name, MCP tools included, is "other".
+const KINDS = new Map<string, PilotAction["kind"]>([
+  ["Read", "read"], ["Write", "write"], ["Edit", "write"], ["MultiEdit", "write"], ["NotebookEdit", "write"], ["Bash", "command"],
+  ["Grep", "search"], ["Glob", "search"], ["Agent", "agent"], ["Task", "agent"], ["WebFetch", "web"], ["WebSearch", "web"],
+]);
+// The one input field that names the file a tool reads or writes. No other tool, and no other field, gives a path.
+const PATH_FIELDS = new Map([["Read", "file_path"], ["Write", "file_path"], ["Edit", "file_path"], ["MultiEdit", "file_path"], ["NotebookEdit", "notebook_path"]]);
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 // An OpenCode session: ses_ and 26 letters and digits (ses_dae338123ffeIi9SLrgD6R1k80).
 const OPENCODE_SESSION = /^ses_[\dA-Za-z]{26}$/;
@@ -231,12 +240,17 @@ export function isConversationText(text: string): boolean {
   return !/<\/?[a-zA-Z][\w:.-]*(?:\s[^<>]*?)?\/?>/u.test(prose);
 }
 
-function visible(line: string, id: string): PilotMessage | undefined {
+// A journal line of this session's main conversation, by a user or the assistant, with a readable time.
+function admitted(line: string, id: string): any {
   let r;
   try { r = JSON.parse(line); } catch { return; } // the last write can still be in progress
   if (r?.sessionId !== id || r.isSidechain || r.isMeta || r.isCompactSummary || r.isApiErrorMessage ||
       (r.type !== "user" && r.type !== "assistant") || r.message?.role !== r.type || r.message.model === "<synthetic>" ||
       typeof r.timestamp !== "string" || !Number.isFinite(Date.parse(r.timestamp))) return;
+  return r;
+}
+
+function visible(r: any): PilotMessage | undefined {
   const human = r.type === "user";
   const blocks = r.message.content;
   let text: string;
@@ -254,6 +268,54 @@ function visible(line: string, id: string): PilotMessage | undefined {
   const chars = [...text.slice(0, MAX_CHARS * 2 + 1)];
   if (chars.length > MAX_CHARS) text = chars.slice(0, MAX_CHARS - 1).join("") + "…";
   return { who: human ? (text.startsWith("[forge] ") ? "forge" : "human") : "pilot", at: r.timestamp, text };
+}
+
+// Where a reading looks project files up: the workspace as written in the journal, and its real place, resolved once.
+interface Workspace { path: string; proc: string; real?: string | null }
+
+// The path of a project file, relative to the workspace, or nothing: the string must name a place under the workspace
+// in plain segments, and what it leads to on this disk, links followed, must be a regular file under the workspace too.
+// Both are said of one object: the file is opened (never read), and the place the kernel gives for that open file
+// (/proc/self/fd) must be under the workspace's real one. A file not written yet or deleted since, a directory, a link
+// out, anything unreadable or uncertain gives nothing.
+function projectFile(value: unknown, workspace: Workspace): string | undefined {
+  if (typeof value !== "string" || value.length > 4 * MAX_PATH + workspace.path.length + 1 ||
+      !value.startsWith(workspace.path + "/")) return;
+  const relative = value.slice(workspace.path.length + 1);
+  if (relative.split("/").some(part => part === "" || part === "." || part === "..") ||
+      /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(relative) || [...relative].length > MAX_PATH) return;
+  let fd: number | undefined;
+  try {
+    if (workspace.real === undefined) {
+      try { workspace.real = realpathSync(workspace.path); } catch { workspace.real = null; }
+    }
+    if (workspace.real === null) return;
+    fd = openSync(value, constants.O_RDONLY | constants.O_NONBLOCK);
+    const opened = readlinkSync(join(workspace.proc, "self", "fd", String(fd)));
+    if (!fstatSync(fd).isFile() || !opened.startsWith(workspace.real + "/") || opened.endsWith(" (deleted)")) return;
+  } catch { return; } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return relative;
+}
+
+// The last `room` tool calls of an assistant line, in order: the direct blocks of its content only, never a technical
+// line. Those written before the line's first text come `before` it (they follow the message above), the others
+// `after`. Only the calls kept have their path looked up on disk: a line of thousands costs `room` lookups at most.
+function actionsOf(r: any, workspace: Workspace, room: number): { before: PilotAction[]; after: PilotAction[] } {
+  const found = { before: [] as PilotAction[], after: [] as PilotAction[] };
+  if (room <= 0 || r.type !== "assistant" || r.rowSource !== undefined || r.toolUseResult !== undefined || r.sourceToolAssistantUUID !== undefined ||
+      !Array.isArray(r.message.content)) return found;
+  const blocks: any[] = r.message.content;
+  const text = blocks.findIndex(block => block?.type === "text" && typeof block.text === "string" && block.text.trim() !== "");
+  const calls = blocks.map((block, at) => ({ block, at })).filter(({ block }) => block?.type === "tool_use" && typeof block.name === "string");
+  for (const { block, at } of calls.slice(Math.max(0, calls.length - room))) {
+    const kind = KINDS.get(block.name) ?? "other";
+    const field = PATH_FIELDS.get(block.name);
+    const path = field !== undefined && block.input && typeof block.input === "object" ? projectFile(block.input[field], workspace) : undefined;
+    (text >= 0 && at < text ? found.before : found.after).push((path === undefined ? { kind } : { kind, path }) as PilotAction);
+  }
+  return found;
 }
 
 // Codex's journal: what the human typed (`user_message`) and what Codex answered
@@ -311,18 +373,27 @@ function* newestLines(fd: number, end: number, floor: number): Generator<string>
   if (floor === 0 && parts.length) yield Buffer.concat(parts.reverse()).toString("utf8");
 }
 
-interface Transcript { current: boolean; conversation?: string; truncated: boolean; messages: PilotMessage[] }
+interface Transcript { current: boolean; conversation?: string; truncated: boolean; messages: PilotMessage[]; actions?: PilotAction[][] }
 
-export function readPilotTranscript(launcher: number, home = homedir(), proc = "/proc"): Transcript {
+export function readPilotTranscript(launcher: number, home = homedir(), proc = "/proc", workspace = "/workspace"): Transcript {
   const absent: Transcript = { current: false, truncated: false, messages: [] };
   try {
     const session = pilotSession(launcher, home, proc);
     if (!session) return absent;
     const { id, path } = session;
-    let messages: PilotMessage[] = [];
+    // Newest first: each message with the actions that follow it, up to the next one (Claude Code's journal only:
+    // Codex's and OpenCode's give messages, and the reading then has no actions). The MAX_ACTIONS most recent are
+    // kept; those before the oldest message read have nothing to follow and are left.
+    let turns: { message: PilotMessage; actions: PilotAction[] }[] = [];
+    let later: PilotAction[] = [];
+    const project: Workspace = { path: workspace, proc };
+    let kept = 0;
     let truncated = false;
-    if (session.kind === "opencode") ({ messages, truncated } = opencodeMessages(path, id));
-    else try {
+    if (session.kind === "opencode") {
+      const read = opencodeMessages(path, id);
+      truncated = read.truncated;
+      turns = read.messages.map(message => ({ message, actions: [] }));
+    } else try {
       const fd = openSync(path, READ_FLAGS);
       try {
         const stat = fstatSync(fd);
@@ -330,18 +401,32 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
         const floor = Math.max(0, stat.size - JOURNAL_BYTES);
         truncated = floor > 0;
         for (const line of newestLines(fd, stat.size, floor)) {
-          const message = session.kind === "codex" ? visibleCodex(line) : visible(line, id);
-          if (!message) continue;
-          if (messages.length === MAX_MESSAGES) { truncated = true; break; }
-          messages.push(message);
+          if (session.kind === "codex") {
+            const said = visibleCodex(line);
+            if (!said) continue;
+            if (turns.length === MAX_MESSAGES) { truncated = true; break; }
+            turns.push({ message: said, actions: [] });
+            continue;
+          }
+          const record = admitted(line, id);
+          if (!record) continue;
+          const message = visible(record);
+          if (message && turns.length === MAX_MESSAGES) { truncated = true; break; }
+          const own = actionsOf(record, project, MAX_ACTIONS - kept);
+          kept += own.before.length + own.after.length;
+          if (!message) { later.push(...own.after.reverse(), ...own.before.reverse()); continue; }
+          turns.push({ message, actions: [...own.after, ...later.reverse()] });
+          later = own.before.reverse(); // written before this line's text: they follow the message above
         }
       } finally { closeSync(fd); }
     } catch (error) {
       if (!disappeared(error)) throw error; // a new session may not have written its journal yet
     }
     if (sessionId(launcher, home, proc) !== id) return absent;
-    messages.reverse().sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-    return { current: true, conversation: id, truncated, messages };
+    turns.reverse().sort((a, b) => Date.parse(a.message.at) - Date.parse(b.message.at));
+    const messages = turns.map(turn => turn.message);
+    return session.kind === "claude" ? { current: true, conversation: id, truncated, messages, actions: turns.map(turn => turn.actions) }
+      : { current: true, conversation: id, truncated, messages };
   } catch (error) {
     if (disappeared(error)) return absent;
     throw error;
