@@ -13,11 +13,11 @@ const MAX_ACTIONS = 200;
 const MAX_PATH = 200;
 // A tool call leaves the control as one of these kinds, by its exact name; any other name, MCP tools included, is "other".
 const KINDS = new Map<string, PilotAction["kind"]>([
-  ["Read", "read"], ["Write", "write"], ["Edit", "write"], ["NotebookEdit", "write"], ["Bash", "command"],
+  ["Read", "read"], ["Write", "write"], ["Edit", "write"], ["MultiEdit", "write"], ["NotebookEdit", "write"], ["Bash", "command"],
   ["Grep", "search"], ["Glob", "search"], ["Agent", "agent"], ["Task", "agent"], ["WebFetch", "web"], ["WebSearch", "web"],
 ]);
 // The one input field that names the file a tool reads or writes. No other tool, and no other field, gives a path.
-const PATH_FIELDS = new Map([["Read", "file_path"], ["Write", "file_path"], ["Edit", "file_path"], ["NotebookEdit", "notebook_path"]]);
+const PATH_FIELDS = new Map([["Read", "file_path"], ["Write", "file_path"], ["Edit", "file_path"], ["MultiEdit", "file_path"], ["NotebookEdit", "notebook_path"]]);
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 export function isConversationId(value: unknown): value is string {
@@ -112,13 +112,14 @@ function projectFile(value: unknown, workspace: string): string | undefined {
   return relative;
 }
 
-// The tool calls of an assistant line, in order: the direct blocks of its content only, never a technical line.
-function actionsOf(r: any, workspace: string): PilotAction[] {
-  if (r.type !== "assistant" || r.rowSource !== undefined || r.toolUseResult !== undefined || r.sourceToolAssistantUUID !== undefined ||
+// The last `room` tool calls of an assistant line, in order: the direct blocks of its content only, never a technical
+// line. Only those kept have their path looked up on disk: a line of thousands of calls costs `room` lookups at most.
+function actionsOf(r: any, workspace: string, room: number): PilotAction[] {
+  if (room <= 0 || r.type !== "assistant" || r.rowSource !== undefined || r.toolUseResult !== undefined || r.sourceToolAssistantUUID !== undefined ||
       !Array.isArray(r.message.content)) return [];
+  const calls = r.message.content.filter((block: any) => block?.type === "tool_use" && typeof block.name === "string");
   const actions: PilotAction[] = [];
-  for (const block of r.message.content) {
-    if (block?.type !== "tool_use" || typeof block.name !== "string") continue;
+  for (const block of calls.slice(Math.max(0, calls.length - room))) {
     const kind = KINDS.get(block.name) ?? "other";
     const field = PATH_FIELDS.get(block.name);
     const path = field !== undefined && block.input && typeof block.input === "object" ? projectFile(block.input[field], workspace) : undefined;
@@ -174,8 +175,7 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
           if (!record) continue;
           const message = visible(record);
           if (message && turns.length === MAX_MESSAGES) { truncated = true; break; }
-          const found = kept < MAX_ACTIONS ? actionsOf(record, workspace) : [];
-          const own = found.slice(Math.max(0, found.length - (MAX_ACTIONS - kept)));
+          const own = actionsOf(record, workspace, MAX_ACTIONS - kept);
           kept += own.length;
           if (!message) { later.push(...own.reverse()); continue; }
           turns.push({ message, actions: [...own, ...later.reverse()] }); // a line's own calls come after its text

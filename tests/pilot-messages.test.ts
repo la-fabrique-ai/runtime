@@ -152,6 +152,18 @@ test("the Pilot reader gives each message the kinds of the tool calls that follo
   assert.deepEqual(capped.messages.map(m => m.text), ["a", "b"]);
   assert.deepEqual(capped.actions!.map(group => group.length), [50, 150]);
   assert.ok(capped.actions![0]!.every(action => action.kind === "command"));
+  // One line of thousands of calls: the 200 last are kept, and only those are looked up on disk.
+  write([typed("a"), row("assistant", [use("MultiEdit", { file_path: w("src/a.js") }), ...Array.from({ length: 5000 }, () => use("Read", { file_path: w("src/a.js") }))])]);
+  const stat = fs.statSync;
+  let lookups = 0;
+  const counter = t.mock.method(fs, "statSync", (...args: Parameters<typeof stat>) => { lookups++; return stat(...args); });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(read().actions![0]!.length, 200);
+    assert.ok(lookups <= 200, String(lookups));
+  } finally { counter.mock.restore(); syncBuiltinESMExports(); }
+  write([typed("a"), row("assistant", [use("MultiEdit", { file_path: w("src/a.js") })])]);
+  assert.deepEqual(read().actions, [[{ kind: "write", path: "src/a.js" }]]);
 });
 
 test("a reading's actions cross to the laptop only as kinds and plain relative paths, or not at all", () => {

@@ -127,7 +127,7 @@ subagent prompt, address or result, and no time.
 
 The reader maps each tool to its kind by exact name; any other tool is
 `other`. It takes a path only from the field that names the file of a `Read`,
-`Write`, `Edit` or `NotebookEdit` call. It follows links on the control's disk
+`Write`, `Edit`, `MultiEdit` or `NotebookEdit` call. It follows links on the control's disk
 and gives the path only for a regular file whose real location is inside the
 workspace. A file not written yet, a directory, a link that leaves the
 workspace or an unreadable path gives the kind alone. It keeps the 200 most
