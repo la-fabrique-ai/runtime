@@ -28,11 +28,12 @@ function control(t: TestContext, agent?: string) {
   symlinkSync(join(outside, "SECRET.txt"), join(workspace, "link"));
   const paths = new Map<number, string>();
   const open = fs.openSync, link = fs.readlinkSync;
-  let opened = 0;
+  let opened = 0; // files of the project the reader tried to open, found or not
+  let onOpen: ((path: string) => void) | undefined;
   t.mock.method(fs, "openSync", (...args: Parameters<typeof open>) => {
+    if (String(args[0]).startsWith(workspace + "/") || String(args[0]).startsWith(outside + "/")) { opened++; onOpen?.(String(args[0])); }
     const fd = open(...args);
     paths.set(fd, String(args[0]));
-    if (String(args[0]).startsWith(workspace + "/") || String(args[0]).startsWith(outside + "/")) opened++;
     return fd;
   });
   t.mock.method(fs, "readlinkSync", (...args: Parameters<typeof link>) => {
@@ -42,7 +43,7 @@ function control(t: TestContext, agent?: string) {
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); });
   const w = (path: string) => join(workspace, path);
-  return { proc, home, workspace, w, read: () => readPilotTranscript(42, home, proc, workspace), opened: () => opened, reset: () => { opened = 0; } };
+  return { proc, home, workspace, w, read: () => readPilotTranscript(42, home, proc, workspace), opened: () => opened, reset: () => { opened = 0; }, whenOpening: (f?: (path: string) => void) => { onOpen = f; } };
 }
 
 test("a Codex Pilot: each direct call is one action by its type and exact name; ends, outputs and the human's shell are none", (t) => {
@@ -116,19 +117,36 @@ test("a Codex Pilot: each direct call is one action by its type and exact name; 
   assert.deepEqual(one(item({ type: "function_call" })), [[{ kind: "other" }]]);
   assert.deepEqual(one({ timestamp: at, type: "response_item", payload: "SECRET" }), [[]]);
 
-  // A call follows the message above it in its own turn only: a turn's start between them leaves it, unless an
-  // older start of the same turn shows the turn was resumed after that message.
+  // A call follows the message above it in its own turn only: a turn's start between them leaves it, unless the
+  // message is known to be of the turn that starts (it says so, or an older start of the same turn was read).
   const start = (turn_id?: unknown) => event({ type: "task_started", turn_id });
-  write([start("t1"), human("a"), call("exec_command"), pilot("b"), start("t2"), call("list_dir"), start("t3"), human("c"), call("spawn_agent")]);
-  assert.deepEqual(kinds(), [[{ kind: "command" }], [], [{ kind: "agent" }]]);
-  write([start("t1"), human("a"), call("exec_command"), event({ type: "turn_started", turn_id: "t1" }), call("list_dir"), { timestamp: at, type: "turn_context", payload: {} }, call("spawn_agent")]);
-  assert.deepEqual(kinds(), [[{ kind: "command" }, { kind: "search" }, { kind: "agent" }]]);
-  write([human("a"), start("t1"), call("exec_command")]); // the message's turn cannot be told
-  assert.deepEqual(kinds(), [[]]);
-  write([start(), human("a"), start(), call("exec_command")]); // starts without an id never match
-  assert.deepEqual(kinds(), [[]]);
-  write([start("t1"), human("a"), pilot("b"), start("t1"), call("exec_command"), start("t1"), call("list_dir")]);
-  assert.deepEqual(kinds(), [[], [{ kind: "command" }, { kind: "search" }]]);
+  const said = (text: string, turn_id?: string) => event({ type: "item_completed", turn_id, item: { type: "UserMessage", content: [{ type: "text", text }] } });
+  const groups = (lines: unknown[]) => { write(lines); return kinds(); };
+  assert.deepEqual(groups([start("t1"), human("a"), call("exec_command"), pilot("b"), start("t2"), call("list_dir"), start("t3"), human("c"), call("spawn_agent")]),
+    [[{ kind: "command" }], [], [{ kind: "agent" }]]);
+  assert.deepEqual(groups([start("A"), human("a"), call("list_dir"), start("B"), call("exec_command")]), [[{ kind: "search" }]]); // each side of a start apart
+  assert.deepEqual(groups([start("t1"), human("a"), call("exec_command"), event({ type: "turn_started", turn_id: "t1" }), call("list_dir"),
+    { timestamp: at, type: "turn_context", payload: {} }, call("spawn_agent")]), [[{ kind: "command" }, { kind: "search" }, { kind: "agent" }]]);
+  assert.deepEqual(groups([start("t1"), human("a"), pilot("b"), start("t1"), call("exec_command"), start("t1"), call("list_dir")]), [[], [{ kind: "command" }, { kind: "search" }]]);
+  // The message says its turn itself (Codex 0.174): the same turn keeps what follows its start, another does not.
+  assert.deepEqual(groups([said("a", "A"), start("A"), call("list_dir")]), [[{ kind: "search" }]]);
+  assert.deepEqual(groups([said("a", "A"), call("exec_command"), start("B"), call("list_dir")]), [[{ kind: "command" }]]);
+  assert.deepEqual(groups([start("B"), said("a", "A"), start("A"), call("list_dir"), start("B"), call("exec_command")]), [[{ kind: "search" }]]);
+  // An older message does not say its turn: one that no start read tells is left at the next start.
+  assert.deepEqual(groups([human("a"), call("list_dir"), start("t1"), call("exec_command")]), [[{ kind: "search" }]]);
+  assert.deepEqual(groups([start(), human("a"), call("list_dir"), start(), call("exec_command")]), [[{ kind: "search" }]]); // starts without an id never match
+  assert.doesNotMatch(JSON.stringify(c.read()), /turn|"A"|"B"/);
+
+  // The conversation replaced while the files are looked up is not given as the current one.
+  write([human("a"), call("view_image", { path: c.w("a.png") })]);
+  c.whenOpening(() => {
+    const next = join(day, "rollout-2026-12-07T13-20-00-01a250a7-8586-74a3-ab6f-d0adf1328a6c.jsonl");
+    writeFileSync(next, "{}\n");
+    utimesSync(next, (STARTED + 9_000) / 1000, (STARTED + 9_000) / 1000);
+  });
+  assert.deepEqual(c.read(), { current: false, truncated: false, messages: [] });
+  c.whenOpening();
+  rmSync(join(day, "rollout-2026-12-07T13-20-00-01a250a7-8586-74a3-ab6f-d0adf1328a6c.jsonl"));
 
   // 201 calls: the 200 most recent, in order, and a file is opened for those kept only. The messages are as without actions.
   const many = [human("a"), call("view_image", { path: c.w("src/a.js") }), ...Array.from({ length: 150 }, () => call("view_image", { path: c.w("a.png") })),
@@ -239,8 +257,12 @@ test("an OpenCode Pilot: each tool part of an assistant is one action; the human
   assert.deepEqual(shell([own, text("et ensuite")]), [{ kind: "command" }]);
   assert.deepEqual(shell([own, { type: "file", url: "SECRET" }]), [{ kind: "command" }]);
   assert.deepEqual(shell([own, { type: "agent", name: "SECRET" }]), [{ kind: "command" }]);
-  assert.deepEqual(shell([text("The following tool was executed by the user ", { synthetic: true })]), [{ kind: "command" }]);
-  assert.deepEqual(shell(["SECRET"]), [{ kind: "command" }]);
+  // A request that says neither: the origin of the shell is not known, and it is left.
+  assert.deepEqual(shell([text("The following tool was executed by the user ", { synthetic: true })]), []);
+  assert.deepEqual(shell(["SECRET"]), []);
+  assert.deepEqual(shell([]), []);
+  assert.deepEqual(shell([own, "SECRET"]), []);
+  assert.deepEqual(shell([{ type: "step-start" }]), []);
 
   // A path: `state.input.filePath` of read, write and edit alone, and only a project file.
   const one = (part: unknown) => {
@@ -256,6 +278,18 @@ test("an OpenCode Pilot: each tool part of an assistant is one action; the human
   assert.deepEqual(one(tool(7)), [[]]);
   assert.deepEqual(one({ type: "tool", tool: "read" }), [[{ kind: "read" }]]);
   assert.deepEqual(one({ type: "tool", tool: "read", state: "SECRET" }), [[{ kind: "read" }]]);
+
+  // A request older than the messages read tells nothing, and is read no further: its shells are left.
+  fill((db) => {
+    db.message("m000", "user");
+    db.part("p0000", "m000", text("ancienne demande"));
+    for (let at = 1; at <= 400; at++) {
+      const id = `m${String(at).padStart(3, "0")}`;
+      db.message(id, "assistant", { parentID: at === 400 ? "m399" : "m000" });
+      db.part(`p${id}`, id, at === 399 ? text("b") : tool("bash"));
+    }
+  });
+  assert.deepEqual(c.read().actions, [[]]);
 
   // 201 calls: the 200 most recent, in order; the human's shells and the calls left take none of the room, nor open a file.
   fill((db) => {
