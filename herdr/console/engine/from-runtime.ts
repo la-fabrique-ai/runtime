@@ -39,9 +39,10 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "held" | "waiting" | "awaits" | "waitingSince">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
   return { key: line.id, title: line.title, status: statusOf(line), missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+    ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
     ...(waits ? { waits, ...(line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
 }

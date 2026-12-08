@@ -14,8 +14,10 @@ import {
   isExecutorName,
   isGesture,
   isLabel,
+  isRank,
   isRepoName,
   isSeq,
+  isSprint,
   isSubtaskId,
   isTicketId,
   isTitle,
@@ -32,7 +34,7 @@ import {
   RUN_KINDS,
   RUN_OUTCOMES,
 } from "./model.ts";
-import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Subtask, Ticket } from "./model.ts";
+import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, Subtask, Ticket } from "./model.ts";
 
 // Au-delà, un fichier n'est pas chargé : une base qui enfle ne doit pas
 // épuiser la mémoire de la forge.
@@ -45,6 +47,18 @@ const num = (v: string | undefined): number | string | undefined => (v !== undef
 const orNull = (v: string | undefined): string | null | undefined => (v === "" ? null : v);
 // Un champ venu avec le lot 3 de #240 : absent d'un enregistrement d'avant, il vaut null.
 const newer = (v: string | undefined): string | null => (v === undefined || v === "" ? null : v);
+
+// Le sprint et le rang qu'écrit le pont du Studio (`studio-sprint`, `studio-sprint-state`,
+// `studio-rank`) : absents, le ticket n'en dit rien ; vides, il n'est dans aucun sprint.
+function planningOf(fields: Record<string, string>): Pick<Ticket, "sprint" | "rank"> {
+  const out: Pick<Ticket, "sprint" | "rank"> = {};
+  if (fields["studio-sprint"] !== undefined) {
+    out.sprint = fields["studio-sprint"] === "" ? null : { name: fields["studio-sprint"], state: fields["studio-sprint-state"] ?? "" };
+  }
+  if (fields["studio-rank"] !== undefined) out.rank = newer(fields["studio-rank"]);
+  return out;
+}
+export type StudioPlanning = { sprint: Sprint | null; rank: string | null };
 // L'heure de modification d'un fichier, en ISO 8601.
 const mtimeOf = (path: string): string => new Date(statSync(path).mtimeMs).toISOString();
 
@@ -193,7 +207,10 @@ export interface MarkdownBase extends Connector {
   studioTargets(origin: string): { ticket: string; source: StudioSource }[];
   studioOutbox(ticket: string, source: StudioSource, token: string): StudioOutbox;
   assertStudioTarget(ticket: string, source: StudioSource): void;
-  scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; problems: string[] };
+  scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; ticketOf(uuid: string): string | undefined; problems: string[] };
+  // Le sprint et le rang d'une tâche importée, tels que le Studio les dit à chaque
+  // lecture de l'epic : ticket.md ne change que s'ils ont changé.
+  setStudioPlanning(origin: string, ticket: string, uuid: string, planning: StudioPlanning): boolean;
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
@@ -249,6 +266,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       updatedAt: lastChange(id),
       // Absentes d'un ticket d'avant (décision 80) : null.
       gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]),
+      // Ce que le pont du Studio sait de sa planification ; absents d'un ticket qui n'en vient pas.
+      ...planningOf(fields),
     }), id, path);
   }
 
@@ -651,9 +670,25 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     },
     scanStudioImports(origin) {
       const imports = studioImports(origin);
-      return { hasTicket: imports.hasTicket, problems: imports.recover() };
+      return { hasTicket: imports.hasTicket, ticketOf: (uuid: string) => imports.known.get(uuid), problems: imports.recover() };
     },
     resumeStudioTicket: (origin, uuid) => studioImports(origin).resume(uuid),
+    setStudioPlanning(origin, ticket, uuid, { sprint, rank }) {
+      if (!isTicketId(ticket) || !studioId(uuid)) throw new ConnectorError("invalid Studio planning target");
+      if (sprint !== null && !isSprint(sprint)) throw new ConnectorError("invalid Studio sprint");
+      if (rank !== null && !isRank(rank)) throw new ConnectorError("invalid Studio rank");
+      const path = join(ticketDir(ticket), "ticket.md");
+      requireTicket(ticket);
+      const current = readDocument(path);
+      // Le ticket doit être celui de cette tâche, sous cette origine.
+      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
+        throw new StudioBaseError("Studio planning: the ticket's provenance changed.");
+      }
+      const next = { "studio-sprint": sprint?.name ?? "", "studio-sprint-state": sprint?.state ?? "", "studio-rank": rank ?? "" };
+      if (Object.entries(next).every(([k, v]) => current.fields[k] === v)) return false;
+      replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+      return true;
+    },
     recoverStudioImports(origin) {
       try {
         return studioImports(origin).recover();

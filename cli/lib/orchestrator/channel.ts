@@ -509,6 +509,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
             // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
             createdBy: t.createdBy,
+            // Son sprint et son rang dans le backlog, tels que son gestionnaire les dit (le pont du Studio) ; null sinon.
+            sprint: t.sprint ?? null, rank: t.rank ?? null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),

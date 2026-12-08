@@ -409,3 +409,36 @@ test("a pass asked for (forge start) runs at once, without waiting for the polle
   stop.abort();
   await polling;
 });
+
+test("the sprint and the rank follow the task at each pass, done or not, and an older Studio leaves them unsaid", async t => {
+  const sprint = { id: randomUUID(), name: "Sprint 12", state: "active" };
+  let task: Record<string, unknown> = { ...item(3), sprint, rank: "0|hzzzzz:" };
+  const old = item(4);
+  const { db, run, dir } = fixture(t, url => {
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+    if (url.pathname === "/api/v1/items") return json({ items: [task, old], nextCursor: null });
+    return json({ item: url.pathname.endsWith("/PLAN-3") ? task : old });
+  });
+  assert.deepEqual((await run()).problems, []);
+  const find = async (title: string) => (await db.listTickets({})).tickets.find(x => x.title === title)!;
+  const first = await find("Tâche 3");
+  assert.deepEqual([first.sprint, first.rank], [{ name: "Sprint 12", state: "active" }, "0|hzzzzz:"]);
+  const older = await find("Tâche 4");
+  assert.deepEqual(["sprint" in older, "rank" in older], [false, false]);
+
+  // Moved out of the sprint and down the backlog, then closed: the ticket follows.
+  task = { ...task, sprint: null, rank: "0|i00000:", status: { category: "done" } };
+  assert.deepEqual((await run()).problems, []);
+  const moved = await find("Tâche 3");
+  assert.deepEqual([moved.sprint, moved.rank], [null, "0|i00000:"]);
+  const file = join(dir, moved.id, "ticket.md");
+  const before = readFileSync(file, "utf8");
+  assert.match(before, /^studio-sprint: $/m);
+  await run();
+  assert.equal(readFileSync(file, "utf8"), before);
+
+  // A sprint name that is not one line is a problem of that task, never written.
+  task = { ...task, sprint: { ...sprint, name: "a\nb" } };
+  assert.match((await run()).problems.join("\n"), /PLAN-3: invalid sprint or rank/);
+  assert.equal(readFileSync(file, "utf8"), before);
+});

@@ -27,6 +27,8 @@ export type TicketLine = {
   updatedAt?: string | null; waitingSince?: string | null;
   // The name the screen that created it gave (decision 96); absent from an older host.
   createdBy?: string | null;
+  // Its sprint and its rank in the backlog, as its ticket manager says them (the Studio bridge); absent from an older host.
+  sprint?: { name: string; state: string } | null; rank?: string | null;
   // A ticket prepared on a screen (lot 4): its phase until its launch, and who owes the next step; absent from an older host.
   preparing?: string | null; pilot?: PilotLine | null;
 };
@@ -176,6 +178,8 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   baseOk(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
   awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) && (t.createdBy === undefined || strOrNull(t.createdBy)) &&
+  (t.sprint === undefined || t.sprint === null || (isObj(t.sprint) && str(t.sprint.name) && str(t.sprint.state))) &&
+  (t.rank === undefined || strOrNull(t.rank)) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&

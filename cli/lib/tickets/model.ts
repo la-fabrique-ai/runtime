@@ -45,7 +45,15 @@ export type Ticket = {
   // Le geste d'un écran qui l'a créé et le nom donné (décision 96) ; null sinon.
   gesture: string | null;
   createdBy: string | null;
+  // Le sprint où son gestionnaire l'a mis, et son rang dans l'ordre du backlog
+  // (comparable entre tickets d'un même gestionnaire seulement) : facultatifs,
+  // un gestionnaire sans sprint ne les donne pas.
+  sprint?: Sprint | null;
+  rank?: string | null;
 };
+
+// `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
+export type Sprint = { name: string; state: string };
 
 export type Subtask = {
   id: string;
@@ -189,8 +197,16 @@ function parseRepo(raw: unknown): Repo {
   };
 }
 
+// Un nom de sprint : une ligne de 200 octets au plus ; un état : un mot.
+export const isSprint = (v: unknown): v is Sprint => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  isTitle((v as Sprint).name) && !/[\u0000-\u001f\u007f-\u009f]/.test((v as Sprint).name) && Buffer.byteLength((v as Sprint).name, "utf8") <= 200 &&
+  typeof (v as Sprint).state === "string" && /^[a-z][a-z_-]{0,31}$/.test((v as Sprint).state);
+// Un rang : des caractères ASCII visibles, 255 au plus (comparés octet par octet).
+export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,255}$/.test(v);
+
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
+  const planning = raw as { sprint?: unknown; rank?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -201,6 +217,8 @@ export function parseTicket(raw: unknown): Ticket {
     updatedAt: field(raw, "ticket", "updatedAt", isIsoDate),
     gesture: field(raw, "ticket", "gesture", nullOr(isGesture)),
     createdBy: field(raw, "ticket", "createdBy", nullOr(isLabel)),
+    ...(planning.sprint !== undefined && { sprint: field(raw, "ticket", "sprint", nullOr(isSprint)) }),
+    ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
   };
 }
 

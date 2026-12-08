@@ -308,6 +308,36 @@ export function mergeProjects(known: readonly Project[] | null, fresh: readonly 
   return [...fresh, ...(known ?? []).filter((project) => !fresh.some((one) => one.host === project.host))];
 }
 
+/**
+ * The Issues page's sections: the sprints under way first, then those to come, each in its backlog's order (the rank,
+ * compared byte by byte, between tickets of one host), then the tickets outside any sprint, in forge's order. Without
+ * any sprint, a single section without a title: the list as forge gives it.
+ */
+export function issueSections<T extends Pick<IssueSummary, "host" | "sprint" | "rank">>(issues: readonly T[]): { title: string | null; issues: T[] }[] {
+  if (!issues.some((issue) => issue.sprint)) return [{ title: null, issues: [...issues] }];
+  const hosts = new Set(issues.map((issue) => issue.host ?? "")).size > 1;
+  const groups = new Map<string, { state: string; title: string; issues: T[] }>();
+  const outside: T[] = [];
+  for (const issue of issues) {
+    if (!issue.sprint) { outside.push(issue); continue; }
+    const key = `${issue.host ?? ""}\u0000${issue.sprint.name}`;
+    let group = groups.get(key);
+    if (!group) {
+      const { name, state } = issue.sprint;
+      const label = state === "active" ? "Sprint en cours" : state === "planned" ? "Sprint à venir" : "Sprint";
+      group = { state, title: `${label} · ${name}${hosts && issue.host ? ` · ${issue.host}` : ""}`, issues: [] };
+      groups.set(key, group);
+    }
+    group.issues.push(issue);
+  }
+  // Byte order, not the locale's: the tracker's own order (an unranked ticket last, in forge's order).
+  const byRank = (a: T, b: T) => a.rank === undefined ? (b.rank === undefined ? 0 : 1) : b.rank === undefined ? -1 : a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0;
+  const order = (state: string) => state === "active" ? 0 : state === "planned" ? 1 : 2;
+  const sprints = [...groups.values()].sort((a, b) => order(a.state) - order(b.state))
+    .map((group) => ({ title: group.title, issues: [...group.issues].sort(byRank) }));
+  return [...sprints, ...(outside.length ? [{ title: "Hors sprint", issues: outside }] : [])];
+}
+
 /** A header's count; never "0" for a list that could not be read, nor while it is being read. */
 export function countLine(rows: readonly unknown[] | null | undefined, error: string, one: string, many: string): string {
   if (error) return `${many} illisibles`;
@@ -5758,6 +5788,13 @@ export default class Console extends View {
       .child(div().flex_none().text_size(12.5).text_color("#9AA2AD").child(right));
   }
 
+  /** A section of a list (a sprint on Issues): its name and how many rows it has. */
+  sectionTitle(id: string, title: string, count: number, first: boolean): NativeElement {
+    return h_flex().id(id).w_full().flex_none().items_center().gap(8).px(12).pt(first ? 4 : 18).pb(6)
+      .child(div().min_w_0().truncate().text_size(12.5).font_semibold().text_color("#B7B8FF").child(title))
+      .child(div().flex_none().text_size(12).text_color("#6F7883").child(String(count)));
+  }
+
   note(text: string, color: `#${string}` = "#9AA2AD"): NativeElement {
     return div().px(12).py(13).text_size(15).text_color(color).child(text);
   }
@@ -5895,7 +5932,10 @@ export default class Console extends View {
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
       this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
-      this.list("issues", "", issues?.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
+      this.list("issues", "", issues ? issueSections(issues).flatMap((section, index) => [
+        ...(section.title === null ? [] : [this.sectionTitle(`issues-section-${index}`, section.title, section.issues.length, index === 0)]),
+        ...section.issues.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
+      ]) : undefined,
         list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
     ];
   }
