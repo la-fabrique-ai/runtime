@@ -903,7 +903,7 @@ export function splitBlocks(text: string): ReplyBlock[] {
     // A definition stops being one when its opening bracket, the first of the line, is escaped: the others are its text.
     const undefine = (line: string) => { const at = line.indexOf("["); return at < 0 ? line : `${line.slice(0, at)}\\${line.slice(at)}`; };
     for (const block of proses) {
-      block.text = block.text.split("\n").map((line) => (spread.get(label(line) ?? "") ?? 0) > 1 ? undefine(line) : line).join("\n");
+      block.text = block.text.split("\n").map((line) => { const name = label(line); return name !== undefined && (spread.get(name) ?? 0) > 1 ? undefine(line) : line; }).join("\n");
     }
     const texts = proses.map((block) => block.text);
     proses.forEach((block, at) => {
