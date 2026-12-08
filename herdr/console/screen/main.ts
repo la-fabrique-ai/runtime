@@ -5582,9 +5582,10 @@ export default class Console extends View {
   keptActions(same: boolean, messages: readonly { at: string; text: string }[], actions: PilotAction[][] | undefined): PilotAction[][] | undefined {
     if (!same) { this.chatActions.clear(); this.chatUnfolded.clear(); }
     const merged = mergeActions(this.chatActions, messages, actions);
+    // A group stays unfolded while its message is one the groups are kept for, in the reading before as in this one:
+    // the mark of one of two messages alike passes to the other when the first leaves, and its unfolding must not.
+    for (const key of this.chatUnfolded) if (!merged.kept.has(key) || !this.chatActions.has(key)) this.chatUnfolded.delete(key);
     this.chatActions = merged.kept;
-    // A group stays unfolded while its message is one the groups are kept for.
-    for (const key of this.chatUnfolded) if (!merged.kept.has(key)) this.chatUnfolded.delete(key);
     return merged.groups;
   }
 
