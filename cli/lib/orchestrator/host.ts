@@ -1,7 +1,7 @@
 import { connect } from "node:net";
 import type { BriefLink } from "./links.ts";
 import type {
-  MissionKind, MissionSpec, MissionFiles, HeldMission, SessionState, ExecutorStatus, QaDefect, QaReport, DoneEvent, AskEvent, HostEvent, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
 } from "./missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
