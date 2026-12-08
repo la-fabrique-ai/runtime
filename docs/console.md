@@ -14,7 +14,8 @@ folder, and a regular file named `.mission-control` in that home, which
 identifies the separate installation (the installer writes nowhere else). Your
 own Herdr App is never touched. To come back to it later, after closing
 everything, run `forge start`: it starts the VM, the team and the Pilot when
-they are not running, then opens the console. To open only the console, from
+they are not running, syncs Le Studio when the project has a bridge, then opens
+the console. To open only the console, from
 the root of this checkout:
 
 ```sh

@@ -1,9 +1,10 @@
 // `forge start`, sur la machine de l'humain : revenir à sa forge après avoir
 // tout fermé (la machine éteinte, Herdr App quitté), sans se demander quoi
 // relancer. La VM locale démarrée si elle est arrêtée, l'équipe remise debout
-// si elle ne l'est pas (forge team up), le Pilote démarré, puis la console
-// ouverte sur lui (macOS). Rien ne s'installe ici : une forge qui n'est pas
-// faite renvoie à forge init.
+// si elle ne l'est pas (forge team up), le Studio synchronisé (une passe du
+// pont tout de suite, puis ses briefs rapatriés), le Pilote démarré, puis la
+// console ouverte sur lui (macOS). Rien ne s'installe ici : une forge qui n'est
+// pas faite renvoie à forge init.
 import { ForgeError, type Context } from "../context.ts";
 import { limaInstance, LIMA_NAME } from "../laptop/lima.ts";
 import { consoleReady as realConsoleReady, openConsole as realOpenConsole } from "../laptop/console.ts";
@@ -12,6 +13,12 @@ import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { stepsFor } from "./install.ts";
 import { startPilot } from "./init.ts";
 import { cmdTeamLaptop, teamReady } from "./team-laptop.ts";
+import { cmdBriefs } from "./briefs.ts";
+import { remoteExec } from "../laptop/remote.ts";
+import { printableText } from "../printable.ts";
+
+// La réponse de forge team studio-sync ; null quand l'hôte ne l'a pas donnée.
+export type StudioSync = { configured: boolean; done: boolean; problems: string[]; set: string | null };
 
 export type StartDeps = {
   // L'état de la VM locale (Running, Stopped…) ; null si elle n'existe pas.
@@ -20,6 +27,10 @@ export type StartDeps = {
   teamReady(ctx: Context, host: LaptopHost): Promise<boolean>;
   teamUp(ctx: Context, host: LaptopHost): Promise<number>;
   pilot(ctx: Context, host: LaptopHost, fresh?: { fresh?: boolean; bypassPermissions?: boolean }): Promise<number>;
+  // Une passe du pont du Studio, attendue quelques secondes ; une raison quand elle n'a pas eu lieu.
+  studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }>;
+  // forge briefs pull dans le dossier des briefs de l'hôte.
+  pullBriefs(ctx: Context, host: LaptopHost): Promise<number>;
   consoleReady(): boolean;
   openConsole(): string;
 };
@@ -34,9 +45,55 @@ const realDeps: StartDeps = {
   teamReady: (ctx, host) => teamReady(ctx, host),
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
   pilot: (ctx, host, fresh) => startPilot(ctx, host, undefined, fresh),
+  studioSync: (ctx, host) => studioSync(ctx, host),
+  pullBriefs: (ctx, host) => cmdBriefs(ctx, ["pull"], { host: host.name }),
   consoleReady: () => realConsoleReady(),
   openConsole: () => realOpenConsole(),
 };
+
+async function studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }> {
+  const r = await remoteExec(ctx, host, ["forge", "team", "studio-sync"]);
+  if (r.code !== 0) return { error: printableText(r.stderr.trim().split("\n").at(-1) ?? "") || `exit code ${r.code}` };
+  try {
+    const v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as Partial<StudioSync>;
+    if (typeof v.configured === "boolean" && typeof v.done === "boolean" && Array.isArray(v.problems) &&
+        v.problems.every((x) => typeof x === "string") && (v.set === null || typeof v.set === "string")) {
+      return { configured: v.configured, done: v.done, problems: v.problems, set: v.set };
+    }
+  } catch {}
+  return { error: "an unreadable answer (is forge up to date on the host? forge update)" };
+}
+
+// Le Studio avant la console : ce qu'elle montre doit être ce que le Studio a.
+// Rien ici n'arrête forge start : un Studio injoignable laisse l'orchestrateur
+// rattraper à sa passe suivante, une minute au plus.
+async function syncStudio(ctx: Context, deps: StartDeps, host: LaptopHost): Promise<void> {
+  const r = await deps.studioSync(ctx, host);
+  if ("error" in r) {
+    ctx.out(`Studio: not synced now (${r.error}); the orchestrator catches up within a minute.`);
+    return;
+  }
+  if (!r.configured) return;
+  if (!r.done) ctx.out("Studio: still syncing; the console catches up within a minute.");
+  else if (r.problems.length === 0) ctx.out("Studio: tickets and briefs up to date");
+  else {
+    ctx.out(`Studio: synced, ${r.problems.length} problem${r.problems.length === 1 ? "" : "s"}:`);
+    for (const p of r.problems.slice(0, 5)) ctx.out(`  ${printableText(p)}`);
+    if (r.problems.length > 5) ctx.out(`  … and ${r.problems.length - 5} more: forge team status`);
+  }
+  if (r.set === null) return;
+  // Les briefs du Studio sur cette machine, quand le dossier des briefs de
+  // l'hôte est celui de ce jeu ; sinon, la commande qui les rapatrie.
+  if (host.briefs?.set !== r.set) {
+    ctx.out(`Studio briefs: in set ${r.set} on the host; bring them here with forge briefs pull <folder> --name ${r.set}.`);
+    return;
+  }
+  try {
+    if ((await deps.pullBriefs(ctx, host)) !== 0) ctx.out("Studio briefs: not pulled: see above.");
+  } catch (e) {
+    ctx.out(`Studio briefs: not pulled: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 
 // L'hôte : celui nommé, sinon la VM locale, sinon le seul installé. Les VM de
 // contributeur ont forge cloud start.
@@ -77,7 +134,10 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
     }
   }
 
-  // 3. Le Pilote, puis la console ouverte sur lui.
+  // 3. Le Studio, tickets et briefs, avant que la console ne les montre.
+  await syncStudio(ctx, deps, host);
+
+  // 4. Le Pilote, puis la console ouverte sur lui.
   const code = await deps.pilot(ctx, host, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions });
   if (code !== 0) return code;
   if (platform === "darwin" && deps.consoleReady()) {

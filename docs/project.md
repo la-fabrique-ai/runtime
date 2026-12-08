@@ -206,6 +206,15 @@ control container for `forge-orch`. The control must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
 
+`forge start` does not wait for the next pass: before it opens the console, it
+asks the orchestrator for a pass of every bridge now (tasks, publication,
+briefs) and waits for it a few seconds (`forge team studio-sync` on the host,
+through the reserved channel). A bridge held by a quota keeps its wait. When
+the host's briefs folder on your computer holds the bridge's set (`forge
+project`), it then pulls that set there, as `forge briefs pull`; otherwise it
+names the command. A Studio out of reach never stops `forge start`: the
+orchestrator catches up at its next pass.
+
 Run `forge tickets --host forge-local`. Under normal network conditions a task
 added under the epic appears within a minute. Its branch comes from the
 repository's base on the host. The list also reports identity mismatches,

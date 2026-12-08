@@ -369,3 +369,33 @@ test("a receipt restored during a request cannot publish over a conflicting base
     assert.match(problems.join(" "), restoredOrigin === origin ? /receipt/i : /different Studio origin/);
   }
 });
+
+test("a pass asked for (forge start) runs at once, without waiting for the poller's turn, and says when it is done", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-demand-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const credential = join(dir, ".token");
+  writeFileSync(credential, randomUUID(), { mode: 0o600 });
+  const config = join(dir, "studio.json");
+  writeFileSync(config, JSON.stringify({ origin, backlog: "PLAN", epic: epic.key, repository: "demo", credential }));
+  const db = openMarkdownBase(dir);
+  const task = item(4);
+  let visible = false;
+  let first!: () => void;
+  const completed = new Promise<void>(resolve => { first = resolve; });
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const { pollStudio, StudioDemand } = await import("../cli/lib/orchestrator/studio.ts");
+  const demand = new StudioDemand();
+  const polling = pollStudio(config, db, async () => ({ present: true, base: "trunk" }), stop.signal, () => first(), async url => {
+    if (new URL(String(url)).searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+    if (new URL(String(url)).pathname.endsWith("/items")) return json({ items: visible ? [task] : [], nextCursor: null });
+    return json({ item: task });
+  }, undefined, demand);
+  await completed;
+  visible = true;
+  // The poller would come back in 20 seconds: the request is served well before.
+  assert.deepEqual(await demand.request(5_000), { done: true, problems: [] });
+  assert.equal((await db.listTickets({})).tickets[0]?.title, task.title);
+  stop.abort();
+  await polling;
+});

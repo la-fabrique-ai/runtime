@@ -170,9 +170,65 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
 // quand la config le demande (spec de la synchro des briefs avec le Studio).
 export type StudioBriefsDeps = { store: string; stateFile: string; host: Pick<HostApi, "syncBrief"> };
 
+// Une passe demandée (forge start, par le verbe `studio-sync` du canal réservé) :
+// chaque pont part tout de suite, sans attendre son tour, sauf celui qu'un quota
+// retient. La demande est servie par la première passe complète qui commence
+// après elle : un import qui reprend une page plus loin n'en est que le début.
+export type StudioSyncReply = { done: boolean; problems: string[] };
+
+export class StudioDemand {
+  private waiting: ((problems: string[]) => void)[] = [];
+  private kick: (() => void) | null = null;
+
+  // L'humain : une passe maintenant, sa fin attendue au plus `ms`.
+  request(ms: number): Promise<StudioSyncReply> {
+    return new Promise((resolve) => {
+      const served = (problems: string[]) => {
+        clearTimeout(timer);
+        resolve({ done: true, problems });
+      };
+      const timer = setTimeout(() => {
+        this.waiting = this.waiting.filter((w) => w !== served);
+        resolve({ done: false, problems: [] });
+      }, ms);
+      this.waiting.push(served);
+      this.kick?.();
+    });
+  }
+
+  // La boucle : dort `ms`, moins si une passe est demandée ou le service s'arrête.
+  async sleep(ms: number, signal: AbortSignal): Promise<void> {
+    if (this.waiting.length > 0 || signal.aborted) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        this.kick = null;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener("abort", done, { once: true });
+      this.kick = done;
+    });
+  }
+
+  // Au début d'une passe : les demandes qu'elle prend en charge.
+  take(): ((problems: string[]) => void)[] {
+    const w = this.waiting;
+    this.waiting = [];
+    return w;
+  }
+}
+
+// Une passe qui reprend dans la seconde (un import au milieu de l'epic) n'est
+// pas finie : la demande attend la suivante.
+const CONTINUES_MS = 1_000;
+
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
-  publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps): Promise<void> {
-  let run: ReturnType<typeof createStudioImport> | undefined;
+  publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand()): Promise<void> {
+  let run: ((signal: AbortSignal, force: boolean) => Promise<ImportResult & { continues: boolean }>) | undefined;
+  // Les demandes en cours de service, et si leur première passe est faite.
+  let serving: ((problems: string[]) => void)[] = [];
   while (!signal.aborted) {
     try {
       if (!run) {
@@ -189,32 +245,43 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
             bridges.push(sync);
           }
           const due = bridges.map(() => 0), issues: string[][] = bridges.map(() => []);
+          // Jusqu'à quand un quota retient chaque pont : une demande ne le force pas.
+          const quotaUntil = bridges.map(() => 0);
           let first = 0;
-          run = async signal => {
+          run = async (signal, force) => {
             let afterReport: ImportResult["afterReport"];
+            let continues = false;
             // Après un quota, le pont suivant passe d'abord : chacun son tour.
             for (const i of bridges.map((_, k) => (first + k) % bridges.length)) {
-              if (signal?.aborted || due[i] > Date.now()) continue;
+              if (signal.aborted || quotaUntil[i] > Date.now() || (!force && due[i] > Date.now())) continue;
               const pass = await bridges[i](signal);
               issues[i] = pass.problems;
               if (pass.afterReport) afterReport = pass.afterReport;
               due[i] = Date.now() + pass.retryAfterMs;
               if (pass.quota) {
+                quotaUntil[i] = due[i];
                 first = (i + 1) % bridges.length;
-                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs, afterReport };
+                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs, afterReport, continues: false };
               }
+              if (pass.retryAfterMs <= CONTINUES_MS) continues = true;
             }
-            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()), afterReport };
+            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()), afterReport, continues };
           };
         } catch {
           publish(["Studio import: cannot read its configuration in the control container. Run forge team up."]);
           return;
         }
       }
-      const { problems, retryAfterMs, afterReport } = await run(signal);
+      const asked = demand.take();
+      serving.push(...asked);
+      const { problems, retryAfterMs, afterReport, continues } = await run(signal, asked.length > 0);
       publish(problems);
       afterReport?.();
-      await timers.setTimeout(retryAfterMs, undefined, { signal });
+      if (!continues) {
+        for (const served of serving) served(problems);
+        serving = [];
+      }
+      await demand.sleep(retryAfterMs, signal);
     } catch {
       if (signal.aborted) return;
       run = undefined;
