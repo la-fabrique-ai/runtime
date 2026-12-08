@@ -255,8 +255,14 @@ test("an OpenCode Pilot: each tool part of an assistant is one action; the human
   assert.deepEqual(shell([own]), []);
   assert.deepEqual(shell([own, text("  ")]), []);
   assert.deepEqual(shell([own, text("et ensuite")]), [{ kind: "command" }]);
-  assert.deepEqual(shell([own, { type: "file", url: "SECRET" }]), [{ kind: "command" }]);
+  assert.deepEqual(shell([own, { type: "file", url: "SECRET", mime: "text/plain" }]), [{ kind: "command" }]);
   assert.deepEqual(shell([own, { type: "agent", name: "SECRET" }]), [{ kind: "command" }]);
+  assert.deepEqual(shell([{ type: "file", url: "SECRET", mime: "text/plain" }]), [{ kind: "command" }]);
+  // An attachment that names nothing tells neither a request of the human's nor their shell.
+  for (const part of [{ type: "file" }, { type: "file", url: "SECRET" }, { type: "file", mime: "text/plain" }, { type: "file", url: 1, mime: 2 }, { type: "agent" }, { type: "agent", name: 7 }]) {
+    assert.deepEqual(shell([part]), [], JSON.stringify(part));
+    assert.deepEqual(shell([own, part]), [], JSON.stringify(part));
+  }
   // A request that says neither: the origin of the shell is not known, and it is left.
   assert.deepEqual(shell([text("The following tool was executed by the user ", { synthetic: true })]), []);
   assert.deepEqual(shell(["SECRET"]), []);

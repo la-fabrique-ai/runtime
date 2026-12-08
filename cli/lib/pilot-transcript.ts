@@ -125,8 +125,12 @@ function opencodeCall(part: any): Call | undefined {
 function opencodeUserShell(data: unknown, parts: unknown[]): boolean | undefined {
   if ((data as any)?.role !== "user" || parts.length === 0 || parts.some((p) => typeof p !== "object" || p === null)) return;
   const texts = (parts as any[]).filter((p) => p.type === "text" && typeof p.text === "string");
-  if (parts.some((p: any) => p.type === "file" || p.type === "agent") || texts.some((p) => !p.synthetic && p.text.trim() !== "")) return false;
-  return texts.some((p) => p.synthetic && p.text === OPENCODE_USER_SHELL) ? true : undefined;
+  // Something of the human's: a text they typed, a file (its address and its type) or an agent (its name) they attached.
+  const attached = (parts as any[]).filter((p) => p.type === "file" || p.type === "agent");
+  const whole = (p: any) => p.type === "file" ? typeof p.url === "string" && typeof p.mime === "string" : typeof p.name === "string";
+  if (attached.some(whole) || texts.some((p) => !p.synthetic && p.text.trim() !== "")) return false;
+  // An attachment that names nothing tells neither.
+  return attached.length === 0 && texts.some((p) => p.synthetic && p.text === OPENCODE_USER_SHELL) ? true : undefined;
 }
 
 // The newest messages of a session, newest first, each with the calls that follow it up to the next one; a message
