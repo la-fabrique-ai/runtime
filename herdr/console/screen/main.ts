@@ -6574,7 +6574,7 @@ export default class Console extends View {
     const count = Math.max(table.head.length, ...table.rows.map((row) => row.length));
     const widths = columnWidths(width, [table.head, ...table.rows], count);
     const row = (cells: readonly string[], key: string, head: boolean) => h_flex().w_full().items_start()
-      .when(head, (el) => el.bg("#1F2330").font_semibold().text_color("#ffffff"))
+      .when(head, (el) => el.bg("#262A33").font_semibold().text_color("#ffffff"))
       .when(!head, (el) => el.border_t_1().border_color("#262A33"))
       .children(Array.from({ length: count }, (_unused, c) => div().w(widths[c]!).flex_none().overflow_hidden().px(12).py(8)
         .when(table.align[c] === "right", (el) => el.text_right()).when(table.align[c] === "center", (el) => el.text_center())
