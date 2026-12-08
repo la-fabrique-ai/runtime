@@ -33,7 +33,8 @@ import {
 import { addFix, resolveFixed } from "./fixes.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "./verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "./waiting.ts";
-import { activeSubtask, RuleError, stackOf } from "./rule.ts";
+import { activeSubtask, RuleError } from "./rule.ts";
+import { stackOf } from "../tickets/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "./merged.ts";
 import { emptyRepo, noBranch } from "./base-messages.ts";

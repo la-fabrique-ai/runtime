@@ -7,6 +7,9 @@ import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioS
 import { validateRepo } from "./validate.ts";
 import { isGitRef, isTicketId, REPO_NAME } from "./tickets/model.ts";
 
+// Un membre du projet : le contrôle, ou l'exécuteur n (index 1 à N).
+export type ProjectMember = { name: string; kind: "control" | "executor"; index: number | null };
+
 export type ProjectConfig = {
   // `specDir` : le dossier du dépôt où `forge ship` copie la spec d'un ticket
   // (`<specDir>/<ticket>.md`), null : pas de copie. `deployKey` : une clé de

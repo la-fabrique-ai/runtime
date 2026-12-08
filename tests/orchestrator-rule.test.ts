@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Subtask, Ticket } from "../cli/lib/tickets/model.ts";
-import { activeSubtask, branchOf, candidates, missionBase, qaCandidates, RuleError, stackOf } from "../cli/lib/orchestrator/rule.ts";
+import { activeSubtask, branchOf, candidates, missionBase, qaCandidates, RuleError } from "../cli/lib/orchestrator/rule.ts";
+import { stackOf } from "../cli/lib/tickets/model.ts";
 import { devInstruction, missionFiles, MISSION_FILE_MAX, qaInstruction, rebaseInstruction } from "../cli/lib/orchestrator/instruction.ts";
 import type { Request } from "../cli/lib/tickets/model.ts";
 
