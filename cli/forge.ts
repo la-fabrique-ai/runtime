@@ -184,8 +184,8 @@ function dispatch(
 // The commands on the protocol (docs/reading.md): with --json, every answer is a line of the protocol,
 // a wrong command line included.
 const ON_PROTOCOL = ["tickets", "answer", "cancel", "retry", "agents", "prepare", "tell", "spec", "request-change", "approve"];
-function onProtocol(args: string[]): boolean {
-  const words = args.filter((a) => !a.startsWith("-"));
+// The words of the command, without its options: the positionals of the parsed command line.
+function onProtocol(words: string[]): boolean {
   const [cmd, sub] = words;
   if (cmd === "ticket") return words[2] !== "prs";
   if (cmd === "briefs") return sub === "show";
@@ -197,16 +197,18 @@ async function main(): Promise<number> {
   const ctx = createContext();
   // With --json, a failure ends stderr with one diagnostic line (diagnostic.ts),
   // a usage error included: read from the raw arguments, before they parse. A
-  // command on the protocol prints a line of the protocol instead.
+  // command on the protocol prints a line of the protocol instead: decided from the
+  // parsed command line, or, for a line that does not parse, from the raw words.
   const args = process.argv.slice(2);
   const json = args.includes("--json");
-  return runWithDiagnostic(ctx, json, (c) => command(c), json && onProtocol(args));
+  let words = args.filter((a) => !a.startsWith("-"));
+  return runWithDiagnostic(ctx, json, (c) => command(c, (w) => { words = w; }), () => json && onProtocol(words));
 }
 
-async function command(ctx: Context): Promise<number> {
+async function command(ctx: Context, parsedWords: (words: string[]) => void): Promise<number> {
   let parsed;
   try {
-    parsed = parseCommandLine(ctx);
+    parsed = parseCommandLine(ctx, parsedWords);
   } catch (e) {
     throw e instanceof UsageError || !(e instanceof Error) ? e : new UsageError(e.message);
   }
@@ -215,7 +217,7 @@ async function command(ctx: Context): Promise<number> {
 
 // The command line, checked; a number when it is all done (the help printed),
 // else the command to run.
-function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
+function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void): number | (() => Promise<number>) {
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2),
     options: {
@@ -234,6 +236,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
     },
     allowPositionals: true,
   });
+  parsedWords(positionals);
   if (values.help || positionals.length === 0) {
     ctx.out(usage());
     return 0;
