@@ -4989,10 +4989,10 @@ test("the thread's size changes: a thread at its end is brought back, a reader g
   const h = harness();
   const cx = { notify() {} };
   const at = (n: number) => new Date(Date.UTC(2026, 0, 2, 3, 0, n)).toISOString();
-  const start = (away: number) => {
+  const start = (away: number, content = 2000) => {
     const chat = h.view({ part: "pilot-chat", host: "a" });
     chat.pilotTalk = { session: "idle", messages: Array.from({ length: 100 }, (_, n) => ({ who: n % 2 ? "pilot" : "human", at: at(n), text: `m${n}` })) };
-    const g = { content: 2000, height: 600, top: 2000 - 600 - away, moves: 0 };
+    const g = { content, height: 600, top: content - 600 - away, moves: 0 };
     chat.chatScroll = { offset: () => ({ y: g.top }), viewport_size: () => ({ height: g.height }), content_size: () => ({ height: g.content }), scroll_to_item: () => { g.moves++; } };
     chat.chatResized({ width: 800, height: 600 }, cx); // the first size: nothing to compare
     h.draw(chat);
@@ -5010,6 +5010,11 @@ test("the thread's size changes: a thread at its end is brought back, a reader g
   up.chat.chatWheel(40, cx);
   up.g.top -= 40;
   assert.equal(up.resize(2000, 520), 0);
+  // A short thread stops at its top: 10 px of travel, whatever the wheel asked, is still at the end.
+  const short = start(0, 610);
+  short.chat.chatWheel(40, cx);
+  short.g.top = 0;
+  assert.equal(short.resize(610, 520), 1);
   // The same size again, more height, a first size: nothing moves; and a move is not made twice.
   const still = start(0);
   assert.equal(still.resize(2000, 600), 0);

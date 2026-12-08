@@ -1253,6 +1253,14 @@ export function endMark(messages: readonly ChatMessage[]): string {
   return last ? `${last.who}|${last.at}|${last.pending ? "pending" : ""}|${last.text.length}|${last.text.slice(-40)}` : "";
 }
 
+/** How far a thread can be scrolled at all: its content beyond what shows. Undefined as `distanceFromEnd` is. */
+function travel(handle: object | null | undefined): number | undefined {
+  const position = handle as { viewport_size?: () => { height: number }; content_size?: () => { height: number } } | null | undefined;
+  if (typeof position?.viewport_size !== "function" || typeof position.content_size !== "function") return undefined;
+  const content = position.content_size().height, viewport = position.viewport_size().height;
+  return content > 0 && viewport > 0 ? Math.max(0, content - viewport) : undefined;
+}
+
 /**
  * How far the operator is from the chat's end after a wheel event: a wheel up adds, a wheel down takes away, never
  * under 0. Counted from where the handle says the thread was (`distanceFromEnd`); without it, from the last count,
@@ -2658,7 +2666,7 @@ export default class Console extends View {
   /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
   chatWidth = 0;
   chatHeight = 0; // the thread's, in px: it loses some when the field under it grows
-  chatDrawnAway = 0; // how far the thread was from its end when last drawn
+  chatDrawnAway = 0; // how far the thread was from its end when last drawn, or after a wheel event since
   /** What the operator sent from here and no reading has given back yet. */
   pendingSends: PendingSend[] = [];
   /** Ticks between two readings of the conversation, and ticks left before the next one. */
@@ -6605,7 +6613,9 @@ export default class Console extends View {
     this.chatGestureAt = Date.now();
     if (delta > 0) this.chatWheelUpAt = this.chatGestureAt;
     this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
-    this.chatDrawnAway = this.chatAway; // a gesture short of the button asks for no drawing: where the thread is, all the same
+    // A gesture short of the button asks for no drawing: where the thread is, all the same, and no further than the
+    // thread can go (a short one stops at its top, whatever the wheel asked).
+    this.chatDrawnAway = Math.min(this.chatAway, travel(this.chatScroll) ?? Infinity);
     if (was !== this.chatAway > AWAY_PX) cx.notify();
   }
 
