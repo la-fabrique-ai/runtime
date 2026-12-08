@@ -653,6 +653,9 @@ test("a reply is split into prose, code boxes and tables, in order", () => {
   ]);
   // Prose alone stays one block: the chat draws it as before.
   assert.deepEqual(splitBlocks("Un **mot** et `du code`."), [{ kind: "prose", text: "Un **mot** et `du code`." }]);
+  // Two definitions with a blank label in two blocks: a plain line among them is left as it is.
+  const blank = splitBlocks("[ ]: /a\nhello\n\n```\nx\n```\n\n[ ]: /b\nworld").filter((block) => block.kind === "prose").map((block) => block.text).join("\n");
+  assert.ok(blank.includes("hello") && blank.includes("world") && !blank.includes("hell\\o") && !blank.includes("worl\\d"), blank);
   // A pipe line without a rule under it is prose; a fence closes only on its own character, at least as long.
   assert.equal(splitBlocks("| pas | un tableau |\nsuite").length, 1);
   assert.deepEqual(splitBlocks("````\n```\ndedans\n````"), [{ kind: "code", lang: "", text: "```\ndedans" }]);
