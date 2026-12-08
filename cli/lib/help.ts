@@ -60,7 +60,6 @@ Work
                                     One ticket whole: briefs, sub-tasks, requests, comments
   answer <ticket> <n> [--host <name>]
                                     Answer a request (the answer on stdin, or typed at the terminal)
-
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine

@@ -24,6 +24,8 @@ test("on the human's machine the help lists the laptop's commands only", () => {
     for (const cmd of ["prepare", "ticket new", "tell", "request-change", "approve", "pilot send", "pilot messages"]) assert.ok(!lists(r.stdout, cmd), cmd);
     for (const cmd of ["tickets", "ticket", "answer", "retry", "cancel", "agents", "pilot"]) assert.ok(lists(r.stdout, cmd), cmd);
     assert.match(r.stdout, /^forge help host: the commands the host runs$/m);
+    // A blank line only before a section's title: no gap left where a command was removed.
+    assert.doesNotMatch(r.stdout, /\n\n {2}/);
   }
 });
 
