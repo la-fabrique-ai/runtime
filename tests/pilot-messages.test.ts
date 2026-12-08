@@ -6,7 +6,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readPilotTranscript } from "../cli/lib/pilot-transcript.ts";
-import { hostPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
+import { pilotMessages } from "../cli/lib/rpc/pilot.ts";
+import { laptopPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
+import { saveHost } from "../cli/lib/laptop/state.ts";
+import { rpcAnswers } from "./lib/fake-rpc.ts";
+import { RpcError } from "../cli/lib/protocol/envelope.ts";
+
+// The pilot.messages handler, as forge rpc calls it (the host's forge pilot messages is gone, step 3 of
+// forge rpc): its data, or its refusal and 2 (a stopped control, an unverified session).
+async function handlerMessages(ctx: ReturnType<typeof fakeContext>): Promise<number> {
+  try {
+    ctx.out(JSON.stringify({ version: 1, ...(await pilotMessages(ctx)) }));
+    return 0;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    ctx.err(`${e.code.replaceAll("-", "_")}: ${e.message}`);
+    return 2;
+  }
+}
 import { pilotConversation } from "../cli/lib/pilot-reading.ts";
 import { fakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
@@ -210,7 +227,19 @@ test("a reading's actions cross to the laptop only as kinds and plain relative p
   assert.equal("actions" in pilotConversation({ ...unverified, session: "blocked", accepts: false, messages: [], actions: [] })!, false);
 });
 
-test("the host passes the reader's actions on, projected again, and drops them whole when they do not fit", async () => {
+// From #306, on the protocol (step 3 of forge rpc): the host's part through the pilot.messages handler, the text
+// form through forge pilot messages on the laptop, which receives what the handler gives.
+test("the host passes the reader's actions on, projected again, and drops them whole when they do not fit", async (t) => {
+  const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+  const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
+  const home = mkdtempSync(join(tmpdir(), "pilot-actions-laptop-"));
+  for (const k of ENV) delete process.env[k];
+  process.env.FORGE_HOME = home;
+  t.after(() => {
+    for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    rmSync(home, { recursive: true, force: true });
+  });
+  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const conversation = "00000000-0000-4000-8000-000000000001";
   const messages = [{ who: "human", at: "2026-01-02T03:04:05.000Z", text: "Bonjour" }];
   const live = { state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } };
@@ -225,7 +254,7 @@ test("the host passes the reader's actions on, projected again, and drops them w
     ] });
     const exec = ctx.exec;
     ctx.exec = (argv, options) => argv.includes("hc") ? Promise.resolve({ code: 0, stdout: JSON.stringify(live), stderr: "", ...live }) : exec(argv, options);
-    assert.equal(await hostPilotMessages(ctx, true), 0);
+    assert.equal(await handlerMessages(ctx), 0);
     assert.deepEqual(ctx.out_lines.map(line => JSON.parse(line)), [{ version: 1, session: "working", conversation, accepts: true, truncated: false, messages, ...(passed ? { actions: passed } : {}) }]);
     assert.doesNotMatch(ctx.out_lines.join("") + ctx.err_lines.join(""), /SECRET/);
     // The text form is the messages', as before.
@@ -234,12 +263,13 @@ test("the host passes the reader's actions on, projected again, and drops them w
     ] });
     const plain = text.exec;
     text.exec = (argv, options) => argv.includes("hc") ? Promise.resolve({ code: 0, stdout: JSON.stringify(live), stderr: "", ...live }) : plain(argv, options);
-    assert.equal(await hostPilotMessages(text, false), 0);
-    assert.deepEqual(text.out_lines, ["Pilot: working", "2026-01-02T03:04:05.000Z  human: Bonjour"]);
+    const laptop = fakeContext({ rules: [rpcAnswers("pilot.messages", await pilotMessages(text))] });
+    assert.equal(await laptopPilotMessages(laptop, "forge-local", false), 0);
+    assert.deepEqual(laptop.out_lines, ["Pilot: working", "2026-01-02T03:04:05.000Z  human: Bonjour"]);
   }
 });
 
-test("host Pilot messages read as aiuser in the running control, distinguish an absent session and a stopped control", async () => {
+test("pilot.messages reads as aiuser in the running control, distinguishes an absent session and a stopped control", async () => {
   const conversation = "00000000-0000-4000-8000-000000000001";
   const messages = [{ who: "human", at: "2026-01-02T03:04:05.000Z", text: "Bonjour" }];
   const live = { state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } };
@@ -276,7 +306,7 @@ test("host Pilot messages read as aiuser in the running control, distinguish an 
       observed = last;
       return Promise.resolve({ code: 0, stdout: JSON.stringify(observation), stderr: "", ...observation });
     };
-    assert.equal(await hostPilotMessages(ctx, true), session ? 0 : 2, mode);
+    assert.equal(await handlerMessages(ctx), session ? 0 : 2, mode);
     const reads = ctx.calls.filter(argv => argv.includes("--input-type=module-typescript"));
     if (!session) {
       assert.deepEqual(ctx.out_lines, [], mode);

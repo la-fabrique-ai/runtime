@@ -44,13 +44,12 @@ function within(ctx: Context, end: number): Context {
   };
 }
 
-// `tell: false` : la réponse n'est pas suivie du réveil du Pilote (`forge team answer`,
-// qui ne l'a jamais fait). `deadline` (Date.now()) : celle du serveur ; ce qui suit le
+// `deadline` (Date.now()) : celle du serveur ; ce qui suit le
 // geste appliqué (les clones de `prepare`, le réveil) tient avant elle, à 5 s près
 // comme les verbes du Pilote, ou devient un avertissement.
 export async function gesture(
   ctx: Context, p: ProjectConfig, op: GestureOp, fields: Record<string, unknown>, by: string | null,
-  opts: { tell?: boolean; deadline?: number } = {},
+  opts: { deadline?: number } = {},
 ): Promise<Result<"ticket.note">> {
   const req: Record<string, unknown> = { op, ...fields, ...(by === null ? {} : { by }) };
   // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
@@ -71,7 +70,7 @@ export async function gesture(
   const warn = (w: Warning) => warnings.push(w);
   if (op === "prepare") await refreshPilotClones(after, Object.keys(p.repositories), warn);
   let pilot: "told" | "started" | "not told" | null = null;
-  if (reply.wake === true && opts.tell !== false) {
+  if (reply.wake === true) {
     // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
     // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
     try {

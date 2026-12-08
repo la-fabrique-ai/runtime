@@ -4,14 +4,10 @@ import os from "node:os";
 import { ForgeError, type Context, type ExecResult } from "./context.ts";
 import { HostUnreachable, remoteExec } from "./laptop/remote.ts";
 import type { LaptopHost } from "./laptop/state.ts";
-import { pilotDiagnosticCode, PILOT_HOST_UNREACHABLE } from "./pilot-diagnostics.ts";
+import { PILOT_HOST_UNREACHABLE } from "./pilot-diagnostics.ts";
 import { isConversationId } from "./pilot-transcript.ts";
 
 export const PILOT_CLOCK_FAILURE = `${PILOT_HOST_UNREACHABLE}: Cannot read the host clock. Check the connection and the host’s /proc filesystem.`;
-// Only this pre-action diagnostic distinguishes a failed clock probe from a lost receipt.
-export function pilotHostUnreachable(result: ExecResult): boolean {
-  return result.code === 2 && !result.timedOut && result.stdout === "" && pilotDiagnosticCode(result.stderr) === PILOT_HOST_UNREACHABLE;
-}
 
 const CLOCK = ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime"];
 const PROBE_MS = 7_000;

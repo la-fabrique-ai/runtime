@@ -9,6 +9,7 @@ import { cmdSync } from "../cli/lib/commands/sync.ts";
 import { cmdTickets } from "../cli/lib/commands/tickets.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -28,7 +29,14 @@ const host: LaptopHost = {
   adminKey: "/keys/admin", exposure: "public", done: [],
 };
 const line = (o: object) => `${JSON.stringify({ version: 1, ...o })}\n`;
-const hostSays = (cmd: string, stdout: string, code = 0, stderr = ""): ExecRule => ({ match: `'forge' 'team' '${cmd}'`, stdout, code, stderr });
+// The reads go through the protocol (tickets.list, ticket.read); the other verbs stay forge team's.
+const VERB: Record<string, string> = { "tickets-read": "tickets.list", "ticket-read": "ticket.read" };
+const hostSays = (cmd: string, stdout: string, code = 0, stderr = ""): ExecRule => {
+  if (!VERB[cmd]) return { match: `'forge' 'team' '${cmd}'`, stdout, code, stderr };
+  if (code !== 0) return rpcFails(VERB[cmd], code, stderr);
+  const { version: _v, ...data } = JSON.parse(stdout) as Record<string, unknown>;
+  return rpcAnswers(VERB[cmd], data);
+};
 const counts = { ready: 0, inDev: 0, done: 2, cancelled: 0 };
 
 const REPOSITORIES = hostSays("repositories", line({ repositories: [
@@ -47,7 +55,7 @@ const sub = (n: number) => ({
 const WHOLE = hostSays("ticket-read", line({
   ticket: { id: "T-4", title: "Merge", description: "d", status: "pr-review", priority: 1, repositories: [{ name: "web", base: "main" }] },
   held: false, lastQa: "ok", briefs: [], subtasks: [sub(1), sub(2)], requests: [], comments: [],
-  mission: { spec: null, answers: null, split: null },
+  mission: { spec: null, answers: null, split: null }, actions: [],
 }));
 const GH_OK: ExecRule[] = [{ match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", stdout: "" }];
 const prs = (states: Record<string, string>): ExecRule[] => Object.entries(states).map(([branch, state]) => ({

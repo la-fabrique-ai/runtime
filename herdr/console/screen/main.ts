@@ -179,10 +179,17 @@ export function ticketId(host: string | undefined, key: string): string {
 }
 
 /** The small line under a project in the side menu (mockups: "3 missions · ai-dev"). */
-export function projectLine(project: Pick<Project, "host" | "reachable">, missions: number | null): string {
+export function projectLine(project: Pick<Project, "host" | "reachable"> & { outdated?: boolean }, missions: number | null): string {
+  if (project.outdated) return `forge à mettre à jour · ${project.host}`;
   if (!project.reachable) return `injoignable · ${project.host}`;
   if (missions === null) return `missions illisibles · ${project.host}`; // never "Aucune mission" for a list that failed
   return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}`;
+}
+
+/** What a reading says of its host: a host that runs another forge answered, so it is up, and outdated. */
+export function hostAnswer(reply: object): { up: boolean; outdated: boolean } {
+  const code = "error" in reply && isRecord(reply.error) ? reply.error.code : undefined;
+  return { up: !("error" in reply) || code === "host_outdated", outdated: code === "host_outdated" };
 }
 
 /**
@@ -209,6 +216,8 @@ export interface HostLists {
   missionsProblems: string[];
   /** Its last reading answered; absent before the first one. */
   up?: boolean;
+  /** Its last reading said the host runs another forge. */
+  outdated?: boolean;
 }
 
 /**
@@ -2107,7 +2116,7 @@ export interface ConsoleState {
   requested: string;
   requestedHost: string | undefined;
   missions: Mission[] | null;
-  hosts: [string, { up?: boolean; missionsError: string; read?: boolean }][];
+  hosts: [string, { up?: boolean; outdated?: boolean; missionsError: string; read?: boolean }][];
   pilotHost: string | undefined;
   pilotName: string;
   /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
@@ -3107,7 +3116,7 @@ export default class Console extends View {
       this.inflight.delete(name);
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
-      lists.up = !("error" in reply);
+      ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
       lists.issuesError = "error" in reply ? reply.error.message : "";
       if ("data" in reply) {
         lists.issues = reply.data.map((issue) => ({ ...issue, host: issue.host ?? host }));
@@ -3133,7 +3142,7 @@ export default class Console extends View {
       this.inflight.delete(name);
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
-      lists.up = !("error" in reply);
+      ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
       lists.missionsError = "error" in reply ? reply.error.message : "";
       // A mission whose stage was given by a later answer keeps it: this list was read before.
       if ("data" in reply) {
@@ -3989,7 +3998,7 @@ export default class Console extends View {
             .child(this.projectTile(project.name, index, 34, up))
             .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
               .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
-                .child(project.host ? projectLine({ host: project.host, reachable: up }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
+                .child(project.host ? projectLine({ host: project.host, reachable: up, outdated: this.hostLists.get(project.host)?.outdated }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
@@ -4114,7 +4123,7 @@ export default class Console extends View {
     const state: ConsoleState = {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
-      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError, read: lists.missions !== null }]),
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, outdated: lists.outdated, missionsError: lists.missionsError, read: lists.missions !== null }]),
       server: this.server, opened: this.opened, scope: this.scope, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
@@ -4144,7 +4153,7 @@ export default class Console extends View {
     this.scope = state.scope ?? "all";
     this.freshHosts = state.servers ?? null;
     this.inboxTold = state.inbox ?? [];
-    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
+    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up, outdated: one.outdated }]));
   }
 
   /** The ticks spent waiting for Pilot's terminal at a launch (`console.start`). */

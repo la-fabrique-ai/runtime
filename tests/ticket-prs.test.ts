@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { cmdTicketPrs } from "../cli/lib/commands/ticket-prs.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -33,11 +34,11 @@ const sub = (s: Sub) => ({
   fixes: null, reason: null, branch: `agent/${s.id}`, pr: s.pr, text: "…",
 });
 const whole = (subtasks: Sub[], repository: string | null = "o/web") => `${JSON.stringify({
-  version: 1, ticket: { id: "T-1", title: "Cart", description: "…", status: "pr-review", priority: 1, repositories: [{ name: "web", base: "main" }] },
+  ticket: { id: "T-1", title: "Cart", description: "…", status: "pr-review", priority: 1, repositories: [{ name: "web", base: "main" }] },
   held: false, lastQa: "ok", base: "current", baseBranch: "main", repository, briefs: [], subtasks: subtasks.map(sub),
-  requests: [], comments: [], mission: { spec: null, answers: null, split: null },
+  requests: [], comments: [], mission: { spec: null, answers: null, split: null }, actions: [],
 })}\n`;
-const hostSays = (stdout: string): ExecRule => ({ match: "'forge' 'team' 'ticket-read'", stdout });
+const hostSays = (data: string): ExecRule => rpcAnswers("ticket.read", JSON.parse(data));
 const URL = (n: number, repo = "o/web") => `https://github.com/${repo}/pull/${n}`;
 
 type Check = { name: string; status?: string; conclusion?: string | null; state?: string; isRequired?: boolean };
@@ -83,7 +84,7 @@ test("one pull request of each state, in the order of the stack; a cancelled sub
   // Of a check, its name and its state: the query asks for no text of it.
   assert.doesNotMatch(call.join(" "), /\b(summary|title|text|description|detailsUrl|targetUrl|annotations)\b/);
   // Decision 100: one call to the host, the ticket read, before gh is asked anything.
-  const order = ctx.calls.map((c) => (c[0] === "gh" && c[1] === "api" ? "gh" : c.join(" ").includes("'forge' 'team'") ? "host" : "other")).filter((k) => k !== "other");
+  const order = ctx.calls.map((c) => (c[0] === "gh" && c[1] === "api" ? "gh" : c.join(" ").includes("'forge' 'rpc'") ? "host" : "other")).filter((k) => k !== "other");
   assert.deepEqual(order, ["host", "gh", "gh", "gh"]);
 });
 
@@ -156,5 +157,5 @@ test("gh logged out: the command fails before any call, with forge sync's senten
     hostSays(whole([{ id: "T-1.1", position: 1, pr: URL(40) }])),
   ] });
   await assert.rejects(cmdTicketPrs(ctx, "T-1", { host: "forge-local", json: true }), /gh auth status failed: .*\(logged out\? run gh auth login\)/);
-  assert.equal(ctx.calls.filter((c) => c.join(" ").includes("ticket-read") || c[1] === "api").length, 0);
+  assert.equal(ctx.calls.filter((c) => c.join(" ").includes("'forge' 'rpc'") || c[1] === "api").length, 0);
 });

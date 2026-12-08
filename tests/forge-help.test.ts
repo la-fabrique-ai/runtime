@@ -20,7 +20,12 @@ test("on the human's machine the help lists the laptop's commands only", () => {
     assert.equal(r.status, 0);
     for (const cmd of ["install", "update", "ship", "fetch", "remove", "destroy", "team up"]) assert.ok(lists(r.stdout, cmd), cmd);
     for (const cmd of ["setup", "api serve", "team converge", "upload-pack", "open"]) assert.ok(!lists(r.stdout, cmd), cmd);
+    // The commands written for a screen are listed by forge help internal (step 3 of forge rpc).
+    for (const cmd of ["prepare", "ticket new", "tell", "request-change", "approve", "pilot send", "pilot messages"]) assert.ok(!lists(r.stdout, cmd), cmd);
+    for (const cmd of ["tickets", "ticket", "answer", "retry", "cancel", "agents", "pilot"]) assert.ok(lists(r.stdout, cmd), cmd);
     assert.match(r.stdout, /^forge help host: the commands the host runs$/m);
+    // A blank line only before a section's title: no gap left where a command was removed.
+    assert.doesNotMatch(r.stdout, /\n\n {2}/);
   }
 });
 
@@ -37,7 +42,9 @@ test("forge help internal and forge help host, on either side", () => {
     const internal = forge(["help", "internal"], side);
     assert.equal(internal.status, 0);
     assert.ok(lists(internal.stdout, "api serve"), side);
-    assert.ok(lists(internal.stdout, "team tickets-read"), side);
+    // The replaced forge team verbs are gone; the commands written for a screen are here.
+    assert.ok(!lists(internal.stdout, "team tickets-read"), side);
+    for (const cmd of ["prepare", "ticket new", "tell", "approve", "pilot send", "pilot messages"]) assert.ok(lists(internal.stdout, cmd), `${side}: ${cmd}`);
     assert.ok(!lists(internal.stdout, "setup"), side);
     const host = forge(["help", "host"], side);
     assert.equal(host.status, 0);
@@ -62,4 +69,15 @@ test("forge hosts is a laptop command; --yes goes with cancel and preview only; 
   // With --json, the diagnostic line (#240, lot 3).
   assert.deepEqual(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).error,
     { code: "usage", message: "forge fetch --json needs a ticket: forge fetch <ticket> --json" });
+});
+
+// Step 3 of forge rpc: with --json, a command on the protocol answers a wrong command line with a line of
+// the protocol too, on stdout, and nothing on stderr; one that is not on the protocol keeps its diagnostic.
+test("with --json, a command on the protocol refuses its command line by a protocol line, code usage", () => {
+  const cancel = forge(["cancel", "T-3", "--json"], "laptop");
+  assert.equal(cancel.status, 1);
+  assert.deepEqual(JSON.parse(cancel.stdout), { v: 1, ok: false, error: { code: "usage", message: "forge cancel --json needs --yes: forge cancel <ticket> --yes --json" } });
+  assert.equal(cancel.stderr, "");
+  const fetch = forge(["fetch", "--json"], "laptop");
+  assert.equal(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).version, 1);
 });

@@ -54,33 +54,12 @@ Work
                                     (--fresh: in a new session); without a ticket, start the Pilot on none
                                     when its session is not running; --bypass-permissions: the new session
                                     runs without auto mode's checker, until its next restart
-  pilot send [--conversation <uuid>] [--host <name>]  Send chat text from stdin, optionally only to the named Pilot conversation
-  pilot messages [--json] [--host <name>]
-                                    Read the current Pilot session and its recent messages
   tickets [<status>…] [--json] [--host <name>]
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
                                     One ticket whole: briefs, sub-tasks, requests, comments
   answer <ticket> <n> [--host <name>]
                                     Answer a request (the answer on stdin, or typed at the terminal)
-  answer <ticket> <n> (--accept | --body-file <file>) --revision <r> [--by <name>] [--json]
-                                    Answer a question of the Pilot on a ticket prepared on a screen
-
-Prepare a ticket on a screen (each takes --by <name>, --json and --host <name>)
-  ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>]
-                                    Create a todo ticket; --repository when the project declares several
-  prepare <ticket>                  Open a todo ticket for the screen: the Pilot interviews you by questions
-  ticket note <ticket> --body-file <file> --gesture <id>
-                                    Add a precision to the ticket
-  tell <ticket> --body-file <file> --gesture <id>
-                                    Tell the Pilot something
-  spec request <ticket>             Ask for the spec, once the interview is ended and every question answered
-  request-change <ticket> <spec|split> --revision <r> --body-file <file> --gesture <id>
-                                    Ask for a change on the last version
-  approve <ticket> <spec|split> --revision <r>
-                                    Approve the last version; the split's approval launches the ticket
-  ticket <id> revision <spec|split> <n> [--json]
-                                    One version of the spec or the split, whole
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine
@@ -174,19 +153,15 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
   team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>
                                     Read by forge fetch and forge ship
-  team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket> | answer <ticket> <n>
-                                    Read by forge fetch, forge ship, forge comments, forge cancel and forge answer
+  team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+                                    Read by forge fetch, forge ship and forge comments
   team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
                                     Called by forge briefs: an archive on stdin or stdout
   team pr-states <ticket>           Called by forge sync: a JSON array of merged sub-tasks on stdin
-  team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
-                                    Called by forge tickets, forge ticket and forge briefs: one JSON line, version 1
-  team retry <ticket>               Called by forge retry: forget the orchestrator's waits for a ticket
+  team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line
   team project-read | project-write | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
                                     (validated whole, the old file kept as config.json.before), a repository read
-  team agents-read [models] | agents-write
-                                    Called by forge agents: the agents' settings as one JSON line, a change from stdin
   team studio-write                 Called by forge connect studio: the Studio bridge and its token from stdin,
                                     the token kept in a private file next to the configuration
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
@@ -194,7 +169,31 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   relay comment <pr> --body-file <file|->
   relay reply <pr> <comment-id> --body-file <file|->
   relay read <number>
-  relay ci <pr> [<job-id>]          The dev VM agent's pull requests, comments and CI, through the relay`;
+  relay ci <pr> [<job-id>]          The dev VM agent's pull requests, comments and CI, through the relay
+
+The gestures of a screen (each takes --by <name>, --json and --host <name>; --json prints the protocol's
+answer line, as forge call)
+  ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>]
+                                    Create a todo ticket; --repository when the project declares several
+  prepare <ticket>                  Open a todo ticket for the screen: the Pilot interviews you by questions
+  ticket note <ticket> --body-file <file> --gesture <id>
+                                    Add a precision to the ticket
+  tell <ticket> --body-file <file> --gesture <id>
+                                    Tell the Pilot something
+  spec request <ticket>             Ask for the spec, once the interview is ended and every question answered
+  request-change <ticket> <spec|split> --revision <r> --body-file <file> --gesture <id>
+                                    Ask for a change on the last version
+  approve <ticket> <spec|split> --revision <r>
+                                    Approve the last version; the split's approval launches the ticket
+  answer <ticket> <n> (--accept | --body-file <file>) --revision <r>
+                                    Answer a question of the Pilot on a ticket prepared on a screen
+  ticket <id> revision <spec|split> <n> [--json] [--host <name>]
+                                    One version of the spec or the split, whole
+  pilot send [--conversation <uuid>] [--host <name>]
+                                    Send chat text from stdin to the Pilot (pilot.send, within 300 s), optionally
+                                    only to the named conversation; says whether it left, did not, or is unknown
+  pilot messages [--json] [--host <name>]
+                                    Read the current Pilot session and its recent messages`;
 
 export type HelpList = "laptop" | "host" | "internal";
 

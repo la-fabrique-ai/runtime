@@ -5,23 +5,30 @@ script, a status bar). From the human's machine, forge reads the tickets,
 briefs and current Pilot conversation, can write the human's answer to a
 question, and a few more commands are the gestures of a screen that prepares a ticket
 ([The gestures of a screen](#the-gestures-of-a-screen)). None needs a session on the host: each runs one command
-on it over the SSH connection `forge install` set up.
+on it over the SSH connection `forge install` set up. The commands that read
+or write a ticket, a brief, the agents' settings or the Pilot's conversation
+send one request of the protocol, `forge rpc` on the host
+([the design](superpowers/specs/2026-12-06-host-rpc-design.md)); each verb is
+described once, in `cli/lib/protocol/verbs.ts`, and `forge call <verb>`
+sends any of them by hand.
 
 ## The commands
 
-| Command | Reads |
-|---|---|
-| `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human |
-| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole |
-| `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file |
-| `forge pilot messages [--json] [--host <name>]` | the current Pilot session and recent conversation |
-| `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) |
-| `forge hosts [--json]` | the hosts of this machine and their project, without connecting |
-| `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed |
-| `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself |
-| `forge ticket <id> revision <spec\|split> <n> [--json] [--host <name>]` | one version of a prepared ticket's spec or split, whole |
-| `forge ticket <id> prs [--json] [--host <name>]` | the state of each pull request of a ticket, read with `gh` on this machine ([below](#forge-ticket-id-prs---json)) |
-| `forge prepare`, `forge ticket note`, `forge answer --revision`, `forge tell`, `forge spec request`, `forge request-change`, `forge approve` | the gestures of a screen on a ticket it prepares ([below](#the-gestures-of-a-screen)) |
+| Command | Reads | Verb of the protocol |
+|---|---|---|
+| `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human | `tickets.list` |
+| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole | `ticket.read` |
+| `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file | `brief.read` |
+| `forge pilot messages [--json] [--host <name>]` | the current Pilot session and recent conversation | `pilot.messages` |
+| `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) | `request.answer` |
+| `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself | `ticket.read`, then `ticket.cancel` |
+| `forge retry <ticket> [--json] [--host <name>]` | the orchestrator tries a stuck ticket again | `ticket.retry` |
+| `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
+| `forge ticket <id> revision <spec\|split> <n> [--json] [--host <name>]` | one version of a prepared ticket's spec or split, whole | `ticket.revision` |
+| `forge prepare`, `forge ticket new`, `forge ticket note`, `forge answer --revision`, `forge tell`, `forge spec request`, `forge request-change`, `forge approve` | the gestures of a screen on a ticket it prepares ([below](#the-gestures-of-a-screen)) | `ticket.prepare`, `ticket.new`, … |
+| `forge hosts [--json]` | the hosts of this machine and their project, without connecting | none |
+| `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed | none |
+| `forge ticket <id> prs [--json] [--host <name>]` | the state of each pull request of a ticket, read with `gh` on this machine ([below](#forge-ticket-id-prs---json)) | `ticket.read` |
 
 `<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`. Without one, `forge tickets` lists every
@@ -33,14 +40,20 @@ hosts; without it, the only one, or a menu.
 - `0`: done.
 - `1`: refused: an unknown ticket, a request already answered, a bad argument,
   a gesture outside its phase or on a version that is no longer the last.
-  The reason is on standard error.
-- `2`: the host, or its control container, does not answer. The message names
-  which (`agent-control is not running: forge team up`). Nothing is printed on
-  standard output, so a screen never mistakes an error for data.
+  Without `--json`, the reason is on standard error.
+- `2`: the host, or its control container, does not answer, or a write's
+  outcome is unknown (the protocol's `unreachable`, `outcome-unknown`,
+  `timeout`, `connector`, `control-unreachable`, `internal` and the
+  `pilot-*-unconfirmed` codes): read the ticket again before you retry.
+  Without `--json`, nothing is printed on standard output, so a screen never
+  mistakes an error for data.
+
+These are `forge call`'s, for the commands on the protocol as for the others.
 
 ### The diagnostic on standard error
 
-With `--json`, a command that fails ends its standard error with one JSON line,
+For the commands that are not on the protocol (`hosts`, `fetch`, `ticket <id>
+prs`, `sync`, `project`, `init`): with `--json`, a command that fails ends its standard error with one JSON line,
 in place of its `Error: …` line (what it said before stays above it):
 
 ```json
@@ -56,8 +69,6 @@ in place of its `Error: …` line (what it said before stays above it):
 | `unreachable` | 2 | the host, or its control container, does not answer |
 | `failed` | 1 | forge or the host refused or failed: an unknown ticket, a request already answered, a check that did not pass |
 | `internal` | 1 | something forge did not expect: a bug, to report |
-| `phase` | 1 | a gesture of a screen outside the phase it goes in (the message names the phase): read the ticket again |
-| `stale` | 1 | a gesture aims at a version or a revision that is no longer the current one; `current` gives the current one: read the ticket again before you send it |
 
 The list may grow: a console reads a code it does not know as `failed`, and
 relies on the exit code. Without `--json`, standard error is unchanged. The
@@ -65,7 +76,27 @@ exit codes are the same with or without it.
 
 ## The JSON
 
-With `--json`, a command prints one line: an object whose `version` is `1`.
+### The protocol's answer line
+
+With `--json`, a command on the protocol prints the protocol's answer line,
+as `forge call` does, a refusal included:
+
+```json
+{"v": 1, "ok": true, "data": {"tickets": [], "problems": []}}
+{"v": 1, "ok": false, "error": {"code": "stale", "message": "T-1: the last spec is revision 2, not 1: read it again", "current": 2}}
+```
+
+`data` is the verb's result, described below for each command; `error.code`
+is one of the protocol's codes (§3 and §4 of [the design](superpowers/specs/2026-12-06-host-rpc-design.md)),
+`current` comes with `stale`. A command line forge refuses before any request
+is answered the same way, on standard output: `usage` (exit 1). A reader
+ignores a field it does not know. The
+`version: 1` lines these commands printed before the protocol, on standard
+output and on standard error, no longer exist.
+
+### The lines of the other commands
+
+With `--json`, a command that is not on the protocol prints one line: an object whose `version` is `1`.
 The schemas below identify optional fields. Other fields use `null` for a
 missing value or an empty array for an empty list. A field is never renamed or removed without changing the
 version: a reader that meets another version should say that forge must be
@@ -74,10 +105,12 @@ descriptions, comments, briefs) are carried as they are, JSON-escaped; they
 may hold anything, escape sequences included, so a screen must not write them
 raw to a terminal.
 
-### `forge pilot messages --json`
+### `forge pilot messages --json` (`pilot.messages`)
+
+`data`:
 
 ```json
-{"version":1,"session":"idle","conversation":"00000000-0000-4000-8000-000000000001","accepts":true,"truncated":false,"messages":[{"who":"human","at":"2026-01-02T03:04:05.000Z","text":"Which ticket is next?"}]}
+{"session":"idle","conversation":"00000000-0000-4000-8000-000000000001","accepts":true,"truncated":false,"messages":[{"who":"human","at":"2026-01-02T03:04:05.000Z","text":"Which ticket is next?"}]}
 ```
 
 The optional `conversation` field identifies the Claude session that produced
@@ -155,19 +188,17 @@ reading from an older host, which does not send it.
 
 An explicit missing terminal returns `session: "none"`, `accepts: false` and
 an empty list. A newly started session may also have an empty history.
-A stopped control, a failed session lookup, an eligible session with no readable
-launcher PID or identifiable Claude child, or an unreadable journal exits
-with an error and empty stdout. When a host answers but cannot verify the active conversation, `forge` exits 2.
-Its diagnostic starts with `pilot_session_unverified:`. With `--json`, read that
-prefix in `error.message` on the final stderr line. The laptop requests `--typed-only --checked-send` from the host. A version
-that lacks queued input or verified sending rejects the request before reading the journal.
-The console probes local forge with the same flags.
+A stopped control (`control-unreachable`, exit 2), a failed session lookup, an
+eligible session with no readable launcher PID or identifiable Claude child, or
+an unreadable journal is an error, with no data. When a host answers but cannot
+verify the active conversation, the code is `pilot-session-unverified`.
 
-### `forge tickets --json`
+### `forge tickets --json` (`tickets.list`)
+
+`data`:
 
 ```json
-{"version": 1,
- "tickets": [{"id": "T-3", "title": "Cart", "status": "dev", "priority": 2,
+{"tickets": [{"id": "T-3", "title": "Cart", "status": "dev", "priority": 2,
               "waiting": 1, "held": false, "heldReason": null, "lastQa": null,
               "prs": ["https://github.com/o/web/pull/12"],
               "subtasks": {"ready": 1, "inDev": 1, "done": 2, "cancelled": 0},
@@ -210,7 +241,7 @@ The console probes local forge with the same flags.
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
 `waitingSince`, `updatedAt`, `problems`, `preparing` and `pilot` are absent from an older host's answer.
-`waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The reply's own `problems` holds every line of the
+`waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
 
@@ -259,11 +290,12 @@ pull request open does not count); `done` when every one is, and the ticket
 became `done`. `tickets` is `null` when `gh` could not read the pull requests,
 and `ticketsError` says why. Exit code 2 when the host does not answer.
 
-### `forge ticket <id> --json`
+### `forge ticket <id> --json` (`ticket.read`)
+
+`data`:
 
 ```json
-{"version": 1,
- "ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
+{"ticket": {"id": "T-3", "title": "Cart", "description": "…", "status": "dev", "priority": 2,
             "repositories": [{"name": "web", "base": "main"}], "updatedAt": "2026-11-29T11:05:00.000Z",
             "createdBy": null},
  "held": false, "heldReason": null, "lastQa": null, "awaits": null, "waitingSince": null,
@@ -283,9 +315,14 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
          "subtask": "T-3.2", "ran": ["npm test"],
          "defects": [{"subtask": "T-3.1", "text": "…"}, {"subtask": null, "text": "…"}],
-         "fixes": ["T-3.4", "T-3.5"], "reportId": "000006"}]}
+         "fixes": ["T-3.4", "T-3.5"], "reportId": "000006"}],
+ "actions": [{"verb": "request.answer", "params": {"request": 2}}]}
 ```
 
+- `actions`: what the ticket accepts now, each `{verb, params}`: a verb of the
+  protocol and the parameters the ticket already gives (§4 of [the
+  design](superpowers/specs/2026-12-06-host-rpc-design.md)), so that a screen
+  never works the ticket's state machine out again.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
@@ -459,10 +496,10 @@ the terminal (absent from an older host's answer), else:
 - `spec` and `split`: every version of each, oldest first, and the `text` of
   the last spec, the `items` of the last split (`{repository, title, text,
   covers}` each, in the order of the stack). `forge ticket <id> revision
-  <spec|split> <n> --json` reads another one whole:
+  <spec|split> <n> --json` (`ticket.revision`) reads another one whole; its `data`:
 
 ```json
-{"version": 1, "ticket": "T-3", "file": "split", "revision": 1, "text": null,
+{"ticket": "T-3", "file": "split", "revision": 1, "text": null,
  "items": [{"repository": "web", "title": "The pager", "text": "…", "covers": ["20 rows per page"]}],
  "note": "Two steps.", "at": "2026-12-04T09:40:00.000Z", "approvedAt": null, "approvedBy": null}
 ```
@@ -487,23 +524,27 @@ and never checked), `--json` and `--host <name>`; a text is read from
 | `forge cancel <ticket> --yes --json` | any status but `done` | cancels the ticket; `--yes` is required with `--json`: the screen asked its own question. A `done` ticket is refused with `phase` |
 | `forge retry <ticket> --json` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 
-With `--json`, a gesture prints one line:
+Each is one request of the protocol (`ticket.new`, `ticket.prepare`,
+`ticket.note`, `request.answer`, `ticket.tell`, `ticket.spec-request`,
+`ticket.request-change`, `ticket.approve`, `ticket.cancel`, `ticket.retry`),
+`--by` its `by`. With `--json`, a gesture prints the answer line; its `data`:
 
 ```json
-{"version": 1, "ticket": "T-3", "already": false, "phase": "splitting", "wake": true, "pilot": "told"}
+{"ticket": "T-3", "already": false, "phase": "splitting", "wake": true, "pilot": "told", "warnings": []}
 ```
 
 `already` is `true` when the same gesture was applied before: sending it twice
 does no harm. A gesture that names a version or a revision is refused with
 `stale` when it is not the current one, an approval of a version that is no
 longer the last included; one in the wrong phase with `phase`
-([the diagnostic](#the-diagnostic-on-standard-error)). A gesture that adds
+([the answer line](#the-protocols-answer-line)). A gesture that adds
 (`ticket note`, `tell`, `request-change`) carries `--gesture <id>`, 1 to 64
 characters of `[A-Za-z0-9._-]` the screen chooses: a comment that already
 carries it is not added again. `wake`: the Pilot owes the next step, and
 `pilot` says what forge did: `told` (one line typed in its session, the
 ticket's id and nothing you wrote), `started` (its session was not running:
-started, then told), or `null`. The answer adds `request` (`{id, revision}`)
+started, then told), or `null`; `warnings` says what did not follow
+(`pilot-not-told`: the gesture is applied, the Pilot was not told). The answer adds `request` (`{id, revision}`)
 to `forge answer`, `comment` to a gesture that adds one, `subtasks` to the
 split's approval.
 
@@ -514,20 +555,22 @@ ticket created, and nobody is woken (a `todo` ticket waits for `forge
 prepare` or `forge pilot`):
 
 ```json
-{"version": 1, "ticket": "T-7", "already": false, "phase": null, "wake": false, "pilot": null}
+{"ticket": "T-7", "already": false, "phase": null, "wake": false, "pilot": null, "warnings": []}
 ```
 
-`forge cancel` and `forge retry` answer the same line with `--json` or
-`--by` (`--by` is taken and not kept), and never wake the Pilot: `already`
+`forge cancel` and `forge retry` answer the same `data` with `--json`
+(`--by` is taken and not kept), and never wake the Pilot: `already`
 is `true` for a ticket already cancelled, or when nothing was waiting;
-`forge retry` adds `cleared`, the number of waits forgotten. Without these
-options, both keep their words and their exit codes.
+`forge retry` adds `cleared`, the number of waits forgotten. Without
+`--json`, both keep their words.
 
-### `forge briefs show <set> --json` and `<set>/<path> --json`
+### `forge briefs show <set> --json` and `<set>/<path> --json` (`brief.read`)
+
+`data`, a set or a file:
 
 ```json
-{"version": 1, "set": "shop", "files": [{"path": "mockups/cart.pdf", "bytes": 48213, "text": false}]}
-{"version": 1, "path": "shop/stories/1.2.md", "bytes": 912, "text": "…"}
+{"set": "shop", "files": [{"path": "mockups/cart.pdf", "bytes": 48213, "text": false}]}
+{"path": "shop/stories/1.2.md", "bytes": 912, "text": "…"}
 ```
 
 A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most

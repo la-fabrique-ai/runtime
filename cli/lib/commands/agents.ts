@@ -7,8 +7,7 @@
 //   forge agents set <cible> <claude|codex|opencode> [--model <nom>] [--effort <niveau>] [--json]
 //   forge agents unset <cible> [--json]
 // Une cible : pilot, dev, qa, un ticket (T-3 : son développement et sa QA) ou
-// le rôle d'un ticket (T-3/dev, T-3/qa). Sur l'hôte, `forge team agents-read
-// [models]` et `forge team agents-write` (le changement en JSON sur stdin).
+// le rôle d'un ticket (T-3/dev, T-3/qa). Par le protocole : agents.read et agents.write.
 import { ForgeError, type Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
 import { AGENT_KINDS, isAgentKind, type AgentKind } from "../agent.ts";
@@ -21,7 +20,7 @@ import { execAsAgentArgv, listInstances } from "../incus.ts";
 import { CONTROL } from "../project.ts";
 import { MISSION_KEY } from "../api/missions.ts";
 import { hostHasCredential } from "./provision.ts";
-import { hostLine } from "../laptop/host-line.ts";
+import { request } from "./gestures.ts";
 import { selectHost } from "../laptop/state.ts";
 
 export type AgentsRead = {
@@ -112,17 +111,7 @@ export async function agentsRead(ctx: Context, withModels: boolean): Promise<Age
   return out;
 }
 
-// Le changement reçu sur stdin : `{"target": "T-3/qa", "profile": {…} | null}`.
-export function agentsWrite(text: string): AgentSettings {
-  let v: unknown;
-  try { v = JSON.parse(text); } catch { throw new ForgeError("forge team agents-write reads {\"target\": …, \"profile\": …} as JSON on stdin"); }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new ForgeError("forge team agents-write: a JSON object is expected");
-  const { target, profile } = v as { target?: unknown; profile?: unknown };
-  if (typeof target !== "string") throw new ForgeError("forge team agents-write: target must be a string");
-  return agentsChange({ target, profile });
-}
-
-// Le changement, déjà lu (forge team agents-write, et le verbe agents.write du protocole).
+// Le changement, déjà lu (le verbe agents.write du protocole).
 export function agentsChange(change: { target: string; profile: unknown }): AgentSettings {
   const parsed = change.profile === null || change.profile === undefined ? null : parseProfile(change.profile, "profile");
   const next = applyChange(readAgentSettings(), parseTarget(change.target), parsed);
@@ -144,9 +133,9 @@ export async function cmdAgents(ctx: Context, args: string[], opts: AgentsOption
   const host = await selectHost(ctx, opts.host);
   if (sub === undefined || sub === "models") {
     if (target !== undefined) throw new UsageError(USAGE);
-    const { raw, value } = await hostLine(ctx, host, sub === "models" ? ["agents-read", "models"] : ["agents-read"]);
-    if (opts.json) return ctx.out(raw), 0;
-    const read = value as unknown as AgentsRead;
+    const data = await request(ctx, host, "agents.read", sub === "models" ? { models: true } : {}, { json: opts.json });
+    if (data === null) return 0;
+    const read = data as unknown as AgentsRead;
     if (sub === "models") printModels(ctx, read);
     else printSettings(ctx, read);
     return 0;
@@ -168,9 +157,9 @@ export async function cmdAgents(ctx: Context, args: string[], opts: AgentsOption
   } else if (tool !== undefined) {
     throw new UsageError(USAGE);
   }
-  const { raw, value } = await hostLine(ctx, host, ["agents-write"], JSON.stringify({ target, profile }));
-  if (opts.json) return ctx.out(raw), 0;
-  printSettings(ctx, value as unknown as AgentsRead);
+  const data = await request(ctx, host, "agents.write", { target, profile }, { json: opts.json });
+  if (data === null) return 0;
+  printSettings(ctx, data as unknown as AgentsRead);
   if (target === "pilot") ctx.out(`The Pilot's session keeps its tool until it starts again: forge start --fresh --host ${host.name} switches it now (its conversation starts over).`);
   else ctx.out("Running missions keep their tool; the next ones take this setting.");
   return 0;

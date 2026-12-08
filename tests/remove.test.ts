@@ -10,6 +10,7 @@ import { viaCommand } from "../cli/lib/laptop/machines.ts";
 import { forgeSshConfigPath, renderForgeSshConfig, writeForgeSshConfig } from "../cli/lib/laptop/ssh-config.ts";
 import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
+import { rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -46,9 +47,7 @@ function installed(...hosts: LaptopHost[]): void {
   writeFileSync(knownHostsPath(), "forge-local ssh-ed25519 AAAA\n");
 }
 
-const tickets = (list: object[]): ExecRule => ({
-  match: "'forge' 'team' 'tickets-read'", stdout: `${JSON.stringify({ version: 1, tickets: list, problems: [] })}\n`,
-});
+const tickets = (list: object[]): ExecRule => rpcAnswers("tickets.list", { tickets: list, problems: [] });
 const ticket = (id: string, status: string, sub: { inDev?: number; done?: number }) => ({
   id, title: `Ticket ${id}`, status, priority: 1, waiting: 0, held: false, lastQa: null, prs: [],
   subtasks: { ready: 0, inDev: sub.inDev ?? 0, done: sub.done ?? 0, cancelled: 0 },
@@ -115,7 +114,7 @@ test("a host with work not fetched is refused, naming the ticket; --force asks o
 
 test("a host that does not answer is refused without --force, exit 2", async () => {
   installed(ACME);
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'tickets-read'", code: 255, stderr: "ssh: connect to host 203.0.113.10: Connection refused" }], answers: [1] });
+  const ctx = fakeContext({ rules: [rpcFails("tickets.list", 255, "ssh: connect to host 203.0.113.10: Connection refused")], answers: [1] });
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 2);
   assert.match(ctx.err_lines.join("\n"), /cannot tell/);
   assert.ok(loadHosts().some((h) => h.name === "forge-acme"));
@@ -127,10 +126,18 @@ test("a remote host's removal runs nothing on it, and lists what forge installed
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
   // ssh-keygen -R edits forge's known_hosts here; only ssh reaches the host.
   const onHost = called(ctx).filter((c) => c.startsWith("ssh ") && (c.includes(" forge-acme ") || c.includes("203.0.113.10")));
-  assert.deepEqual(onHost.map((c) => c.split(" -- ")[1]), ["'forge' 'team' 'tickets-read'"]);
+  assert.deepEqual(onHost.map((c) => c.split(" -- ")[1]), ["'forge' 'rpc'"]);
   const out = ctx.out_lines.join("\n");
   assert.match(out, /forge-acme itself was not changed\. forge installed there: /);
   assert.match(out, /Incus/);
+});
+
+// A host installed before forge project: forge rpc refuses its tickets, and it has none.
+test("a host without a project has no work left: removed after yes", async () => {
+  installed(ACME);
+  const ctx = fakeContext({ rules: [rpcRefuses("tickets.list", "refused", "no project on this host: forge project"), MACHINES("forge-acme")], answers: [1] });
+  assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
+  assert.doesNotMatch(ctx.err_lines.join("\n"), /cannot tell/);
 });
 
 test("without a terminal nothing is removed", async () => {

@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
+import { rpcAnswers, rpcRefuses } from "./lib/fake-rpc.ts";
 import { cmdProject } from "../cli/lib/commands/project.ts";
 import { HostUnreachable } from "../cli/lib/laptop/remote.ts";
 import { loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
@@ -60,7 +61,7 @@ function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record
     { match: "'repo-check'", stdout: `${JSON.stringify({ version: 1, repositories: Object.fromEntries(["web", "app", "api"].map((n) => [n,
       { readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null }])) })}\n` },
 
-    { match: "'tickets-read'", stdout: `${JSON.stringify({ version: 1, tickets: [], problems: [] })}\n` },
+    rpcAnswers("tickets.list", { tickets: [], problems: [] }),
   ];
   return { rules, host };
 }
@@ -253,7 +254,7 @@ test("switching a repository that has a deploy key to a deploy key keeps it", as
 import { askSize } from "../cli/lib/commands/project.ts";
 
 const TWO = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
-const ticketsReply = (tickets: unknown[]) => JSON.stringify({ version: 1, tickets, problems: [] });
+const ticketsReply = (tickets: unknown[]) => rpcAnswers("tickets.list", { tickets, problems: [] });
 const ticket = (id: string, repositories: string[]) => ({
   id, title: "t", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [],
   subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 }, repositories,
@@ -263,7 +264,7 @@ const ticket = (id: string, repositories: string[]) => ({
 test("removing a repository with unfinished tickets names them and writes nothing", async () => {
   const h = fakeHost(TWO);
   const ctx = fakeContext({
-    rules: [{ match: "'tickets-read'", stdout: `${ticketsReply([ticket("T-3", ["app"]), ticket("T-4", ["web"])])}\n` }, ...h.rules, ...IN_CLONE()],
+    rules: [ticketsReply([ticket("T-3", ["app"]), ticket("T-4", ["web"])]), ...h.rules, ...IN_CLONE()],
     answers: [6, 2, 8],
   });
   assert.equal(await run(ctx), 0);
@@ -275,7 +276,7 @@ test("removing a repository with unfinished tickets names them and writes nothin
 test("removing a repository whose tickets cannot be read asks first; a no writes nothing", async () => {
   const h = fakeHost(TWO);
   const ctx = fakeContext({
-    rules: [{ match: "'tickets-read'", code: 1, stderr: "agent-control is not running\n" }, ...h.rules, ...IN_CLONE()],
+    rules: [rpcRefuses("tickets.list", "control-unreachable", "agent-control is not running"), ...h.rules, ...IN_CLONE()],
     answers: [6, 2, 2, 8],
   });
   assert.equal(await run(ctx), 0);
@@ -284,7 +285,7 @@ test("removing a repository whose tickets cannot be read asks first; a no writes
   // A yes removes it.
   const y = fakeHost(TWO);
   const c2 = fakeContext({
-    rules: [{ match: "'tickets-read'", code: 1, stderr: "agent-control is not running\n" }, ...y.rules, ...IN_CLONE()],
+    rules: [rpcRefuses("tickets.list", "control-unreachable", "agent-control is not running"), ...y.rules, ...IN_CLONE()],
     answers: [6, 2, 1, 1, 8],
   });
   assert.equal(await run(c2), 0);

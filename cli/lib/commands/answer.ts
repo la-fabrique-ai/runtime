@@ -1,21 +1,20 @@
 // `forge answer <ticket> <n>`, on the human's machine (briefs spec, §6.6): the
 // human's answer to a request, through the orchestrator's reserved channel on
-// the host (`forge team answer`), without the Pilot. The answer travels on
+// the host, without the Pilot: one request of the protocol, `request.answer`
+// (docs/superpowers/specs/2026-12-06-host-rpc-design.md). The answer travels on
 // standard input, never in an argv.
 //
 // A question of the Pilot on a ticket prepared on a screen (lot 4, §6) is
 // answered with --revision (the one the screen saw) and --accept (its
-// proposal) or --body-file; these, --by or --json send the answer as a
-// gesture (`forge team gesture`), whose refusals carry their code.
+// proposal) or --body-file. --json prints the answer line, as forge call.
 import { createInterface } from "node:readline";
 import { ForgeError, type Context } from "../context.ts";
 import { printableText } from "../printable.ts";
 import { readTicketWhole, Unreachable } from "../laptop/reading.ts";
-import { remoteExec } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
 import { UsageError } from "../diagnostic.ts";
-import { bodyOf, byOf, revisionOf, sendGesture } from "./gestures.ts";
+import { bodyOf, byOf, revisionOf, said, sendRequest } from "./gestures.ts";
 
 // `input` : le flux du terminal (stdin par défaut) ; `stdin` : l'entrée lue d'un
 // coup, quand elle ne vient pas d'un terminal.
@@ -82,10 +81,10 @@ export async function cmdAnswer(ctx: Context, id: string | undefined, n: string 
   }
   if (opts.accept === true || opts.bodyFile !== undefined || opts.revision !== undefined || opts.by !== undefined || opts.json === true) {
     if ((opts.accept === true) === (opts.bodyFile !== undefined)) throw new UsageError(`--accept or --body-file, one of them: ${GESTURE_USAGE}`);
-    return sendGesture(ctx, opts.host, {
-      op: "answer", id, request: n, ...(opts.accept === true ? { accept: true } : { text: bodyOf(opts.bodyFile, GESTURE_USAGE) }),
-      ...(opts.revision === undefined ? {} : { revision: revisionOf(opts.revision, GESTURE_USAGE, 0) }), ...byOf(opts.by),
-    }, opts.json === true);
+    return sendRequest(ctx, opts.host, "request.answer", {
+      id, request: Number(n), ...(opts.accept === true ? { accept: true as const } : { text: bodyOf(opts.bodyFile, GESTURE_USAGE) }),
+      ...(opts.revision === undefined ? {} : { revision: revisionOf(opts.revision, GESTURE_USAGE, 0) }),
+    }, { ...byOf(opts.by), json: opts.json }, (d) => said("request.answer", d));
   }
   const input = opts.input ?? process.stdin;
   const tty = opts.tty ?? (opts.stdin === undefined && input.isTTY === true);
@@ -114,12 +113,9 @@ export async function cmdAnswer(ctx: Context, id: string | undefined, n: string 
       text = await (opts.stdin ?? readAll)();
     }
     if (text.trim() === "") throw new ForgeError("the answer is empty: nothing was sent");
-    const r = await remoteExec(ctx, host, ["forge", "team", "answer", id, n], text);
-    const said = printableText(r.stderr.trim());
-    if (r.code === 1) throw new ForgeError(said || `${host.name} refused the answer`);
-    if (r.code !== 0) throw new Unreachable(said || `${host.name} does not answer (exit code ${r.code})`);
-    ctx.out(`${id}: request ${n} answered. The orchestrator takes it at its next turn.`);
-    return 0;
+    // The text without its last line breaks, as the host kept it before the protocol.
+    return await sendRequest(ctx, host, "request.answer", { id, request: Number(n), text: text.replace(/[\r\n]+$/, "") }, {},
+      () => `${id}: request ${n} answered. The orchestrator takes it at its next turn.`);
   } catch (e) {
     if (!(e instanceof Unreachable)) throw e;
     ctx.err(e.message);

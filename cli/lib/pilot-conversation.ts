@@ -22,13 +22,3 @@ export const MAX_ACTION_PATH = 200;
 /** `actions`, when present, has one group per message: the actions that follow it, in the journal's order. */
 export interface PilotConversation { version: 1; session: SessionState; conversation?: string; accepts: boolean; truncated: boolean; messages: PilotMessage[]; actions?: PilotAction[][] }
 
-export const PILOT_MESSAGES_UNAVAILABLE = "pilot_messages_unavailable";
-export function lacksPilotMessages(stderr: string): boolean {
-  // Both feature checks are rejected by older CLIs before they can read their unfiltered transcript.
-  return /^(?:Error: )?(?:pilot_messages_unavailable\b|Unknown option '--(?:typed-only|checked-send)'|--json only goes with\b|unknown command ['"]pilot['"])/.test(stderr.trim());
-}
-
-export function legacyPilotConversation(value: unknown): boolean {
-  return !!value && typeof value === "object" && "version" in value && value.version === 1 &&
-    "messages" in value && Array.isArray(value.messages) && !("accepts" in value) && !("truncated" in value);
-}

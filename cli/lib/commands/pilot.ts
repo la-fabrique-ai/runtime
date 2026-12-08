@@ -4,15 +4,17 @@ import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { loadConfig } from "../config.ts";
-import { remoteAttach, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
+import { remoteAttach, remoteAttachForwarding } from "../laptop/remote.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
 import { configPath } from "../paths.ts";
 import { PilotRefusal } from "../pilot.ts";
-import { hostPilotDeadline, hostUptimeMs, pilotHostUnreachable, PILOT_CLOCK_FAILURE, remotePilotEnv } from "../pilot-deadline.ts";
-import { pilotSendRefusal } from "../pilot-diagnostics.ts";
+import { hostPilotDeadline, hostUptimeMs, remotePilotEnv } from "../pilot-deadline.ts";
+import { exitOf, UNKNOWN_OUTCOMES } from "../laptop/answered.ts";
+import { callHost } from "../laptop/rpc-client.ts";
+import { printableText } from "../printable.ts";
 import { isConversationId } from "../pilot-transcript.ts";
 import { RpcError } from "../protocol/envelope.ts";
-import { checkPilotMessage, isBriefName, openPilot, pilotSend } from "../rpc/pilot.ts";
+import { checkPilotMessage, isBriefName, openPilot } from "../rpc/pilot.ts";
 import { isTicketId } from "../tickets/model.ts";
 
 const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
@@ -64,9 +66,10 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
   return remoteAttachForwarding(ctx, host, await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]));
 }
 
-// The operator's chat draft crosses SSH on stdin. The transcript projects only
-// ordinary prompts, with up to 4096 code points of text per message.
-export async function cmdPilotSend(ctx: Context, side: "host" | "laptop", alias?: string, input?: string, conversation?: string): Promise<number> {
+// The operator's chat draft goes to pilot.send on stdin (the protocol, within its budget); the
+// transcript projects only ordinary prompts, with up to 4096 code points of text per message. The
+// input is checked here first, as the handler checks it again.
+export async function cmdPilotSend(ctx: Context, alias?: string, input?: string, conversation?: string): Promise<number> {
   if (conversation !== undefined && !isConversationId(conversation)) throw new PilotRefusal("pilot_conversation_invalid");
   if (input === undefined) {
     const chunks: Buffer[] = [];
@@ -79,36 +82,24 @@ export async function cmdPilotSend(ctx: Context, side: "host" | "laptop", alias?
     input = Buffer.concat(chunks).toString("utf8");
   }
   checkPilotMessage(input);
-
-  if (side === "laptop") {
-    const host = await selectHost(ctx, alias);
-    const env = await remotePilotEnv(ctx, host, new PilotRefusal("pilot_send_timeout"));
-    const r = await remoteExec(ctx, host, [...env, "forge", "pilot", "send", ...(conversation === undefined ? [] : ["--conversation", conversation]), ...(env.length ? ["--bounded-pilot"] : [])], input);
-    if (r.code === 0 && r.stdout === "") return 0;
-    if (env.length && pilotHostUnreachable(r)) {
-      ctx.err(PILOT_CLOCK_FAILURE);
-      return 2;
-    }
-    if (r.code === 1) {
-      const code = pilotSendRefusal(r.stderr, conversation !== undefined && r.stdout === "", env.length > 0 && r.stdout === "");
-      ctx.err(code ? new PilotRefusal(code).message : "The host refused the Pilot message. Check the Pilot terminal.");
-      return 1;
-    }
-  } else {
-    // pilotSend (cli/lib/rpc/pilot.ts) ; ses refus écrits comme aujourd'hui, `code: phrase`.
-    try {
-      await pilotSend(ctx, { text: input, conversation }, await hostPilotDeadline(ctx));
-      return 0;
-    } catch (error) {
-      if (!(error instanceof RpcError)) throw error;
-      if (error.code !== "pilot-send-unconfirmed") {
-        ctx.err(`${error.code.replaceAll("-", "_")}: ${error.message}`);
-        return 1;
-      }
-    }
+  const host = await selectHost(ctx, alias);
+  const a = await callHost(ctx, host, "pilot.send", { text: input, ...(conversation === undefined ? {} : { conversation }) });
+  if (a.ok) {
+    for (const w of a.data.warnings ?? []) ctx.err(`warning: ${printableText(w.message)}`);
+    ctx.out("The message was sent to the Pilot.");
+    return 0;
   }
-  ctx.err("Message delivery unconfirmed. Check the Pilot conversation.");
-  return 2;
+  ctx.err(sendOutcome(a.error.code, a.error.message));
+  return exitOf(a);
+}
+
+// A refusal of pilot.send in one sentence: at the limit, whether the message left, did not, or is unknown.
+export function sendOutcome(code: string, message: string): string {
+  if (code === "pilot-send-timeout") return "The message was not sent: the Pilot did not take it in time. You can send it again.";
+  if (UNKNOWN_OUTCOMES.includes(code)) {
+    return "Whether the message reached the Pilot is unknown: read the conversation (forge pilot messages) before sending it again.";
+  }
+  return `${code.replaceAll("-", "_")}: ${printableText(message)}`;
 }
 
 export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions): Promise<number> {

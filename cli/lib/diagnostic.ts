@@ -5,6 +5,8 @@
 import type { Context } from "./context.ts";
 import { ForgeError } from "./context.ts";
 import { HostUnreachable } from "./laptop/remote.ts";
+import { Answered, HostAnswered } from "./laptop/answered.ts";
+export { Answered };
 
 // A reply of another version than the one this forge reads.
 export class VersionMismatch extends ForgeError {
@@ -17,33 +19,20 @@ export class VersionMismatch extends ForgeError {
   }
 }
 
-// A gesture of a screen refused by its phase, or aimed at a version or a
-// revision that is no longer the current one (lot 4, decision 89): the host's
-// code, and `current` for `stale`.
-export class GestureRefused extends ForgeError {
-  readonly code: "phase" | "stale";
-  readonly current: number | undefined;
-  constructor(message: string, code: "phase" | "stale", current?: number) {
-    super(message);
-    this.code = code;
-    this.current = current;
-  }
-}
-
 // The command line itself is wrong: an unknown option, an option with the wrong
 // command, a missing argument caught before the command runs.
 export class UsageError extends ForgeError {}
 
 // The codes, a closed list here; docs/reading.md tells a console to read an
 // unknown one as `failed`.
-export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal" | "phase" | "stale";
+export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal";
 
-function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown; current?: number } {
+function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown } {
   const message = e instanceof Error ? e.message : String(e);
-  if (e instanceof GestureRefused) return { code: e.code, message, ...(e.current === undefined ? {} : { current: e.current }) };
   if (e instanceof VersionMismatch) return { code: "version-mismatch", message, expected: e.expected, received: e.received };
   if (e instanceof UsageError) return { code: "usage", message };
   if (e instanceof HostUnreachable) return { code: "unreachable", message };
+  if (e instanceof HostAnswered) return { code: e.exit === 2 ? "unreachable" : "failed", message };
   // Not a ForgeError: forge did not expect it, a bug.
   if (!(e instanceof ForgeError)) return { code: "internal", message };
   return { code: "failed", message };
@@ -66,22 +55,38 @@ export function readDiagnostic(l: string): { code: string; message: string } | u
   }
 }
 
-export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: Context) => Promise<number>): Promise<number> {
+// `protocol`: a command on the protocol with --json; what fails before any request is a line of the
+// protocol on stdout, as forge call prints it (usage, unreachable, refused, internal), nothing on stderr.
+function protocolFailure(e: unknown): { line: string; exit: number } {
+  const message = e instanceof Error ? e.message : String(e);
+  const code = e instanceof UsageError ? "usage" : e instanceof HostUnreachable ? "unreachable" : e instanceof ForgeError ? "refused" : "internal";
+  return { line: JSON.stringify({ v: 1, ok: false, error: { code, message } }), exit: code === "unreachable" || code === "internal" ? 2 : 1 };
+}
+
+// protocol: whether the command is on the protocol, asked once it has run (the command line parsed by then).
+export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: Context) => Promise<number>, protocol: boolean | (() => boolean) = false): Promise<number> {
+  const isProtocol = () => typeof protocol === "function" ? protocol() : protocol;
   let lastErr: string | null = null;
   // The last line, not the last block: a relayed stderr comes as one block.
   const tracked: Context = { ...ctx, err: (l: string) => { lastErr = l.replace(/\n+$/, "").split("\n").at(-1) ?? l; ctx.err(l); } };
   try {
     const code = await run(json ? tracked : ctx);
     // A command that said why on stderr and returned its code: that last line.
-    if (json && code !== 0 && !(lastErr !== null && readDiagnostic(lastErr))) {
+    if (json && !isProtocol() && code !== 0 && !(lastErr !== null && readDiagnostic(lastErr))) {
       ctx.err(line({ code: code === 2 ? "unreachable" : "failed", message: lastErr ?? `exit code ${code}` }));
     }
     return code;
   } catch (e) {
+    if (e instanceof Answered) return e.code;
+    if (isProtocol()) {
+      const f = protocolFailure(e);
+      ctx.out(f.line);
+      return f.exit;
+    }
     // The "Error: " prefix is added here, once: a ForgeError carries its message alone.
     if (json) ctx.err(line(failureOf(e)));
     else ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);
     // A host that does not answer: 2, as forge tickets.
-    return e instanceof HostUnreachable ? 2 : 1;
+    return e instanceof HostUnreachable ? 2 : e instanceof HostAnswered ? e.exit : 1;
   }
 }

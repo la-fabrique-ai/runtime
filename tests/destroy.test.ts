@@ -8,6 +8,7 @@ import { cmdDestroy } from "../cli/lib/commands/destroy.ts";
 import { forgeSshConfigPath, removeInclude, renderForgeSshConfig, writeForgeSshConfig } from "../cli/lib/laptop/ssh-config.ts";
 import { forgeKeyPath, hostDir, knownHostsPath, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
+import { rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -46,9 +47,7 @@ function installedForge(o: { link?: string } = {}): void {
   mkdirSync(join(home, ".config/herdr-app/mods/other"), { recursive: true });
 }
 
-const NO_WORK: ExecRule = {
-  match: "'forge' 'team' 'tickets-read'", stdout: `${JSON.stringify({ version: 1, tickets: [], problems: [] })}\n`,
-};
+const NO_WORK: ExecRule = rpcAnswers("tickets.list", { tickets: [], problems: [] });
 const NO_MACHINES: ExecRule = { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) };
 const TOOLS: ExecRule[] = [{ match: "limactl --version", code: 127 }, { match: "gh --version", code: 127 }];
 const run = (ctx: FakeContext, force = false) => cmdDestroy(ctx, { checkout: CHECKOUT, force });

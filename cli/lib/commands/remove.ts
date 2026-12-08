@@ -48,7 +48,7 @@ async function atRisk(ctx: Context, host: LaptopHost): Promise<AtRisk> {
     if (e instanceof Unreachable) return { unknown: printableText(e.message), unreachable: true };
     if (!(e instanceof ForgeError)) throw e;
     // Un hôte sans projet n'a pas de ticket.
-    if (/no project in /.test(e.message)) return { tickets: [] };
+    if (/no project (in |on this host)/.test(e.message)) return { tickets: [] };
     return { unknown: printableText(e.message), unreachable: false };
   }
 }

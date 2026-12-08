@@ -13,6 +13,8 @@ import { CommandError, type ErrorCode } from "./contract.ts";
 export const UNREACHABLE = "L’hôte du runtime ne répond pas.";
 export const REFUSED = "Le runtime a refusé cette action.";
 export const OUTDATED = "forge doit être mis à jour, sur cette machine ou sur l’hôte.";
+/** A host that answers another forge: `host_outdated`, which the screen says in the projects list as on every page. */
+export const outdated = (message = OUTDATED): CommandError => new CommandError(message, "host_outdated");
 export const UNKNOWN = "Forge n’a pas confirmé l’action. Vérifiez le ticket avant de réessayer.";
 export const PILOT_UNKNOWN = "Vérifiez la conversation du Pilote avant de réessayer. Forge n’a pas confirmé l’envoi.";
 
@@ -48,7 +50,7 @@ export function says(code: ProtocolCode | ClientCode, message: string, pilot = f
   if (code === "control-unreachable" && write) return new CommandError(UNREACHABLE, "outcome_unknown");
   if (code === "unreachable" || code === "control-unreachable") return new CommandError(UNREACHABLE);
   if (code === "host-outdated" || code === "unknown-verb" || code === "version") {
-    return new CommandError("forge doit être mis à jour sur l’hôte : lancez forge update --host depuis cette machine.");
+    return outdated("forge doit être mis à jour sur l’hôte : lancez forge update --host depuis cette machine.");
   }
   if (UNKNOWN_OUTCOMES.has(code)) return new CommandError(pilot ? PILOT_UNKNOWN : UNKNOWN, "outcome_unknown");
   if (code === "pilot-session-unverified") {

@@ -59,10 +59,27 @@ test("pilot messages rejects startup options as JSON usage errors", () => {
     const r = spawnSync("node", [resolve("cli/forge.ts"), "pilot", "messages", "--json", ...option], {
       encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" }, input: "",
     });
+    // On the protocol (step 3 of forge rpc): a line of the protocol on stdout, nothing on stderr.
     assert.equal(r.status, 1);
-    assert.equal(r.stdout, "");
-    const diagnostic = JSON.parse(r.stderr.trim());
-    assert.equal(diagnostic.error.code, "usage");
-    assert.match(diagnostic.error.message, /pilot messages/);
+    assert.equal(r.stderr, "");
+    const answer = JSON.parse(r.stdout.trim());
+    assert.equal(answer.ok, false);
+    assert.equal(answer.error.code, "usage");
+    assert.match(answer.error.message, /pilot messages/);
   }
+});
+
+test("with --json, whether a command is on the protocol is read from the parsed command line, an option's value aside", () => {
+  const run = (...args: string[]) => spawnSync("node", [resolve("cli/forge.ts"), ...args, "--json", "--yes"], {
+    encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" }, input: "",
+  });
+  // forge tickets is on the protocol: the line of the protocol, on stdout.
+  const tickets = run("--host", "h", "tickets");
+  assert.equal(tickets.status, 1);
+  assert.equal(JSON.parse(tickets.stdout.trim()).error.code, "usage");
+  // forge ticket <id> prs is not: the diagnostic line, on stderr.
+  const prs = run("ticket", "--host", "h", "T-1", "prs");
+  assert.equal(prs.status, 1);
+  assert.equal(prs.stdout, "");
+  assert.equal(JSON.parse(prs.stderr.trim().split("\n").at(-1)!).error.code, "usage");
 });
