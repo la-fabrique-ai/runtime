@@ -133,7 +133,22 @@ and gives the path only for a regular file whose real location is inside the
 workspace. A file not written yet, a directory, a link that leaves the
 workspace or an unreadable path gives the kind alone. It keeps the 200 most
 recent actions of a reading, and leaves those older than the oldest message
-returned. The host and the laptop check each action again. A reading whose
+returned.
+
+The same holds whichever tool runs the Pilot. With Codex, an action is a call
+written in its journal before the tool runs (a `response_item` that asks for a
+tool): its output, its end and a shell command the human ran are not actions,
+so a call that failed counts too. The kind comes from the call's type or, for
+a call in Codex's default space, its exact name; a call in a space of its own
+(an MCP server's, `web`) is `other`. Only `view_image` gives a path, and only
+when the call names no other environment than the Pilot's own; a patch gives
+`write` alone. A call follows the message above it in its own turn only. With
+OpenCode, an action is a tool part of an assistant's message, by its exact
+name; `read`, `write` and `edit` give the path of `state.input.filePath`, a
+patch gives `write` alone. A shell command the human ran themselves is not an
+action, and neither is one whose request cannot be read.
+
+The host and the laptop check each action again. A reading whose
 actions do not fit this description, or carry any other key, is passed on
 without the field. So is a
 reading from an older host, which does not send it.
