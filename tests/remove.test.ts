@@ -10,7 +10,7 @@ import { viaCommand } from "../cli/lib/laptop/machines.ts";
 import { forgeSshConfigPath, renderForgeSshConfig, writeForgeSshConfig } from "../cli/lib/laptop/ssh-config.ts";
 import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
+import { rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -130,6 +130,14 @@ test("a remote host's removal runs nothing on it, and lists what forge installed
   const out = ctx.out_lines.join("\n");
   assert.match(out, /forge-acme itself was not changed\. forge installed there: /);
   assert.match(out, /Incus/);
+});
+
+// A host installed before forge project: forge rpc refuses its tickets, and it has none.
+test("a host without a project has no work left: removed after yes", async () => {
+  installed(ACME);
+  const ctx = fakeContext({ rules: [rpcRefuses("tickets.list", "refused", "no project on this host: forge project"), MACHINES("forge-acme")], answers: [1] });
+  assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
+  assert.doesNotMatch(ctx.err_lines.join("\n"), /cannot tell/);
 });
 
 test("without a terminal nothing is removed", async () => {

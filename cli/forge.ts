@@ -181,11 +181,26 @@ function dispatch(
   }
 }
 
+// The commands on the protocol (docs/reading.md): with --json, every answer is a line of the protocol,
+// a wrong command line included.
+const ON_PROTOCOL = ["tickets", "answer", "cancel", "retry", "agents", "prepare", "tell", "spec", "request-change", "approve"];
+function onProtocol(args: string[]): boolean {
+  const words = args.filter((a) => !a.startsWith("-"));
+  const [cmd, sub] = words;
+  if (cmd === "ticket") return words[2] !== "prs";
+  if (cmd === "briefs") return sub === "show";
+  if (cmd === "pilot") return sub === "messages";
+  return ON_PROTOCOL.includes(cmd ?? "");
+}
+
 async function main(): Promise<number> {
   const ctx = createContext();
   // With --json, a failure ends stderr with one diagnostic line (diagnostic.ts),
-  // a usage error included: read from the raw arguments, before they parse.
-  return runWithDiagnostic(ctx, process.argv.slice(2).includes("--json"), (c) => command(c));
+  // a usage error included: read from the raw arguments, before they parse. A
+  // command on the protocol prints a line of the protocol instead.
+  const args = process.argv.slice(2);
+  const json = args.includes("--json");
+  return runWithDiagnostic(ctx, json, (c) => command(c), json && onProtocol(args));
 }
 
 async function command(ctx: Context): Promise<number> {

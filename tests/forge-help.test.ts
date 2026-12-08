@@ -68,3 +68,14 @@ test("forge hosts is a laptop command; --yes goes with cancel and preview only; 
   assert.deepEqual(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).error,
     { code: "usage", message: "forge fetch --json needs a ticket: forge fetch <ticket> --json" });
 });
+
+// Step 3 of forge rpc: with --json, a command on the protocol answers a wrong command line with a line of
+// the protocol too, on stdout, and nothing on stderr; one that is not on the protocol keeps its diagnostic.
+test("with --json, a command on the protocol refuses its command line by a protocol line, code usage", () => {
+  const cancel = forge(["cancel", "T-3", "--json"], "laptop");
+  assert.equal(cancel.status, 1);
+  assert.deepEqual(JSON.parse(cancel.stdout), { v: 1, ok: false, error: { code: "usage", message: "forge cancel --json needs --yes: forge cancel <ticket> --yes --json" } });
+  assert.equal(cancel.stderr, "");
+  const fetch = forge(["fetch", "--json"], "laptop");
+  assert.equal(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).version, 1);
+});

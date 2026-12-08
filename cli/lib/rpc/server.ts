@@ -34,6 +34,8 @@ function firstIssue(issues: readonly { path: readonly PropertyKey[]; message: st
 const TIMED_OUT = Symbol("timeout");
 
 // Une ligne de réponse, sans le saut de ligne. Ne lève jamais.
+const WITHOUT_PROJECT: ReadonlySet<VerbName> = new Set(["agents.read", "agents.write"]);
+
 export async function answerLine(ctx: Context, input: string, deps: RpcDeps): Promise<string> {
   return (await answer(ctx, input, deps)).line;
 }
@@ -63,14 +65,16 @@ async function answer(ctx: Context, input: string, deps: RpcDeps): Promise<{ lin
     if (!params.success) throw new RpcError("usage", firstIssue(params.error.issues, "params"));
     if (verb === "hello") return { line: okLine(helloData(deps.commit()), id), timedOut: false };
     const project = deps.project();
-    if (project === null) throw new RpcError("refused", "no project on this host: forge project");
+    // The agents' settings live on the host, project or not (forge agents before forge project); their
+    // handlers never read the project.
+    if (project === null && !WITHOUT_PROJECT.has(verb)) throw new RpcError("refused", "no project on this host: forge project");
     const budget = deps.budgetMs?.(verb) ?? spec.budgetMs;
     const deadline = Date.now() + budget;
     const handler = deps.handlers[verb] as Handler<VerbName>;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<typeof TIMED_OUT>((resolve) => { timer = setTimeout(() => resolve(TIMED_OUT), budget); });
     try {
-      const data = await Promise.race([handler(ctx, project, params.data as Params<VerbName>, by ?? null, deadline), late]);
+      const data = await Promise.race([handler(ctx, project as ProjectConfig, params.data as Params<VerbName>, by ?? null, deadline), late]);
       if (data === TIMED_OUT) throw new RpcError("timeout", `${verb} did not finish in ${Math.round(budget / 1000)} s`);
       return { line: okLine(data, id), timedOut: false };
     } finally {

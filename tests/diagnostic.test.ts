@@ -59,10 +59,12 @@ test("pilot messages rejects startup options as JSON usage errors", () => {
     const r = spawnSync("node", [resolve("cli/forge.ts"), "pilot", "messages", "--json", ...option], {
       encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" }, input: "",
     });
+    // On the protocol (step 3 of forge rpc): a line of the protocol on stdout, nothing on stderr.
     assert.equal(r.status, 1);
-    assert.equal(r.stdout, "");
-    const diagnostic = JSON.parse(r.stderr.trim());
-    assert.equal(diagnostic.error.code, "usage");
-    assert.match(diagnostic.error.message, /pilot messages/);
+    assert.equal(r.stderr, "");
+    const answer = JSON.parse(r.stdout.trim());
+    assert.equal(answer.ok, false);
+    assert.equal(answer.error.code, "usage");
+    assert.match(answer.error.message, /pilot messages/);
   }
 });

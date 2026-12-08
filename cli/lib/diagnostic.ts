@@ -55,19 +55,32 @@ export function readDiagnostic(l: string): { code: string; message: string } | u
   }
 }
 
-export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: Context) => Promise<number>): Promise<number> {
+// `protocol`: a command on the protocol with --json; what fails before any request is a line of the
+// protocol on stdout, as forge call prints it (usage, unreachable, refused, internal), nothing on stderr.
+function protocolFailure(e: unknown): { line: string; exit: number } {
+  const message = e instanceof Error ? e.message : String(e);
+  const code = e instanceof UsageError ? "usage" : e instanceof HostUnreachable ? "unreachable" : e instanceof ForgeError ? "refused" : "internal";
+  return { line: JSON.stringify({ v: 1, ok: false, error: { code, message } }), exit: code === "unreachable" || code === "internal" ? 2 : 1 };
+}
+
+export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: Context) => Promise<number>, protocol = false): Promise<number> {
   let lastErr: string | null = null;
   // The last line, not the last block: a relayed stderr comes as one block.
   const tracked: Context = { ...ctx, err: (l: string) => { lastErr = l.replace(/\n+$/, "").split("\n").at(-1) ?? l; ctx.err(l); } };
   try {
     const code = await run(json ? tracked : ctx);
     // A command that said why on stderr and returned its code: that last line.
-    if (json && code !== 0 && !(lastErr !== null && readDiagnostic(lastErr))) {
+    if (json && !protocol && code !== 0 && !(lastErr !== null && readDiagnostic(lastErr))) {
       ctx.err(line({ code: code === 2 ? "unreachable" : "failed", message: lastErr ?? `exit code ${code}` }));
     }
     return code;
   } catch (e) {
     if (e instanceof Answered) return e.code;
+    if (protocol) {
+      const f = protocolFailure(e);
+      ctx.out(f.line);
+      return f.exit;
+    }
     // The "Error: " prefix is added here, once: a ForgeError carries its message alone.
     if (json) ctx.err(line(failureOf(e)));
     else ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);

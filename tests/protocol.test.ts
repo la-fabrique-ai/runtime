@@ -49,6 +49,13 @@ test("hello answers the protocol, the commit and the verbs, without a project", 
   const a = await line({ v: 1, verb: "hello" }, { project: () => null, commit: () => "abc" });
   assert.deepEqual(a, { v: 1, ok: true, data: { protocol: 1, commit: "abc", verbs: Object.keys(VERBS) } });
 });
+// The agents' settings live on the host, project or not (forge agents before forge project): only
+// hello and the agents' verbs answer without one.
+test("without a project, agents.read answers and a ticket's verb is refused", async () => {
+  const handlers = { ...HANDLERS, "agents.read": async () => ({ settings: { roles: {}, tickets: {} }, credentials: {}, running: {} }) };
+  assert.equal((await line({ v: 1, verb: "agents.read" }, { project: () => null, handlers })).ok, true);
+  assert.equal((await line({ v: 1, verb: "tickets.list" }, { project: () => null })).error.code, "refused");
+});
 test("a malformed request is usage, another version is version, an unknown verb is unknown-verb", async () => {
   for (const bad of ["", "not json", "[]", '{"v":1}', JSON.stringify({ v: 1, verb: "hello", extra: 1 }), JSON.stringify({ v: 1, verb: "hello", params: "x" })]) {
     assert.equal((await line(bad)).error.code, "usage", bad);

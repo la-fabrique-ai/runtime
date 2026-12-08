@@ -88,7 +88,9 @@ as `forge call` does, a refusal included:
 
 `data` is the verb's result, described below for each command; `error.code`
 is one of the protocol's codes (§3 and §4 of [the design](superpowers/specs/2026-12-06-host-rpc-design.md)),
-`current` comes with `stale`. A reader ignores a field it does not know. The
+`current` comes with `stale`. A command line forge refuses before any request
+is answered the same way, on standard output: `usage` (exit 1). A reader
+ignores a field it does not know. The
 `version: 1` lines these commands printed before the protocol, on standard
 output and on standard error, no longer exist.
 
