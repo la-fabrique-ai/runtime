@@ -186,22 +186,32 @@ test("repairing a local receipt clears the problem and finishes publication even
   assert.equal((await db.getTicket({ id })).title, task.title);
 });
 
-test("a large epic detail is unnecessary; paginated epic summaries resolve the exact key", async t => {
-  const task = item(3);
+test("tasks of every epic of the backlog are imported, from paginated epic summaries, without reading an epic's detail", async t => {
+  const other = { ...epic, id: randomUUID(), key: "PLAN-20" };
+  const task = item(3), sibling = { ...item(4), parentId: other.id }, orphan = { ...item(5), parentId: null };
   const { run, db, requests } = fixture(t, url => {
     if (url.pathname.endsWith("/" + epic.key)) return json({ item: { ...epic, comments: ["x".repeat(1_100_000)] } });
     if (url.searchParams.get("type") === "epic") {
-      assert.equal(url.searchParams.get("q"), epic.key);
+      assert.equal(url.searchParams.get("q"), null);
       assert.equal(url.searchParams.get("backlog"), "PLAN");
       return url.searchParams.has("cursor") ? json({ items: [epic], nextCursor: null })
-        : json({ items: [{ ...epic, id: randomUUID(), key: "PLAN-20" }], nextCursor: "more-epics" });
+        : json({ items: [other], nextCursor: "more-epics" });
     }
-    if (url.pathname.endsWith("/items")) return json({ items: [task], nextCursor: null });
-    return json({ item: task });
+    if (url.pathname.endsWith("/items")) return json({ items: [task, sibling, orphan], nextCursor: null });
+    return json({ item: [task, sibling, orphan].find(x => url.pathname.endsWith("/" + x.key)) });
   });
   assert.deepEqual((await run()).problems, []);
-  assert.equal((await db.listTickets({})).tickets.length, 1);
+  assert.deepEqual((await db.listTickets({})).tickets.map(x => x.title).sort(), ["Tâche 3", "Tâche 4"]);
   assert.ok(!requests.includes("/api/v1/items/" + epic.key));
+});
+
+test("the configured epic must be among the backlog's epics", async t => {
+  const { run, db } = fixture(t, url => {
+    if (url.searchParams.get("type") === "epic") return json({ items: [{ ...epic, id: randomUUID(), key: "PLAN-20" }], nextCursor: null });
+    return json({ items: [item(3)], nextCursor: null });
+  });
+  assert.match((await run()).problems.join(" "), /epic not found in the configured backlog/);
+  assert.equal((await db.listTickets({})).tickets.length, 0);
 });
 
 test("moving or completing a task after import leaves the forge ticket alone", async t => {

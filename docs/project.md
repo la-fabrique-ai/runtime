@@ -174,10 +174,13 @@ back it up, with the folder.
 A host with Markdown tickets can import tasks from one Studio backlog, and
 send its own tickets there ([local tickets](#local-tickets-go-to-the-studio-too)). The
 orchestrator checks at startup and polls again 20 seconds after each completed
-pass. Each direct child of the selected epic whose type is `tache` and whose
-status category is `todo` or `in_progress` becomes one `todo` ticket. This
-includes existing features and bugs. Tasks under other parents and tasks
-already in the `done` category are skipped silently. Moving or completing a
+pass. Each direct child of an epic of the backlog whose type is `tache` and
+whose status category is `todo` or `in_progress` becomes one `todo` ticket,
+whatever the epic: an epic created in the Studio is followed from the next
+pass. This includes existing features and bugs. Tasks without an epic and
+tasks already in the `done` category are skipped silently. The epic picked by
+`forge connect studio` is where the host's own tickets go; it must exist in
+the backlog. Moving or completing a
 task after import leaves its forge ticket at its current status.
 
 The Pilot reads imported titles and descriptions when preparing work. Give

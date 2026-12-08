@@ -16,16 +16,22 @@ const POLL_MS = 20_000;
 const MAX_PROBLEMS = 64;
 const MAX_PAGES = 1_000;
 
+// Les epics du backlog sont lus à chaque tour, page par page, avant ses tâches :
+// une tâche s'importe sous n'importe lequel d'entre eux, et un epic créé au
+// Studio est suivi au tour suivant. L'epic de la config reste celui où partent
+// les tickets locaux : il doit être du nombre.
+type Epics = { ids: Set<string>; backlogId: string };
 type Scan = {
-  epic: { id: string; backlogId: string } | null; cursor: string | null; seen: Set<string>; pages: number;
+  epics: Epics | null; found: { ids: Set<string>; backlogId: string | null; configured: boolean };
+  cursor: string | null; seen: Set<string>; pages: number;
   page: { items: unknown[]; index: number; next: string | null } | null;
   problems: string[];
 };
 
-function eligible(item: Obj, backlog: string, epic: { id: string; backlogId: string }): boolean {
-  if (item.type !== "tache" || object(item.backlog).key !== backlog || object(item.backlog).id !== epic.backlogId ||
+function eligible(item: Obj, backlog: string, epics: Epics): boolean {
+  if (item.type !== "tache" || object(item.backlog).key !== backlog || object(item.backlog).id !== epics.backlogId ||
       !(item.parentId === null || studioId(item.parentId))) throw new StudioError("invalid Studio item identity.");
-  if (item.parentId !== epic.id) return false;
+  if (item.parentId === null || !epics.ids.has(item.parentId)) return false;
   const category = object(item.status).category;
   if (category === "done") return false;
   if (category !== "todo" && category !== "in_progress") throw new StudioError("unreadable Studio status category.");
@@ -49,7 +55,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       const imports = db.scanStudioImports(origin);
       recovery = imports.problems;
       const fresh = scan === null;
-      scan ??= { epic: null, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
+      scan ??= { epics: null, found: { ids: new Set(), backlogId: null, configured: false }, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
       let token: string;
       try {
         token = readStudioCredential(settings.credential);
@@ -78,8 +84,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         if (!state.page) {
           if (state.pages >= MAX_PAGES) throw new StudioError(`page limit reached (${MAX_PAGES}). Check the backlog and Studio pagination.`);
           const url = new URL("/api/v1/items", origin);
-          url.search = new URLSearchParams({ backlog, type: state.epic ? "tache" : "epic", limit: "100" }).toString();
-          if (!state.epic) url.searchParams.set("q", epic);
+          url.search = new URLSearchParams({ backlog, type: state.epics ? "tache" : "epic", limit: "100" }).toString();
           if (state.cursor !== null) url.searchParams.set("cursor", state.cursor);
           const { items, nextCursor } = await read(url);
           if (!Array.isArray(items) || items.length > 100 || !(nextCursor === null ||
@@ -91,22 +96,30 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
           state.pages++;
         }
         const page = state.page;
-        if (!state.epic) {
-          // Le détail de l’epic peut contenir tout son historique et ses enfants.
-          // La liste filtrée donne son UUID, même quand ce détail est trop grand.
-          const match = page.items.map(object).find(it => it.key === epic);
-          if (match) {
+        if (!state.epics) {
+          // Le détail d’un epic peut contenir tout son historique et ses enfants.
+          // La liste donne leurs UUID, même quand ce détail est trop grand.
+          const found = state.found;
+          for (const match of page.items.map(object)) {
             const b = object(match.backlog);
-            if (match.type !== "epic" || !studioId(match.id) || b.key !== backlog || !studioId(b.id)) {
+            if (match.type !== "epic" || !studioId(match.id) || b.key !== backlog || !studioId(b.id) ||
+                (found.backlogId !== null && found.backlogId !== b.id)) {
               throw new StudioError("invalid epic identity. Check project.tickets.studio.");
             }
-            state.epic = { id: match.id, backlogId: b.id };
+            found.backlogId = b.id;
+            found.ids.add(match.id);
+            if (match.key === epic) found.configured = true;
+          }
+          if (page.next === null) {
+            if (!found.configured || found.backlogId === null) {
+              throw new StudioError("epic not found in the configured backlog. Check project.tickets.studio.");
+            }
+            state.epics = { ids: found.ids, backlogId: found.backlogId };
             state.cursor = null;
             state.page = null;
             state.seen.clear();
             continue;
           }
-          if (page.next === null) throw new StudioError("epic not found in the configured backlog. Check project.tickets.studio.");
           page.index = page.items.length;
         }
         if (page.index === page.items.length) {
@@ -125,10 +138,10 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         const key = studioKey(summary.key, backlog) ? summary.key : null;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
-          if (eligible(summary, backlog, state.epic!) && !imports.hasTicket(summary.id) && !db.resumeStudioTicket(origin, summary.id)) {
+          if (eligible(summary, backlog, state.epics!) && !imports.hasTicket(summary.id) && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
-            if (!eligible(task, backlog, state.epic!)) {
+            if (!eligible(task, backlog, state.epics!)) {
               page.index++;
               continue;
             }
