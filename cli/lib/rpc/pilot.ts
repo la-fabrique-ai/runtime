@@ -114,7 +114,7 @@ async function probe<T>(run: () => Promise<T>): Promise<T> {
     if (e instanceof RpcError || e instanceof SessionStartUnconfirmed || !(e instanceof ForgeError)) throw e;
     // Ce que l'humain répare : le login de l'outil (le message garde la commande), les réglages.
     if (e instanceof PilotAgentCredential) throw new RpcError("pilot-agent-credential", e.message);
-    if (e instanceof PilotAgentSettings) throw new RpcError("pilot-agent-settings", e.message);
+    if (e instanceof PilotAgentSettings) throw new RpcError("agent-settings", e.message);
     throw new RpcError(e instanceof PilotDeadlineExpired ? "timeout" : "control-unreachable", e.message);
   }
 }
@@ -168,7 +168,7 @@ export async function openPilot(
 
 export async function pilotStart(ctx: Context, p: ProjectConfig, params: Params<"pilot.start">, expiresAt: number): Promise<Result<"pilot.start">> {
   const warnings: Warning[] = [];
-  const r = await openPilot(ctx, p, { brief: params.brief }, expiresAt, (w) => warnings.push(w));
+  const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh }, expiresAt, (w) => warnings.push(w));
   return { running: r.running, ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
