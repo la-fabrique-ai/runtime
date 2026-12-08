@@ -31,6 +31,19 @@ test("no answer: unreachable for a read, outcome-unknown for a write", async () 
   const write = await callHost(down(), host, "ticket.cancel", { id: "T-1" });
   assert.equal(write.ok === false && write.error.code, "outcome-unknown");
 });
+// Measured on a VM, its master's sessions exhausted (sshd's MaxSessions): ssh prints the refusal and opens a new
+// connection of its own, where `forge rpc` runs once. Another error of the multiplexer may come after forge rpc
+// started: a write is then never replayed.
+test("a session the shared connection refused is answered over ssh's own new connection; another mux error is not replayed", async () => {
+  const refused = fakeContext({ rules: [{ match: RPC, stdout: '{"v":1,"ok":true,"data":{"protocol":1,"commit":null,"verbs":[]}}\n',
+    stderr: "mux_client_request_session: session request failed: Session open refused by peer\nControlSocket /s already exists, disabling multiplexing\n" }] });
+  assert.deepEqual(await callHost(refused, host, "hello", {}), { ok: true, data: { protocol: 1, commit: null, verbs: [] } });
+  assert.equal(refused.calls.length, 1);
+  const broken = fakeContext({ rules: [{ match: RPC, code: 255, stderr: "mux_client_read_packet: read header failed: Broken pipe\n" }] });
+  const write = await callHost(broken, host, "ticket.retry", { id: "T-1" });
+  assert.equal(write.ok === false && write.error.code, "outcome-unknown");
+  assert.equal(broken.calls.length, 1);
+});
 test("a host without forge rpc is host-outdated", async () => {
   const old = fakeContext({ rules: [{ match: RPC, code: 1, stderr: "Error: unknown command 'rpc'\nUsage: forge …" }] });
   const a = await callHost(old, host, "hello", {});
