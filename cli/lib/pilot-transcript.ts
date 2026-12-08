@@ -1,5 +1,5 @@
 // Executed inside agent-control as aiuser. Keep this reader self-contained: only the projected messages leave it.
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PilotAction, PilotMessage } from "./pilot-conversation.ts";
@@ -97,35 +97,53 @@ function visible(r: any): PilotMessage | undefined {
   return { who: human ? (text.startsWith("[forge] ") ? "forge" : "human") : "pilot", at: r.timestamp, text };
 }
 
+// Where a reading looks project files up: the workspace as written in the journal, and its real place, resolved once.
+interface Workspace { path: string; real?: string | null }
+
 // The path of a project file, relative to the workspace, or nothing: the string must name a place under the workspace
 // in plain segments, and what it leads to on this disk, links followed, must be a regular file under the workspace too.
-// A file not written yet, a directory, a link out, anything unreadable or uncertain gives nothing.
-function projectFile(value: unknown, workspace: string): string | undefined {
-  if (typeof value !== "string" || value.length > 4 * MAX_PATH + workspace.length + 1 || !value.startsWith(workspace + "/")) return;
-  const relative = value.slice(workspace.length + 1);
+// Both are said of one object: the file is opened (never read), and the name its path resolves to must be that very
+// file, by device and inode. A file not written yet, a directory, a link out, anything unreadable or uncertain gives nothing.
+function projectFile(value: unknown, workspace: Workspace): string | undefined {
+  if (typeof value !== "string" || value.length > 4 * MAX_PATH + workspace.path.length + 1 ||
+      !value.startsWith(workspace.path + "/")) return;
+  const relative = value.slice(workspace.path.length + 1);
   if (relative.split("/").some(part => part === "" || part === "." || part === "..") ||
-      /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(relative) || [...relative].length > MAX_PATH) return;
+      /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(relative) || [...relative].length > MAX_PATH) return;
+  let fd: number | undefined;
   try {
-    const target = realpathSync(value);
-    if (!target.startsWith(realpathSync(workspace) + "/") || !statSync(target).isFile()) return;
-  } catch { return; }
+    if (workspace.real === undefined) {
+      try { workspace.real = realpathSync(workspace.path); } catch { workspace.real = null; }
+    }
+    if (workspace.real === null) return;
+    fd = openSync(value, constants.O_RDONLY | constants.O_NONBLOCK);
+    const opened = fstatSync(fd);
+    const real = realpathSync(value);
+    const named = lstatSync(real);
+    if (!opened.isFile() || !real.startsWith(workspace.real + "/") || !named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) return;
+  } catch { return; } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
   return relative;
 }
 
 // The last `room` tool calls of an assistant line, in order: the direct blocks of its content only, never a technical
-// line. Only those kept have their path looked up on disk: a line of thousands of calls costs `room` lookups at most.
-function actionsOf(r: any, workspace: string, room: number): PilotAction[] {
+// line. Those written before the line's first text come `before` it (they follow the message above), the others
+// `after`. Only the calls kept have their path looked up on disk: a line of thousands costs `room` lookups at most.
+function actionsOf(r: any, workspace: Workspace, room: number): { before: PilotAction[]; after: PilotAction[] } {
+  const found = { before: [] as PilotAction[], after: [] as PilotAction[] };
   if (room <= 0 || r.type !== "assistant" || r.rowSource !== undefined || r.toolUseResult !== undefined || r.sourceToolAssistantUUID !== undefined ||
-      !Array.isArray(r.message.content)) return [];
-  const calls = r.message.content.filter((block: any) => block?.type === "tool_use" && typeof block.name === "string");
-  const actions: PilotAction[] = [];
-  for (const block of calls.slice(Math.max(0, calls.length - room))) {
+      !Array.isArray(r.message.content)) return found;
+  const blocks: any[] = r.message.content;
+  const text = blocks.findIndex(block => block?.type === "text" && typeof block.text === "string" && block.text.trim() !== "");
+  const calls = blocks.map((block, at) => ({ block, at })).filter(({ block }) => block?.type === "tool_use" && typeof block.name === "string");
+  for (const { block, at } of calls.slice(Math.max(0, calls.length - room))) {
     const kind = KINDS.get(block.name) ?? "other";
     const field = PATH_FIELDS.get(block.name);
     const path = field !== undefined && block.input && typeof block.input === "object" ? projectFile(block.input[field], workspace) : undefined;
-    actions.push(path === undefined ? { kind } : { kind, path });
+    (text >= 0 && at < text ? found.before : found.after).push((path === undefined ? { kind } : { kind, path }) as PilotAction);
   }
-  return actions;
+  return found;
 }
 
 // The fragment at the start of a cropped window may belong to a larger record.
@@ -161,6 +179,7 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
     // are kept; those before the oldest message read have nothing to follow and are left.
     const turns: { message: PilotMessage; actions: PilotAction[] }[] = [];
     let later: PilotAction[] = [];
+    const project: Workspace = { path: workspace };
     let kept = 0;
     let truncated = false;
     try {
@@ -175,11 +194,11 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
           if (!record) continue;
           const message = visible(record);
           if (message && turns.length === MAX_MESSAGES) { truncated = true; break; }
-          const own = actionsOf(record, workspace, MAX_ACTIONS - kept);
-          kept += own.length;
-          if (!message) { later.push(...own.reverse()); continue; }
-          turns.push({ message, actions: [...own, ...later.reverse()] }); // a line's own calls come after its text
-          later = [];
+          const own = actionsOf(record, project, MAX_ACTIONS - kept);
+          kept += own.before.length + own.after.length;
+          if (!message) { later.push(...own.after.reverse(), ...own.before.reverse()); continue; }
+          turns.push({ message, actions: [...own.after, ...later.reverse()] });
+          later = own.before.reverse(); // written before this line's text: they follow the message above
         }
       } finally { closeSync(fd); }
     } catch (error) {

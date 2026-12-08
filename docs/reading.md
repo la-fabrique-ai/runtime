@@ -114,7 +114,8 @@ to 4,096 Unicode code points including the final ellipsis when shortened.
 
 The optional `actions` field says what the Pilot did with its tools. It has one
 group per message, in the same order: the tool calls that follow that message,
-up to the next one, in the journal's order. Each action has a `kind` from a
+up to the next one, in the journal's order. A call the Pilot made before the
+text of the same journal line follows the message above. Each action has a `kind` from a
 closed list (`read`, `write`, `command`, `search`, `agent`, `web`, `other`).
 A `read` or a `write` also has a `path` when its file exists in the workspace:
 the path relative to the workspace, at most 200 Unicode code points. Nothing
@@ -133,7 +134,8 @@ workspace. A file not written yet, a directory, a link that leaves the
 workspace or an unreadable path gives the kind alone. It keeps the 200 most
 recent actions of a reading, and leaves those older than the oldest message
 returned. The host and the laptop check each action again. A reading whose
-actions do not fit this description is passed on without the field. So is a
+actions do not fit this description, or carry any other key, is passed on
+without the field. So is a
 reading from an older host, which does not send it.
 
 An explicit missing terminal returns `session: "none"`, `accepts: false` and

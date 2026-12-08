@@ -6,12 +6,13 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\
 /** A path as the control publishes one: relative, plain segments, no control or format character, bounded. */
 function actionPath(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 4 * MAX_ACTION_PATH && [...value].length <= MAX_ACTION_PATH &&
-    !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) && value.split("/").every(part => part !== "" && part !== "." && part !== "..");
+    !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value) && value.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
 
 /**
- * The actions of a reading, projected again to the fields allowed: one group per message, MAX_ACTIONS in all, a path
- * for a read or a write only. Undefined when anything else is there: the reading then goes without actions.
+ * The actions of a reading, checked again: one group per message, MAX_ACTIONS in all, each action a kind and, for a
+ * read or a write only, a path, with no other key. Undefined when anything else is there: the reading then goes
+ * without actions.
  */
 export function pilotActions(value: unknown, messages: number): PilotAction[][] | undefined {
   if (!Array.isArray(value) || value.length !== messages) return;
@@ -21,8 +22,9 @@ export function pilotActions(value: unknown, messages: number): PilotAction[][] 
     if (!Array.isArray(group)) return;
     const actions: PilotAction[] = [];
     for (const action of group) {
-      if (++total > MAX_ACTIONS || !action || typeof action !== "object" || !ACTION_KINDS.includes(action.kind)) return;
-      if (action.path === undefined) actions.push({ kind: action.kind });
+      if (++total > MAX_ACTIONS || !action || typeof action !== "object" || !ACTION_KINDS.includes(action.kind) ||
+        Object.keys(action).some(key => key !== "kind" && key !== "path")) return;
+      if (!("path" in action)) actions.push({ kind: action.kind });
       else if ((action.kind === "read" || action.kind === "write") && actionPath(action.path)) actions.push({ kind: action.kind, path: action.path });
       else return;
     }

@@ -154,14 +154,21 @@ test("the Pilot reader gives each message the kinds of the tool calls that follo
   assert.ok(capped.actions![0]!.every(action => action.kind === "command"));
   // One line of thousands of calls: the 200 last are kept, and only those are looked up on disk.
   write([typed("a"), row("assistant", [use("MultiEdit", { file_path: w("src/a.js") }), ...Array.from({ length: 5000 }, () => use("Read", { file_path: w("src/a.js") }))])]);
-  const stat = fs.statSync;
+  const resolve = fs.realpathSync;
   let lookups = 0;
-  const counter = t.mock.method(fs, "statSync", (...args: Parameters<typeof stat>) => { lookups++; return stat(...args); });
+  const counter = t.mock.method(fs, "realpathSync", (...args: Parameters<typeof resolve>) => { lookups++; return resolve(...args); });
   syncBuiltinESMExports();
   try {
     assert.equal(read().actions![0]!.length, 200);
-    assert.ok(lookups <= 200, String(lookups));
+    assert.equal(lookups, 201); // the 200 calls kept, and the workspace once
   } finally { counter.mock.restore(); syncBuiltinESMExports(); }
+  // A call written before a line's first text follows the message above; with none above, it is left.
+  write([row("assistant", [use("Glob", {}), { type: "text", text: "Un" }, use("Bash", {})]), typed("Avant"),
+    row("assistant", [use("Grep", {}), { type: "text", text: "Après" }, use("Read", { file_path: w("src/a.js") })])]);
+  assert.deepEqual(read().actions, [[{ kind: "command" }], [{ kind: "search" }], [{ kind: "read", path: "src/a.js" }]]);
+  // A path that is not well-formed Unicode gives the kind alone.
+  write([typed("a"), row("assistant", [use("Read", { file_path: w("src/a\ud800.js") })])]);
+  assert.deepEqual(read().actions, [[{ kind: "read" }]]);
   write([typed("a"), row("assistant", [use("MultiEdit", { file_path: w("src/a.js") })])]);
   assert.deepEqual(read().actions, [[{ kind: "write", path: "src/a.js" }]]);
 });
@@ -172,11 +179,12 @@ test("a reading's actions cross to the laptop only as kinds and plain relative p
     messages: [{ who: "human", at, text: "a" }, { who: "pilot", at, text: "b" }] };
   const plain = pilotConversation(base)!;
   assert.equal("actions" in plain, false); // a host that does not send them
-  const good = [[{ kind: "read", path: "src/a.js", at, name: "Read", extra: 1 }, { kind: "command" }], []];
-  assert.deepEqual(pilotConversation({ ...base, actions: good })!.actions, [[{ kind: "read", path: "src/a.js" }, { kind: "command" }], []]);
+  const good = [[{ kind: "read", path: "src/a.js" }, { kind: "command" }, { kind: "write" }], []];
+  assert.deepEqual(pilotConversation({ ...base, actions: good })!.actions, good);
   // Anything else: the messages stay readable, the actions are dropped whole.
   for (const actions of [
-    [[{ kind: "command", path: "src/a.js" }], []], [[{ kind: "shell" }], []], [[{ kind: "read", path: "/etc/passwd" }], []],
+    [[{ kind: "command", path: "src/a.js" }], []], [[{ kind: "shell" }], []], [[{ kind: "read", path: "src/a.js", at }], []],
+    [[{ kind: "command", name: "Bash" }], []], [[{ kind: "read", path: undefined }], []], [[{ kind: "read", path: "a\ud800b" }], []], [[{ kind: "read", path: "/etc/passwd" }], []],
     [[{ kind: "read", path: "../a" }], []], [[{ kind: "read", path: "a/./b" }], []], [[{ kind: "read", path: "a//b" }], []],
     [[{ kind: "read", path: "a\nb" }], []], [[{ kind: "read", path: "a‮b" }], []], [[{ kind: "read", path: "d".repeat(201) }], []],
     [[{ kind: "read", path: "" }], []], [[{ kind: "read", path: 7 }], []], [[null], []], [{}, []], [[]], [[], [], []], "x",
@@ -196,8 +204,8 @@ test("the host passes the reader's actions on, projected again, and drops them w
   const messages = [{ who: "human", at: "2026-01-02T03:04:05.000Z", text: "Bonjour" }];
   const live = { state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } };
   for (const [actions, passed] of [
-    [[[{ kind: "read", path: "src/a.js", name: "Read" }, { kind: "command" }]], [[{ kind: "read", path: "src/a.js" }, { kind: "command" }]]],
-    [[[{ kind: "command", path: "SECRET" }]], undefined], [[[{ kind: "read", path: "/etc/SECRET" }]], undefined], [undefined, undefined],
+    [[[{ kind: "read", path: "src/a.js" }, { kind: "command" }]], [[{ kind: "read", path: "src/a.js" }, { kind: "command" }]]],
+    [[[{ kind: "read", path: "src/a.js", name: "SECRET" }]], undefined], [[[{ kind: "command", path: "SECRET" }]], undefined], [[[{ kind: "read", path: "/etc/SECRET" }]], undefined], [undefined, undefined],
   ] as const) {
     const incus = FakeIncus.withRuntime();
     incus.addInstance("agent-forge", "agent-control", { status: "Running" });

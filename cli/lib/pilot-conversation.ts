@@ -16,7 +16,7 @@ export interface PilotMessage { who: "human" | "pilot" | "forge"; at: string; te
  * result, nor its time.
  */
 export const ACTION_KINDS = ["read", "write", "command", "search", "agent", "web", "other"] as const;
-export interface PilotAction { kind: typeof ACTION_KINDS[number]; path?: string }
+export type PilotAction = { kind: "read" | "write"; path?: string } | { kind: Exclude<typeof ACTION_KINDS[number], "read" | "write"> };
 export const MAX_ACTIONS = 200;
 export const MAX_ACTION_PATH = 200;
 /** `actions`, when present, has one group per message: the actions that follow it, in the journal's order. */
