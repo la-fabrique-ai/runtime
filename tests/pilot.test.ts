@@ -2,7 +2,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { rpcRefuses } from "./lib/fake-rpc.ts";
+import { requests, rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../cli/lib/context.ts";
@@ -176,7 +176,7 @@ test("an existing Pilot whose send lost its acknowledgement reports an unknown o
   assert.equal(ctx.calls.filter(c => c.includes("send")).length, 1);
 }));
 
-test("pilot send rejects an invisible prompt and forwards chat input over SSH on stdin", withProject(async () => {
+test("pilot send rejects an invisible prompt and types chat input", withProject(async () => {
   const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const ctx = setup([state("done"), { match: " hc send --json t7", stdout: '{"turn":2}' }]);
@@ -187,9 +187,28 @@ test("pilot send rejects an invisible prompt and forwards chat input over SSH on
   const text = "use the <Button> component";
   assert.equal(await cmdPilotSend(ctx, "host", undefined, text), 0);
   assert.equal(ctx.calls.at(-1)?.at(-1), text);
-  assert.equal(await cmdPilotSend(ctx, "laptop", "forge-local", text), 0);
-  assert.ok(ctx.calls.at(-1)?.at(-1)?.endsWith("'forge' 'pilot' 'send'"));
-  assert.equal(ctx.execOptions.at(-1)?.input, text);
+}));
+
+// Step 3 of forge rpc: from the laptop, pilot.send within its budget (300 s); at the limit, one sentence
+// says whether the message left, did not, or is unknown, by the code the host or the client gave.
+test("from the laptop, pilot send is pilot.send, and says whether the message left, did not, or is unknown", withProject(async () => {
+  const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
+  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
+  const sent = setup([rpcAnswers("pilot.send", { warnings: [] })]);
+  assert.equal(await cmdPilotSend(sent, "laptop", "forge-local", "texte", conversation), 0);
+  assert.deepEqual(requests(sent)[0], { v: 1, verb: "pilot.send", params: { text: "texte", conversation } });
+  assert.deepEqual(sent.out_lines, ["The message was sent to the Pilot."]);
+  for (const [rule, exit, said] of [
+    [rpcRefuses("pilot.send", "pilot-send-timeout", "the console deadline expired"), 1, /^The message was not sent/],
+    [rpcRefuses("pilot.send", "pilot-send-unconfirmed", "Message delivery unconfirmed."), 2, /^Whether the message reached the Pilot is unknown/],
+    [rpcFails("pilot.send", 124), 2, /^Whether the message reached the Pilot is unknown/],
+    [rpcRefuses("pilot.send", "pilot-session-blocked", "the Pilot's terminal waits on a dialog"), 1, /^pilot_session_blocked: /],
+  ] as const) {
+    const ctx = setup([rule]);
+    assert.equal(await cmdPilotSend(ctx, "laptop", "forge-local", "texte"), exit);
+    assert.match(ctx.err_lines.join("\n"), said);
+    assert.deepEqual(ctx.out_lines, []);
+  }
 }));
 
 test("pilot send identifies the refused input before either host access or delivery", withProject(async () => {
@@ -214,23 +233,13 @@ test("pilot send identifies the refused input before either host access or deliv
   assert.equal(ok.calls.at(-1)?.at(-1), text);
 }));
 
-test("pilot send names the session refusal and relays only a recognised host reason", withProject(async () => {
+test("pilot send names the session refusal", withProject(async () => {
   const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
   for (const [status, code] of [["none", "pilot_session_absent"], ["exited", "pilot_session_absent"], ["blocked", "pilot_session_blocked"], ["unknown", "pilot_session_unavailable"]]) {
     const ctx = setup([state(status)]);
     assert.equal(await cmdPilotSend(ctx, "host", undefined, "Bonjour"), 1);
     assert.ok(ctx.err_lines[0]?.startsWith(code + ":"), String(ctx.err_lines));
     assert.ok(!ctx.calls.some(argv => argv.includes("send")));
-  }
-  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
-  for (const [remote, expected] of [["pilot_session_blocked: private detail", "pilot_session_blocked:"],
-    ["Error: pilot_message_markup: private detail", "pilot_message_markup:"],
-    ["SSH banner\nError: pilot_message_command: private detail\n", "pilot_message_command:"],
-    ["pilot_message_command: banner\nunknown failure", "The host refused"], ["old host private detail", "The host refused"]]) {
-    const ctx = setup([{ match: "'forge' 'pilot' 'send'", code: 1, stderr: remote }]);
-    assert.equal(await cmdPilotSend(ctx, "laptop", "forge-local", "Bonjour"), 1);
-    assert.ok(ctx.err_lines[0]?.startsWith(expected), String(ctx.err_lines));
-    assert.doesNotMatch(ctx.err_lines.join(" "), /private/);
   }
 }));
 
@@ -402,24 +411,6 @@ test("a fresh Pilot cannot replace the recipient while hc holds a checked send b
   assert.equal(await ensurePilot(fresh, { fresh: true }), "started");
 });
 
-test("SSH forwards the UUID and never retries a refused option or confirms unexpected stdout", withProject(async () => {
-  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
-  for (const [result, exit, reason] of [
-    [{ code: 1, stderr: "SSH banner\nError: Unknown option '--conversation'" }, 1, /^pilot_conversation_unavailable:/],
-    [{ code: 1, stderr: "Error: pilot_conversation_changed: private detail" }, 1, /^pilot_conversation_changed:/],
-    [{ code: 0, stdout: "unexpected" }, 2, /unconfirmed/i],
-    [{ code: 0 }, 0, undefined],
-  ] as const) {
-    const ctx = setup([{ match: "'forge' 'pilot' 'send'", ...result }]);
-    assert.equal(await cmdPilotSend(ctx, "laptop", "forge-local", "texte", conversation), exit);
-    assert.deepEqual(ctx.out_lines, []);
-    if (reason) assert.match(ctx.err_lines[0]!, reason);
-    assert.deepEqual(ctx.calls.filter(argv => argv[0] === "ssh").map(argv => argv.at(-1)),
-      ["'forge' 'pilot' 'send' '--conversation' '" + conversation + "'"]);
-    assert.equal(ctx.execOptions.at(-1)?.input, "texte");
-  }
-}));
-
 test("forge accepts the conversation option only on pilot send and rejects a malformed UUID before delivery", () => {
   for (const [args, diagnostic] of [
     [["pilot", "send", "--conversation", ""], /pilot_conversation_invalid:/],
@@ -514,25 +505,13 @@ test("an expired budget after hc explicitly refused a starting terminal never su
   assert.equal(existsSync(join(apiDataDir(), "pilot.lock")), false);
 });
 
-test("SSH carries the engine deadline and a late host refuses before touching the terminal", withProject(async () => {
+test("a late host refuses a send before touching the terminal", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const previous = process.env.FORGE_PILOT_DEADLINE_MS;
   try {
     const end = String(Number(process.hrtime.bigint() / 1_000_000n) + 60_000);
     const boot = randomUUID();
     process.env.FORGE_PILOT_DEADLINE_MS = end;
-    const laptop = setup([
-      { match: "/proc/uptime", stdout: `${boot}\n17.00 2.00\n` },
-      { match: "'forge' 'pilot' 'send'", code: 1, stderr: "pilot_busy: private" },
-    ]);
-    assert.equal(await cmdPilotSend(laptop, "laptop", "forge-local", "texte", conversation), 1);
-    const command = laptop.calls.at(-1)?.at(-1) ?? "";
-    assert.ok(command.includes(`'FORGE_PILOT_BOOT_ID=${boot}'`), command);
-    assert.ok(command.endsWith("'--bounded-pilot'"), command);
-    const remoteEnd = Number(/'FORGE_PILOT_DEADLINE_MS=(\d+)'/.exec(command)?.[1]);
-    assert.ok(remoteEnd > 17_000 && remoteEnd <= 77_000, command);
-    assert.match(laptop.err_lines[0]!, /^pilot_busy:/);
-    assert.doesNotMatch(laptop.err_lines[0]!, /private/);
     process.env.FORGE_PILOT_DEADLINE_MS = "0";
     const host = setup([state("idle"), SENT]);
     assert.equal(await cmdPilotSend(host, "host", undefined, "texte", conversation), 1);
@@ -737,11 +716,11 @@ test("a legacy Pilot lock with a live PID gives the operator a path and a proces
   assert.equal(readFileSync(join(lock, "owner"), "utf8"), owner);
 });
 
-test("a failed clock probe exits 2 before a second SSH command on send and fresh", withProject(async () => {
+test("a failed clock probe exits 2 before a second SSH command on fresh", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const calls = join(dataHome, "calls");
   writeFileSync(join(dataHome, "ssh"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit "$PROBE_EXIT"\n', { mode: 0o700 });
-  for (const [args, probeExit] of [[["send"], "255"], [["T-3", "--fresh"], "1"], [["send"], "0"]] as const) {
+  for (const [args, probeExit] of [[["T-3", "--fresh"], "1"]] as const) {
     writeFileSync(calls, "");
     const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge.ts"), "pilot", ...args, "--bounded-pilot", "--host", "forge-local"], {
       encoding: "utf8", input: "Bonjour", env: { ...process.env, FORGE_SIDE: "laptop", PATH: dataHome + ":" + process.env.PATH,
@@ -756,25 +735,6 @@ test("a failed clock probe exits 2 before a second SSH command on send and fresh
   }
 }));
 
-test("the laptop relays only a confirmed pre-action probe failure from the host", withProject(async () => {
-  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
-  const prior = process.env.FORGE_PILOT_DEADLINE_MS;
-  process.env.FORGE_PILOT_DEADLINE_MS = String(Number(process.hrtime.bigint() / 1_000_000n) + 60_000);
-  try {
-    for (const [stdout, exit, expected] of [["", 2, /^pilot_host_unreachable:/], ["partial", 2, /unconfirmed/i], ["", 255, /unconfirmed/i]] as const) {
-      const ctx = setup([{ match: "/proc/uptime", stdout: `${randomUUID()}\n17.00 2.00\n` },
-        { match: "'forge' 'pilot' 'send'", stdout, code: exit, stderr: "Error: pilot_host_unreachable: private" }]);
-      assert.equal(await cmdPilotSend(ctx, "laptop", "forge-local", "texte", conversation), 2);
-      assert.match(ctx.err_lines[0]!, expected);
-      assert.doesNotMatch(ctx.err_lines[0]!, /private/);
-      assert.equal(ctx.calls.length, 2);
-    }
-  } finally {
-    if (prior === undefined) delete process.env.FORGE_PILOT_DEADLINE_MS;
-    else process.env.FORGE_PILOT_DEADLINE_MS = prior;
-  }
-}));
-
 test("an implicit restart reports the historical busy message if another command owns the lock", async () => {
   const lock = join(apiDataDir(), "pilot.lock");
   const ctx = setup([state("none")]);
@@ -785,12 +745,12 @@ test("an implicit restart reports the historical busy message if another command
   }, { path: lock });
 });
 
-test("a silent clock probe killed by the real deadline reports an unreachable host for send and fresh", withProject(async () => {
+test("a silent clock probe killed by the real deadline reports an unreachable host for fresh", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const prior = process.env.FORGE_PILOT_DEADLINE_MS;
   const { HostUnreachable } = await import("../cli/lib/laptop/remote.ts");
   try {
-    for (const action of ["send", "fresh"]) {
+    for (const action of ["fresh"]) {
       const ctx = setup([]), real = createContext();
       let probes = 0;
       ctx.exec = (argv, opts) => {
@@ -799,8 +759,7 @@ test("a silent clock probe killed by the real deadline reports an unreachable ho
         return real.exec([process.execPath, "-e", "setInterval(() => {}, 60000)"], opts);
       };
       process.env.FORGE_PILOT_DEADLINE_MS = String(Number(process.hrtime.bigint() / 1_000_000n) + 150);
-      const run = action === "send" ? cmdPilotSend(ctx, "laptop", "forge-local", "texte", conversation)
-        : cmdPilotLaptop(ctx, ["T-3"], { host: "forge-local", fresh: true });
+      const run = cmdPilotLaptop(ctx, ["T-3"], { host: "forge-local", fresh: true });
       await assert.rejects(run, (error: Error) => error instanceof HostUnreachable && error.message.startsWith("pilot_host_unreachable:"));
       assert.equal(probes, 1);
       assert.deepEqual(ctx.attachCalls, []);

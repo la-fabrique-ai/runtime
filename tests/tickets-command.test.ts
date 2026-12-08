@@ -11,7 +11,7 @@ import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
 import { laptopPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { RPC, rpcFails, rpcRefuses, requests } from "./lib/fake-rpc.ts";
+import { RPC, requests, rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -31,34 +31,22 @@ const host: LaptopHost = {
   adminKey: "/keys/admin", exposure: "public", done: [],
 };
 const counts = { ready: 0, inDev: 0, done: 1, cancelled: 0 };
-test("Pilot messages request JSON without forwarding the agent and preserve the reading exit codes", async () => {
-  const reply = { version: 1, session: "blocked", accepts: false, truncated: false, messages: [{ who: "pilot", at: "2026-01-02T03:04:05Z", text: "A question" }] };
-  const match = "'forge' 'pilot' 'messages' '--typed-only' '--checked-send' '--json'";
-  const live = fakeContext({ rules: [{ match, stdout: JSON.stringify(reply) }] });
+// Step 3 of forge rpc: pilot.messages; --json prints the answer line, as forge call.
+test("Pilot messages read pilot.messages without forwarding the agent; --json is the answer line, a refusal its code", async () => {
+  const data = { session: "blocked", accepts: false, truncated: false, messages: [{ who: "pilot", at: "2026-01-02T03:04:05Z", text: "A question" }] };
+  const live = fakeContext({ rules: [rpcAnswers("pilot.messages", data)] });
   assert.equal(await laptopPilotMessages(live, host.name, true), 0);
-  assert.deepEqual(live.out_lines.map(line => JSON.parse(line)), [reply]);
+  assert.deepEqual(live.out_lines.map((l) => JSON.parse(l)), [{ v: 1, ok: true, data }]);
   assert.ok(live.calls[0]?.includes("ForwardAgent=no"));
-  const old = fakeContext({ rules: [{ match, code: 1, stderr: "Error: --json only goes with team, tickets, ticket, briefs show and sync: forge team status --json, forge tickets --json" }] });
-  assert.equal(await laptopPilotMessages(old, host.name, true), 1);
-  assert.match(old.err_lines.join(" "), /pilot_messages_unavailable/);
-  const legacy = fakeContext({ rules: [{ match, code: 1, stderr: "Error: Unknown option '--typed-only'." }] });
-  assert.equal(await laptopPilotMessages(legacy, host.name, true), 1);
-  assert.match(legacy.err_lines.join(" "), /pilot_messages_unavailable/);
-  assert.deepEqual(legacy.out_lines, []);
-  const previous = fakeContext({ rules: [
-    { match, code: 1, stderr: "Error: Unknown option '--checked-send'." },
-    { match: "'--typed-only'", stdout: JSON.stringify({ ...reply, session: "working", accepts: true }) },
-  ] });
-  assert.equal(await laptopPilotMessages(previous, host.name, true), 1);
-  assert.match(previous.err_lines.join(" "), /pilot_messages_unavailable/);
-  assert.deepEqual(previous.out_lines, []);
-  const unverifiable = fakeContext({ rules: [{ match, code: 2, stderr: "SSH banner\npilot_session_unverified: private detail\n" }] });
-  assert.equal(await laptopPilotMessages(unverifiable, host.name, true), 2);
-  assert.match(unverifiable.err_lines.join(" "), /^pilot_session_unverified:/);
-  assert.doesNotMatch(unverifiable.err_lines.join(" "), /banner|private/);
-  const down = fakeContext({ rules: [{ match, code: 255, stderr: "pilot_session_unverified: connection closed" }] });
-  assert.equal(await laptopPilotMessages(down, host.name, true), 2);
-  assert.doesNotMatch(down.err_lines.join(" "), /^pilot_session_unverified:/);
+  assert.deepEqual(requests(live)[0], { v: 1, verb: "pilot.messages", params: {} });
+  const shown = fakeContext({ rules: [rpcAnswers("pilot.messages", data)] });
+  assert.equal(await laptopPilotMessages(shown, host.name, false), 0);
+  assert.deepEqual(shown.out_lines, ["Pilot: blocked", "2026-01-02T03:04:05Z  pilot: A question"]);
+  const unverified = fakeContext({ rules: [rpcRefuses("pilot.messages", "pilot-session-unverified", "the Pilot session could not be verified")] });
+  assert.equal(await runWithDiagnostic(unverified, true, (c) => laptopPilotMessages(c, host.name, true)), 1);
+  assert.equal(JSON.parse(unverified.out_lines[0]!).error.code, "pilot-session-unverified");
+  const down = fakeContext({ rules: [rpcFails("pilot.messages", 255, "Connection refused")] });
+  assert.equal(await runWithDiagnostic(down, false, (c) => laptopPilotMessages(c, host.name, false)), 2);
   assert.deepEqual(down.out_lines, []);
 });
 // What the host's handler gives (the data of the protocol's answer).
@@ -344,27 +332,3 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
   await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", }), /not a ticket/);
 });
 
-test("Pilot messages recognize both structured host diagnostics across SSH", async () => {
-  for (const [code, category, message, expected] of [
-    [1, "usage", "Unknown option '--typed-only'.", "pilot_messages_unavailable:"],
-    [2, "unreachable", "pilot_session_unverified: private detail", "pilot_session_unverified:"],
-  ] as const) {
-    const stderr = "SSH banner\n" + JSON.stringify({ version: 1, error: { code: category, message } });
-    const ctx = fakeContext({ rules: [{ match: "'pilot' 'messages'", code, stderr }] });
-    assert.equal(await laptopPilotMessages(ctx, host.name, true), code);
-    assert.equal(ctx.err_lines.length, 1);
-    assert.ok(ctx.err_lines[0].startsWith(expected), ctx.err_lines[0]);
-    assert.doesNotMatch(ctx.err_lines[0], /private|banner/);
-    assert.deepEqual(ctx.out_lines, []);
-    assert.equal(ctx.calls.length, 1);
-  }
-});
-
-test("Pilot messages report the host's unsupported reply version to the JSON caller", async () => {
-  const ctx = fakeContext({ rules: [{ match: "'pilot' 'messages'", stdout: '{"version":2}' }] });
-  const code = await runWithDiagnostic(ctx, true, c => laptopPilotMessages(c, host.name, true));
-  assert.equal(code, 1);
-  const { error } = JSON.parse(ctx.err_lines.at(-1)!);
-  assert.deepEqual([error.code, error.expected, error.received], ["version-mismatch", 1, 2]);
-  assert.deepEqual(ctx.out_lines, []);
-});

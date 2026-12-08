@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
 import { cmdRetry } from "../cli/lib/commands/retry.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext } from "./lib/fake-context.ts";
+import { requests, rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -28,14 +30,16 @@ const host: LaptopHost = {
 };
 
 test("forge retry asks the host to forget the ticket's waits, and says whether one was waiting", async () => {
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'retry' 'T-2'", stdout: '{"cleared":1}\n' }] });
+  const retried = (id: string, cleared: number) => rpcAnswers("ticket.retry", { ticket: id, already: cleared === 0, phase: null, wake: false, pilot: null, cleared, warnings: [] });
+  const ctx = fakeContext({ rules: [retried("T-2", 1)] });
   assert.equal(await cmdRetry(ctx, "T-2", { host: "forge-local" }), 0);
   assert.deepEqual(ctx.out_lines, ["T-2: the orchestrator tries again at its next turn."]);
-  const none = fakeContext({ rules: [{ match: "'forge' 'team' 'retry' 'T-3'", stdout: '{"cleared":0}\n' }] });
+  assert.deepEqual(requests(ctx)[0], { v: 1, verb: "ticket.retry", params: { id: "T-2" } });
+  const none = fakeContext({ rules: [retried("T-3", 0)] });
   assert.equal(await cmdRetry(none, "T-3", { host: "forge-local" }), 0);
   assert.deepEqual(none.out_lines, ["T-3: nothing was waiting."]);
-  const down = fakeContext({ rules: [{ match: "'forge' 'team' 'retry'", code: 255, stderr: "ssh: connect to host: Connection refused" }] });
-  assert.equal(await cmdRetry(down, "T-2", { host: "forge-local" }), 2);
+  const down = fakeContext({ rules: [rpcFails("ticket.retry", 255, "ssh: connect to host: Connection refused")] });
+  assert.equal(await runWithDiagnostic(down, false, (c) => cmdRetry(c, "T-2", { host: "forge-local" })), 2);
   assert.deepEqual(down.out_lines, []);
 });
 
