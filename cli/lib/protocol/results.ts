@@ -2,6 +2,7 @@
 // l'hôte écrivent aujourd'hui, sans `version`. Jamais strict : un client ignore un
 // champ qu'il ne connaît pas, et ces schémas le gardent (looseObject).
 import { z } from "zod";
+import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../agent.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -74,3 +75,15 @@ export const agentsResult = z.looseObject({
 export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
 export const pilotOpenResult = z.looseObject({ warnings });
+
+// Ce que rend agents.read (forge agents l'affiche ; l'hôte le compose, agent-settings.ts).
+export type AgentsRead = {
+  version: 1;
+  settings: AgentSettings;
+  // Les connexions que l'hôte a : un outil sans la sienne ne peut pas tourner.
+  credentials: Record<AgentKind, boolean>;
+  // Le profil de la session de chaque container, quand il en a lancé une.
+  running: Record<string, AgentProfile>;
+  // Avec `models` : les modèles proposés (une saisie libre reste possible).
+  models?: Record<AgentKind, { name: string; efforts: Effort[] }[]>;
+};

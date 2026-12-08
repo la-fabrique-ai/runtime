@@ -6,6 +6,7 @@ import { closeSync, constants, createReadStream, existsSync, mkdtempSync, openSy
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ForgeError, mustSucceed } from "../context.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../agent.ts";
 import type { Context } from "../context.ts";
 import { adminAttach, adminExec, answered, HostUnreachable, remoteAttach, remoteExec as rawRemoteExec } from "./remote.ts";
 
@@ -56,7 +57,6 @@ export async function ensureGitIdentity(ctx: Context, host: LaptopHost): Promise
 // A host's Claude credential (spec §5.3, DX 5 decision 20): a `claude setup-token` token,
 // one year, model requests only, revocable in claude.ai (Settings > Claude
 // Code). Relative to the forge user's home; the agent's launcher reads it.
-export const CLAUDE_TOKEN_FILE = ".config/agent-forge/claude-token";
 const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 
 // Got by `claude setup-token`, run here by forge (it signs in through the
@@ -103,7 +103,6 @@ export async function storeClaudeToken(
 // (a ChatGPT sign-in, or an API key through `codex login --with-api-key`),
 // copied to the host through ssh's stdin, then into each container that runs
 // Codex. Relative to the forge user's home.
-export const CODEX_AUTH_FILE = ".config/agent-forge/codex-auth.json";
 
 export function localCodexAuthPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
@@ -121,7 +120,6 @@ export async function storeCodexAuth(ctx: Context, host: LaptopHost, path = loca
 // machine (one entry per provider: an API key, or OAuth tokens), copied to the
 // host, then into each container that runs OpenCode. Relative to the forge
 // user's home.
-export const OPENCODE_AUTH_FILE = ".config/agent-forge/opencode-auth.json";
 
 // OpenCode keeps it in its data folder: $XDG_DATA_HOME/opencode, else
 // ~/.local/share/opencode, on macOS too.

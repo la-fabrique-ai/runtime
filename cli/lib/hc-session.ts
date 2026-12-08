@@ -4,7 +4,8 @@
 import type { Context, ExecResult } from "./context.ts";
 import { ForgeError, inTime, mustSucceed } from "./context.ts";
 import { configSet, execAsAgentArgv, incus, writeAsAgent } from "./incus.ts";
-import { profileArgs, type AgentProfile } from "./agent-settings.ts";
+import { profileArgs } from "./agent-settings.ts";
+import type { AgentProfile } from "./agent.ts";
 
 // Le profil de la session qui tourne (outil, modèle, effort), en JSON.
 export const AGENT_PROFILE_KEY = "user.forge.agent";

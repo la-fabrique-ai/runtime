@@ -13,7 +13,7 @@ import { ForgeError, mustSucceed } from "../context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../containers.ts";
 import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus.ts";
 import { HOST_GIT_CWD } from "../mirror.ts";
-import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../laptop/host-steps.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../agent.ts";
 import type { AgentKind } from "../agent.ts";
 import { PROFILE } from "../objects.ts";
 import { forgeHome, workspacesDir } from "../paths.ts";
