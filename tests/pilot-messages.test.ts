@@ -103,6 +103,16 @@ test("the Pilot reader gives each message the kinds of the tool calls that follo
   const w = (path: string) => join(workspace, path);
   const file = join(project, sid + ".jsonl");
   const write = (rows: object[]) => writeFileSync(file, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+  // No /proc on the machine that runs the tests: what the kernel says of an open file is played by its real path.
+  const paths = new Map<number, string>();
+  const open = fs.openSync, link = fs.readlinkSync;
+  t.mock.method(fs, "openSync", (...args: Parameters<typeof open>) => { const fd = open(...args); paths.set(fd, String(args[0])); return fd; });
+  t.mock.method(fs, "readlinkSync", (...args: Parameters<typeof link>) => {
+    const fd = /\/self\/fd\/(\d+)$/.exec(String(args[0]));
+    return fd ? fs.realpathSync(paths.get(Number(fd[1]))!) : link(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const read = () => readPilotTranscript(21, home, proc, workspace);
   write([
     row("assistant", [use("Read", { file_path: w("src/a.js") })]), // before the first message: nothing to follow
@@ -160,13 +170,14 @@ test("the Pilot reader gives each message the kinds of the tool calls that follo
   syncBuiltinESMExports();
   try {
     assert.equal(read().actions![0]!.length, 200);
-    assert.equal(lookups, 201); // the 200 calls kept, and the workspace once
+    assert.equal(lookups, 1 + 200); // the workspace once; then the test's own stand-in for /proc, once per call kept
   } finally { counter.mock.restore(); syncBuiltinESMExports(); }
   // A call written before a line's first text follows the message above; with none above, it is left.
   write([row("assistant", [use("Glob", {}), { type: "text", text: "Un" }, use("Bash", {})]), typed("Avant"),
     row("assistant", [use("Grep", {}), { type: "text", text: "Après" }, use("Read", { file_path: w("src/a.js") })])]);
   assert.deepEqual(read().actions, [[{ kind: "command" }], [{ kind: "search" }], [{ kind: "read", path: "src/a.js" }]]);
   // A path that is not well-formed Unicode gives the kind alone.
+  writeFileSync(join(workspace, "src/a\ufffd.js"), ""); // what the disk would be asked for
   write([typed("a"), row("assistant", [use("Read", { file_path: w("src/a\ud800.js") })])]);
   assert.deepEqual(read().actions, [[{ kind: "read" }]]);
   write([typed("a"), row("assistant", [use("MultiEdit", { file_path: w("src/a.js") })])]);

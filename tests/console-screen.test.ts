@@ -22,8 +22,9 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, actionsSummary, activity, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, actionsSummary, activity, mergeActions, ...rest } = await import(screen) as {
   actionLabel: (action: { kind: string; path?: string }) => string;
+  mergeActions: (before: Map<string, { kind: string }[]>, keys: string[], actions: { kind: string }[][] | undefined) => { groups: { kind: string }[][] | undefined; kept: Map<string, { kind: string }[]> };
   actionsSummary: (actions: { kind: string; path?: string }[]) => string;
   activity: (session: string | undefined, messages: number, actions: { kind: string; path?: string }[][] | undefined) => { last: { kind: string; path?: string }; count: number } | null;
   backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number, truncated?: boolean) => { first: string; count: number; away: number } | null;
@@ -715,6 +716,19 @@ test("what Pilot did with its tools is one entry under the message it follows; w
   assert.equal(actionLabel({ kind: "read", path: "src/a.js" }), "Lit");
   // No actions at all: the thread is as before.
   assert.deepEqual(threadEntries(shown, false, 0, null, { actions: undefined, session: "done", read: 3 }).filter((entry) => entry.kind === "actions"), []);
+});
+
+test("a group of actions shown under a message stays there when forge no longer sends it", () => {
+  const c = { kind: "command" }, r = { kind: "read" };
+  const first = mergeActions(new Map(), ["a", "b"], [[c], [r, r]]);
+  assert.deepEqual(first.groups, [[c], [r, r]]);
+  // The window of 200 slid: the old group is gone from the reading, the live one grew.
+  const next = mergeActions(first.kept, ["a", "b"], [[], [r, r, c]]);
+  assert.deepEqual(next.groups, [[c], [r, r, c]]);
+  // A message that left the reading takes its group with it; a host without actions shows none.
+  assert.deepEqual([...mergeActions(next.kept, ["b", "d"], [[r], []]).kept.keys()], ["b"]);
+  assert.equal(mergeActions(new Map(), ["a"], undefined).groups, undefined);
+  assert.deepEqual(mergeActions(first.kept, ["a", "b"], undefined).groups, [[c], [r, r]]);
 });
 
 test("back after an absence, a line opens what Pilot wrote meanwhile; a short absence or a silent Pilot gets none", () => {

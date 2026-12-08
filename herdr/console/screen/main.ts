@@ -1022,6 +1022,24 @@ export function activity(session: string | undefined, messages: number, actions:
   return group && group.length > 0 ? { last: group.at(-1)!, count: group.length } : null;
 }
 
+/**
+ * The groups of a reading, one per message, with those already shown under the same messages (`before`, by message
+ * mark): the longer of the two is kept, so a group forge no longer sends stays where the operator saw it.
+ * No groups at all when the host sends none and none was shown.
+ */
+export function mergeActions(before: ReadonlyMap<string, PilotAction[]>, keys: readonly string[], actions: PilotAction[][] | undefined): { groups: PilotAction[][] | undefined; kept: Map<string, PilotAction[]> } {
+  const kept = new Map<string, PilotAction[]>();
+  if (!actions && before.size === 0) return { groups: undefined, kept };
+  const groups = keys.map((key, at) => {
+    const now = actions?.[at] ?? [];
+    const was = before.get(key) ?? [];
+    const group = was.length > now.length ? was : now;
+    if (group.length > 0) kept.set(key, group);
+    return group;
+  });
+  return { groups, kept };
+}
+
 type ThreadEntry = { kind: "note" | "separator" | "new"; text: string } | { kind: "message"; message: ChatMessage; index: number }
   | { kind: "actions"; actions: readonly PilotAction[]; after: number };
 
@@ -2346,6 +2364,8 @@ export default class Console extends View {
   pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[]; actions?: PilotAction[][] } | null = null;
   /** The groups of actions the operator unfolded, by the mark of the message they follow. */
   chatUnfolded = new Set<string>();
+  /** The groups of actions shown so far in this conversation, by the mark of the message they follow (`keptActions`). */
+  chatActions = new Map<string, PilotAction[]>();
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
   /** How far up from the chat's end the operator is, in px (`scrolledAway`); 0: the chat follows its end. */
@@ -4151,7 +4171,8 @@ export default class Console extends View {
           .children(doing ? [h_flex().id("pilot-activity").flex_1().min_w_0().gap(6).items_center()
             .child(div().flex_none().text_color("#C9D0FF").child("Pilote travaille"))
             .child(div().flex_none().text_color("#8C93A6").child(`· ${actionLabel(doing.last)}`))
-            .children(doing.last.path === undefined ? [] : [div().min_w_0().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(doing.last.path)])
+            // One line whatever the path: it is cut to the room left, the count stays in view.
+            .children(doing.last.path === undefined ? [] : [div().min_w_0().truncate().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(doing.last.path)])
             .child(div().flex_none().text_color("#8C93A6").child(`· ${doing.count} action${doing.count > 1 ? "s" : ""}`))]
             : [div().flex_1().min_w_0().child(line.text)])
           .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
@@ -4344,7 +4365,8 @@ export default class Console extends View {
       const conversation = readConversation(reply.data);
       noteConversation(reply.data.host, conversation);
       const was = { thread: this.chatThread(), end: this.chatEnd() };
-      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages, actions: reply.data.actions };
+      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages,
+        actions: this.part === "pilot-chat" ? this.keptActions(was.thread === `${reply.data.host ?? ""}|${conversation ?? ""}`, reply.data.messages, reply.data.actions) : reply.data.actions };
       if (this.part === "pilot-chat") this.decideMove(was, readAt);
       this.yieldProvisional(reply.data.host, conversation);
       // A text typed before this copy's first reading is kept already (`PILOT_PENDING`, at the keystroke); the next
@@ -5547,6 +5569,18 @@ export default class Console extends View {
     return this.chatBack && this.chatBack.thread === this.chatThread() ? this.chatBack : null;
   }
 
+  /**
+   * The actions of a reading, with those this copy already showed under the same messages: forge keeps the most
+   * recent only, and a line of the thread does not go while the operator reads near it. The longer group of a message
+   * is kept. Another conversation starts from nothing, and folds its groups again.
+   */
+  keptActions(same: boolean, messages: readonly { at: string; text: string }[], actions: PilotAction[][] | undefined): PilotAction[][] | undefined {
+    if (!same) { this.chatActions.clear(); this.chatUnfolded.clear(); }
+    const merged = mergeActions(this.chatActions, messageKeys(messages), actions);
+    this.chatActions = merged.kept;
+    return merged.groups;
+  }
+
   /** What Pilot did, for the thread's entries. */
   did() {
     return { actions: this.pilotTalk?.actions, session: this.pilotTalk?.session, read: this.pilotTalk?.messages.length ?? 0 };
@@ -5560,7 +5594,9 @@ export default class Console extends View {
 
   /** What says the thread's end changed: the last message drawn, a pending bubble included. */
   chatEnd(): string {
-    return endMark(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown);
+    // The groups of actions in the thread count: one that comes under the last message (the turn is over) is a new end.
+    const groups = this.entries().filter((entry) => entry.kind === "actions").length;
+    return `${endMark(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown)}|${groups}`;
   }
 
   /**

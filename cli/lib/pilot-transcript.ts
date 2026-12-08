@@ -1,5 +1,5 @@
 // Executed inside agent-control as aiuser. Keep this reader self-contained: only the projected messages leave it.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PilotAction, PilotMessage } from "./pilot-conversation.ts";
@@ -98,12 +98,13 @@ function visible(r: any): PilotMessage | undefined {
 }
 
 // Where a reading looks project files up: the workspace as written in the journal, and its real place, resolved once.
-interface Workspace { path: string; real?: string | null }
+interface Workspace { path: string; proc: string; real?: string | null }
 
 // The path of a project file, relative to the workspace, or nothing: the string must name a place under the workspace
 // in plain segments, and what it leads to on this disk, links followed, must be a regular file under the workspace too.
-// Both are said of one object: the file is opened (never read), and the name its path resolves to must be that very
-// file, by device and inode. A file not written yet, a directory, a link out, anything unreadable or uncertain gives nothing.
+// Both are said of one object: the file is opened (never read), and the place the kernel gives for that open file
+// (/proc/self/fd) must be under the workspace's real one. A file not written yet or deleted since, a directory, a link
+// out, anything unreadable or uncertain gives nothing.
 function projectFile(value: unknown, workspace: Workspace): string | undefined {
   if (typeof value !== "string" || value.length > 4 * MAX_PATH + workspace.path.length + 1 ||
       !value.startsWith(workspace.path + "/")) return;
@@ -117,10 +118,8 @@ function projectFile(value: unknown, workspace: Workspace): string | undefined {
     }
     if (workspace.real === null) return;
     fd = openSync(value, constants.O_RDONLY | constants.O_NONBLOCK);
-    const opened = fstatSync(fd);
-    const real = realpathSync(value);
-    const named = lstatSync(real);
-    if (!opened.isFile() || !real.startsWith(workspace.real + "/") || !named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) return;
+    const opened = readlinkSync(join(workspace.proc, "self", "fd", String(fd)));
+    if (!fstatSync(fd).isFile() || !opened.startsWith(workspace.real + "/") || opened.endsWith(" (deleted)")) return;
   } catch { return; } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -179,7 +178,7 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
     // are kept; those before the oldest message read have nothing to follow and are left.
     const turns: { message: PilotMessage; actions: PilotAction[] }[] = [];
     let later: PilotAction[] = [];
-    const project: Workspace = { path: workspace };
+    const project: Workspace = { path: workspace, proc };
     let kept = 0;
     let truncated = false;
     try {
