@@ -14,7 +14,7 @@ const ENTRY = resolve("cli/forge.ts");
 before(() => {
   bin = mkdtempSync(join(tmpdir(), "forge-e2e-bin-"));
   const stub = resolve("tests/lib/fake-incus-bin.ts");
-  writeFileSync(join(bin, "incus"), `#!/bin/sh\nexec node ${stub} "$@"\n`);
+  writeFileSync(join(bin, "incus"), `#!/bin/sh\nexec node '${stub}' "$@"\n`);
   chmodSync(join(bin, "incus"), 0o755);
 });
 
