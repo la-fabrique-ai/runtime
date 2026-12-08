@@ -24,7 +24,7 @@ interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: strin
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
 const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, actionsSummary, activity, mergeActions, ...rest } = await import(screen) as {
   actionLabel: (action: { kind: string; path?: string }) => string;
-  mergeActions: (before: Map<string, { kind: string }[]>, keys: string[], actions: { kind: string }[][] | undefined) => { groups: { kind: string }[][] | undefined; kept: Map<string, { kind: string }[]> };
+  mergeActions: (before: Map<string, { kind: string; path?: string }[]>, messages: { at: string; text: string }[], actions: { kind: string }[][] | undefined) => { groups: { kind: string }[][] | undefined; kept: Map<string, { kind: string }[]> };
   actionsSummary: (actions: { kind: string; path?: string }[]) => string;
   activity: (session: string | undefined, messages: number, actions: { kind: string; path?: string }[][] | undefined) => { last: { kind: string; path?: string }; count: number } | null;
   backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number, truncated?: boolean) => { first: string; count: number; away: number } | null;
@@ -718,17 +718,29 @@ test("what Pilot did with its tools is one entry under the message it follows; w
   assert.deepEqual(threadEntries(shown, false, 0, null, { actions: undefined, session: "done", read: 3 }).filter((entry) => entry.kind === "actions"), []);
 });
 
-test("a group of actions shown under a message stays there when forge no longer sends it", () => {
-  const c = { kind: "command" }, r = { kind: "read" };
-  const first = mergeActions(new Map(), ["a", "b"], [[c], [r, r]]);
+test("a group of actions shown under a message stays there when forge no longer sends it, and only then", () => {
+  const c = { kind: "command" }, r = { kind: "read" }, w = { kind: "write", path: "bilan.md" };
+  const m = (text: string, at = "2026-12-07T10:00:00.000Z") => ({ at, text });
+  const first = mergeActions(new Map(), [m("a"), m("b")], [[c], [r, r]]);
   assert.deepEqual(first.groups, [[c], [r, r]]);
   // The window of 200 slid: the old group is gone from the reading, the live one grew.
-  const next = mergeActions(first.kept, ["a", "b"], [[], [r, r, c]]);
+  const next = mergeActions(first.kept, [m("a"), m("b")], [[], [r, r, c]]);
   assert.deepEqual(next.groups, [[c], [r, r, c]]);
-  // A message that left the reading takes its group with it; a host without actions shows none.
-  assert.deepEqual([...mergeActions(next.kept, ["b", "d"], [[r], []]).kept.keys()], ["b"]);
-  assert.equal(mergeActions(new Map(), ["a"], undefined).groups, undefined);
-  assert.deepEqual(mergeActions(first.kept, ["a", "b"], undefined).groups, [[c], [r, r]]);
+  // A shorter group with a new action: the reading is shown, not what was kept.
+  assert.deepEqual(mergeActions(next.kept, [m("a"), m("b")], [[], [r, c, w]]).groups, [[c], [r, c, w]]);
+  // A message that left the reading takes its group with it.
+  assert.deepEqual(mergeActions(next.kept, [m("b"), m("d")], [[r], []]).kept.size, 1);
+  // A reading without actions shows none, whatever was shown, and forgets it.
+  assert.equal(mergeActions(new Map(), [m("a")], undefined).groups, undefined);
+  const none = mergeActions(first.kept, [m("a"), m("b")], undefined);
+  assert.equal(none.groups, undefined);
+  assert.equal(none.kept.size, 0);
+  // Two messages alike: nothing is kept for them, so the one that stays never takes the other's group.
+  const twins = mergeActions(new Map(), [m("OK"), m("OK")], [[r, c], [w]]);
+  assert.deepEqual(twins.groups, [[r, c], [w]]);
+  assert.equal(twins.kept.size, 0);
+  assert.deepEqual(mergeActions(twins.kept, [m("OK")], [[w]]).groups, [[w]]);
+  assert.deepEqual(mergeActions(twins.kept, [m("OK")], [[]]).groups, [[]]);
 });
 
 test("back after an absence, a line opens what Pilot wrote meanwhile; a short absence or a silent Pilot gets none", () => {

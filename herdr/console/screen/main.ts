@@ -1023,17 +1023,22 @@ export function activity(session: string | undefined, messages: number, actions:
 }
 
 /**
- * The groups of a reading, one per message, with those already shown under the same messages (`before`, by message
- * mark): the longer of the two is kept, so a group forge no longer sends stays where the operator saw it.
- * No groups at all when the host sends none and none was shown.
+ * The groups of a reading, one per message, as the reading gives them; only a group it gives empty is taken from
+ * those already shown (`before`, by message mark): forge keeps the most recent actions, and a line of the thread does
+ * not go while the operator reads near it. Only for a message alone of its time and text in the reading: the mark of
+ * one among several alike passes to another when the window of messages moves. A reading without actions (an older
+ * host, a list forge refused) shows none and forgets those shown.
  */
-export function mergeActions(before: ReadonlyMap<string, PilotAction[]>, keys: readonly string[], actions: PilotAction[][] | undefined): { groups: PilotAction[][] | undefined; kept: Map<string, PilotAction[]> } {
+export function mergeActions(before: ReadonlyMap<string, PilotAction[]>, messages: readonly { at: string; text: string }[], actions: PilotAction[][] | undefined): { groups: PilotAction[][] | undefined; kept: Map<string, PilotAction[]> } {
   const kept = new Map<string, PilotAction[]>();
-  if (!actions && before.size === 0) return { groups: undefined, kept };
-  const groups = keys.map((key, at) => {
-    const now = actions?.[at] ?? [];
-    const was = before.get(key) ?? [];
-    const group = was.length > now.length ? was : now;
+  if (!actions) return { groups: undefined, kept };
+  const alike = new Map<string, number>();
+  for (const message of messages) alike.set(messageKey(message), (alike.get(messageKey(message)) ?? 0) + 1);
+  const groups = messages.map((message, at) => {
+    const key = messageKey(message);
+    const now = actions[at] ?? [];
+    if (alike.get(key) !== 1) return now;
+    const group = now.length > 0 ? now : before.get(key) ?? [];
     if (group.length > 0) kept.set(key, group);
     return group;
   });
@@ -5571,13 +5576,15 @@ export default class Console extends View {
 
   /**
    * The actions of a reading, with those this copy already showed under the same messages: forge keeps the most
-   * recent only, and a line of the thread does not go while the operator reads near it. The longer group of a message
-   * is kept. Another conversation starts from nothing, and folds its groups again.
+   * recent only, and a line of the thread does not go while the operator reads near it (`mergeActions`).
+   * Another conversation starts from nothing, and folds its groups again.
    */
   keptActions(same: boolean, messages: readonly { at: string; text: string }[], actions: PilotAction[][] | undefined): PilotAction[][] | undefined {
     if (!same) { this.chatActions.clear(); this.chatUnfolded.clear(); }
-    const merged = mergeActions(this.chatActions, messageKeys(messages), actions);
+    const merged = mergeActions(this.chatActions, messages, actions);
     this.chatActions = merged.kept;
+    // A group stays unfolded while its message is one the groups are kept for.
+    for (const key of this.chatUnfolded) if (!merged.kept.has(key)) this.chatUnfolded.delete(key);
     return merged.groups;
   }
 
