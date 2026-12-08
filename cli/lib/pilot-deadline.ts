@@ -5,7 +5,7 @@ import { ForgeError, type Context, type ExecResult } from "./context.ts";
 import { HostUnreachable, remoteExec } from "./laptop/remote.ts";
 import type { LaptopHost } from "./laptop/state.ts";
 import { PILOT_HOST_UNREACHABLE } from "./pilot-diagnostics.ts";
-import { isConversationId } from "./pilot-transcript.ts";
+import { isConversationId } from "./pilot-conversation.ts";
 
 export const PILOT_CLOCK_FAILURE = `${PILOT_HOST_UNREACHABLE}: Cannot read the host clock. Check the connection and the host’s /proc filesystem.`;
 

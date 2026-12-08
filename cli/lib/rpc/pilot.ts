@@ -11,7 +11,7 @@ import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../pil
 import { hostUptimeMs } from "../pilot-deadline.ts";
 import type { PilotSendRefusal } from "../pilot-diagnostics.ts";
 import { pilotConversation } from "../pilot-reading.ts";
-import { isConversationId, isConversationText } from "../pilot-transcript.ts";
+import { isConversationId, isConversationText } from "../pilot-conversation.ts";
 import { printableText } from "../printable.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { CONTROL } from "../project.ts";

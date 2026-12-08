@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readPilotTranscript } from "../cli/lib/pilot-transcript.ts";
+import { readPilotTranscript, isConversationId as transcriptId, isConversationText as transcriptText } from "../cli/lib/pilot-transcript.ts";
+import { isConversationId, isConversationText } from "../cli/lib/pilot-conversation.ts";
 import { pilotMessages } from "../cli/lib/rpc/pilot.ts";
 import { laptopPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
 import { saveHost } from "../cli/lib/laptop/state.ts";
@@ -319,3 +320,15 @@ test("pilot.messages reads as aiuser in the running control, distinguishes an ab
     if (mode === "live") assert.match(reads[0]!.join(" "), /exec agent-control --user 1001 --group 1001/);
   }
 });
+
+// pilot-transcript.ts reste autonome et garde sa copie ; le reste de forge lit celle de pilot-conversation.ts.
+test("the shared copies of isConversationId and isConversationText agree with pilot-transcript's", () => {
+  const ids: unknown[] = [
+    "0e8f7a64-2c1b-4d3e-9f5a-6b7c8d9e0f1a", "0E8F7A64-2C1B-4D3E-9F5A-6B7C8D9E0F1A", "ses_dae338123ffeIi9SLrgD6R1k80",
+    "", "0e8f7a64-2c1b-4d3e-9f5a-6b7c8d9e0f1", "ses_short", "ses_dae338123ffeIi9SLrgD6R1k80x", 42, null,
+  ];
+  for (const v of ids) assert.equal(isConversationId(v), transcriptId(v), JSON.stringify(v));
+  const texts = ["Bonjour", "a <Tag> in prose", "</b>", "a < b and c > d", "<div class=\"x\">", "x<y", "<Foo/>", "line\n<Bar>"];
+  for (const t of texts) assert.equal(isConversationText(t), transcriptText(t), JSON.stringify(t));
+});
+
