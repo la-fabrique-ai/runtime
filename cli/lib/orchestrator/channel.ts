@@ -23,7 +23,7 @@ import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host.ts";
-import { ConnectorError, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
 } from "../tickets/model.ts";
@@ -48,16 +48,22 @@ import {
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
 // `retry` : oublie les attentes d'un ticket (forge retry), rend leur nombre ;
 // seul le canal réservé le sert.
+// `studioSync` : une passe du pont du Studio tout de suite, attendue un temps
+// borné (forge start) ; absente, aucun pont n'est configuré.
 // Un fichier de texte finit par un saut de ligne (#197).
 const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}\n`);
 
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number;
+  studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
 };
-// Un refus d'un geste dit son code (#240, lot 4) : `phase`, hors de sa phase ;
-// `stale`, sur une version ou une révision qui n'est plus la dernière (`current`).
-export type RefusalCode = "phase" | "stale";
+// Un refus dit son code (#240, lot 4 ; le protocole d'un écran) : `phase`, hors de
+// sa phase ; `stale`, sur une version ou une révision qui n'est plus la dernière
+// (`current`) ; `not-found`, ce que la base n'a pas ; `refused`, ce que le canal
+// vérifie avant d'écrire ; `connector`, un échec de la base ou de son adaptateur,
+// qui peut venir après l'écriture. Seule `internal error` n'en a pas.
+export type RefusalCode = "phase" | "stale" | "not-found" | "refused" | "connector";
 export type ChannelReply = { ok: true; [k: string]: unknown } | { ok: false; error: string; code?: RefusalCode; current?: number };
 
 // Des plafonds contre un client emballé : une ligne, un fichier de mission (la
@@ -94,6 +100,8 @@ const HUMAN_VERBS: VerbSet = {
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
   retry: { need: ["id"] },
+  // Une passe du Studio maintenant (forge start) : aucun ticket visé.
+  "studio-sync": { need: [] },
   // Les gestes d'un écran sur un ticket qu'il prépare (spec du lot 4, §6). `by` :
   // le nom que l'écran donne, gardé où l'enregistrement a sa place (décision 91).
   prepare: { need: ["id"], may: ["by"] },
@@ -620,13 +628,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "pr-states":
       return prStates(d, ticketId(req.id), req.merged);
     case "answer": {
-      // La réponse de l'humain depuis sa machine (forge answer) ; les refus du
-      // connecteur (demande absente, déjà répondue) passent tels quels.
+      // La réponse de l'humain depuis sa machine (forge answer). Une demande
+      // absente ou déjà répondue est refusée ici, avec son code.
       const id = ticketId(req.id);
       if (!isSeq(req.request)) throw new ChannelError("answer: request must be a request number");
       const by = label(req.by, "answer");
       const asked = (await tickets.listRequests({ ticket: id })).find((r) => r.id === req.request);
       if (asked !== undefined && asked.subtask === null) return answerQuestion(d, id, asked, req, by);
+      // Le canal tranche, pas la phrase de la base : un client lit le code.
+      if (asked === undefined) throw new ChannelError(`${id} has no request ${req.request}`, "not-found");
+      if (asked.answer !== null) throw new ChannelError(`${id}'s request ${req.request} is already answered`, "refused");
       if (req.revision !== undefined || req.accept !== undefined) {
         throw new ChannelError("answer: a revision and accept go with a question of the Pilot only: a developer's request is answered once, by a text");
       }
@@ -717,6 +728,12 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Un id inconnu reste « rien n'attendait », comme avant : sa phase est null.
       const phase = await phaseOf(tickets, id).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
       return { ok: true, cleared, already: cleared === 0, phase, wake: false };
+    }
+    case "studio-sync": {
+      if (!d.studioSync) return { ok: true, configured: false, done: true, problems: [] };
+      const r = await d.studioSync();
+      d.log(`studio-sync: ${r.done ? `done, ${r.problems.length} problem${r.problems.length === 1 ? "" : "s"}` : "still running"}`);
+      return { ok: true, configured: true, done: r.done, problems: r.problems };
     }
     default:
       return { ok: true, problems: d.problems().map(problemText) };
@@ -829,7 +846,7 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<Chann
 // (`stopped`). Sinon, un commentaire de l'orchestrateur (`noted`). Un ticket
 // `done` ou `cancelled` : rien (`ignored`). Renvoyé avec le même numéro, rien
 // de neuf : la même issue.
-async function briefChanged(d: ChannelDeps, id: string, change: unknown, paths: unknown): Promise<ChannelReply> {
+export async function briefChanged(d: Pick<ChannelDeps, "tickets" | "log">, id: string, change: unknown, paths: unknown): Promise<ChannelReply> {
   if (typeof change !== "number" || !Number.isSafeInteger(change) || change < 1) throw new ChannelError("brief-changed: change must be a change number");
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > BRIEFS_MAX || !paths.every((p) => splitStorePath(p) !== null)) {
     throw new ChannelError(`brief-changed: paths must be a list of 1 to ${BRIEFS_MAX} brief paths`);
@@ -1437,8 +1454,10 @@ export async function handleChannel(d: ChannelDeps, line: string, verbs: Channel
     if (e instanceof ChannelError && e.code !== undefined) {
       return { ok: false, error: e.message, code: e.code, ...(e.current === undefined ? {} : { current: e.current }) };
     }
+    if (e instanceof ConnectorNotFound) return { ok: false, error: e.message, code: "not-found" };
     // Un refus de l'hôte dit quoi faire (une base absente, un dépôt non déclaré) : tel quel.
-    if (e instanceof ChannelError || e instanceof ConnectorError || e instanceof RuleError || e instanceof HostError) return { ok: false, error: e.message };
+    if (e instanceof ChannelError || e instanceof RuleError || e instanceof HostError) return { ok: false, error: e.message, code: "refused" };
+    if (e instanceof ConnectorError) return { ok: false, error: e.message, code: "connector" };
     return { ok: false, error: "internal error" };
   }
 }

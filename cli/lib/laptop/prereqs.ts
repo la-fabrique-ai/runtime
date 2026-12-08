@@ -118,6 +118,9 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
       manual: "Herdr App, which brings hc: https://herdr.dev (read its installer before running it)",
     });
   }
+  // forge's own dependencies, installed in the checkout (pnpm-workspace.yaml).
+  await present({ id: "pnpm", label: "pnpm", required: true, brew: "pnpm", manual: "corepack enable pnpm (it comes with Node), or https://pnpm.io/installation" },
+    ["pnpm", "--version"]);
   await present({ id: "gh", label: "gh (GitHub CLI)", required: true, brew: "gh", manual: mac ? "brew install gh (Homebrew: https://brew.sh)" : "the GitHub CLI: https://cli.github.com" },
     ["gh", "--version"], /gh version (\S+)/);
   // github.com seulement : un ancien login sur un autre hôte ne compte pas.

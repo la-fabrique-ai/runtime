@@ -68,9 +68,12 @@ export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: str
 
 // The same, its output captured (forge sync --json keeps stdout for its own
 // lines). BatchMode: nothing to type; an agent key that wants a touch still asks for it.
-export function remoteExecForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<ExecResult> {
+// `input` and `timeoutMs` as remoteExec takes them (forge call).
+export function remoteExecForwarding(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
   if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
-  return ctx.exec(["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)]).then((r) => olderHost(host, argv, r));
+  const cmd = ["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)];
+  if (input === undefined && timeoutMs === undefined) return ctx.exec(cmd).then((r) => olderHost(host, argv, r));
+  return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).then((r) => olderHost(host, argv, r));
 }
 
 // The admin's `ssh … <command>` to `address` (the host's, or its relay's),

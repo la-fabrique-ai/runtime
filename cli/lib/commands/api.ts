@@ -7,7 +7,7 @@ import { loadConfig } from "../config.ts";
 import { Journal, journalPath } from "../api/journal.ts";
 import { listeners, serveApi } from "../api/server.ts";
 import { configPath } from "../paths.ts";
-import { requireClaudeToken } from "./provision.ts";
+import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "./provision.ts";
 
 const USAGE = "Usage: forge api serve";
 
@@ -16,12 +16,52 @@ const USAGE = "Usage: forge api serve";
 // `forge install` (le service démarre avec l'hôte) il n'y a pas de token, donc
 // rien à refuser : `team converge` relance le service quand il y en a un.
 export function handedOutSecrets(_ctx: Context): string[] {
+  const secrets: string[] = [];
   try {
-    return [readFileSync(requireClaudeToken(), "utf8").trim()];
+    secrets.push(readFileSync(requireClaudeToken(), "utf8").trim());
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
-    return [];
   }
+  // La connexion Codex : ses jetons et sa clé d'API. Seulement ceux de la copie
+  // de l'hôte, lue au démarrage du service : un container qui a rafraîchi les
+  // siens en détient d'autres, que ce filtre ne connaît pas. La frontière reste
+  // le container ; ce filtre arrête la copie la plus probable, pas toutes.
+  try {
+    secrets.push(...codexSecrets(JSON.parse(readFileSync(requireCodexAuth(), "utf8"))));
+  } catch (e) {
+    if (!(e instanceof ForgeError) && !(e instanceof SyntaxError)) throw e;
+  }
+  // La connexion OpenCode, de même : ses clés d'API et ses jetons.
+  try {
+    secrets.push(...opencodeSecrets(JSON.parse(readFileSync(requireOpencodeAuth(), "utf8"))));
+  } catch (e) {
+    if (!(e instanceof ForgeError) && !(e instanceof SyntaxError)) throw e;
+  }
+  return secrets;
+}
+
+// Les champs du auth.json de `codex login` qui sont des secrets : la clé d'API
+// et les jetons. L'identifiant du compte et l'heure du dernier rafraîchissement
+// n'en sont pas.
+export function codexSecrets(v: unknown): string[] {
+  const a = (typeof v === "object" && v !== null ? v : {}) as { OPENAI_API_KEY?: unknown; tokens?: Record<string, unknown> | null };
+  const tokens = typeof a.tokens === "object" && a.tokens !== null ? a.tokens : {};
+  return [a.OPENAI_API_KEY, tokens.id_token, tokens.access_token, tokens.refresh_token]
+    .filter((s): s is string => typeof s === "string" && s.length > 0);
+}
+
+// Les champs du auth.json d'OpenCode qui sont des secrets, pour chaque
+// fournisseur : la clé d'une entrée `api`, les jetons d'une entrée `oauth`, le
+// jeton d'une entrée `wellknown` (dont `key` nomme une variable, pas un secret).
+// L'identifiant du compte et l'expiration n'en sont pas.
+export function opencodeSecrets(v: unknown): string[] {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return [];
+  return Object.values(v as Record<string, unknown>).flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const e = entry as { type?: unknown; key?: unknown; access?: unknown; refresh?: unknown; token?: unknown };
+    const fields = e.type === "api" ? [e.key] : e.type === "oauth" ? [e.access, e.refresh] : e.type === "wellknown" ? [e.token] : [];
+    return fields.filter((s): s is string => typeof s === "string" && s.length > 0);
+  });
 }
 
 export async function cmdApi(ctx: Context, sub: string | undefined): Promise<number> {
@@ -29,7 +69,7 @@ export async function cmdApi(ctx: Context, sub: string | undefined): Promise<num
   const cfg = loadConfig(configPath());
   // Refusés avant le journal et avant tout autre agent.
   const secrets = handedOutSecrets(ctx);
-  if (secrets.length === 0) ctx.out("forge api: no Claude token on this host yet");
+  if (secrets.length === 0) ctx.out("forge api: no Claude token, Codex login nor OpenCode login on this host yet");
   const journal = Journal.open(journalPath());
   const stop = new AbortController();
   process.once("SIGTERM", () => stop.abort());

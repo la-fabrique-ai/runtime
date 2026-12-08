@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
 import { ForgeError } from "../cli/lib/context.ts";
-import { cmdStart, type StartDeps } from "../cli/lib/commands/start.ts";
+import { cmdStart, type StartDeps, type StudioSync } from "../cli/lib/commands/start.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
@@ -29,7 +29,10 @@ const LOCAL: LaptopHost = {
   adminKey: "/k", exposure: "local", done: ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"],
 };
 
-function world(over: Partial<{ vm: string | null; team: boolean; console: boolean; vmCode: number; teamCode: number }> = {}) {
+const NO_STUDIO: StudioSync = { configured: false, done: true, problems: [], set: null };
+
+function world(over: Partial<{ vm: string | null; team: boolean; console: boolean; vmCode: number; teamCode: number;
+  studio: StudioSync | { error: string } }> = {}) {
   const ran: string[] = [];
   const state = { vm: over.vm === undefined ? "Stopped" : over.vm, team: over.team ?? false };
   const deps: StartDeps = {
@@ -38,18 +41,20 @@ function world(over: Partial<{ vm: string | null; team: boolean; console: boolea
     teamReady: async () => state.team,
     teamUp: async () => { ran.push("team"); state.team = !over.teamCode; return over.teamCode ?? 0; },
     pilot: async () => { ran.push("pilot"); return 0; },
+    studioSync: async () => { ran.push("studio"); return over.studio ?? NO_STUDIO; },
+    pullBriefs: async () => { ran.push("pull"); return 0; },
     consoleReady: () => over.console ?? true,
     openConsole: () => { ran.push("console"); return "/c/console.log"; },
   };
   return { ran, deps };
 }
 
-test("after everything was closed: the VM, the team, the Pilot, then the console on it", async () => {
+test("after everything was closed: the VM, the team, the Studio, the Pilot, then the console on it", async () => {
   saveHost(LOCAL);
   const { ran, deps } = world();
   const ctx = fakeContext();
   assert.equal(await cmdStart(ctx, { deps, platform: "darwin" }), 0);
-  assert.deepEqual(ran, ["vm", "team", "pilot", "console"]);
+  assert.deepEqual(ran, ["vm", "team", "studio", "pilot", "console"]);
   assert.deepEqual(ctx.err_lines, []);
 });
 
@@ -58,7 +63,7 @@ test("what already runs is left as it is", async () => {
   const { ran, deps } = world({ vm: "Running", team: true });
   const ctx = fakeContext();
   assert.equal(await cmdStart(ctx, { deps, platform: "darwin" }), 0);
-  assert.deepEqual(ran, ["pilot", "console"]);
+  assert.deepEqual(ran, ["studio", "pilot", "console"]);
   assert.ok(ctx.out_lines.includes("VM: forge-local running"), ctx.out_lines.join("\n"));
 });
 
@@ -68,7 +73,7 @@ test("without a console, or off macOS, the Pilot is shown where to find it", asy
     const { ran, deps } = world({ vm: "Running", team: true, console });
     const ctx = fakeContext();
     assert.equal(await cmdStart(ctx, { deps, platform }), 0);
-    assert.deepEqual(ran, ["pilot"]);
+    assert.deepEqual(ran, ["studio", "pilot"]);
     assert.match(ctx.out_lines.join("\n"), /machine forge-local-control, terminal agent/);
   }
 });
@@ -85,4 +90,40 @@ test("a forge not installed, or a failure, stops there and says what to run", as
   assert.equal(await cmdStart(ctx, { deps: failing.deps, platform: "darwin" }), 2);
   assert.deepEqual(failing.ran, ["vm", "team"]);
   assert.match(ctx.err_lines.join("\n"), /forge start again/);
+});
+
+test("--fresh hands the Pilot a new session, with --bypass-permissions when asked", async () => {
+  saveHost(LOCAL);
+  const { deps } = world({ vm: "Running", team: true });
+  const asked: unknown[] = [];
+  deps.pilot = async (_ctx, _host, fresh) => { asked.push(fresh); return 0; };
+  assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux", fresh: true, bypassPermissions: true }), 0);
+  assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux" }), 0);
+  assert.deepEqual(asked, [{ fresh: true, bypassPermissions: true }, { fresh: undefined, bypassPermissions: undefined }]);
+});
+
+test("the Studio is synced before the console: its briefs pulled when the host's briefs folder holds its set", async () => {
+  const synced: StudioSync = { configured: true, done: true, problems: [], set: "presences" };
+  saveHost({ ...LOCAL, briefs: { folder: join(dir, "briefs"), set: "presences" } });
+  const here = world({ vm: "Running", team: true, studio: synced });
+  const ctx = fakeContext();
+  assert.equal(await cmdStart(ctx, { deps: here.deps, platform: "darwin" }), 0);
+  assert.deepEqual(here.ran, ["studio", "pull", "pilot", "console"]);
+  assert.ok(ctx.out_lines.includes("Studio: tickets and briefs up to date"), ctx.out_lines.join("\n"));
+  // Un autre jeu dans le dossier : rien n'est rapatrié, la commande est dite.
+  saveHost({ ...LOCAL, briefs: { folder: join(dir, "briefs"), set: "brief" } });
+  const other = world({ vm: "Running", team: true, studio: synced });
+  const ctx2 = fakeContext();
+  assert.equal(await cmdStart(ctx2, { deps: other.deps, platform: "darwin" }), 0);
+  assert.deepEqual(other.ran, ["studio", "pilot", "console"]);
+  assert.match(ctx2.out_lines.join("\n"), /forge briefs pull <folder> --name presences/);
+});
+
+test("a Studio out of reach does not stop forge start", async () => {
+  saveHost(LOCAL);
+  const { ran, deps } = world({ vm: "Running", team: true, studio: { error: "the reserved channel does not answer" } });
+  const ctx = fakeContext();
+  assert.equal(await cmdStart(ctx, { deps, platform: "darwin" }), 0);
+  assert.deepEqual(ran, ["studio", "pilot", "console"]);
+  assert.match(ctx.out_lines.join("\n"), /Studio: not synced now \(the reserved channel does not answer\)/);
 });

@@ -82,7 +82,7 @@ const yes = async (ctx: Context, q: string) => (await ctx.prompt.pick(q, ["yes",
 export async function connectStudio(ctx: Context, host: LaptopHost, current: StudioLink | null, repositories: string[],
   send: typeof fetch = fetch): Promise<"connected" | "disconnected" | "unchanged"> {
   if (current !== null) {
-    ctx.out(`${host.name} imports the tasks of ${current.epic} from ${current.origin} into ${current.repository}.`);
+    ctx.out(`${host.name} imports the tasks of every epic of ${current.backlog} from ${current.origin} into ${current.repository}; its own tickets go to ${current.epic}.`);
     const i = await ctx.prompt.pick("Studio", ["change it (another URL, token or epic)", "disconnect", "keep it"]);
     if (i === null || i === 3) return "unchanged";
     if (i === 2) {
@@ -121,7 +121,7 @@ export async function connectStudio(ctx: Context, host: LaptopHost, current: Stu
 
   const epics = await openEpics(origin, backlog.key, token, send);
   if (epics.length === 0) throw new ForgeError(`${backlog.key} has no open epic: create one in the Studio, then run forge connect studio again.`);
-  const epic = await choose(ctx, "Epic to import", epics, (e) => `${e.key}  ${e.title}`.trim());
+  const epic = await choose(ctx, "Epic for the tickets created in forge", epics, (e) => `${e.key}  ${e.title}`.trim());
   if (epic === null) return "unchanged";
 
   const repository = await choose(ctx, "Repository of its tickets", repositories, (r) => r);
@@ -148,7 +148,11 @@ export function linkOf(host: LaptopHost, v: Record<string, unknown>): { reposito
 }
 
 export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOptions = {}): Promise<number> {
-  if (args.length !== 1 || args[0] !== "studio") throw new UsageError("forge connect studio [--host <name>]");
+  if (args.length !== 1 || args[0] !== "studio") {
+    throw new UsageError(args[0] === "codex" || args[0] === "claude" || args[0] === "opencode"
+      ? `an agent's tool is added, not connected: forge add ${args[0]} [--host <name>]`
+      : "forge connect studio [--host <name>]");
+  }
   const host = await selectHost(ctx, opts.host);
   if (!(opts.tty ?? process.stdin.isTTY === true)) {
     ctx.err("forge connect studio asks its questions at a terminal: run it in one.");

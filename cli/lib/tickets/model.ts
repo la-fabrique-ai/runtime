@@ -3,6 +3,8 @@
 // renvoie ; toute anomalie lève ConnectorError, message montré à l'humain.
 
 export class ConnectorError extends Error {}
+// Ce que la base n'a pas (un ticket, une demande, une version…) : le canal le dit `not-found`.
+export class ConnectorNotFound extends ConnectorError {}
 
 export const TICKET_STATUSES = ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];

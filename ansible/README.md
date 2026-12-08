@@ -245,7 +245,7 @@ and push it yourself.
 ## Tests
 
 ```bash
-npm run test:ansible     # controller-only unit tests, no target machine
+pnpm run test:ansible    # controller-only unit tests, no target machine
 ansible-lint ansible/    # profile production (.ansible-lint)
 ```
 

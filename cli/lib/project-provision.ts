@@ -18,8 +18,8 @@ import {
 } from "./incus.ts";
 import { lfsMirrorConfig } from "./mirror.ts";
 import {
-  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, pushClaudeToken, pushFile, refreshClaude,
-  requireClaudeToken, requireHostLfs, requireRuntime,
+  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, pushFile, refreshClaude,
+  requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./commands/provision.ts";
 import { egressNames, PROFILE } from "./objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "./paths.ts";
@@ -249,8 +249,18 @@ async function configureGit(ctx: Context, name: string, identity: { name: string
 
 export const CLAUDE_JSON = "/home/aiuser/.claude.json";
 
-async function pushAgentState(ctx: Context, name: string): Promise<void> {
+// Les connexions que l'hôte a, et l'onboarding de Claude Code accepté d'avance.
+// `converge` : un container déjà là ne reçoit que celles qui lui manquent (le
+// token Claude de l'hôte ne remplace pas le sien ; Codex rafraîchit sa connexion
+// sur place, OpenCode aussi).
+async function pushAgentState(ctx: Context, name: string, opts: { converge?: boolean } = {}): Promise<void> {
+  if (hostHasCredential("codex")) await pushCodexAuth(ctx, name);
+  if (hostHasCredential("opencode")) await pushOpencodeAuth(ctx, name);
+  if (!hostHasCredential("claude")) return;
+  // Recopié à chaque converge : il ne change jamais dans le container, et
+  // forge add claude remplace celui de l'hôte.
   await pushClaudeToken(ctx, name);
+  if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
   await pushFile(ctx, "push onboarding state", join(repoRoot(), "container", "claude.json"),
     name, CLAUDE_JSON, 1001, "600");
@@ -334,7 +344,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
   // Préconditions, toutes vérifiées avant de rien créer.
-  requireClaudeToken();
+  requireSomeAgentCredential();
   requirePlugins(member);
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
@@ -363,7 +373,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name);
-  await installAgentFiles(ctx, member, AIUSER_SOCKET);
+  await installAgentFiles(ctx, member, AIUSER_SOCKET, trustedDirs(p));
   await finish(ctx, member, true);
 }
 
@@ -382,8 +392,11 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
     await ensureRepoMirrors(ctx, { ...p, repositories: added });
   }
   await ensureRepos(ctx, p, m.name);
+  const member = agentFiles(p, m);
+  // Une connexion arrivée sur l'hôte depuis la création du container.
+  await pushAgentState(ctx, m.name, { converge: true });
   await trustClones(ctx, p, m.name);
-  return installAgentFiles(ctx, agentFiles(p, m), AIUSER_SOCKET);
+  return installAgentFiles(ctx, member, AIUSER_SOCKET, trustedDirs(p));
 }
 
 // Les filtres LFS globaux d'aiuser : avec le smudge dès qu'un dépôt lit ses
@@ -464,7 +477,7 @@ async function cloneRepo(ctx: Context, name: string, repo: string, ownerRepo: st
 export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
-  requireClaudeToken();
+  requireSomeAgentCredential();
   const studioToken = requireTickets(p);
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
@@ -490,7 +503,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
-  await installAgentFiles(ctx, member, ORCH_SOCKET);
+  await installAgentFiles(ctx, member, ORCH_SOCKET, ["/workspace", ...trustedDirs(p)]);
   await ensureOrchestratorState(ctx, m.name);
   await installOrchestrator(ctx, cfg, m);
   await finish(ctx, member, false);
@@ -512,8 +525,10 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await installStudioCredential(ctx, m.name, p.tickets.studio, studioToken);
   await ensureControlWorkspace(ctx, p, m.name);
   await ensureBriefStore(ctx, p, m.name);
+  const member = agentFiles(p, m);
+  await pushAgentState(ctx, m.name, { converge: true });
   await trustClones(ctx, p, m.name, ["/workspace"]);
-  const files = await installAgentFiles(ctx, agentFiles(p, m), ORCH_SOCKET);
+  const files = await installAgentFiles(ctx, member, ORCH_SOCKET, ["/workspace", ...trustedDirs(p)]);
   await ensureOrchestratorState(ctx, m.name);
   await installOrchestrator(ctx, cfg, m);
   return files;
@@ -725,7 +740,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
 
 type OrchFile = { dest: string; content: string };
 
-function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
+function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectConfig["briefs"]): OrchFile[] {
   const cli = join(repoRoot(), "cli");
   const read = (rel: string): OrchFile => {
     try {
@@ -738,6 +753,8 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
     .map((f) => read(`lib/${d}/${f}`)));
   const studio = tickets.studio ? [{ dest: `${ORCH_DIR}/studio.json`, content: JSON.stringify({
     ...tickets.studio, credential: studioCredentialPath(tickets.studio.origin),
+    // Le dossier des spécifications tenu au pas d'un jeu (synchro des briefs).
+    ...(briefs?.studio && { briefs: briefs.studio }),
   }) }] : [];
   return [read("orchestrator.ts"), ...libs, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
 }
@@ -750,7 +767,7 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"]): OrchFile[] {
 export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<boolean> {
   const p = requireProject(cfg);
   // Tout est lu avant le moindre appel : un fichier manquant ne casse rien.
-  const files = orchestratorFiles(p.tickets);
+  const files = orchestratorFiles(p.tickets, p.briefs);
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;

@@ -4,11 +4,11 @@
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
-import { v_flex, h_flex, TextView, InputState, Input, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals } from "herdr";
-import type { Action, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
-type Page = "inbox" | "issues" | "request" | "development";
+type Page = "inbox" | "issues" | "request" | "development" | "agents";
 type Spawner = Pick<Context, "spawn">;
 type Field = "request" | "answer" | "again" | "reply" | "pilot";
 /** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
@@ -347,7 +347,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "agents" ? "MODÈLES" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -552,7 +552,7 @@ export function tintOf(color: string): `#${string}` {
 }
 
 /** A picto of the side menu (V4's, drawn in strokes), in the colour given. */
-function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects", color: `#${string}`, size = 17): NativeElement {
+function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects" | "settings" | "models", color: `#${string}`, size = 17): NativeElement {
   return svg(`mods/console/icons/${name}.svg`).w(size).h(size).flex_none().text_color(color);
 }
 
@@ -728,6 +728,14 @@ export function sameText(sent: string, read: string): boolean {
 }
 
 /** What a field sends: its value without leading and trailing blanks, as every prompt of the screen sends it. */
+/** `after` is `before` with one new line put in somewhere: what a multi-line field does on Enter. */
+export function newLineAdded(before: string, after: string): boolean {
+  if (after.length !== before.length + 1) return false;
+  let i = 0;
+  while (i < before.length && before[i] === after[i]) i++;
+  return after[i] === "\n" && after.slice(i + 1) === before.slice(i);
+}
+
 export function sentText(value: string): string {
   return value.trim();
 }
@@ -1310,7 +1318,8 @@ function pilotChannel(host: string | undefined): string {
 // session (`pilot_conversation_changed`). A reading without a well-formed UUID (an older forge, a session forge cannot
 // verify) names no conversation: nothing goes through the chat then, the operator writes in the terminal.
 
-const CONVERSATION_ID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+// A conversation of Claude Code or Codex (a UUID) or of OpenCode (ses_ and 26 letters and digits).
+const CONVERSATION_ID = /^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|ses_[\da-z]{26})$/i;
 
 /** The conversation a reading names: its UUID (lower case, as forge compares it), or null without a well-formed one. */
 export function readConversation(data: { conversation?: unknown }): string | null {
@@ -1610,7 +1619,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -1767,37 +1776,54 @@ function stageName(stage: Stage): string {
   return STAGES.find(([key]) => key === stage)?.[1] ?? stage;
 }
 
-// What the engine may take (its report 6g, herdr/console/engine/forge.ts and cli.ts). Change them with the engine.
-/** One forge command: `run()` caps each at 30 s. */
-const FORGE_COMMAND = 30_000;
-/** The inventory of hosts (`forge team summary`): 60 s; the engine also runs it to pick the host when none is named. */
-const FORGE_INVENTORY = 60_000;
-/** Handing a ticket to Pilot (`forge pilot`): 180 s. */
-const FORGE_PILOT = 180_000;
-/** A message to Pilot (`forge pilot send`): 300 s, with hc's draft wait, startup retries and identity checks. */
-const FORGE_PILOT_SEND = 300_000;
-/** Reading a mission (`show()`): the ticket, then the team: two forge commands, 60 s. */
-const MISSION_READ = 2 * FORGE_COMMAND;
-/** An answer: the mission, forge answer, the mission again: 150 s (after a timed-out answer, one re-read instead). */
-const ANSWER = MISSION_READ + FORGE_COMMAND + MISSION_READ;
-/** Depositing a folder as a brief set (`forge briefs push`): 180 s (engine report 9). */
-const BRIEF_PUSH = 180_000;
+// What the engine may take (herdr/console/engine/forge.ts and engine.ts). Change them with the engine.
+// Each call of the protocol waits its verb's budget (VERBS, cli/lib/protocol/verbs.ts) plus SSH_MARGIN_MS
+// (cli/lib/laptop/rpc-client.ts). The screen cannot import them (it is installed as one file), so they are
+// written here as the engine composes them; tests/console-screen.test.ts recomputes each maximum from VERBS and
+// SSH_MARGIN_MS and fails if a delay below is under it.
+/** SSH_MARGIN_MS: what a client adds to a verb's budget. */
+const SSH_MARGIN = 15_000;
+/** One call of a verb of that budget. */
+const callOf = (budget: number) => budget + SSH_MARGIN;
+/** A read (tickets.list, ticket.read, status, brief.read, pilot.messages, agents.read): 30 s. */
+const READ = callOf(30_000);
+/** A gesture (ticket.*, request.answer) and agents.write: 30 s. */
+const GESTURE = callOf(30_000);
+/** pilot.start and pilot.open: 180 s. pilot.send: 300 s, with hc's draft wait, startup retries and identity checks. */
+const PILOT_START = callOf(180_000);
+const PILOT_OPEN = callOf(180_000);
+const PILOT_SEND = callOf(300_000);
+/** Finding the host when none is named: `status` on every host of hosts.json, at once. */
+const DISCOVERY = READ;
+/** Reading a mission (`show()`): the ticket, then the team. */
+const MISSION_READ = 2 * READ;
+/**
+ * An answer: the ticket, the mission, the gesture; when its answer says pilot-not-told, pilot.start and the
+ * gesture once more; then the mission again. Only the answers count this sequence: the channel answers retry and
+ * cancel with `wake: false`, so it never runs for them (the test checks the channel says so). The day another
+ * gesture wakes the Pilot, add PILOT_START + GESTURE to its delay.
+ */
+const ANSWER = READ + MISSION_READ + GESTURE + PILOT_START + GESTURE + MISSION_READ;
+/** Depositing a folder as a brief set: `forge briefs push` (180 s), then, after an ambiguous exit 1, one read of the set. */
+const BRIEF_PUSH = 180_000 + READ;
 /** What the screen adds on top: starting the engine's process, parsing, a slow machine. */
 const MARGIN = 15_000;
 
 /**
  * How long the screen waits for the engine, by action: beyond what the engine may legitimately take for it, so a
- * timeout never cuts an action in its normal time. Without a host alias the engine first runs the inventory.
+ * timeout never cuts an action in its normal time. Without a host alias the engine first finds the host.
  */
 export function engineTimeout(action: Action, withAlias = true): number {
-  const pick = withAlias || action === "projects.list" ? 0 : FORGE_INVENTORY;
-  if (action === "missions.create") return pick + FORGE_PILOT + MISSION_READ + MARGIN; // 240 s with an alias
-  if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 180 s with an alias
-  if (action === "pilot.send") return pick + FORGE_PILOT_SEND + MARGIN; // 300 s with an alias
-  if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 150 s
-  if (action === "projects.list") return FORGE_INVENTORY + MARGIN; // 60 s
-  if (action === "missions.show") return pick + MISSION_READ + MARGIN; // 60 s
-  return pick + FORGE_COMMAND + MARGIN; // a list, an issue, a retry: one forge command, 30 s
+  const pick = withAlias || action === "projects.list" ? 0 : DISCOVERY;
+  if (action === "missions.create") return pick + PILOT_OPEN + MISSION_READ + MARGIN; // 285 s with an alias
+  if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
+  if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
+  if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
+  if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
+  if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
+  if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
 /**
@@ -1828,7 +1854,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -1849,7 +1875,8 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "agents.restartPilot") return data === null;
+  if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
     // The mission as the contract writes it (`MissionDetail`), and the request asked as a whole `Request`.
@@ -1891,6 +1918,60 @@ function isReply(value: unknown): boolean {
   if (!isRecord(value)) return false;
   if ("data" in value) return true;
   return isRecord(value.error) && typeof value.error.code === "string" && typeof value.error.message === "string";
+}
+
+// ---- the agents' settings (forge agents) ---------------------------------------
+export const TOOL_NAMES: Record<AgentProfile["agent"], string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+export const AGENT_EFFORTS: AgentEffort[] = ["low", "medium", "high", "xhigh", "max"];
+/** Each tool's efforts: Codex's model_reasoning_effort stops at xhigh; OpenCode's are its models' variants. */
+const EFFORTS_OF: Record<AgentProfile["agent"], AgentEffort[]> = { claude: AGENT_EFFORTS, codex: ["low", "medium", "high", "xhigh"], opencode: AGENT_EFFORTS };
+const NO_LOGIN: Record<AgentProfile["agent"], string> = {
+  claude: "Pas de token Claude sur l’hôte : forge add claude",
+  codex: "Pas de connexion Codex sur l’hôte : forge add codex",
+  opencode: "Pas de connexion OpenCode sur l’hôte : forge add opencode",
+};
+const EFFORT_NAMES: Record<AgentEffort, string> = { low: "bas", medium: "moyen", high: "haut", xhigh: "très haut", max: "max" };
+export const ROLE_NAMES: Record<AgentRole, string> = { pilot: "Pilote", dev: "Développement", qa: "QA" };
+
+/** "Codex · gpt-6.2-sol · effort haut", "Claude Code · modèle par défaut". */
+export function profileLine(p: AgentProfile): string {
+  return `${TOOL_NAMES[p.agent]} · ${p.model ?? "modèle par défaut"}${p.effort ? ` · effort ${EFFORT_NAMES[p.effort]}` : ""}`;
+}
+
+/** The models offered for a profile's tool; the one it names stays offered even when the list lacks it. */
+export function modelChoices(view: AgentsView, p: AgentProfile): string[] {
+  const names = (view.models?.[p.agent] ?? []).map((m) => m.name);
+  return p.model && !names.includes(p.model) ? [...names, p.model] : names;
+}
+
+/** The efforts a profile may take: those its model supports when the list knows it, else all. */
+export function effortChoices(view: AgentsView, p: AgentProfile): AgentEffort[] {
+  const known = p.model ? view.models?.[p.agent]?.find((m) => m.name === p.model) : undefined;
+  const tool = EFFORTS_OF[p.agent];
+  return known && known.efforts.length > 0 ? tool.filter((e) => known.efforts.includes(e)) : tool;
+}
+
+/**
+ * A profile after one choice. Another tool drops the model (the names are the tool's own); another model drops an
+ * effort it does not support.
+ */
+export function nextProfile(view: AgentsView, p: AgentProfile, change: { agent: AgentProfile["agent"] } | { model: string | null } | { effort: AgentEffort | null }): AgentProfile {
+  if ("agent" in change) {
+    if (change.agent === p.agent) return p;
+    return { agent: change.agent, model: null, effort: p.effort && EFFORTS_OF[change.agent].includes(p.effort) ? p.effort : null };
+  }
+  if ("model" in change) {
+    const next = { ...p, model: change.model };
+    return next.effort && !effortChoices(view, next).includes(next.effort) ? { ...next, effort: null } : next;
+  }
+  return { ...p, effort: change.effort };
+}
+
+/** The container a running session belongs to, as the operator says it. */
+export function runningName(container: string): string {
+  if (container === "agent-control") return "Pilote";
+  const executor = /^agent-executor-(\d+)$/.exec(container);
+  return executor ? `Exécuteur ${executor[1]}` : container;
 }
 
 async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
@@ -1998,7 +2079,10 @@ export default class Console extends View {
   away = false;
   /** The question the operator chose to look at; none: the first one still open. */
   viewing = "";
-  inputs: Partial<Record<Field, InputState>> = {};
+  /** Pilot's field, in the copies that draw it: several lines. */
+  pilotArea: TextareaState | undefined;
+  /** The fields; Pilot's holds several lines (Shift+Enter), the others one. */
+  inputs: Partial<Record<Exclude<Field, "pilot">, InputState>> & { pilot?: InputState | TextareaState } = {};
   /** The request or question each answer field shows now, as last drawn: what a text typed in it is for. */
   shown: Partial<Record<Field, DraftTarget>> = {};
   /** The ticket whose Demande page last drew the précision field, and the ticket the field's text was typed for. */
@@ -2092,12 +2176,22 @@ export default class Console extends View {
     this.part = (props() as { part?: Part }).part;
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
-      const input = InputState.new({ placeholder: FIELDS.pilot });
+      // Several lines: Enter sends, Shift+Enter goes to the next line; the field grows up to eight of them.
+      const input = TextareaState.new({ placeholder: FIELDS.pilot });
+      input.set_auto_grow(1, 8);
+      this.pilotArea = input;
       this.watch("pilot", input); // a draft belongs to the conversation shown as it is typed
       this.inputs.pilot = input;
       if (this.part === "pilot-composer") {
-        // The fallback of Chat: the conversation is tried again every 30 s while Pilot's page is on screen.
-        cx.timer.every(30_000, (cx) => { if (shared("console.tab") === "pilot") this.probePilot(cx); });
+        // The fallback of Chat: the conversation is tried again while Pilot's page is on screen, every 3 s for the first
+        // two minutes (a session that is starting, such as OpenCode's before its status plugin speaks, is verified
+        // within seconds), then every 30 s.
+        let probes = 0;
+        cx.timer.every(3000, (cx) => {
+          if (shared("console.tab") !== "pilot") return;
+          probes++;
+          if (probes <= 40 || probes % 10 === 0) this.probePilot(cx);
+        });
       }
       if (this.part === "pilot-chat") {
         this.chatScroll = ScrollHandle.new();
@@ -2159,7 +2253,7 @@ export default class Console extends View {
   }
 
   /** Each keystroke in a field: its text is bound to what the field shows now, and kept (`typed`); then drawn again. */
-  watch(field: Field | "brief", input: Pick<InputState, "on">) {
+  watch(field: Field | "brief", input: Pick<InputState, "on" | "value" | "replace" | "set_value">) {
     if (field === "brief") {
       // The set name typed for a folder: kept in the shared store at once, under its host and folder, until deposited or cancelled.
       input.on("change", (_event, cx) => {
@@ -2169,11 +2263,25 @@ export default class Console extends View {
       });
       return;
     }
+    // Pilot's field: the last change, to tell a new line the field put in itself on Enter from one typed before.
+    const last = { before: input.value(), after: input.value(), at: 0 };
     input.on("change", (_event, cx) => {
+      if (field === "pilot") Object.assign(last, { before: last.after, after: input.value(), at: Date.now() });
       this.typed(field);
       cx.notify();
     });
-    if (field === "pilot") input.on("submit", (_event, cx) => { if (this.pilotDrawn) this.sendPilotField(this.pilotDrawn, cx); });
+    if (field === "pilot") input.on("submit", (event, cx) => {
+      const now = input.value();
+      const inserted = Date.now() - last.at < 250 && now === last.after && newLineAdded(last.before, now);
+      // Shift+Enter: the next line, whether the field put it in or not.
+      if (event.shift) {
+        if (!inserted) input.replace("\n");
+        return;
+      }
+      // Enter (or Cmd+Enter): sends as the arrow does, without the new line the field may have put in.
+      if (inserted) input.set_value(last.before);
+      if (this.pilotDrawn) this.sendPilotField(this.pilotDrawn, cx);
+    });
   }
 
   /**
@@ -2379,6 +2487,7 @@ export default class Console extends View {
   }
 
   refresh(cx: Spawner) {
+    if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) this.readIssues(host, cx);
     this.relist(cx);
@@ -2563,8 +2672,10 @@ export default class Console extends View {
     return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
   }
 
-  show(page: "inbox" | "issues" | "development", cx: Context) {
+  show(page: "inbox" | "issues" | "development" | "agents", cx: Context) {
     this.page = page;
+    // The menu's entry: the project on screen, no ticket in focus.
+    if (page === "agents") { this.agentsHost = undefined; this.agentsOpen = null; }
     this.refresh(cx);
     cx.notify();
   }
@@ -3276,7 +3387,7 @@ export default class Console extends View {
    * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
    * when it is the page on screen.
    */
-  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs", label: string): NativeElement {
+  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs" | "settings" | "models", label: string): NativeElement {
     return h_flex().id(id).tooltip(label).relative().flex_1().min_w_0().h(40).items_center().justify_center().rounded(10).border_1()
       .border_color(on ? "#6B6CF5" : CLEAR).when(on, (el) => el.bg("#2A2B5E")).when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
       .child(icon(picto, on ? "#F4F6F8" : "#C0C6CF", 19));
@@ -3286,7 +3397,7 @@ export default class Console extends View {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "inbox" | "issues" | "development", picto: "inbox" | "issues" | "devs", label: string, waiting = 0) => {
+    const item = (page: "inbox" | "issues" | "development" | "agents", picto: "inbox" | "issues" | "devs" | "models", label: string, waiting = 0) => {
       // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
       const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
@@ -3312,7 +3423,8 @@ export default class Console extends View {
         .child(this.pilotEntry(pilotShown))
         .child(item("inbox", "inbox", "Inbox", waiting.length))
         .child(item("issues", "issues", "Issues"))
-        .child(item("development", "devs", "Development")))
+        .child(item("development", "devs", "Development"))
+        .child(item("agents", "models", "Modèles : l’outil, le modèle et l’effort de chaque rôle")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
@@ -3388,7 +3500,7 @@ export default class Console extends View {
 
   /** A side-menu gesture: carried out here, or by the page copy when this copy is the side menu (it then shows the console tab). */
   navigate(command: NavGesture, cx: Context) {
-    if (this.part !== "nav" && this.part !== "rail") return this.carryOut(command, cx);
+    if (this.part !== "nav" && this.part !== "rail" && this.part !== "tabs") return this.carryOut(command, cx);
     // The last gestures, in order: one sent before the page copy took the previous one does not replace it.
     const sent = commandsSent();
     setShared("console.command", [...sent.slice(-7), { ...command, seq: Math.max(Date.now(), (sent.at(-1)?.seq ?? 0) + 1) }]);
@@ -3854,8 +3966,14 @@ export default class Console extends View {
     const consoleOn = shownTab === "console";
     const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
       .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
-      .child(h_flex().flex_1().items_center().px(18)
-        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested))))
+      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "agents" ? 10 : 18)
+        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested)))
+        // The settings close back to the tickets, as a browser's tab closes.
+        .when(page === "agents", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
+          .text_size(13).text_color("#9AA2AD").cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
+          .tooltip("Fermer les paramètres")
+          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+          .on_click((_event, cx) => this.navigate({ kind: "show", page: "issues" }, cx)).child("×"))))
       .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#6B6CF5" : CLEAR))
       .cursor_pointer().hover((style) => style.bg(consoleOn ? "#0F1115" : "#20242D").text_color("#ffffff"))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -3983,7 +4101,12 @@ export default class Console extends View {
       .child(this.abandonLink(key, entry.attempt, "message"))];
   }
 
-  pilotPrompt(input: InputState | undefined, text: string): NativeElement {
+  /** A field drawn as what it holds: Pilot's lines in a Textarea, any other in an Input. */
+  fieldElement(input: InputState | TextareaState): NativeElement {
+    return input === this.pilotArea ? Textarea.new(this.pilotArea) : Input.new(input as InputState);
+  }
+
+  pilotPrompt(input: InputState | TextareaState | undefined, text: string): NativeElement {
     const phase = writeState(writes(), this.pilotKey(), Date.now());
     // A text typed for an earlier conversation never goes to the current one without the operator's decision.
     const stale = phase === "free" && this.staleDraft();
@@ -4012,7 +4135,7 @@ export default class Console extends View {
           .on_click((_event, cx) => { if (!this.rebindDraft()) this.readPilot(cx, true); cx.notify(); }).child("L’adresser à la conversation actuelle"))))
       .child(v_flex().rounded(18).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").pt(14).pr(16).pb(12).pl(20)
       .child(div().min_h(40).text_size(15.5).text_color("#EAEDF1")
-        .child(input !== undefined && action !== "wait" ? Input.new(input) : div().text_color("#6F7883").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
+        .child(input !== undefined && action !== "wait" ? this.fieldElement(input) : div().text_color("#6F7883").child(this.rechecking ? "Relecture de la conversation…" : "Envoi à Pilote…")))
       .child(h_flex().items_center()
         .child(this.pilotPlus())
         .child(div().flex_1())
@@ -5186,6 +5309,230 @@ export default class Console extends View {
     ];
   }
 
+  // ---- the agents' settings (forge agents) ---------------------------------
+  /** Each host's settings as last read; `busy`: the target being written; `note`: what the last write said. */
+  agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean; restart: boolean }>();
+  /** The project the page shows when chosen there or from a ticket; else the project on screen. */
+  agentsHost: string | undefined = undefined;
+  /** The role the page edits, and the list open on it (tool, model or effort). */
+  agentsRole: AgentRole = "pilot";
+  agentsOpen: string | null = null;
+
+  agentsOn(): string | undefined {
+    return this.agentsHost ?? this.hostOnScreen();
+  }
+
+  agentsState(host: string) {
+    let state = this.agentsBy.get(host);
+    if (!state) {
+      state = { view: null, error: "", loading: false, busy: null, note: "", warn: false, restart: false };
+      this.agentsBy.set(host, state);
+    }
+    return state;
+  }
+
+  readAgents(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    const state = this.agentsState(host);
+    if (state.loading) return;
+    state.loading = true;
+    cx.spawn(async (cx) => {
+      // The settings first, at once; then the models, which take seconds (Codex and OpenCode are asked for theirs).
+      const settings = await call("agents.read", { host, models: false });
+      if ("data" in settings) { state.view = { ...settings.data, models: state.view?.models }; state.error = ""; }
+      else if (!state.view) state.error = settings.error.message;
+      cx.notify();
+      const whole = await call("agents.read", { host });
+      state.loading = false;
+      if ("data" in whole) { state.view = whole.data; state.error = ""; } else if (!state.view) state.error = whole.error.message;
+      cx.notify();
+    });
+  }
+
+  /** One choice, written at once: `profile` null gives a ticket back to its role, a role back to Claude Code. */
+  setAgent(host: string, target: string, profile: AgentProfile | null, cx: Context) {
+    const state = this.agentsState(host);
+    if (state.busy) return;
+    state.busy = target;
+    state.note = "";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.set", { host, target, profile });
+      state.busy = null;
+      if ("data" in reply) {
+        state.view = { ...reply.data, models: state.view?.models };
+        state.restart = target === "pilot";
+        state.note = target === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage."
+          : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
+      } else {
+        state.warn = true;
+        state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le réglage : la console le relit." : reply.error.message;
+        this.readAgents(host, cx);
+      }
+      cx.notify();
+    });
+  }
+
+  restartPilot(host: string, cx: Context) {
+    const state = this.agentsState(host);
+    if (state.busy) return;
+    state.busy = "restart";
+    state.note = "Le Pilote redémarre…";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.restartPilot", { host });
+      state.busy = null;
+      state.restart = false;
+      if ("data" in reply) state.note = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
+      else {
+        state.warn = true;
+        state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message;
+      }
+      this.readAgents(host, cx);
+      cx.notify();
+    });
+  }
+
+  /** On a ticket's page: its agents, on the Agents page. */
+  /**
+   * One list of choices: a trigger showing the value, and the options in a surface under it. An option without `act`
+   * is shown greyed, its `hint` saying why (a tool without its login on the host).
+   */
+  agentSelect(id: string, value: string, options: { key: string; label: string; on: boolean; act?: (cx: Context) => void; hint?: string }[]): NativeElement {
+    const open = this.agentsOpen === id;
+    const trigger = h_flex().id(`${id}-trigger`).w(340).h(36).px(12).gap(8).items_center().rounded(8).border_1()
+      .border_color(open ? "#6B6CF5" : "#2E3340").bg("#20242D").cursor_pointer().hover((style) => style.border_color("#4A4F66"))
+      .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color("#F4F6F8").child(value))
+      .child(div().flex_none().text_size(11).text_color("#9AA2AD").child(open ? "▲" : "▼"));
+    const list = v_flex().id(`${id}-list`).w(340).max_h(320).overflow_y_scrollbar().mt(4).p(4).gap(2).rounded(8).border_1()
+      .border_color("#2E3340").bg("#1B1F27").shadow_lg()
+      .children(options.map((o, index) => {
+        const row = h_flex().id(`${id}-option-${index}`).w_full().min_h(32).px(10).py(6).gap(8).items_center().rounded(6)
+          .bg(o.on ? "#2A2B5E" : "#1B1F27")
+          .child(v_flex().flex_1().min_w_0()
+            .child(div().truncate().text_size(13).text_color(o.on ? "#F4F6F8" : o.act ? "#C0C6CF" : "#6F7883").when(o.on, (el) => el.font_semibold()).child(o.label))
+            .when(o.hint !== undefined && !o.act, (el) => el.child(div().text_size(11.5).text_color("#6F7883").child(o.hint!))))
+          .when(o.on, (el) => el.child(div().flex_none().text_size(12).text_color("#B7B8FF").child("✓")));
+        return o.act && !o.on
+          ? row.cursor_pointer().hover((style) => style.bg("#2A2F3A")).on_click((_event, cx) => { this.agentsOpen = null; o.act!(cx); cx.notify(); })
+          : row;
+      }));
+    return Popover.new(id).open(open)
+      .on_open_change((next: boolean, cx: Context) => { this.agentsOpen = next ? id : null; cx.notify(); })
+      .trigger(trigger).content(list);
+  }
+
+  /** A labelled line of the editor. */
+  agentLine(label: string, control: NativeElement): NativeElement {
+    return h_flex().items_center().gap(12)
+      .child(div().flex_none().w(72).text_size(13).text_color("#9AA2AD").child(label))
+      .child(control);
+  }
+
+  /** The editor of one role: its tool, its model and its effort, each a list. */
+  agentEditor(host: string, view: AgentsView, role: AgentRole): NativeElement[] {
+    const state = this.agentsState(host);
+    const idle = state.busy === null;
+    const profile = view.roles[role];
+    const set = (next: AgentProfile) => idle ? (cx: Context) => this.setAgent(host, role, next, cx) : undefined;
+    const tools = (["claude", "codex", "opencode"] as const).map((tool) => {
+      // OpenCode tourne sans connexion, avec ses modèles gratuits.
+      const can = tool === "opencode" || view.credentials[tool];
+      return { key: tool, label: TOOL_NAMES[tool], on: profile.agent === tool, act: can ? set(nextProfile(view, profile, { agent: tool })) : undefined, hint: can ? undefined : NO_LOGIN[tool] };
+    });
+    const models = [
+      { key: "", label: "Par défaut", on: profile.model === null, act: set(nextProfile(view, profile, { model: null })) },
+      ...modelChoices(view, profile).map((m) => ({ key: m, label: m, on: profile.model === m, act: set(nextProfile(view, profile, { model: m })) })),
+      ...(view.models ? [] : [{ key: "loading", label: "Chargement des modèles…", on: false }]),
+    ];
+    const efforts = [
+      { key: "", label: "Par défaut", on: profile.effort === null, act: set(nextProfile(view, profile, { effort: null })) },
+      ...effortChoices(view, profile).map((e) => ({ key: e, label: EFFORT_NAMES[e], on: profile.effort === e, act: set(nextProfile(view, profile, { effort: e })) })),
+    ];
+    const lines = [
+      this.agentLine("Outil", this.agentSelect(`agents-${role}-tool`, TOOL_NAMES[profile.agent], tools)),
+      this.agentLine("Modèle", this.agentSelect(`agents-${role}-model`, profile.model ?? "Par défaut", models)),
+      this.agentLine("Effort", this.agentSelect(`agents-${role}-effort`, profile.effort ? EFFORT_NAMES[profile.effort] : "Par défaut", efforts)),
+    ];
+    if (profile.agent === "opencode" && !view.credentials.opencode) {
+      lines.push(div().pl(84).text_size(12.5).text_color("#9AA2AD").child("Sans connexion, OpenCode n’a que ses modèles gratuits (opencode/…) : forge add opencode depuis votre poste pour vos fournisseurs."));
+    }
+    return lines;
+  }
+
+  /** The three roles as tabs, each saying its setting. */
+  agentRoles(view: AgentsView): NativeElement {
+    return h_flex().w_full().gap(6).children((["pilot", "dev", "qa"] as const).map((role) => {
+      const on = this.agentsRole === role;
+      const p = view.roles[role];
+      return v_flex().id(`agents-role-${role}`).flex_1().min_w_0().px(14).py(10).rounded(10).border_1()
+        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#22244A" : "#1B1F27")
+        .when(!on, (el) => el.cursor_pointer().hover((style) => style.bg("#22262F")).on_click((_event, cx) => { this.agentsRole = role; this.agentsOpen = null; cx.notify(); }))
+        .child(div().text_size(14).font_semibold().text_color(on ? "#F4F6F8" : "#C0C6CF").child(ROLE_NAMES[role]))
+        .child(div().mt(2).truncate().text_size(12).text_color("#9AA2AD").child(profileLine(p)));
+    }));
+  }
+
+  agentsPage(): NativeElement[] {
+    const host = this.agentsOn();
+    const name = this.projectName(host) || host || "";
+    const header = this.header("Modèles", h_flex().child(div().child(`${name ? `${name} · ` : ""}l’outil, le modèle et l’effort de chaque rôle`)));
+    const projects = this.servers();
+    const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) => {
+      const on = project.host === host;
+      return h_flex().id(`agents-project-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
+        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
+        .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => {
+          this.agentsHost = project.host;
+          this.agentsOpen = null;
+          this.readAgents(project.host, cx);
+          cx.notify();
+        }))
+        .child(project.name || project.host);
+    }))] : [];
+    if (!host) return [header, this.note("Choisissez un projet.")];
+    const state = this.agentsBy.get(host);
+    const view = state?.view;
+    if (!view) return [header, ...picker, this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
+
+    const button = (id: string, label: string, act?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child(label);
+      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+    };
+    const idle = state!.busy === null;
+    const out: NativeElement[] = [header, ...picker];
+    if (state!.note) {
+      out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state!.warn ? "#2B2414" : "#1A1F2A")
+        .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note))
+        .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
+    }
+
+    const role = this.agentsRole;
+    const about = role === "pilot" ? "La session du Pilote, au contrôle." : role === "dev" ? "Les sous-tâches, les correctifs et les rebases." : "La QA d’un ticket fini.";
+    out.push(v_flex().id("agents-card").w_full().gap(14).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(this.agentRoles(view))
+      .child(div().text_size(12.5).text_color("#9AA2AD").child(about))
+      .children(this.agentEditor(host, view, role)));
+
+    // A ticket set apart from its roles (forge agents set T-3 …): said, since it overrides what is chosen here.
+    const own = Object.keys(view.tickets).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    if (own.length > 0) {
+      out.push(this.note(`${own.join(", ")} ${own.length === 1 ? "a son propre réglage" : "ont leur propre réglage"}, qui l’emporte sur celui des rôles : forge agents pour le voir, forge agents unset <ticket> pour suivre les rôles.`));
+    }
+
+    // What runs now.
+    const running = Object.entries(view.running);
+    if (running.length > 0) {
+      out.push(div().pt(6).text_size(15).font_semibold().text_color("#F4F6F8").child("En ce moment"));
+      out.push(v_flex().gap(4).children(running.sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([container, p]) =>
+        h_flex().gap(10).text_size(13).child(div().flex_none().w(120).text_color("#9AA2AD").child(runningName(container))).child(div().text_color("#C0C6CF").child(profileLine(p))))));
+    }
+    return [v_flex().id("agents-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
+  }
+
   developmentPage(): NativeElement[] {
     const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "missions", up);
@@ -5293,7 +5640,7 @@ export default class Console extends View {
       .child(v_flex().rounded(14).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").overflow_hidden()
         .child(div().min_h(66).px(18).pt(16).pb(18).text_size(15).text_color("#EAEDF1")
           // No field while a gesture is on its way: nothing can be written that the answer would erase.
-          .child(input && send && !this.busy() ? Input.new(input) : div().text_color("#6F7883").child(field ? FIELDS[field] : "")))
+          .child(input && send && !this.busy() ? this.fieldElement(input) : div().text_color("#6F7883").child(field ? FIELDS[field] : "")))
         .child(h_flex().items_center().gap(12).pl(18).pr(10).py(10).border_t_1().border_color("#262A33").bg("#1C2029")
           .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color(this.pageNotice() ? "#F1C25B" : "#9AA2AD")
             .child(this.pageNotice() || (text ? sendHint : hint)))
@@ -5684,7 +6031,7 @@ export default class Console extends View {
       .children(target ? this.answerWayOut(target) : [])
       .child(v_flex().rounded(18).border_1().border_color(text ? "#6B6CF5" : "#3A4049").bg("#0C0E12").pt(16).pr(16).pb(12).pl(20)
         .child(div().min_h(46).text_size(15.5).text_color("#EAEDF1")
-          .child(open ? Input.new(input!) : div().text_color(held && value ? "#EAEDF1" : "#6F7883").child(held && value ? value : off || FIELDS[field])))
+          .child(open ? this.fieldElement(input!) : div().text_color(held && value ? "#EAEDF1" : "#6F7883").child(held && value ? value : off || FIELDS[field])))
         .child(h_flex().items_center()
           // Drawn and inert: nothing can be attached yet.
           .child(h_flex().flex_none().w(34).h(34).ml(-8).rounded_full().items_center().justify_center().text_size(24).text_color("#9AA2AD").child("+"))
@@ -6531,7 +6878,8 @@ export default class Console extends View {
     const title = issue?.title ?? mission?.title;
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
-    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined), this.closeControl(key, this.requestedHost, issue))
+    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
+      h_flex().flex_none().items_center().gap(10).when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
       : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
     if (created && tab !== "request") {
@@ -6638,7 +6986,8 @@ export default class Console extends View {
       return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#0F1115").text_color("#EAEDF1").text_size(14)
         .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
-    const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage() : this.developmentPage();
+    const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
+      : this.page === "agents" ? this.agentsPage() : this.developmentPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);

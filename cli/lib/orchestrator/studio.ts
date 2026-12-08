@@ -1,5 +1,7 @@
 import { createStudioPublish } from "./studio-publish.ts";
 import { exportToStudio } from "./studio-export.ts";
+import { createBriefSync } from "./studio-briefs.ts";
+import { briefChanged } from "./channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
@@ -14,16 +16,22 @@ const POLL_MS = 20_000;
 const MAX_PROBLEMS = 64;
 const MAX_PAGES = 1_000;
 
+// Les epics du backlog sont lus à chaque tour, page par page, avant ses tâches :
+// une tâche s'importe sous n'importe lequel d'entre eux, et un epic créé au
+// Studio est suivi au tour suivant. L'epic de la config reste celui où partent
+// les tickets locaux : il doit être du nombre.
+type Epics = { ids: Set<string>; backlogId: string };
 type Scan = {
-  epic: { id: string; backlogId: string } | null; cursor: string | null; seen: Set<string>; pages: number;
+  epics: Epics | null; found: { ids: Set<string>; backlogId: string | null; configured: boolean };
+  cursor: string | null; seen: Set<string>; pages: number;
   page: { items: unknown[]; index: number; next: string | null } | null;
   problems: string[];
 };
 
-function eligible(item: Obj, backlog: string, epic: { id: string; backlogId: string }): boolean {
-  if (item.type !== "tache" || object(item.backlog).key !== backlog || object(item.backlog).id !== epic.backlogId ||
+function eligible(item: Obj, backlog: string, epics: Epics): boolean {
+  if (item.type !== "tache" || object(item.backlog).key !== backlog || object(item.backlog).id !== epics.backlogId ||
       !(item.parentId === null || studioId(item.parentId))) throw new StudioError("invalid Studio item identity.");
-  if (item.parentId !== epic.id) return false;
+  if (item.parentId === null || !epics.ids.has(item.parentId)) return false;
   const category = object(item.status).category;
   if (category === "done") return false;
   if (category !== "todo" && category !== "in_progress") throw new StudioError("unreadable Studio status category.");
@@ -47,7 +55,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       const imports = db.scanStudioImports(origin);
       recovery = imports.problems;
       const fresh = scan === null;
-      scan ??= { epic: null, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
+      scan ??= { epics: null, found: { ids: new Set(), backlogId: null, configured: false }, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
       let token: string;
       try {
         token = readStudioCredential(settings.credential);
@@ -76,8 +84,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         if (!state.page) {
           if (state.pages >= MAX_PAGES) throw new StudioError(`page limit reached (${MAX_PAGES}). Check the backlog and Studio pagination.`);
           const url = new URL("/api/v1/items", origin);
-          url.search = new URLSearchParams({ backlog, type: state.epic ? "tache" : "epic", limit: "100" }).toString();
-          if (!state.epic) url.searchParams.set("q", epic);
+          url.search = new URLSearchParams({ backlog, type: state.epics ? "tache" : "epic", limit: "100" }).toString();
           if (state.cursor !== null) url.searchParams.set("cursor", state.cursor);
           const { items, nextCursor } = await read(url);
           if (!Array.isArray(items) || items.length > 100 || !(nextCursor === null ||
@@ -89,22 +96,30 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
           state.pages++;
         }
         const page = state.page;
-        if (!state.epic) {
-          // Le détail de l’epic peut contenir tout son historique et ses enfants.
-          // La liste filtrée donne son UUID, même quand ce détail est trop grand.
-          const match = page.items.map(object).find(it => it.key === epic);
-          if (match) {
+        if (!state.epics) {
+          // Le détail d’un epic peut contenir tout son historique et ses enfants.
+          // La liste donne leurs UUID, même quand ce détail est trop grand.
+          const found = state.found;
+          for (const match of page.items.map(object)) {
             const b = object(match.backlog);
-            if (match.type !== "epic" || !studioId(match.id) || b.key !== backlog || !studioId(b.id)) {
+            if (match.type !== "epic" || !studioId(match.id) || b.key !== backlog || !studioId(b.id) ||
+                (found.backlogId !== null && found.backlogId !== b.id)) {
               throw new StudioError("invalid epic identity. Check project.tickets.studio.");
             }
-            state.epic = { id: match.id, backlogId: b.id };
+            found.backlogId = b.id;
+            found.ids.add(match.id);
+            if (match.key === epic) found.configured = true;
+          }
+          if (page.next === null) {
+            if (!found.configured || found.backlogId === null) {
+              throw new StudioError("epic not found in the configured backlog. Check project.tickets.studio.");
+            }
+            state.epics = { ids: found.ids, backlogId: found.backlogId };
             state.cursor = null;
             state.page = null;
             state.seen.clear();
             continue;
           }
-          if (page.next === null) throw new StudioError("epic not found in the configured backlog. Check project.tickets.studio.");
           page.index = page.items.length;
         }
         if (page.index === page.items.length) {
@@ -123,10 +138,10 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         const key = studioKey(summary.key, backlog) ? summary.key : null;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
-          if (eligible(summary, backlog, state.epic!) && !imports.hasTicket(summary.id) && !db.resumeStudioTicket(origin, summary.id)) {
+          if (eligible(summary, backlog, state.epics!) && !imports.hasTicket(summary.id) && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
-            if (!eligible(task, backlog, state.epic!)) {
+            if (!eligible(task, backlog, state.epics!)) {
               page.index++;
               continue;
             }
@@ -164,41 +179,122 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
 
 // Le réseau du Studio a sa propre boucle. Une attente de quota ou de réponse
 // n’interrompt ni le canal de lecture du contrôle ni les missions en cours.
+// `briefs` : de quoi tenir un dossier des spécifications au pas d'un jeu,
+// quand la config le demande (spec de la synchro des briefs avec le Studio).
+export type StudioBriefsDeps = { store: string; stateFile: string; host: Pick<HostApi, "syncBrief"> };
+
+// Une passe demandée (forge start, par le verbe `studio-sync` du canal réservé) :
+// chaque pont part tout de suite, sans attendre son tour, sauf celui qu'un quota
+// retient. La demande est servie par la première passe complète qui commence
+// après elle : un import qui reprend une page plus loin n'en est que le début.
+export type StudioSyncReply = { done: boolean; problems: string[] };
+
+export class StudioDemand {
+  private waiting: ((problems: string[]) => void)[] = [];
+  private kick: (() => void) | null = null;
+
+  // L'humain : une passe maintenant, sa fin attendue au plus `ms`.
+  request(ms: number): Promise<StudioSyncReply> {
+    return new Promise((resolve) => {
+      const served = (problems: string[]) => {
+        clearTimeout(timer);
+        resolve({ done: true, problems });
+      };
+      const timer = setTimeout(() => {
+        this.waiting = this.waiting.filter((w) => w !== served);
+        resolve({ done: false, problems: [] });
+      }, ms);
+      this.waiting.push(served);
+      this.kick?.();
+    });
+  }
+
+  // La boucle : dort `ms`, moins si une passe est demandée ou le service s'arrête.
+  async sleep(ms: number, signal: AbortSignal): Promise<void> {
+    if (this.waiting.length > 0 || signal.aborted) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        this.kick = null;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener("abort", done, { once: true });
+      this.kick = done;
+    });
+  }
+
+  // Au début d'une passe : les demandes qu'elle prend en charge.
+  take(): ((problems: string[]) => void)[] {
+    const w = this.waiting;
+    this.waiting = [];
+    return w;
+  }
+}
+
+// Une passe qui reprend dans la seconde (un import au milieu de l'epic) n'est
+// pas finie : la demande attend la suivante.
+const CONTINUES_MS = 1_000;
+
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
-  publish: (problems: string[]) => void, send = fetch): Promise<void> {
-  let run: ReturnType<typeof createStudioImport> | undefined;
+  publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand()): Promise<void> {
+  let run: ((signal: AbortSignal, force: boolean) => Promise<ImportResult & { continues: boolean }>) | undefined;
+  // Les demandes en cours de service, et si leur première passe est faite.
+  let serving: ((problems: string[]) => void)[] = [];
   while (!signal.aborted) {
     try {
       if (!run) {
         try {
           const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
-          const bridges = [createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send)];
-          const due = [0, 0], issues: string[][] = [[], []];
+          const bridges: ((signal?: AbortSignal) => Promise<ImportResult>)[] = [createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send)];
+          if (settings.briefs && briefs) {
+            const sync = createBriefSync({
+              settings: { ...settings, briefs: settings.briefs }, store: briefs.store, stateFile: briefs.stateFile, host: briefs.host, send,
+              noteChange: async (ticket, change, paths) => {
+                await briefChanged({ tickets: db, log: line => console.log(`[orchestrator] studio briefs: ${line}`) }, ticket, change, paths);
+              },
+            });
+            bridges.push(sync);
+          }
+          const due = bridges.map(() => 0), issues: string[][] = bridges.map(() => []);
+          // Jusqu'à quand un quota retient chaque pont : une demande ne le force pas.
+          const quotaUntil = bridges.map(() => 0);
           let first = 0;
-          run = async signal => {
+          run = async (signal, force) => {
             let afterReport: ImportResult["afterReport"];
-            for (const i of [first, 1 - first]) {
-              if (signal?.aborted || due[i] > Date.now()) continue;
+            let continues = false;
+            // Après un quota, le pont suivant passe d'abord : chacun son tour.
+            for (const i of bridges.map((_, k) => (first + k) % bridges.length)) {
+              if (signal.aborted || quotaUntil[i] > Date.now() || (!force && due[i] > Date.now())) continue;
               const pass = await bridges[i](signal);
               issues[i] = pass.problems;
               if (pass.afterReport) afterReport = pass.afterReport;
               due[i] = Date.now() + pass.retryAfterMs;
               if (pass.quota) {
-                first = 1 - i;
-                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs, afterReport };
+                quotaUntil[i] = due[i];
+                first = (i + 1) % bridges.length;
+                return { problems: issues.flat(), retryAfterMs: pass.retryAfterMs, afterReport, continues: false };
               }
+              if (pass.retryAfterMs <= CONTINUES_MS) continues = true;
             }
-            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()), afterReport };
+            return { problems: issues.flat(), retryAfterMs: Math.max(1, Math.min(...due) - Date.now()), afterReport, continues };
           };
         } catch {
           publish(["Studio import: cannot read its configuration in the control container. Run forge team up."]);
           return;
         }
       }
-      const { problems, retryAfterMs, afterReport } = await run(signal);
+      const asked = demand.take();
+      serving.push(...asked);
+      const { problems, retryAfterMs, afterReport, continues } = await run(signal, asked.length > 0);
       publish(problems);
       afterReport?.();
-      await timers.setTimeout(retryAfterMs, undefined, { signal });
+      if (!continues) {
+        for (const served of serving) served(problems);
+        serving = [];
+      }
+      await demand.sleep(retryAfterMs, signal);
     } catch {
       if (signal.aborted) return;
       run = undefined;

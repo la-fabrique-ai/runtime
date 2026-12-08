@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_ALLOWLIST, loadAllowlist, parseAllowlist, readAllowlist } from "../cli/lib/allowlist.ts";
+import { DEFAULT_ALLOWLIST, loadAllowlist, opencodeHosts, parseAllowlist, readAllowlist } from "../cli/lib/allowlist.ts";
+import { opencodeSecrets } from "../cli/lib/commands/api.ts";
 import { ForgeError } from "../cli/lib/context.ts";
 
 test("comments, inline comments and blank lines are ignored", () =>
@@ -40,8 +41,8 @@ test("every commented entry of the default list is valid once uncommented, Docke
   const entries = parseAllowlist("f", uncommented);
   assert.ok(entries.includes("docker-images-prod.s3.dualstack.us-east-1.amazonaws.com"));
   assert.ok(["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"].every((e) => entries.includes(e)));
-  // 3 Anthropic, 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
-  assert.equal(entries.length, 17);
+  // 3 Anthropic, 3 OpenAI (Codex), 4 OpenCode, 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
+  assert.equal(entries.length, 24);
   assert.ok(entries.includes("mcp-proxy.anthropic.com"));
   // The storage host comes with the reason it is needed, in the Docker Hub group.
   assert.match(DEFAULT_ALLOWLIST, /# Docker Hub[^]*storage host[^]*forge egress log[^]*\n#docker-images-prod\.s3\.dualstack\.us-east-1\.amazonaws\.com\n/);
@@ -74,4 +75,16 @@ test("readAllowlist never creates the file: null when it is missing, the validat
   assert.deepEqual(readAllowlist(p), ["a.example.com"]);
   writeFileSync(p, "Bad.example.com\n");
   assert.throws(() => readAllowlist(p), /lowercase/);
+});
+
+// OpenCode's login holds one entry per provider: the strict check asks for the
+// hosts of those forge knows, and the API refuses its keys and tokens.
+test("OpenCode's login: the hosts of its known providers, and its secrets", () => {
+  const auth = {
+    anthropic: { type: "api", key: "sk-ant-one" },
+    openai: { type: "oauth", access: "acc-two", refresh: "ref-three", expires: 1, accountId: "acct" },
+    acme: { type: "wellknown", key: "ACME_TOKEN", token: "tok-four" },
+  };
+  assert.deepEqual(opencodeHosts(auth), ["api.anthropic.com", "chatgpt.com", "auth.openai.com"]);
+  assert.deepEqual(opencodeSecrets(auth), ["sk-ant-one", "acc-two", "ref-three", "tok-four"]);
 });

@@ -174,10 +174,13 @@ back it up, with the folder.
 A host with Markdown tickets can import tasks from one Studio backlog, and
 send its own tickets there ([local tickets](#local-tickets-go-to-the-studio-too)). The
 orchestrator checks at startup and polls again 20 seconds after each completed
-pass. Each direct child of the selected epic whose type is `tache` and whose
-status category is `todo` or `in_progress` becomes one `todo` ticket. This
-includes existing features and bugs. Tasks under other parents and tasks
-already in the `done` category are skipped silently. Moving or completing a
+pass. Each direct child of an epic of the backlog whose type is `tache` and
+whose status category is `todo` or `in_progress` becomes one `todo` ticket,
+whatever the epic: an epic created in the Studio is followed from the next
+pass. This includes existing features and bugs. Tasks without an epic and
+tasks already in the `done` category are skipped silently. The epic picked by
+`forge connect studio` is where the host's own tickets go; it must exist in
+the backlog. Moving or completing a
 task after import leaves its forge ticket at its current status.
 
 The Pilot reads imported titles and descriptions when preparing work. Give
@@ -205,6 +208,15 @@ file 0600, outside every directory mounted in a container) and writes
 control container for `forge-orch`. The control must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
+
+`forge start` does not wait for the next pass: before it opens the console, it
+asks the orchestrator for a pass of every bridge now (tasks, publication,
+briefs) and waits for it a few seconds (`forge team studio-sync` on the host,
+through the reserved channel). A bridge held by a quota keeps its wait. When
+the host's briefs folder on your computer holds the bridge's set (`forge
+project`), it then pulls that set there, as `forge briefs pull`; otherwise it
+names the command. A Studio out of reach never stops `forge start`: the
+orchestrator catches up at its next pass.
 
 Run `forge tickets --host forge-local`. Under normal network conditions a task
 added under the epic appears within a minute. Its branch comes from the
@@ -393,6 +405,41 @@ the first refusal. A 409 means the first task of that command was deleted:
 remove its file from `.studio-exports/` to create a new one. Keep
 `.studio-exports/` in the same backup as the ticket files.
 
+#### Sub-tasks appear under the task
+
+Each sub-task of a ticket linked to a Studio task, imported or exported,
+becomes a `soustache` of that task while the ticket is open
+([design](superpowers/specs/2026-12-07-studio-subtasks-design.md)). Its title
+is the sub-task id followed by its one-line title (`T-6.1 · …`), its
+description the sub-task text, through the same secret filter as the
+comments; a fix starts with the sub-task it corrects and is a `bug`. Fixes
+added by QA or review appear the same way. Sub-tasks of a ticket already
+`done` or `cancelled` when the bridge first sees it stay local.
+
+| Forge sub-task | Studio category |
+| --- | --- |
+| `ready` | `todo` |
+| `in-dev` | `in_progress` |
+| `done`, `cancelled` | `done` |
+
+As for the task, the category only moves forward, to the first status of the
+category in backlog order: a sub-task sent back `ready` after a question
+stays `in_progress`. A refused transition (403, 409 or 422) is reported and
+not tried again until the sub-task asks for a further category. A sub-task
+cancelled after it reached the Studio is closed there with one comment,
+`Annulée dans forge`. Nothing written in the Studio on a `soustache` comes
+back to forge.
+
+The bridge never writes the sub-task files: the Studio identity of each
+sub-task and its creation command in flight (with its `Idempotency-Key`)
+live in the ticket's publication journal. After a lost answer the same
+command goes again; after a lost journal the bridge adopts the task's
+children whose title starts with the sub-task id instead of creating them
+again, so keep that prefix when renaming one. A deleted `soustache` is
+reported and not recreated: a 409 on its creation means its key is spent.
+Problems appear in `forge tickets` with code `studio-import`, and a failing
+ticket is retried after 20 seconds, doubling up to one hour.
+
 ### Executors have a `.env`
 
 `"env": "<path on the host>"` on `project.executors` names a dotenv file;
@@ -409,10 +456,99 @@ DEMO_GREETING=bonjour
 
 The file is parsed, never executed: a value is the rest of the line as text (one
 pair of surrounding quotes is removed), with no `$` expansion, no escapes and no
-multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`, `HOME`,
-`PATH`, `USER` and every `FORGE_…` name are refused. The file must exist and not
+multi-line value, so `$(…)` stays literal. `CLAUDE_CODE_OAUTH_TOKEN`,
+`CODEX_HOME`, `OPENCODE_CONFIG_CONTENT`, `XDG_DATA_HOME`, `HOME`, `PATH`, `USER`
+and every `FORGE_…` name are refused. The file must exist and not
 be readable by group or others (`chmod 600`), or `converge` stops. **Its values
 reach the agent and every command it runs, in clear.**
+
+### Choose the agent: Claude Code, Codex or OpenCode
+
+Every container holds Claude Code, OpenAI's Codex CLI and OpenCode. Which one a session
+runs, with which model and effort, is chosen when it starts, from
+`~/.config/agent-forge/agents.json` on the host. Three roles have a setting
+each: the Pilot (`pilot`), development (`dev`: sub-tasks, fixes and rebases)
+and QA (`qa`). A ticket can override development or QA (`T-3/dev`, `T-3/qa`, or
+`T-3` for both). Without the file, every role runs Claude Code with its default
+model.
+
+```bash
+forge agents                                   # the settings, and what each container runs
+forge agents models                            # the models on offer (any name the tool accepts works)
+forge agents set dev codex --model gpt-6.2-sol --effort high
+forge agents set T-3/qa claude --model opus    # this ticket's QA only
+forge agents set qa opencode --model anthropic/claude-sonnet-5-5 --effort high
+forge agents unset T-3                         # the ticket follows the roles again
+```
+
+A change needs no converge: the next mission takes it, a running one keeps its
+tool. The Pilot keeps its session until it starts again (`forge start --fresh`
+switches it at once, and its conversation starts over). Only the human writes
+the file (`forge agents`, from your machine or a screen); nothing in a
+container reaches it.
+
+Codex needs its login on the host: sign in on your machine (`codex login`, or
+`codex login --with-api-key`), then run `forge add codex`. It copies
+`~/.codex/auth.json` to the host (`~/.config/agent-forge/codex-auth.json`,
+mode 600) and converges the team. A host can run Codex only: answer
+`none: this host runs Codex only` when `forge install` asks for a Claude token.
+Later, `forge add claude` adds or replaces the host's Claude token the same
+way (`claude setup-token`, run on your machine, or pasted), and converge copies
+it into each container. A mission set to Codex on a host without the login is
+refused before anything starts, and so is one on strict executors whose
+allowlist does not reach Codex (`chatgpt.com` and `auth.openai.com` for a
+ChatGPT login, `api.openai.com` for an API key: the default list has them
+commented out).
+
+Every container gets the same login, and Codex refreshes it in place. A
+ChatGPT login's refresh token may be single-use: once one container has
+refreshed it, the copies in the others may stop working. This is not tried
+yet; with several containers on Codex, a login by API key
+(`codex login --with-api-key`) avoids the question. The image gains the `codex` binary at its next build (`forge install`
+rebuilds it).
+
+`forge team converge` gives each container both tools' files: for Codex, the
+instructions as `~/.codex/AGENTS.md`, the skills under `~/.codex/skills` and
+`~/.codex/config.toml` (the chrome-devtools MCP server and the trust of each
+clone), and the login when the container has none (Codex refreshes it in
+place, so converge never overwrites it). An executor runs Codex with
+`--dangerously-bypass-approvals-and-sandbox`, the Pilot with
+`--sandbox danger-full-access --ask-for-approval on-request`: as for Claude
+Code, the container is the boundary. Codex has no plugins and no sub-agents
+(their descriptions are in `~/.codex/forge-agents`, for the agent to follow
+itself). This is experimental.
+
+OpenCode needs no login: without one, it runs only its free models
+(`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them
+when no model is set. For your own providers, sign in on your machine with
+`opencode auth login` (one provider or several: an API key, or an OAuth
+login), then run `forge add opencode`: it copies OpenCode's `auth.json`
+(`~/.local/share/opencode/auth.json`, or under `$XDG_DATA_HOME`) to the host
+(`~/.config/agent-forge/opencode-auth.json`, mode 600), and converge copies it
+into each container that has none. An OpenCode model is written
+`provider/model` (`anthropic/claude-sonnet-5-5`, `openrouter/…`), as
+`opencode models` lists them; without one, OpenCode picks its own default. Its
+effort is a variant of the model (`opencode run --variant`): `forge agents
+models` shows the ones each model has, and OpenCode 1.19 ignores, without a
+word, one its model lacks.
+
+An executor runs a mission with `opencode run --auto`: OpenCode does the work
+without a screen, accepts what no rule refuses, and stops at the end (the
+mission is handed back by `forge-team done` before; a run that ends without it
+is restarted like any session that exits). The Pilot runs OpenCode's screen,
+its first message given as `--prompt`, its effort set as the variant of
+OpenCode's `build` agent. Converge gives each container OpenCode's files: the
+instructions as `~/.config/opencode/AGENTS.md`, its settings in
+`~/.config/opencode/opencode.json` (no update check, no session sharing, the
+chrome-devtools MCP server) and the reference kit's sub-agents as OpenCode
+sub-agents in `~/.config/opencode/agents`; OpenCode reads the skills from
+`~/.claude/skills` itself. The Pilot's chat reads its conversation in
+OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
+executors, a mission set to OpenCode is refused until the allowlist reaches
+the providers of its login that forge knows, and `opencode.ai` without a
+login or for an `opencode/…` model (`api.anthropic.com`, the OpenAI
+hosts above, `opencode.ai`, `openrouter.ai`, `api.githubcopilot.com`: all but
+the first commented out in the default list). This is experimental.
 
 ### The base branch
 

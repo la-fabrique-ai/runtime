@@ -81,7 +81,25 @@ export interface Spec {
   validated?: boolean;
 }
 
-export type Tool = "claude" | "codex";
+export type Tool = "claude" | "codex" | "opencode";
+
+/** The agents' settings of a host (`forge agents`): which tool, model and effort each role and ticket runs. */
+export type AgentRole = "pilot" | "dev" | "qa";
+export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max";
+/** model and effort null: the tool's own default. */
+export interface AgentProfile { agent: Tool; model: string | null; effort: AgentEffort | null }
+export interface AgentsView {
+  host: string;
+  roles: Record<AgentRole, AgentProfile>;
+  /** A ticket's own development or QA, over its role's. */
+  tickets: Record<string, { dev?: AgentProfile; qa?: AgentProfile }>;
+  /** The logins the host holds: a tool without its own cannot run. */
+  credentials: Record<Tool, boolean>;
+  /** What each container's session was started with. */
+  running: Record<string, AgentProfile>;
+  /** The models on offer, when read (agents.read): any name the tool accepts still works. */
+  models?: Record<Tool, { name: string; efforts: AgentEffort[] }[]>;
+}
 
 export interface PlanTicket {
   /** Runtime sub-task ID. */
@@ -227,6 +245,14 @@ export interface Payloads {
   "briefs.list": OnHost & { set?: string };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
+  /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
+   * models take seconds: Codex and OpenCode are asked for theirs). */
+  "agents.read": OnHost & { models?: boolean };
+  /** target: pilot, dev, qa, a ticket (T-3: both its roles) or T-3/dev, T-3/qa. profile null: back to the role's
+   * (a ticket) or to Claude Code with its defaults (a role). */
+  "agents.set": OnHost & { target: string; profile: AgentProfile | null };
+  /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
+  "agents.restartPilot": OnHost;
   "tickets.retry": OfMission;
   /** Close the ticket: forge cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
@@ -273,6 +299,10 @@ export interface Results {
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean }[] };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
+  "agents.read": AgentsView;
+  /** The settings after the change, without the models. */
+  "agents.set": AgentsView;
+  "agents.restartPilot": null;
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
   /** forge cancelled the ticket. Its new status is read again. */
@@ -303,13 +333,16 @@ export interface Results {
 
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
-export type ErrorCode = "issue_not_allowed" | "failed" | "outcome_unknown" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+/** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
+export type ErrorCode = "issue_not_allowed" | "failed" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];
   problems?: A extends "pilot.send" ? never : string[];
   /** On projects.list, the last saved aliases are being returned because discovery failed. */
   stale?: A extends "pilot.send" ? never : true;
+  /** What the runtime said besides the data (a Pilot not told, a clone left behind…): the screen ignores it for now. */
+  warnings?: { code: string; message: string }[];
 } | { error: { code: ErrorCode; message: string } };
 
 /** Only fixed operator-facing messages cross the CLI boundary. */

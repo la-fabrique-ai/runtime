@@ -43,8 +43,77 @@ fi
 
 rc=0
 out=$(PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a 2>&1) || rc=$?
-if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge install' || printf '%s' "$out" | grep -q 'tok-123'; then
-  echo "FAIL: sans token, le lanceur doit refuser en nommant forge install (rc=$rc)"
+if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add claude' || printf '%s' "$out" | grep -q 'tok-123'; then
+  echo "FAIL: sans token, le lanceur doit refuser en nommant forge add claude (rc=$rc)"
+  FAIL=1
+fi
+
+# Codex, choisi par l'hôte : le modèle, l'effort et le mode de permission
+# traduits en options de codex, l'instruction en dernier, aucun token Claude
+# exporté ; sans connexion Codex, un refus qui nomme forge add codex. Un
+# modèle qui ressemble à une option est refusé.
+mkdir "$TMP/bin4" "$TMP/codex"
+cat > "$TMP/bin4/codex" <<'FAKE'
+#!/bin/bash
+echo "$CLAUDE_CODE_OAUTH_TOKEN|$*"
+FAKE
+chmod +x "$TMP/bin4/codex"
+printf '{}' > "$TMP/codex/auth.json"
+out=$(PATH="$TMP/bin4:$PATH" CODEX_HOME="$TMP/codex" bash "$LAUNCHER" --forge-task agent-x-a --instruction-file "$TMP/instr" \
+  --forge-agent codex --forge-model gpt-6.2-sol --forge-effort high --permission-mode bypassPermissions) || true
+if [ "$out" != '|--model gpt-6.2-sol -c model_reasoning_effort="high" --dangerously-bypass-approvals-and-sandbox Fais X' ]; then
+  echo "FAIL: codex reçoit modèle, effort, options et instruction, sans token Claude (sortie='$out')"
+  FAIL=1
+fi
+out=$(PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/token" bash "$LAUNCHER" --forge-task agent-x-a --forge-agent claude --forge-model 'claude-opus-5-5[1m]' --forge-effort max --permission-mode auto) || true
+if [ "$out" != "tok-123|--model claude-opus-5-5[1m] --effort max --permission-mode auto" ]; then
+  echo "FAIL: claude reçoit son modèle et son effort (sortie='$out')"
+  FAIL=1
+fi
+rc=0
+out=$(PATH="$TMP/bin4:$PATH" CODEX_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a --forge-agent codex 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add codex'; then
+  echo "FAIL: sans connexion Codex, le lanceur doit refuser en nommant forge add codex (rc=$rc)"
+  FAIL=1
+fi
+# OpenCode : une mission tourne en `opencode run`, sa variante et --auto ;
+# le Pilote à l'écran, son instruction en --prompt et son effort dans la
+# config ; sans connexion OpenCode, il tourne quand même (ses modèles gratuits).
+mkdir "$TMP/bin5" "$TMP/data" "$TMP/data/opencode"
+cat > "$TMP/bin5/opencode" <<'FAKE'
+#!/bin/bash
+echo "$CLAUDE_CODE_OAUTH_TOKEN|$OPENCODE_CONFIG_CONTENT|$*"
+FAKE
+chmod +x "$TMP/bin5/opencode"
+printf '{}' > "$TMP/data/opencode/auth.json"
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/data" bash "$LAUNCHER" --forge-task agent-x-a --instruction-file "$TMP/instr" \
+  --forge-agent opencode --forge-model anthropic/claude-sonnet-5-5 --forge-effort high --forge-mission --permission-mode bypassPermissions) || true
+if [ "$out" != '||run --model anthropic/claude-sonnet-5-5 --variant high --auto Fais X' ]; then
+  echo "FAIL: une mission opencode tourne en run, avec modèle, variante et --auto (sortie='$out')"
+  FAIL=1
+fi
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/data" bash "$LAUNCHER" --forge-task agent-x-session --instruction-file "$TMP/instr" \
+  --forge-agent opencode --forge-effort max --permission-mode auto) || true
+if [ "$out" != '|{"agent":{"build":{"variant":"max"}}}|--prompt Fais X' ]; then
+  echo "FAIL: le Pilote opencode a son écran, l'instruction en --prompt (sortie='$out')"
+  FAIL=1
+fi
+out=$(PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/absent" bash "$LAUNCHER" --forge-task agent-x-a --instruction-file "$TMP/instr" \
+  --forge-agent opencode --forge-model opencode/big-pickle --forge-mission --permission-mode bypassPermissions 2>&1) || true
+if [ "$out" != '||run --model opencode/big-pickle --auto Fais X' ]; then
+  echo "FAIL: sans connexion OpenCode, une mission tourne avec un modèle gratuit (sortie='$out')"
+  FAIL=1
+fi
+rc=0
+PATH="$TMP/bin5:$PATH" XDG_DATA_HOME="$TMP/data" bash "$LAUNCHER" --forge-agent opencode --forge-model claude-sonnet-5-5 > /dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "FAIL: un modèle opencode sans fournisseur doit être refusé"
+  FAIL=1
+fi
+rc=0
+PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/token" bash "$LAUNCHER" --forge-agent claude --forge-model --dangerous > /dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "FAIL: un modèle qui commence par un tiret doit être refusé"
   FAIL=1
 fi
 

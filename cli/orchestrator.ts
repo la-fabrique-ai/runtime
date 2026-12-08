@@ -1,7 +1,7 @@
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/orchestrator-imports.test.ts).
-import { pollStudio } from "./lib/orchestrator/studio.ts";
+import { pollStudio, StudioDemand } from "./lib/orchestrator/studio.ts";
 import { asProblem, problemText, type Problem } from "./lib/orchestrator/problems.ts";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +25,10 @@ export type Args = {
   studio?: string;
   adapter: string | null; adapterCredential: string | null;
 };
+
+// Le temps qu'une passe du Studio demandée par l'humain est attendue : le client
+// du canal réservé abandonne à 10 s.
+const STUDIO_SYNC_WAIT_MS = 8_000;
 
 const USAGE =
   "usage: orchestrator.ts (--base <dir> | --adapter <executable> [--adapter-credential <file>]) --socket <path> --state <dir> " +
@@ -119,12 +123,14 @@ async function main(): Promise<number> {
     let lastProblems: Problem[] = [];
     let studioProblems: Problem[] = [];
     const problems = () => [...lastProblems, ...studioProblems];
+    // Une passe du Studio demandée par l'humain (forge start), servie par la boucle.
+    const studioDemand = args.studio && markdown ? new StudioDemand() : null;
     const studio = args.studio && markdown
       ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
           const previous = new Set(studioProblems.map(problemText));
           studioProblems = lines.map(line => asProblem(line, "studio-import"));
           for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
-        })
+        }, fetch, args.briefs === null ? undefined : { store: args.briefs, stateFile: join(args.state, "studio-briefs.json"), host }, studioDemand!)
       : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
     // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
@@ -149,6 +155,8 @@ async function main(): Promise<number> {
       human = serveChannel({
         tickets, problems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
         retry: (id) => clearWaits(refusals, why, id, restarts),
+        // Sous les 10 s du client du canal réservé.
+        ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
         console.error(`[orchestrator] fatal: reserved channel: ${e instanceof Error ? e.message : String(e)}`);

@@ -39,18 +39,47 @@ export async function requireGh(ctx: Context, root: string): Promise<void> {
 }
 
 // The open PR of `branch`, if any, and whether one was merged (`mergedUrl`: the first gh lists).
+// `mergedInto`: the branch each merged PR went into, `mergeCommits` their merge
+// commits. A stacked PR merged before GitHub retargeted it lands in the branch
+// below, not in the repository's base: merged for GitHub, yet its work reaches
+// the base only if that merge commit does (reachedBase).
+export type PrState = { open?: string; merged: boolean; mergedUrl?: string; mergedInto: string[]; mergeCommits: string[] };
 export async function prState(
   ctx: Context, root: string, ownerRepo: string, branch: string,
-): Promise<{ open?: string; merged: boolean; mergedUrl?: string }> {
+): Promise<PrState> {
   const r = await ctx.exec(
-    ["gh", "pr", "list", "--repo", ownerRepo, "--head", branch, "--state", "all", "--json", "url,state"],
+    ["gh", "pr", "list", "--repo", ownerRepo, "--head", branch, "--state", "all", "--json", "url,state,baseRefName,mergeCommit"],
     { cwd: root },
   );
   if (r.code !== 0) throw new ForgeError(`gh pr list failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
-  let prs: { url: string; state: string }[];
+  let prs: { url: string; state: string; baseRefName?: string; mergeCommit?: { oid?: unknown } | null }[];
   try { prs = JSON.parse(r.stdout || "[]"); } catch { throw new ForgeError(`gh pr list printed something unreadable: ${r.stdout.trim()}`); }
   const mergedUrl = prs.find((p) => p.state === "MERGED")?.url;
-  return { open: prs.find((p) => p.state === "OPEN")?.url, merged: mergedUrl !== undefined, mergedUrl };
+  const mergedInto = prs.filter((p) => p.state === "MERGED" && typeof p.baseRefName === "string").map((p) => p.baseRefName as string);
+  const mergeCommits = prs.filter((p) => p.state === "MERGED").map((p) => p.mergeCommit?.oid)
+    .filter((o): o is string => typeof o === "string" && /^[0-9a-f]{40}$/.test(o));
+  return { open: prs.find((p) => p.state === "OPEN")?.url, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits };
+}
+
+// Whether a merged PR of the branch reached the repository's base: merged into
+// it, or merged into another branch whose merge commit the base holds (a stack
+// merged at once by GitHub: every PR shares the bottom one's merge commit).
+export async function reachedBase(ctx: Context, root: string, ownerRepo: string, pr: PrState, base: string): Promise<boolean> {
+  if (!pr.merged) return false;
+  if (pr.mergedInto.includes(base)) return true;
+  for (const oid of pr.mergeCommits) {
+    const r = await ctx.exec(["gh", "api", `repos/${ownerRepo}/compare/${base}...${oid}`, "--jq", ".status"], { cwd: root });
+    if (r.code !== 0) throw new ForgeError(`gh api compare failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+    const status = r.stdout.trim();
+    if (status === "identical" || status === "behind") return true;
+  }
+  return false;
+}
+
+// What to tell the human when a branch's PR was merged but did not reach the base.
+export function mergedElsewhere(pr: PrState, base: string): string {
+  const into = pr.mergedInto.length ? pr.mergedInto.join(", ") : "another branch";
+  return `merged into ${into}, not into ${base}: its work is not in ${base}; open a pull request of that branch into ${base}`;
 }
 
 export async function ensurePr(

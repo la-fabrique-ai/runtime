@@ -83,6 +83,17 @@
     state: directory
     mode: "0755"
 
+# The repository installs with pnpm (pnpm-workspace.yaml): corepack, which
+# comes with Node, puts its shims in the contributor's ~/.local/bin, not in
+# the system's Node directory. pnpm itself is the version package.json pins,
+# fetched by corepack on first use.
+- name: Enable pnpm for the contributor
+  become: true
+  become_user: "{{ forge_contributor_user }}"
+  ansible.builtin.command:
+    argv: [corepack, enable, --install-directory, "{{ forge_contributor_home }}/.local/bin", pnpm]
+    creates: "{{ forge_contributor_home }}/.local/bin/pnpm"
+
 - name: Install the launcher
   become: true
   become_user: "{{ forge_contributor_user }}"

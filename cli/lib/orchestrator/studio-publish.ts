@@ -1,9 +1,10 @@
 import type { MarkdownBase } from "../tickets/markdown-base.ts";
 import { commentHash, studioText, type Publication, StudioOutbox } from "../tickets/studio-outbox.ts";
-import { studioId, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
+import { studioId, studioKey, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
 import { readStudioCredential } from "./studio-credential.ts";
 import type { ImportResult } from "./studio.ts";
 import { object, StudioError, studioRequest } from "./studio-http.ts";
+import { subtasksDue, syncSubtasks, type Create, type Read } from "./studio-subtasks.ts";
 
 function comment(ticket: string, event: Publication, token: string, tail: string) {
   const head = "Forge · " + ticket + " · " + event.heading + "\n\n";
@@ -22,9 +23,10 @@ function destination(value: unknown, source: StudioSource, settings: StudioSetti
   const task = object(value);
   const parent = object(task.parent);
   if (task.id !== source.id || task.key !== source.key || task.type !== "tache" ||
-      object(task.backlog).key !== settings.backlog || parent.key !== settings.epic ||
+      object(task.backlog).key !== settings.backlog || !studioKey(parent.key, settings.backlog) ||
       !studioId(parent.id) || task.parentId !== parent.id) {
-    throw new StudioError("task moved or identity changed. Restore the original task and epic to resume publication.");
+    // Une tâche se publie sous tout epic de son backlog : l'import les suit tous.
+    throw new StudioError("task moved or identity changed. Restore the original task under an epic of the backlog to resume publication.");
   }
   if (!Array.isArray(task.comments) || task.comments.some(c => typeof object(c).body !== "string" || !studioId(object(c).id))) {
     throw new StudioError("cannot verify the task’s comments. Publication will retry.");
@@ -94,6 +96,9 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
   let offset = 0, blockedUntil = 0, authFailures = 0;
   let authIssue: { ticket: string; message: string } | undefined;
   const outstanding = new Map<string, string>();
+  // Les problèmes des sous-tâches de chaque ticket, et l'attente avant la passe suivante.
+  const subtaskIssues = new Map<string, string>();
+  const subtaskRetry = new Map<string, { failures: number; at: number }>();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let retryAfterMs = 20_000, quota = false, busy = false;
     const started = Date.now();
@@ -105,6 +110,7 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
     }
     const ids = new Set(targets.map(t => t.ticket));
     for (const id of outstanding.keys()) if (!ids.has(id)) outstanding.delete(id);
+    for (const id of subtaskIssues.keys()) if (!ids.has(id)) subtaskIssues.delete(id);
     let token: string | undefined;
     for (let count = 0; count < targets.length && !signal?.aborted; count++) {
       if (count && Date.now() - started >= 10_000) { busy = true; break; }
@@ -153,6 +159,44 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
             }
             if (box.next()) busy = true;
           });
+          const local = await db.getTicket({ id: ticket });
+          const subtasks = await db.listSubtasks({ ticket });
+          const wait = subtaskRetry.get(ticket);
+          if (!signal?.aborted && Date.now() >= blockedUntil && (wait?.at ?? 0) <= Date.now() && subtasksDue(box, local, subtasks)) {
+            await box.deliver(async () => {
+              const read: Read = (path, write) => studioRequest(new URL("/api/v1/" + path, settings.origin), token!, send, signal,
+                write as Parameters<typeof studioRequest>[4], "Publication");
+              const create: Create = (data, key) => studioRequest(new URL("/api/v1/items", settings.origin), token!,
+                (input, init) => send(input, { ...init, headers: { ...(init?.headers as Record<string, string>), "idempotency-key": key } }),
+                signal, { method: "POST", data: data as Record<string, string> }, "Publication");
+              let issues: string[];
+              try {
+                issues = await syncSubtasks(local, subtasks, source, settings, box, read, create, token!);
+              } catch (error) {
+                if (!(error instanceof StudioError)) throw error;
+                if (error.status === 401 || error.kind === "scope") {
+                  blockedUntil = Date.now() + Math.min(3_600_000, 20_000 * 2 ** Math.min(authFailures++, 8));
+                  authIssue = { ticket, message: ticket + ": Studio publication: " + error.message };
+                  return;
+                }
+                if (error.status === 429) {
+                  quota = true;
+                  retryAfterMs = error.retryAfterMs || 60_000;
+                  blockedUntil = Date.now() + retryAfterMs;
+                }
+                issues = [error.message];
+              }
+              if (issues.length) {
+                const failures = (wait?.failures ?? 0) + 1;
+                subtaskRetry.set(ticket, { failures, at: Date.now() + Math.min(3_600_000, 20_000 * 2 ** Math.min(failures - 1, 8)) });
+                subtaskIssues.set(ticket, "sub-tasks: " + issues.join(" "));
+              } else {
+                subtaskRetry.delete(ticket);
+                subtaskIssues.delete(ticket);
+                if (subtasksDue(box, local, subtasks)) busy = true;
+              }
+            });
+          }
           const edited = box.edited(64 - notices.length);
           if (edited.length) {
             const folder = box.folder;
@@ -161,6 +205,8 @@ export function createStudioPublish(settings: StudioSettings, db: MarkdownBase, 
           }
           const messages = box.problems();
           if (lastReadError) messages.push(lastReadError);
+          const subtaskIssue = subtaskIssues.get(ticket);
+          if (subtaskIssue) messages.push(subtaskIssue);
           if (messages.length && authIssue?.ticket !== ticket) outstanding.set(ticket, ticket + ": Studio publication: " + messages.join(" "));
           else outstanding.delete(ticket);
         } finally { box.db.close(); }

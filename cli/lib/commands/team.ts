@@ -7,15 +7,16 @@
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { restartApiService } from "../api/access.ts";
+import { agentsRead, agentsWrite } from "./agents.ts";
 import { Journal, journalPath } from "../api/journal.ts";
-import { cloneStates, humanAssign, humanRelease, MISSION_KEY, mirrorTip, readHeld } from "../api/missions.ts";
+import { humanAssign, humanRelease, MISSION_KEY, readHeld } from "../api/missions.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
-import { branchRecord, readBranchRecords } from "../branch-records.ts";
+import { readBranchRecords } from "../branch-records.ts";
 import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { provisioningMarker } from "../containers.ts";
 import { readEnvFile } from "../dotenv.ts";
-import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
+import type { SessionState } from "../hc-session.ts";
 import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } from "../incus.ts";
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import { checkDeployKey } from "../deploy-key.ts";
@@ -25,26 +26,20 @@ import { configPath } from "../paths.ts";
 import { printableText } from "../printable.ts";
 import { noticeReceipt, PEER_COMMENT_BATCH, type PilotDelivery } from "../pilot-notice.ts";
 import { ensurePilot, tellPilot } from "../pilot.ts";
-import { refreshPilotClones } from "./pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
-  convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, orchestratorState, provisionControl, provisionExecutor,
+  convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, provisionControl, provisionExecutor,
   type OrchestratorState,
 } from "../project-provision.ts";
 import {
-  isTicketId, TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket,
+  isTicketId, TICKET_STATUSES, type Comment, type TicketStatus,
 } from "../tickets/model.ts";
-import { preparationReading } from "../orchestrator/preparation.ts";
-import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
-import { mergedOf } from "../orchestrator/merged.ts";
-import { awaitsAndSince } from "../orchestrator/waiting.ts";
-import { stackOf } from "../orchestrator/rule.ts";
-import { briefFile, splitStorePath } from "../orchestrator/links.ts";
+import { lastVerdict } from "../orchestrator/verdicts.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetFolder, isSetName, listSet, readStoreFile } from "../briefs.ts";
+import { BRIEF_BOUNDS, briefsDir, isBriefPath, isSetName } from "../briefs.ts";
 import { confirmSent, listSets, receiveSet, sendSet, type Received, type SentFile } from "../briefs-transfer.ts";
 import { readable } from "../briefs-host.ts";
 import { columnWidths, formatRow } from "../table.ts";
@@ -55,6 +50,9 @@ import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 import { writeStudio } from "../studio-write.ts";
+import { RpcError, type Warning } from "../protocol/envelope.ts";
+import { gesture, GESTURE_OPS, type GestureOp } from "../rpc/gestures.ts";
+import { baseState, memberStatuses, readBrief, readRevision, readTicket, readTickets, ticketComments } from "../rpc/reads.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -70,6 +68,7 @@ const USAGE = `Usage: forge team converge
        forge team retry <ticket>   (forget the orchestrator's waits for a ticket: forge retry)
        forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
+       forge team studio-sync   (called by forge start: a pass of the Studio bridge now; one JSON line)
          (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
@@ -102,7 +101,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "gesture", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
-  "project-read", "project-write", "repo-check", "studio-write",
+  "project-read", "project-write", "repo-check", "studio-write", "studio-sync", "agents-read", "agents-write",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -119,6 +118,16 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     const { publicKeys } = await writeProject(ctx, configPath(), await (opts.stdin ?? readStdin)());
     ctx.out(JSON.stringify({ version: 1, written: true, publicKeys }));
     return 0;
+  }
+  // forge agents : les réglages des agents, avec ou sans projet ; le changement
+  // sur stdin, et la réponse est la lecture qui le suit.
+  if (sub === "agents-read") {
+    if (a !== undefined && a !== "models") throw new ForgeError("forge team agents-read [models]");
+    return void ctx.out(JSON.stringify(await agentsRead(ctx, a === "models"))), 0;
+  }
+  if (sub === "agents-write") {
+    agentsWrite(await (opts.stdin ?? readStdin)());
+    return void ctx.out(JSON.stringify(await agentsRead(ctx, false))), 0;
   }
   // forge connect studio : le jeton arrive sur stdin, jamais en argument.
   if (sub === "studio-write") {
@@ -152,12 +161,16 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
     case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
-    case "retry": return retryCommand(ctx, a);
+    case "retry": return retryCommand(ctx, p, a);
+    case "studio-sync": return studioSyncCommand(ctx, p);
     // La réponse de l'humain sur stdin, jamais dans un argv (forge answer).
-    case "answer": return humanGesture(ctx, a, async (id) => {
+    case "answer": {
+      const id = requireTicketId(a);
       if (b === undefined || !/^[1-9][0-9]{0,8}$/.test(b)) throw new ForgeError("forge team answer <ticket> <n>: n is a request number");
-      return { op: "answer", id, request: b, text: (await (opts.stdin ?? readStdin)()).replace(/[\r\n]+$/, "") };
-    });
+      const text = (await (opts.stdin ?? readStdin)()).replace(/[\r\n]+$/, "");
+      // Comme avant : rien sur stdout, et le Pilote n'est pas réveillé.
+      return legacyGesture(ctx, () => gesture(ctx, p, "answer", { id, request: b, text }, null, { tell: false }), () => {}, false);
+    }
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "gesture": return gestureCommand(ctx, p, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
@@ -475,40 +488,7 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean)
 // Aucun miroir à rafraîchir en mode projet. `--quick` ne demande pas les
 // problèmes de l'orchestrateur.
 async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: boolean): Promise<number> {
-  const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
-  const members: ProjectMemberStatus[] = [];
-  const rows: string[][] = [];
-  for (const m of projectMembers(p)) {
-    const inst = instances.get(m.name);
-    const held = m.kind === "executor" ? heldMission(inst) : null;
-    if (held === "unreadable") ctx.err(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
-    const session = inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
-    // L'agent attend à son écran (l'écran de confiance de Claude Code, une
-    // question) : la mission n'avance plus sans l'humain.
-    if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {
-      ctx.err(`WARNING: ${m.name} holds ${held.subtask} but its agent is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
-    }
-    // Un exécuteur libre dont un clone a des changements suivis refuserait
-    // toute mission : l'API le dit `unknown` à l'orchestrateur, qui ne lui en
-    // donne plus ; l'humain, lui, l'apprend ici.
-    if (m.kind === "executor" && held === null && inst?.status === "Running") {
-      for (const c of await cloneStates(ctx, m.name, p)) {
-        if (c.state === "clean") continue;
-        ctx.err(c.state === "dirty"
-          ? `WARNING: ${m.name} is free but /workspace/${c.repository} has uncommitted changes: it gets no mission until they are committed or discarded.`
-          : `WARNING: ${m.name} is free but git status in /workspace/${c.repository} failed or did not answer: it gets no mission until it does.`);
-      }
-    }
-    const row: ProjectMemberStatus = { name: m.name, kind: m.kind, present: inst !== undefined, mission: held === "unreadable" ? null : held, session };
-    let label = missionLabel(m, held);
-    if (m.kind === "control") {
-      row.orchestrator = inst?.status === "Running" ? await orchestratorState(ctx, m.name) : "inactive";
-      label = `orchestrator ${row.orchestrator}`;
-    }
-    members.push(row);
-    rows.push([m.name, m.kind, inst?.status ?? "Missing", session, label]);
-  }
-  const controlUp = instances.get(CONTROL)?.status === "Running";
+  const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   if (json) {
@@ -571,7 +551,11 @@ async function sync(ctx: Context, p: ProjectConfig, name: string | undefined): P
 
 // Rafraîchit le miroir d'origine d'un dépôt déclaré (et ses objets LFS) ; un
 // échec dit comment faire passer l'agent SSH. `forge pilot` l'appelle aussi.
-export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: string): Promise<void> {
+// `warn` : chaque avertissement et son code (forge rpc les met dans ses données) ;
+// sur stderr par défaut.
+export async function refreshOriginMirror(
+  ctx: Context, p: ProjectConfig, repo: string, warn: (w: Warning) => void = (w) => ctx.err(`WARNING: ${w.message}`),
+): Promise<void> {
   const { repo: ownerRepo, lfs, deployKey } = p.repositories[repo];
   // Avec une clé de déploiement, elle seule (décision 51) ; sinon l'agent transmis.
   const key = deployKey === null ? undefined : hostPath(deployKey);
@@ -580,14 +564,17 @@ export async function refreshOriginMirror(ctx: Context, p: ProjectConfig, repo: 
   const hint = `Did your SSH agent reach the host? Run forge team sync ${repo} from your machine: it forwards the agent.`;
   const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
   if (r.code !== 0) throw new ForgeError(`refreshing the mirror of ${ownerRepo} failed: ${r.stderr.trim() || `exit code ${r.code}`}\n${hint}`);
-  if ((await learnBase(ctx, p, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
-    ctx.err(`WARNING: ${EMPTY_REPO(repo, ownerRepo)}`);
+  // learnBase n'écrit qu'un avertissement : la branche par défaut non lue.
+  const baseCtx: Context = { ...ctx, err: (line: string) => (line.startsWith("WARNING: ")
+    ? warn({ code: "pilot-mirror-base", message: line.slice("WARNING: ".length) }) : ctx.err(line)) };
+  if ((await learnBase(baseCtx, p, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
+    warn({ code: "pilot-mirror-empty", message: EMPTY_REPO(repo, ownerRepo) });
     return;
   }
   if (lfs) {
     const l = await fetchMirrorLfs(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
     if (l.code !== 0) throw new ForgeError(`fetching the LFS objects of ${ownerRepo} failed: ${l.stderr.trim() || `exit code ${l.code}`}\n${hint}`);
-    if (l.warning) ctx.err(`WARNING: ${l.warning}`);
+    if (l.warning) warn({ code: "pilot-mirror-lfs", message: l.warning });
   }
 }
 
@@ -707,82 +694,33 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
   return 0;
 }
 
-// Les commentaires de la réponse de `forge-team ticket` : sans eux, le dernier
-// verdict de QA serait illisible, jamais « aucune QA ».
-function ticketComments(id: string, t: unknown): Comment[] {
-  const list = (t as { comments?: unknown }).comments;
-  const readable = Array.isArray(list) && list.every((c) => typeof c === "object" && c !== null &&
-    typeof (c as Comment).author === "string" && typeof (c as Comment).kind === "string" && typeof (c as Comment).text === "string");
-  if (!readable) throw new ForgeError(`${id}: the control's reply has no readable comments: its last QA cannot be read`);
-  return list as Comment[];
-}
-
 // ---------------------------------------------------------------- les lectures de la machine de l'humain (plan d)
 
-// Le canal du Pilote, lu en aiuser dans le contrôle. Un contrôle arrêté, ou qui
-// ne répond pas : 2, nommé, rien sur stdout ; un refus du canal : 1.
-async function readControl(ctx: Context, argv: string[]): Promise<unknown | number> {
-  const control = (await listInstances(ctx)).find((i) => i.name === CONTROL);
-  if (control?.status !== "Running") {
-    ctx.err(`${CONTROL} is not running: forge team up`);
-    return 2;
-  }
-  const r = await execAsAgentArgv(ctx, CONTROL, argv, { timeoutMs: TICKET_MS });
-  if (r.timedOut) {
-    ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
-    return 2;
-  }
-  if (r.code !== 0) {
-    ctx.err(printableText(r.stderr.trim().replace(/^forge-team: /, "") || `forge-team exited with code ${r.code}`));
-    return r.code === 1 ? 1 : 2;
-  }
+// Un ancien verbe sur une fonction du protocole (cli/lib/rpc/reads.ts) : sa ligne comme
+// avant, son code de sortie comme avant (2 quand le contrôle ne répond pas, une Error sinon).
+async function legacy<T>(ctx: Context, read: () => Promise<T>, print: (data: T) => void): Promise<number> {
   try {
-    return JSON.parse(r.stdout) as unknown;
-  } catch {
-    ctx.err(`${CONTROL} answered something that is not JSON`);
-    return 2;
+    print(await read());
+    return 0;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    if (e.code === "control-unreachable" || e.code === "timeout") {
+      ctx.err(e.message);
+      return 2;
+    }
+    if (e.code === "usage" || e.code === "not-found") throw new ForgeError(e.message);
+    ctx.err(e.message);
+    return 1;
   }
 }
+const line = (ctx: Context) => (data: object) => ctx.out(JSON.stringify({ version: 1, ...data }));
 
 // `forge team tickets-read [<status>…]` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
 async function ticketsRead(ctx: Context, p: ProjectConfig, raw: string[]): Promise<number> {
   for (const s of raw) {
     if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${printableText(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
   }
-  const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
-  const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
-  if (typeof r === "number") return r;
-  const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: unknown[] };
-  const lines = [];
-  for (const { stack, rebasing, ...line } of tickets) {
-    lines.push({ ...line, ...(await baseState(ctx, p, stack, rebasing === true)) });
-  }
-  ctx.out(JSON.stringify({ version: 1, tickets: lines, problems }));
-  return 0;
-}
-
-// L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
-// sinon le bas de sa pile comparé à la pointe de sa base dans le miroir
-// d'origine : `current` s'il y est posé, `behind` sinon ; null sans branche
-// posée (ni fiche ni `builtOn`) ou sans pile. `repository` : le owner/repo,
-// pour forge sync.
-async function baseState(
-  ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean,
-): Promise<{ base: "current" | "behind" | "rebasing" | null; baseBranch: string | null; repository: string | null }> {
-  const s = stack as { repository?: unknown; branch?: unknown; base?: unknown } | null | undefined;
-  if (typeof s !== "object" || s === null || typeof s.repository !== "string" || typeof s.branch !== "string" || typeof s.base !== "string" ||
-    !Object.hasOwn(p.repositories, s.repository)) {
-    return { base: null, baseBranch: null, repository: null };
-  }
-  const repository = p.repositories[s.repository]!.repo;
-  const plain = s.base.startsWith("stack:") ? null : s.base;
-  if (plain === null) return { base: null, baseBranch: null, repository };
-  if (rebasing) return { base: "rebasing", baseBranch: plain, repository };
-  const builtOn = branchRecord(s.repository, s.branch)?.builtOn ?? null;
-  if (builtOn === null) return { base: null, baseBranch: plain, repository };
-  const tip = await mirrorTip(ctx, repoOriginMirror(s.repository), `refs/heads/${plain}`);
-  if (tip === null) return { base: null, baseBranch: plain, repository };
-  return { base: tip === builtOn ? "current" : "behind", baseBranch: plain, repository };
+  return legacy(ctx, () => readTickets(ctx, p, { statuses: raw as TicketStatus[] }), line(ctx));
 }
 
 // `forge team repositories` : les dépôts du projet, et lesquels ont une clé de
@@ -795,72 +733,11 @@ function repositories(ctx: Context, p: ProjectConfig): number {
   return 0;
 }
 
-// `forge team ticket-read <ticket>` : le ticket entier, ses briefs (présents ou
-// non dans le dossier des briefs, que l'hôte lit lui-même) et ses fichiers de mission.
+// `forge team ticket-read <ticket>` : le ticket entier (sans `actions`, que
+// docs/reading.md n'a pas encore).
 async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
-  if (typeof t === "number") return t;
-  const m = await readControl(ctx, ["forge-team", "mission", id, "--json"]);
-  if (typeof m === "number") return m;
-  const reply = t as {
-    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null }[];
-    problems?: { text: string; retryAt: string | null }[];
-    // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
-    preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
-  };
-  const mission = m as { spec: string | null; answers: string | null; split: string | null };
-  const prep = reply.preparation ?? null;
-  const questions = reply.questions ?? [];
-  const revisions = reply.revisions ?? [];
-  const comments = ticketComments(id, t);
-  const store = briefsDir(p);
-  const tk = reply.ticket;
-  // Où en est sa pile face à sa base (#240, lot 2), comme dans la liste : le bas
-  // de la pile sans les sous-tâches fusionnées, et un rebase pas fini.
-  const repo = tk.repositories[0];
-  const bottom = repo === undefined ? undefined : stackOf(reply.subtasks, repo.name, mergedOf(comments))[0];
-  const stack = repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base };
-  const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
-  const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
-  // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
-  const held = heldForHuman(tk, comments);
-  // Les demandes des développeurs (`requests`) et les questions du Pilote : ce qu'attend sa préparation passe avant.
-  const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
-  // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
-  const runs = reply.runs ?? [];
-  ctx.out(JSON.stringify({
-    version: 1,
-    ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
-      repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
-      // Le nom donné par l'écran qui l'a créé (décision 96) ; null d'un contrôle d'avant.
-      createdBy: tk.createdBy ?? null },
-    held,
-    // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
-    heldReason: heldReason(tk, comments),
-    lastQa: lastVerdict(comments)?.verdict ?? null,
-    awaits, waitingSince,
-    base, baseBranch, repository,
-    briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
-    subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
-      kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
-      // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
-      runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
-    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
-    // La sous-tâche que la base garde (#240, lot 3) ; null pour un commentaire d'avant.
-    // `gesture` et `by` : ceux d'un texte de l'humain sur un écran (lot 4), null sinon.
-    comments: comments.map((c) => ({
-      id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text, gesture: c.gesture ?? null, by: c.by ?? null,
-    })),
-    mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
-    // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
-    problems: reply.problems ?? [],
-    // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
-    qa: qaPasses(comments),
-    // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
-    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
-  }));
-  return 0;
+  return legacy(ctx, () => readTicket(ctx, p, { id }), line(ctx));
 }
 
 // `forge team revision-read <ticket> <spec|split> <n>` : une version entière (lot 4, §7).
@@ -869,62 +746,49 @@ async function revisionRead(ctx: Context, raw: string | undefined, file: string 
   if ((file !== "spec" && file !== "split") || n === undefined || !/^[1-9][0-9]{0,8}$/.test(n)) {
     throw new ForgeError("forge team revision-read <ticket> <spec|split> <n>: a file and a revision number");
   }
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
-  if (typeof t === "number") return t;
-  const v = ((t as { revisions?: Revision[] }).revisions ?? []).find((r) => r.file === file && r.revision === Number(n));
-  if (v === undefined) throw new ForgeError(`${id} has no ${file} revision ${n}`);
-  ctx.out(JSON.stringify({ version: 1, ...v }));
-  return 0;
+  return legacy(ctx, () => readRevision(ctx, { id, file, revision: Number(n) }), line(ctx));
 }
 
-// Un fichier de brief est du texte : de l'UTF-8 valide, sans octet nul, 1 Mio au plus.
-const BRIEF_SHOW_MAX = 1_048_576;
-function asText(b: Buffer): string | null {
-  if (b.length > BRIEF_SHOW_MAX || b.includes(0)) return null;
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(b);
-  } catch {
-    return null;
-  }
-}
-
-// `forge team brief-read <set>[/<path>]` : les fichiers d'un jeu, ou un fichier,
-// lus par l'hôte dans son dossier des briefs, sans suivre de lien.
-function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): number {
-  const store = briefsDir(p);
-  if (isSetName(raw)) {
-    if (!isSetFolder(store, raw)) throw new ForgeError(`no brief set ${raw}`);
-    const files = listSet(store, raw).map((f) => ({
-      path: f.path, bytes: f.bytes, text: f.bytes <= BRIEF_SHOW_MAX && asText(readStoreFile(store, `${raw}/${f.path}`)) !== null,
-    }));
-    ctx.out(JSON.stringify({ version: 1, set: raw, files }));
-    return 0;
-  }
-  if (splitStorePath(raw) === null) throw new ForgeError(`${printableText(String(raw ?? ""))} is not a brief set nor a file of one (<set> or <set>/<path>)`);
-  const f = briefFile(store, raw!);
-  if (f === null) throw new ForgeError(`${printableText(raw!)} is not a file of the brief store`);
-  const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw!));
-  ctx.out(JSON.stringify({ version: 1, path: raw, bytes: f.bytes, text }));
-  return 0;
+// `forge team brief-read <set>[/<path>]` : les fichiers d'un jeu, ou un fichier.
+function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
+  if (raw === undefined) throw new ForgeError(" is not a brief set nor a file of one (<set> or <set>/<path>)");
+  return legacy(ctx, async () => readBrief(p, { path: raw }), line(ctx));
 }
 
 // `forge team pr-states <ticket>` : la liste JSON des sous-tâches fusionnées,
 // sur stdin, au canal réservé ; une ligne `{"done": …}`.
 // `forge team retry <ticket>` : l'orchestrateur oublie les attentes du ticket,
 // par le canal réservé ; `{"cleared":<n>}` sur stdout (lu par forge retry).
-async function retryCommand(ctx: Context, raw: string | undefined): Promise<number> {
+async function retryCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
-  const r = await humanClient(ctx, { op: "retry", id });
+  return legacyGesture(ctx, () => gesture(ctx, p, "retry", { id }, null), (data) => {
+    if (typeof data.cleared !== "number") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+    ctx.out(JSON.stringify({ cleared: data.cleared }));
+  }, false);
+}
+
+// `forge team studio-sync` : une passe du pont du Studio tout de suite, par le
+// canal réservé (forge start, avant d'ouvrir la console). Une ligne JSON :
+// `configured`, `done` (la passe finie à temps), ses `problems`, et le jeu de
+// briefs que le pont tient (`set`, ou null), que forge start rapatrie.
+async function studioSyncCommand(ctx: Context, p: ProjectConfig): Promise<number> {
+  const set = p.briefs.studio?.set ?? p.tickets.studio?.briefs?.set ?? null;
+  if (!p.tickets.studio) {
+    ctx.out(JSON.stringify({ configured: false, done: true, problems: [], set: null }));
+    return 0;
+  }
+  const r = await humanClient(ctx, { op: "studio-sync" });
   if (r.code !== 0) return r.code;
-  let cleared: unknown;
+  let reply: { configured?: unknown; done?: unknown; problems?: unknown } = {};
   try {
-    cleared = (JSON.parse(r.reply) as { cleared?: unknown }).cleared;
+    reply = JSON.parse(r.reply) as typeof reply;
   } catch {}
-  if (typeof cleared !== "number") {
+  const problems = Array.isArray(reply.problems) && reply.problems.every((x) => typeof x === "string") ? reply.problems : null;
+  if (typeof reply.done !== "boolean" || problems === null) {
     ctx.err("the reserved channel answered something unreadable");
     return 2;
   }
-  ctx.out(JSON.stringify({ cleared }));
+  ctx.out(JSON.stringify({ configured: reply.configured !== false, done: reply.done, problems, set }));
   return 0;
 }
 
@@ -998,18 +862,32 @@ async function humanClient(ctx: Context, req: object): Promise<{ code: number; r
   return { code: 0, reply: r.stdout.trim() };
 }
 
-// Les gestes d'un écran sur un ticket qu'il prépare (lot 4, §6), tels que le canal réservé les nomme.
-// `new`, `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
-const SCREEN_GESTURES = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "new", "cancel", "retry"];
-const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
+// Un ancien verbe sur un geste du protocole (cli/lib/rpc/gestures.ts) : sa ligne et son
+// code de sortie comme avant. Un refus dit sa phrase sur stderr (1) ; un contrôle qui ne
+// répond pas, 2 ; `diagnostic` : un refus `phase` ou `stale` finit stderr par la ligne
+// du diagnostic, que lit la machine de dev ; un avertissement va sur stderr.
+async function legacyGesture<T extends { warnings?: { message: string }[] }>(
+  ctx: Context, run: () => Promise<T>, print: (data: T) => void, diagnostic: boolean,
+): Promise<number> {
+  try {
+    const data = await run();
+    for (const w of data.warnings ?? []) ctx.err(`WARNING: ${w.message}`);
+    print(data);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    if (e.code === "usage") throw new ForgeError(e.message);
+    ctx.err(e.message);
+    if (e.code === "control-unreachable" || e.code === "timeout") return 2;
+    if (diagnostic && (e.code === "phase" || e.code === "stale")) {
+      ctx.err(JSON.stringify({ version: 1, error: { code: e.code, message: e.message, ...(e.current === undefined ? {} : { current: e.current }) } }));
+    }
+    return 1;
+  }
+}
 
-// `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et
-// les noms jamais dans un argv), au canal réservé. Puis, pour `prepare`, les
-// clones du Pilote mis à jour depuis les miroirs, sans atteindre l'origine
-// (décision 94) ; quand la réponse dit `wake`, la session du Pilote lancée si
-// elle est morte (ses clones d'abord), puis la ligne fixe qui le réveille, le
-// ticket seul (décision 90). Une ligne JSON. Un refus qui a un code (`phase`,
-// `stale`) finit stderr par la ligne du diagnostic, que lit la machine de dev.
+// `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et les noms
+// jamais dans un argv), par gesture() (cli/lib/rpc/gestures.ts). Une ligne JSON.
 async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promise<string>): Promise<number> {
   let req: unknown;
   try {
@@ -1017,68 +895,23 @@ async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promi
   } catch {
     throw new ForgeError("forge team gesture reads a JSON object on stdin");
   }
-  const r0 = req as { op?: unknown; id?: unknown };
-  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !SCREEN_GESTURES.includes(r0.op)) {
-    throw new ForgeError(`forge team gesture: not a gesture of a screen (${SCREEN_GESTURES.join(", ")})`);
+  const r0 = req as { op?: unknown; id?: unknown; by?: unknown };
+  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !(GESTURE_OPS as readonly string[]).includes(r0.op)) {
+    throw new ForgeError(`forge team gesture: not a gesture of a screen (${GESTURE_OPS.join(", ")})`);
   }
-  // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
-  let id = r0.op === "new" ? null : requireTicketId(r0.id as string | undefined);
-  if (r0.op === "new" && (req as { repository?: unknown }).repository === undefined) {
-    const repos = Object.keys(p.repositories);
-    if (repos.length !== 1) throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
-    (req as { repository?: string }).repository = repos[0]!;
+  const op = r0.op as GestureOp;
+  if (op !== "new") requireTicketId(r0.id as string | undefined);
+  // `by` va au canal tel quel, comme avant : il le vérifie.
+  const { op: _op, ...fields } = req as Record<string, unknown>;
+  // La commande nomme son option ; le protocole, son paramètre.
+  const repos = Object.keys(p.repositories);
+  if (op === "new" && fields.repository === undefined && repos.length !== 1) {
+    throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
   }
-  const r = await humanClient(ctx, req);
-  if (r.code === 2) return 2;
-  let reply: Record<string, unknown>;
-  try {
-    reply = JSON.parse(r.reply) as Record<string, unknown>;
-  } catch {
-    if (r.code === 1) return 1;
-    ctx.err("the reserved channel answered something unreadable");
-    return 2;
-  }
-  if (r.code === 1) {
-    const code = reply.code;
-    if ((code === "phase" || code === "stale") && typeof reply.error === "string") {
-      ctx.err(JSON.stringify({ version: 1, error: { code, message: reply.error, ...(Number.isSafeInteger(reply.current) ? { current: reply.current } : {}) } }));
-    }
-    return 1;
-  }
-  if (id === null) {
-    // La réponse de `new` porte l'id du ticket créé.
-    if (!isTicketId(reply.ticket)) {
-      ctx.err("the reserved channel answered something unreadable");
-      return 2;
-    }
-    id = reply.ticket;
-  }
-  if (r0.op === "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-  let pilot: "told" | "started" | "not told" | null = null;
-  if (reply.wake === true) {
-    // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
-    // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
-    try {
-      let started = false;
-      if (PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-        if (r0.op !== "prepare") await refreshPilotClones(ctx, Object.keys(p.repositories));
-        await ensurePilot(ctx);
-        started = true;
-      }
-      await typeNotice(ctx, CONTROL, wakeLine(id));
-      pilot = started ? "started" : "told";
-    } catch (e) {
-      ctx.err(`WARNING: ${id}: the gesture is applied, but the Pilot was not told: ${printableText(e instanceof Error ? e.message : String(e))}; send the gesture again to tell it`);
-      pilot = "not told";
-    }
-  }
-  const { ok: _ok, ...rest } = reply;
-  ctx.out(JSON.stringify({ version: 1, ticket: id, ...rest, pilot }));
-  return 0;
+  return legacyGesture(ctx, () => gesture(ctx, p, op, fields, null), ({ warnings: _w, ...data }) => {
+    ctx.out(JSON.stringify({ version: 1, ...data }));
+  }, true);
 }
-
-// La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
-const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
 
 // `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
 // stdin, gardés par le canal réservé ; puis, s'il y en a de nouveaux, une ligne

@@ -7,7 +7,7 @@ import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
 import { ConnectorError } from "../cli/lib/tickets/model.ts";
 import type { Connector } from "../cli/lib/tickets/connector.ts";
 import { HostError, HostTimeout } from "../cli/lib/orchestrator/host.ts";
-import type { ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
+import type { BriefSynced, ExecutorStatus, HostApi, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/host.ts";
 import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../cli/lib/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
 import { isBriefChange } from "../cli/lib/orchestrator/brief-change.ts";
@@ -99,6 +99,9 @@ class FakeHost implements HostApi {
   }
   async setLinks(): Promise<{ path: string; hash: string | null }[]> {
     return [];
+  }
+  async syncBrief(): Promise<BriefSynced> {
+    return { outcome: "same", hash: null, change: null };
   }
   // Aucune branche vue, par défaut (cancel-subtasks).
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
