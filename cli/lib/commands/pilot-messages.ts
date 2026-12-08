@@ -57,7 +57,8 @@ export async function hostPilotMessages(ctx: Context, json: boolean): Promise<nu
   try { transcript = JSON.parse(result.stdout); } catch { return unreadable(latest.state); }
   if (transcript?.current !== true || !isConversationId(transcript.conversation)) return unreadable(latest.state);
   const accepts = acceptsPilotInput(latest.state) && latest.address !== undefined;
-  return display(ctx, { version: 1, session: latest.state, conversation: transcript.conversation, accepts, truncated: transcript.truncated, messages: transcript.messages }, json);
+  // `display` projects the reader's actions again (`pilotConversation`): only kinds and plain relative paths go on.
+  return display(ctx, { version: 1, session: latest.state, conversation: transcript.conversation, accepts, truncated: transcript.truncated, messages: transcript.messages, actions: transcript.actions }, json);
 }
 
 export async function laptopPilotMessages(ctx: Context, alias: string | undefined, json: boolean): Promise<number> {
