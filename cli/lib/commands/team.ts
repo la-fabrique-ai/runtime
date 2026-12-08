@@ -17,7 +17,6 @@ import { provisioningMarker } from "../containers.ts";
 import { readEnvFile } from "../dotenv.ts";
 import type { SessionState } from "../hc-session.ts";
 import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } from "../incus.ts";
-import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import { checkDeployKey } from "../deploy-key.ts";
 import { hostPath } from "../host-paths.ts";
 import type { HeldMission } from "../orchestrator/missions.ts";
@@ -26,11 +25,11 @@ import { printableText } from "../printable.ts";
 import { noticeReceipt } from "../pilot-notice.ts";
 import { PEER_COMMENT_BATCH, type PilotDelivery } from "../pilot-diagnostics.ts";
 import { ensurePilot, tellPilot } from "../pilot.ts";
-import { CONTROL, ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
+import { CONTROL, ensureRepoMirrors, projectMembers, refreshOriginMirror, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import type { ProjectConfig } from "../project-config.ts";
+import type { OrchestratorState, ProjectMemberStatus, ProjectStatus, StatusTicketLine } from "../protocol/results.ts";
 import {
   convergeControl, convergeExecutor, ORCH_DIR, ORCH_HOME, ORCH_USER, provisionControl, provisionExecutor,
-  type OrchestratorState,
 } from "../project-provision.ts";
 import {
   isTicketId, type Comment,
@@ -48,10 +47,9 @@ import { hostReserveBytes, memoryWarning } from "../team-memory.ts";
 import { validateGitRef } from "../validate.ts";
 import { handedOutSecrets } from "./api.ts";
 import { requireHostLfs } from "./provision.ts";
-import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
+import { EMPTY_REPO, knownBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 import { writeStudio } from "../studio-write.ts";
-import { type Warning } from "../protocol/envelope.ts";
 import { baseState, memberStatuses, ticketComments } from "../rpc/reads.ts";
 
 const USAGE = `Usage: forge team converge
@@ -77,24 +75,6 @@ export type TeamOptions = {
   stdinBytes?: () => Promise<Buffer>; stdoutBytes?: (b: Buffer) => void;
 };
 
-// Ce que `forge team status --json` dit d'un membre d'un projet.
-export type ProjectMemberStatus = {
-  name: string; kind: ProjectMember["kind"]; present: boolean;
-  mission: HeldMission | null; // celle d'un exécuteur ; toujours null pour le contrôle
-  session: SessionState; // "none" quand il est absent ou arrêté
-  // Le contrôle seul : l'état du service forge-orchestrator ; "inactive"
-  // quand le container est absent ou arrêté.
-  orchestrator?: OrchestratorState;
-};
-// `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
-// `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
-// être lus (ou avec --quick).
-export type TicketLine = {
-  id: string; title: string; status: string; priority: number; waiting: number; held?: boolean;
-  // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
-  base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
-};
-export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
@@ -431,20 +411,20 @@ async function orchestratorProblems(ctx: Context, running: boolean): Promise<str
 // Les tickets en cours (de `spec` à `pr-review`), par priorité, lus comme les
 // problèmes ; null si le contrôle ou le canal ne répond pas.
 const UNDER_WAY = ["spec", "dev", "qa", "human-review", "pr-review"];
-async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean): Promise<TicketLine[] | null> {
+async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean): Promise<StatusTicketLine[] | null> {
   if (!running) return null;
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "tickets", "--json", ...UNDER_WAY], { timeoutMs: PROBLEMS_MS });
   if (r.timedOut || r.code !== 0) return null;
   try {
     const v: unknown = JSON.parse(r.stdout);
-    const ok = (t: unknown): t is TicketLine => {
+    const ok = (t: unknown): t is StatusTicketLine => {
       const o = t as Record<string, unknown>;
       return typeof t === "object" && t !== null && typeof o.id === "string" && typeof o.title === "string" &&
         typeof o.status === "string" && typeof o.priority === "number" && Number.isSafeInteger(o.waiting);
     };
     if (!Array.isArray(v) || !v.every(ok)) return null;
-    const lines: TicketLine[] = [];
-    for (const { stack, rebasing, ...line } of v as (TicketLine & { stack?: unknown; rebasing?: unknown })[]) {
+    const lines: StatusTicketLine[] = [];
+    for (const { stack, rebasing, ...line } of v as (StatusTicketLine & { stack?: unknown; rebasing?: unknown })[]) {
       if (stack === undefined) {
         lines.push(line);
         continue;
@@ -520,35 +500,6 @@ async function sync(ctx: Context, p: ProjectConfig, name: string | undefined): P
   await refreshOriginMirror(ctx, p, repo);
   ctx.out(`Synced ${repo}.`);
   return 0;
-}
-
-// Rafraîchit le miroir d'origine d'un dépôt déclaré (et ses objets LFS) ; un
-// échec dit comment faire passer l'agent SSH. `forge pilot` l'appelle aussi.
-// `warn` : chaque avertissement et son code (forge rpc les met dans ses données) ;
-// sur stderr par défaut.
-export async function refreshOriginMirror(
-  ctx: Context, p: ProjectConfig, repo: string, warn: (w: Warning) => void = (w) => ctx.err(`WARNING: ${w.message}`),
-): Promise<void> {
-  const { repo: ownerRepo, lfs, deployKey } = p.repositories[repo];
-  // Avec une clé de déploiement, elle seule (décision 51) ; sinon l'agent transmis.
-  const key = deployKey === null ? undefined : hostPath(deployKey);
-  // Avant tout fetch : sans le paquet, l'étape LFS échouerait sur un message de git.
-  if (lfs) await requireHostLfs(ctx);
-  const hint = `Did your SSH agent reach the host? Run forge team sync ${repo} from your machine: it forwards the agent.`;
-  const r = await refreshMirror(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
-  if (r.code !== 0) throw new ForgeError(`refreshing the mirror of ${ownerRepo} failed: ${r.stderr.trim() || `exit code ${r.code}`}\n${hint}`);
-  // learnBase n'écrit qu'un avertissement : la branche par défaut non lue.
-  const baseCtx: Context = { ...ctx, err: (line: string) => (line.startsWith("WARNING: ")
-    ? warn({ code: "pilot-mirror-base", message: line.slice("WARNING: ".length) }) : ctx.err(line)) };
-  if ((await learnBase(baseCtx, p, repo, ownerRepo, repoOriginMirror(repo), { key })) === null) {
-    warn({ code: "pilot-mirror-empty", message: EMPTY_REPO(repo, ownerRepo) });
-    return;
-  }
-  if (lfs) {
-    const l = await fetchMirrorLfs(ctx, repoOriginMirror(repo), ownerRepo, undefined, key);
-    if (l.code !== 0) throw new ForgeError(`fetching the LFS objects of ${ownerRepo} failed: ${l.stderr.trim() || `exit code ${l.code}`}\n${hint}`);
-    if (l.warning) warn({ code: "pilot-mirror-lfs", message: l.warning });
-  }
 }
 
 // Le laptop demande quel dépôt du projet est son clone : le nom sur stdout

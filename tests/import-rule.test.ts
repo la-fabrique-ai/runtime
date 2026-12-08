@@ -241,13 +241,10 @@ const PENDING: [string, string][] = [
   ["cli/lib/commands/pilot.ts", "cli/lib/pilot-deadline.ts"],
   ["cli/lib/commands/pilot.ts", "cli/lib/pilot.ts"],
   ["cli/lib/commands/pilot.ts", "cli/lib/rpc/pilot.ts"],
-  ["cli/lib/commands/project.ts", "cli/lib/project-provision.ts"],
-  ["cli/lib/commands/team-laptop.ts", "cli/lib/commands/team.ts"],
   ["cli/lib/help.ts", "cli/lib/side.ts"],
   ["cli/lib/pilot-deadline.ts", "cli/lib/laptop/remote.ts"],
   ["cli/lib/pilot-deadline.ts", "cli/lib/laptop/state.ts"],
   ["cli/lib/side.ts", "cli/lib/context.ts"],
-  ["herdr/console/engine/forge.ts", "cli/lib/commands/team.ts"],
 ];
 
 // L'exception de la règle 6 (design §7.4) : le programme de l'hôte garde la commande du relais.

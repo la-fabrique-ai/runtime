@@ -14,11 +14,10 @@ import { pilotConversation } from "../pilot-reading.ts";
 import { isConversationId, isConversationText } from "../pilot-conversation.ts";
 import { printableText } from "../printable.ts";
 import type { ProjectConfig } from "../project-config.ts";
-import { CONTROL } from "../project.ts";
-import { cloneDir } from "../project-provision.ts";
+import { CONTROL, refreshOriginMirror } from "../project.ts";
+import { cloneDir } from "../project-config.ts";
 import { RpcError, type ErrorCode, type Warning } from "../protocol/envelope.ts";
 import type { Params, Result } from "../protocol/verbs.ts";
-import { refreshOriginMirror } from "../commands/team.ts";
 import { refusalCode } from "./control.ts";
 
 // Le code d'un refus du Pilote : son nom, `_` écrit `-`.

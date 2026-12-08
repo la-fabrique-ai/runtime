@@ -30,7 +30,7 @@ import type {
 } from "../orchestrator/missions.ts";
 import { allowlistPath, forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
-import { cloneDir } from "../project-provision.ts";
+import { cloneDir } from "../project-config.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
 import { briefsDir, readStoreFile } from "../briefs.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../briefs-host.ts";

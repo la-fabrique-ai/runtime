@@ -24,7 +24,7 @@ import { RpcError } from "../protocol/envelope.ts";
 import type { Params, Result } from "../protocol/verbs.ts";
 import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../tickets/model.ts";
 import type { HeldMission } from "../orchestrator/missions.ts";
-import type { ProjectMemberStatus } from "../commands/team.ts";
+import type { ProjectMemberStatus } from "../protocol/results.ts";
 import { readControl } from "./control.ts";
 
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);

@@ -26,7 +26,8 @@ import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestrato
 import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
 import { readStudioCredential } from "./orchestrator/studio-http.ts";
 import type { StudioSettings } from "./tickets/studio-source.ts";
-import type { ProjectConfig } from "./project-config.ts";
+import type { OrchestratorState } from "./protocol/results.ts";
+import { cloneDir, type ProjectConfig } from "./project-config.ts";
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "./strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { AIUSER_SOCKET, CONTAINER_SOCKET, ORCH_SOCKET } from "./api/access.ts";
@@ -40,7 +41,6 @@ export const ORIGINS_MOUNT = "/forge/origins";
 export const TEAMS_MOUNT = "/forge/teams";
 export const originDevice = (repo: string) => `origin-${repo}`;
 export const teamDevice = (repo: string) => `team-${repo}`;
-export const cloneDir = (repo: string) => `/workspace/${repo}`;
 
 // Dans le contrôle : la maison de l'orchestrateur (forge-orch, 0700 : aiuser ne
 // peut pas y entrer) et la base des tickets montée dessous.
@@ -795,7 +795,6 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: Pro
   return true;
 }
 
-export type OrchestratorState = "active" | "failed" | "inactive" | "unknown";
 const ORCH_STATES: readonly string[] = ["active", "failed", "inactive"];
 
 // `systemctl is-active` dans le contrôle, avec un délai. Il sort en erreur pour
