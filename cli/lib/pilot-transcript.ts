@@ -96,23 +96,84 @@ export function visibleOpencode(message: { data: string; time_created: number },
   return { who: human ? (text.startsWith("[forge] ") ? "forge" : "human") : "pilot", at: at.toISOString(), text };
 }
 
-// The newest messages of a session, newest first; a message without visible
-// text (a tool step) takes no place among the hundred.
-function opencodeMessages(path: string, id: string): { messages: PilotMessage[]; truncated: boolean } {
+// OpenCode's tools by their exact name; a plugin's, an MCP server's or an unknown one is "other". The name is the one
+// the model asked for: it tells neither who answered it nor whether it worked.
+const OPENCODE_KINDS = new Map<string, PilotAction["kind"]>([
+  ["read", "read"], ["write", "write"], ["edit", "write"], ["apply_patch", "write"], ["bash", "command"], ["glob", "search"], ["grep", "search"],
+  ["lsp", "search"], ["task", "agent"], ["webfetch", "web"], ["websearch", "web"],
+]);
+// The tools whose `state.input.filePath` names the one file they read or write.
+const OPENCODE_FILE = new Set(["read", "write", "edit"]);
+// The line OpenCode writes itself in the request it makes of a shell command the human ran.
+const OPENCODE_USER_SHELL = "The following tool was executed by the user";
+
+// A tool call read from a journal, before anything is looked up on disk: its kind, and what the journal gives as the
+// file of a read or a write, to be checked by `projectFile` if the call is kept.
+interface Call { kind: PilotAction["kind"]; file?: unknown }
+
+// One tool part of an assistant's message, as a call: its kind by its name, and for read, write and edit the file named.
+function opencodeCall(part: any): Call | undefined {
+  if (part?.type !== "tool" || typeof part.tool !== "string") return;
+  const kind = OPENCODE_KINDS.get(part.tool) ?? "other";
+  const input = OPENCODE_FILE.has(part.tool) && typeof part.state === "object" && part.state !== null ? part.state.input : undefined;
+  return typeof input === "object" && input !== null && typeof input.filePath === "string" ? { kind, file: input.filePath } : { kind };
+}
+
+// Whether the request an assistant's message answers is a shell command the human ran themselves (OpenCode's CLI tells
+// it the same way): OpenCode's own line as a synthetic text, no text of the human's, no file nor agent attached.
+// Undefined when the request cannot be read in this session: the origin of the shell is then not known.
+function opencodeUserShell(db: { all(sql: string, ...params: unknown[]): Row[] }, session: string, parent: unknown): boolean | undefined {
+  if (typeof parent !== "string") return;
+  const [row] = db.all("SELECT data FROM message WHERE id = ? AND session_id = ?", parent, session);
+  if (!row) return;
+  try {
+    if (JSON.parse(String(row.data))?.role !== "user") return;
+    const parts = db.all("SELECT data FROM part WHERE message_id = ? ORDER BY id", parent).map((p) => JSON.parse(String(p.data)));
+    const texts = parts.filter((p) => p?.type === "text" && typeof p.text === "string");
+    return texts.some((p) => p.synthetic && p.text === OPENCODE_USER_SHELL) && !texts.some((p) => !p.synthetic && p.text.trim() !== "") &&
+      !parts.some((p) => p?.type === "file" || p?.type === "agent");
+  } catch { return; }
+}
+
+// The newest messages of a session, newest first, each with the calls that follow it up to the next one; a message
+// without visible text (a tool step) takes no place among the hundred. A call written before its message's first
+// visible text follows the message above. A shell command is a call only when the request it answers is known not to
+// be one the human ran themselves.
+function opencodeTurns(path: string, id: string): { turns: Turn[]; truncated: boolean } {
   const db = openDatabase(path);
-  if (!db) return { messages: [], truncated: false };
+  if (!db) return { turns: [], truncated: false };
   try {
     const rows = db.all("SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?", id, MAX_MESSAGES * 4 + 1);
-    const messages: PilotMessage[] = [];
+    const turns: Turn[] = [];
+    let later: Call[] = [];
     let truncated = rows.length > MAX_MESSAGES * 4;
     for (const row of rows.slice(0, MAX_MESSAGES * 4)) {
       const parts = db.all("SELECT data FROM part WHERE message_id = ? ORDER BY id", row.id).map((p) => String(p.data));
       const message = visibleOpencode({ data: String(row.data), time_created: Number(row.time_created) }, parts);
-      if (!message) continue;
-      if (messages.length === MAX_MESSAGES) { truncated = true; break; }
-      messages.push(message);
+      if (message && turns.length === MAX_MESSAGES) { truncated = true; break; }
+      const before: Call[] = [], after: Call[] = [];
+      try {
+        const data = JSON.parse(String(row.data));
+        if (data?.role === "assistant") {
+          const read = parts.map((p) => JSON.parse(p));
+          const text = read.findIndex((p) => p?.type === "text" && typeof p.text === "string" && !p.synthetic && !p.ignored && p.text.trim() !== "");
+          let human: boolean | undefined | null = null; // asked once, and only for a message with a shell
+          read.forEach((part, at) => {
+            const call = opencodeCall(part);
+            if (!call) return;
+            if (part.tool === "bash") {
+              if (human === null) human = opencodeUserShell(db, id, data.parentID);
+              if (human !== false) return;
+            }
+            (text >= 0 && at < text ? before : after).push(call);
+          });
+        }
+      } catch { /* a message that cannot be read has no calls */ }
+      if (!message) { later = [...before, ...after, ...later]; continue; }
+      turns.push({ message, actions: [], calls: [...after, ...later] });
+      later = before;
     }
-    return { messages, truncated };
+    return { turns, truncated };
   } finally { db.close(); }
 }
 
@@ -352,6 +413,68 @@ export function visibleCodex(line: string): PilotMessage | undefined {
   return { who: human ? (text.startsWith("[forge] ") ? "forge" : "human") : "pilot", at: r.timestamp, text };
 }
 
+// Codex's tools by their exact name, for a call in the default space (no `namespace`): any other name, any call in a
+// space of its own (an MCP server's, `web`, even `functions`), is "other".
+const CODEX_KINDS = new Map<string, PilotAction["kind"]>([
+  ["view_image", "read"], ["read_file", "read"], ["apply_patch", "write"], ["multi_env_copy_file", "write"],
+  ["exec_command", "command"], ["write_stdin", "command"], ["shell", "command"], ["shell_command", "command"], ["container.exec", "command"],
+  ["grep_files", "search"], ["list_dir", "search"],
+  ...["spawn_agent", "send_input", "resume_agent", "wait_agent", "close_agent", "send_message", "followup_task", "list_agents", "interrupt_agent",
+    "stop_agent", "spawn_agents_on_csv", "report_agent_job_result"].map((name): [string, PilotAction["kind"]] => [name, "agent"]),
+]);
+// The calls Codex writes without a name: their type says what they are.
+const CODEX_TYPES = new Map<string, PilotAction["kind"]>([
+  ["local_shell_call", "command"], ["web_search_call", "web"], ["tool_search_call", "other"], ["image_generation_call", "other"],
+]);
+const MAX_ARGUMENTS = 8192;
+
+// One line of Codex's journal, as a call: a `response_item` that asks for a tool, written before the tool runs. Its
+// output, its end (`item_completed`, `patch_apply_end`…) and a shell command the human ran are other records: one call
+// is one action, whether it worked or not. The file of a read is `view_image`'s `path`, when the call names no other
+// environment than the Pilot's own; a patch names its files in its text only, and gives none.
+function codexCall(line: string): Call | undefined {
+  let r;
+  try { r = JSON.parse(line); } catch { return; }
+  const p = r?.type === "response_item" ? r.payload : undefined;
+  if (typeof p !== "object" || p === null) return;
+  const typed = CODEX_TYPES.get(p.type);
+  if (typed) return { kind: typed };
+  if (p.type !== "function_call" && p.type !== "custom_tool_call") return;
+  const kind = (p.namespace === undefined && typeof p.name === "string" ? CODEX_KINDS.get(p.name) : undefined) ?? "other";
+  if (p.type !== "function_call" || p.name !== "view_image" || kind !== "read" || typeof p.arguments !== "string" || p.arguments.length > MAX_ARGUMENTS) return { kind };
+  let args;
+  try { args = JSON.parse(p.arguments); } catch { return { kind }; }
+  return typeof args === "object" && args !== null && !Array.isArray(args) && !("environment_id" in args) && typeof args.path === "string" ? { kind, file: args.path } : { kind };
+}
+
+// The start of a turn in Codex's journal (`task_started`; `turn_started` is read too), as its turn's id; "" for one
+// without an id. Codex writes it before the human's request, and again, with the same id, when it resumes the turn.
+function codexTurnStart(line: string): string | undefined {
+  let r;
+  try { r = JSON.parse(line); } catch { return; }
+  const p = r?.type === "event_msg" ? r.payload : undefined;
+  if (typeof p !== "object" || p === null || (p.type !== "task_started" && p.type !== "turn_started")) return;
+  return typeof p.turn_id === "string" ? p.turn_id : "";
+}
+
+// A message with what follows it: the actions given, or the calls still to settle (`settle`).
+interface Turn { message: PilotMessage; actions: PilotAction[]; calls?: Call[] }
+
+// The calls of Codex's and OpenCode's turns (newest turn first, a turn's calls oldest first) as actions: the
+// MAX_ACTIONS most recent, and only those have their file looked up on disk.
+function settle(turns: Turn[], workspace: Workspace): void {
+  let room = MAX_ACTIONS;
+  for (const turn of turns) {
+    const calls = (turn.calls ?? []).slice(Math.max(0, (turn.calls?.length ?? 0) - room));
+    room -= calls.length;
+    turn.actions = calls.map(({ kind, file }) => {
+      const path = (kind === "read" || kind === "write") && file !== undefined ? projectFile(file, workspace) : undefined;
+      return (path === undefined ? { kind } : { kind, path }) as PilotAction;
+    });
+    delete turn.calls;
+  }
+}
+
 // The fragment at the start of a cropped window may belong to a larger record.
 function* newestLines(fd: number, end: number, floor: number): Generator<string> {
   let parts: Buffer[] = [];
@@ -381,18 +504,21 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
     const session = pilotSession(launcher, home, proc);
     if (!session) return absent;
     const { id, path } = session;
-    // Newest first: each message with the actions that follow it, up to the next one (Claude Code's journal only:
-    // Codex's and OpenCode's give messages, and the reading then has no actions). The MAX_ACTIONS most recent are
+    // Newest first: each message with the actions that follow it, up to the next one. The MAX_ACTIONS most recent are
     // kept; those before the oldest message read have nothing to follow and are left.
-    let turns: { message: PilotMessage; actions: PilotAction[] }[] = [];
+    let turns: Turn[] = [];
     let later: PilotAction[] = [];
+    // Codex's calls, newest first, since the last message read. Calls follow the message above them in their own turn
+    // only: once a turn's start lies between them and that message (`crossed`, the turn's id), they are held until an
+    // older start of the same turn shows the message is of that turn (a turn resumed), and left otherwise.
+    let calls: Call[] = [];
+    let crossed: string | undefined;
+    let held: { turn: Turn; calls: Call[]; id: string }[] = [];
     const project: Workspace = { path: workspace, proc };
     let kept = 0;
     let truncated = false;
     if (session.kind === "opencode") {
-      const read = opencodeMessages(path, id);
-      truncated = read.truncated;
-      turns = read.messages.map(message => ({ message, actions: [] }));
+      ({ turns, truncated } = opencodeTurns(path, id));
     } else try {
       const fd = openSync(path, READ_FLAGS);
       try {
@@ -403,9 +529,22 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
         for (const line of newestLines(fd, stat.size, floor)) {
           if (session.kind === "codex") {
             const said = visibleCodex(line);
-            if (!said) continue;
+            if (!said) {
+              const call = codexCall(line);
+              if (call) { calls.push(call); continue; }
+              const start = codexTurnStart(line);
+              if (start === undefined) continue;
+              for (const one of held) if (start !== "" && one.id === start) one.turn.calls = [...one.turn.calls!, ...one.calls];
+              held = [];
+              if (calls.length > 0) crossed ??= start;
+              continue;
+            }
             if (turns.length === MAX_MESSAGES) { truncated = true; break; }
-            turns.push({ message: said, actions: [] });
+            const turn: Turn = { message: said, actions: [], calls: crossed === undefined ? calls.reverse() : [] };
+            if (crossed !== undefined) held.push({ turn, calls: calls.reverse(), id: crossed });
+            turns.push(turn);
+            calls = [];
+            crossed = undefined;
             continue;
           }
           const record = admitted(line, id);
@@ -423,10 +562,9 @@ export function readPilotTranscript(launcher: number, home = homedir(), proc = "
       if (!disappeared(error)) throw error; // a new session may not have written its journal yet
     }
     if (sessionId(launcher, home, proc) !== id) return absent;
+    if (session.kind !== "claude") settle(turns, project);
     turns.reverse().sort((a, b) => Date.parse(a.message.at) - Date.parse(b.message.at));
-    const messages = turns.map(turn => turn.message);
-    return session.kind === "claude" ? { current: true, conversation: id, truncated, messages, actions: turns.map(turn => turn.actions) }
-      : { current: true, conversation: id, truncated, messages };
+    return { current: true, conversation: id, truncated, messages: turns.map(turn => turn.message), actions: turns.map(turn => turn.actions) };
   } catch (error) {
     if (disappeared(error)) return absent;
     throw error;

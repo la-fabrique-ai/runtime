@@ -53,5 +53,5 @@ test("the Pilot's session is the newest top-level session in /workspace updated 
   assert.deepEqual(readPilotTranscript(42, home, proc), { current: true, conversation: pilot, truncated: false, messages: [
     { who: "forge", at: new Date(started + 1_000).toISOString(), text: "[forge] You are the Pilot." },
     { who: "pilot", at: new Date(started + 2_000).toISOString(), text: "Je suis prêt." },
-  ] });
+  ], actions: [[], []] });
 });
