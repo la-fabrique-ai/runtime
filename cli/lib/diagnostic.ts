@@ -19,30 +19,16 @@ export class VersionMismatch extends ForgeError {
   }
 }
 
-// A gesture of a screen refused by its phase, or aimed at a version or a
-// revision that is no longer the current one (lot 4, decision 89): the host's
-// code, and `current` for `stale`.
-export class GestureRefused extends ForgeError {
-  readonly code: "phase" | "stale";
-  readonly current: number | undefined;
-  constructor(message: string, code: "phase" | "stale", current?: number) {
-    super(message);
-    this.code = code;
-    this.current = current;
-  }
-}
-
 // The command line itself is wrong: an unknown option, an option with the wrong
 // command, a missing argument caught before the command runs.
 export class UsageError extends ForgeError {}
 
 // The codes, a closed list here; docs/reading.md tells a console to read an
 // unknown one as `failed`.
-export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal" | "phase" | "stale";
+export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal";
 
-function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown; current?: number } {
+function failureOf(e: unknown): { code: FailureCode; message: string; expected?: number; received?: unknown } {
   const message = e instanceof Error ? e.message : String(e);
-  if (e instanceof GestureRefused) return { code: e.code, message, ...(e.current === undefined ? {} : { current: e.current }) };
   if (e instanceof VersionMismatch) return { code: "version-mismatch", message, expected: e.expected, received: e.received };
   if (e instanceof UsageError) return { code: "usage", message };
   if (e instanceof HostUnreachable) return { code: "unreachable", message };

@@ -100,7 +100,7 @@ La documentation détaillée est en anglais.
 | [Executors, egress and security](docs/executors.md) | Sortie réseau stricte, Docker et le navigateur, l'image, le modèle de sécurité |
 | [Updating and release notes](docs/updating.md) | `forge update`, ce qui a changé |
 | [When something goes wrong](docs/troubleshooting.md) | Dépannage |
-| [Reading tickets from your machine](docs/reading.md) | La sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
+| [Reading tickets from your machine](docs/reading.md) | Le protocole (`forge rpc`) et la sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
 | [The console](docs/console.md) | Installer l'écran Herdr App et suivre un ticket de la demande à la livraison |
 | [Ticket connectors](docs/connector.md) | Brancher un autre gestionnaire de tickets |
 | [ansible/README.md](ansible/README.md) | Provisionner un hôte à la main |

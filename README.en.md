@@ -96,7 +96,7 @@ and what waits for you, `forge answer` replies to an agent's question, and
 | [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, the security model |
 | [Updating and release notes](docs/updating.md) | `forge update`, what changed |
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
-| [Reading tickets from your machine](docs/reading.md) | The `--json` output of `forge tickets`, `ticket`, `init` and the others |
+| [Reading tickets from your machine](docs/reading.md) | The protocol (`forge rpc`) and the `--json` output of `forge tickets`, `ticket`, `init` and the others |
 | [The console](docs/console.md) | Installing the Herdr App screen and following a ticket from the request to shipping |
 | [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
 | [ansible/README.md](ansible/README.md) | Provisioning a host by hand |

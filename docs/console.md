@@ -125,8 +125,8 @@ association is missing or malformed, the console uses the last report since
 the preceding verdict. A report awaiting a verdict is visible on its own.
 
 **Close a ticket.** **Close**, at the right of an open ticket's header,
-asks first; **Oui, clore** then runs `forge cancel <ticket> --yes --host
-<host>`. The ticket becomes `cancelled` (« Annulé »), its branches stay in
+asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
+protocol, as `forge cancel <ticket> --yes` does). The ticket becomes `cancelled` (« Annulé »), its branches stay in
 the team mirror, and a ticket linked to Le Studio has its task closed at
 the next publication. The button is not shown for a ticket already done or
 cancelled. If forge does not confirm, the console says so and reads the
@@ -335,7 +335,7 @@ in the supplied order, using `who` to distinguish human, Pilot and forge
 text. Each message also has `at` and `text`. An unreachable host returns a
 read error. Reading takes up to 30 seconds and sending up to 300 seconds,
 including hc’s default 60-second draft wait, startup retries and identity checks.
-[Forge reading contract](reading.md)
+[Forge reading contract](reading.md), the data of `pilot.messages` and `pilot.send`
 
 ## Pilot menu actions
 
