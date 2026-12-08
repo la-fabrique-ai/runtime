@@ -100,7 +100,7 @@ link):
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
 | `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
 | `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
-| `forge sync [--watch [<minutes>]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60); needs `gh auth login` for the pull requests |
+| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60 minutes, or 10s to 3600s; the mirrors at most once a minute, the pull requests at every pass); needs `gh auth login` for the pull requests |
 | `forge cancel <ticket> [--yes] [--by <name>] [--json] [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay; `--yes` cancels without the question, for a confirmation given elsewhere (a console), even without a terminal; `--json` needs `--yes` and answers as a gesture of a screen |
 | `forge retry <ticket> [--by <name>] [--json] [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status; `--json` answers as a gesture of a screen |
 

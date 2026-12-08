@@ -6,7 +6,8 @@
 //   2. the tickets in `pr-review`, and the state of each of their pull
 //      requests, read with gh;
 //   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
-// `--watch [<minutes>]` repeats it; `--json` prints one line per pass.
+// `--watch [<minutes>|<seconds>s]` repeats it (the mirrors at most once a
+// minute, the pull requests at each pass); `--json` prints one line per pass.
 import { homedir } from "node:os";
 import { ForgeError, type Context } from "../context.ts";
 import { VersionMismatch } from "../diagnostic.ts";
@@ -30,12 +31,15 @@ const said = (stderr: string, code: number) => p(stderr.trim().split("\n").at(-1
 
 export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = {}): Promise<number> {
   const [raw, extra] = args;
-  if (extra !== undefined) throw new ForgeError("forge sync [--watch [<minutes>]] [--json] [--host <name>]");
+  if (extra !== undefined) throw new ForgeError("forge sync [--watch [<minutes>|<seconds>s]] [--json] [--host <name>]");
   if (raw !== undefined && !opts.watch) throw new ForgeError("a number of minutes goes with --watch: forge sync --watch 10");
-  let minutes = 5;
+  let seconds = 300;
   if (raw !== undefined) {
-    minutes = /^[0-9]{1,3}$/.test(raw) ? Number(raw) : NaN;
-    if (!(minutes >= 1 && minutes <= 60)) throw new ForgeError(`--watch takes a number of minutes from 1 to 60 (got ${p(raw)})`);
+    // `10s`: seconds, 10 to 3600 (the console watches this way); `10`: minutes, 1 to 60.
+    const s = /^([0-9]{1,4})s$/.exec(raw);
+    seconds = s ? Number(s[1]) : /^[0-9]{1,3}$/.test(raw) ? Number(raw) * 60 : NaN;
+    const ok = s ? seconds >= 10 && seconds <= 3600 : seconds >= 60 && seconds <= 3600;
+    if (!ok) throw new ForgeError(`--watch takes a number of minutes from 1 to 60, or of seconds from 10s to 3600s (got ${p(raw)})`);
   }
   const host = await selectHost(ctx, opts.host);
   // With --json, standard output carries the passes and nothing else.
@@ -45,17 +49,34 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   // (the console appends every launch to the same sync-<host>.log).
   const time = () => new Date().toTimeString().slice(0, 8);
   const stamped = (l: string) => say(`${time()} ${l}`);
-  stamped(`watching ${host.name}: a pass every ${minutes} minute${minutes === 1 ? "" : "s"}`);
+  const every = seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? "" : "s"}` : `${seconds} seconds`;
+  stamped(`watching ${host.name}: a pass every ${every}`);
+  // The mirrors are fetched from GitHub at most once a minute (through the
+  // agent, which a hardware key may make the human touch); the pull requests,
+  // at every pass, so that a merge shows within one interval.
+  // Between two refreshes, a line is written only when it changed: the log
+  // keeps about one line a minute, not one per pass.
+  let refreshedAt = -Infinity;
+  const last = new Map<string, string>();
   for (;;) {
-    await onePass(ctx, host, opts, stamped, (l) => ctx.err(`${time()} ${l}`));
-    await new Promise((r) => setTimeout(r, minutes * 60_000));
+    const refresh = Date.now() - refreshedAt >= 60_000;
+    if (refresh) refreshedAt = Date.now();
+    const changed = (l: string) => {
+      const key = l.split(":")[0]!;
+      if (refresh || last.get(key) !== l) stamped(l);
+      last.set(key, l);
+    };
+    await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
+    await new Promise((r) => setTimeout(r, seconds * 1000));
   }
 }
 
 // 0: the pass ran; 2: the host does not answer (said on stderr).
-async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void, warn: (l: string) => void): Promise<number> {
+async function onePass(
+  ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void, warn: (l: string) => void, refresh = true,
+): Promise<number> {
   try {
-    const pass = await run(ctx, host, say);
+    const pass = await run(ctx, host, say, refresh);
     if (opts.json) ctx.out(JSON.stringify(pass));
     return 0;
   } catch (e) {
@@ -69,10 +90,12 @@ async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (
   }
 }
 
-async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Promise<Pass> {
+// `refresh` false: the mirrors are left as they are (a watch between two
+// refreshes), and the pass only reads the pull requests.
+async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, refresh = true): Promise<Pass> {
   const at = new Date().toISOString();
   const repositories: RepoLine[] = [];
-  for (const r of await readRepositories(ctx, host)) {
+  for (const r of refresh ? await readRepositories(ctx, host) : []) {
     if (r.deployKey) {
       repositories.push({ name: r.name, refreshed: null, by: "deploy-key", error: null });
       say(`${r.name}: refreshed by the host (deploy key)`);

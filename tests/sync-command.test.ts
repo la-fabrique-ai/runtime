@@ -114,6 +114,7 @@ test("a host that does not answer: exit 2, and with --json nothing on stdout; --
   await assert.rejects(() => cmdSync(fakeContext(), ["0"], { host: "forge-local", watch: true }), /1 to 60/);
   await assert.rejects(() => cmdSync(fakeContext(), ["61"], { host: "forge-local", watch: true }), /1 to 60/);
   await assert.rejects(() => cmdSync(fakeContext(), ["5"], { host: "forge-local" }), /--watch/);
+  await assert.rejects(() => cmdSync(fakeContext(), ["5s"], { host: "forge-local", watch: true }), /10s to 3600s/);
 });
 
 test("forge tickets says when a ticket's base moved, or while it is rebased", async () => {

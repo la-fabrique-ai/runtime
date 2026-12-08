@@ -12,29 +12,45 @@ fi
 . "$install/env.sh"
 # stripTypeScriptTypes is experimental in Node 24: its warning says nothing here.
 NODE_NO_WARNINGS=1 node "$(dirname "$0")/install.ts" >/dev/null
+# While the console is open, `forge sync --watch 10s` runs for each installed
+# host (`forge hosts --json`): a merged pull request moves its ticket within ten
+# seconds, without a manual sync (the mirrors are still fetched once a minute).
+# It inherits this shell's SSH agent and its output goes to sync-<host>.log of
+# the installation. One watch per installation (sync.pid): a console already
+# open starts it if none runs. It outlives the app process started here, since
+# Herdr restarts itself after an update, and stops once no Herdr of this
+# installation runs.
+forge="$(cd "$(dirname "$0")/../.." && pwd)/cli/forge"
+start_watch() {
+  pidfile="$install/sync.pid"
+  if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then return 0; fi
+  (
+    pids=""
+    for host in $("$forge" hosts --json 2>/dev/null | node -e '
+      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        try { for (const h of JSON.parse(s).hosts) if (/^[A-Za-z0-9._-]+$/.test(h.host)) console.log(h.host); } catch {}
+      });' || true); do
+      "$forge" sync --watch 10s --host "$host" >>"$install/sync-$host.log" 2>&1 &
+      pids="$pids $!"
+    done
+    trap '[ -z "$pids" ] || kill $pids 2>/dev/null || true' EXIT
+    trap 'exit 0' INT TERM HUP
+    # The app may not be up yet: a minute to appear, then as long as it runs.
+    n=0
+    while ! pgrep -f "$app" >/dev/null 2>&1 && [ "$n" -lt 60 ]; do sleep 1; n=$((n + 1)); done
+    while pgrep -f "$app" >/dev/null 2>&1; do sleep 5; done
+  ) </dev/null >/dev/null 2>&1 &
+  echo "$!" >"$pidfile"
+}
 # Already open (its socket answers): the app keeps its state in memory and
 # writes shared.json over what the installer wrote, so it is told instead,
 # through that socket: the console layout, then its Pilot page. The screens
 # just installed are reloaded by the app itself.
 if [ -S "$HERDR_APP_HOME/herdr-app.sock" ] && "$app" do layout.switch '{"name":"console"}' >/dev/null 2>&1; then
   "$app" do console.pilot >/dev/null 2>&1 || true
+  start_watch
   echo "The console was already open: shown on its Pilot."
   exit 0
 fi
-# While the console is open, `forge sync --watch 1` runs for each installed host
-# (`forge hosts --json`), a pass a minute, so a pull request merged on GitHub moves its ticket
-# without a manual sync. It inherits this shell's SSH agent; its output goes to
-# sync-<host>.log of the installation, and it stops when the app closes.
-forge="$(cd "$(dirname "$0")/../.." && pwd)/cli/forge"
-pids=""
-for host in $("$forge" hosts --json 2>/dev/null | node -e '
-  let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-    try { for (const h of JSON.parse(s).hosts) if (/^[A-Za-z0-9._-]+$/.test(h.host)) console.log(h.host); } catch {}
-  });' || true); do
-  "$forge" sync --watch 1 --host "$host" >>"$install/sync-$host.log" 2>&1 &
-  pids="$pids $!"
-done
-stop_sync() { [ -z "$pids" ] || kill $pids 2>/dev/null || true; }
-trap stop_sync EXIT
-trap 'exit 130' INT TERM
+start_watch
 "$app"
