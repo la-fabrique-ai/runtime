@@ -1004,6 +1004,12 @@ export function actionLabel(action: PilotAction): string {
     agent: "Appel à un sous-agent", web: "Consultation du Web", other: "Autre outil" }[action.kind] ?? "Autre outil";
 }
 
+/** An action's words after "Dernier appel —": its first letter alone goes to lower case ("consultation du Web"). */
+export function lastCall(action: PilotAction): string {
+  const label = actionLabel(action);
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
 /** A number of actions of one kind: "2 lectures", "1 commande"; "3 actions" for the tools without a name. */
 function counted(kind: PilotAction["kind"] | "any", count: number): string {
   const [one, many] = ({ read: ["lecture", "lectures"], write: ["écriture", "écritures"], command: ["commande", "commandes"], search: ["recherche", "recherches"],
@@ -4188,7 +4194,7 @@ export default class Console extends View {
           // While Pilot works, the one line that says so also says its last tool call and how many so far.
           .children(doing ? [h_flex().id("pilot-activity").flex_1().min_w_0().gap(6).items_center()
             .child(div().flex_none().text_color("#C9D0FF").child("Pilote travaille"))
-            .child(div().flex_none().text_color("#8C93A6").child(`· ${counted("any", doing.count)} · Dernier appel — ${actionLabel(doing.last).toLowerCase()}`))
+            .child(div().flex_none().text_color("#8C93A6").child(`· ${counted("any", doing.count)} · Dernier appel — ${lastCall(doing.last)}`))
             // One line whatever the path: it comes last and is cut to the room left.
             .children(doing.last.path === undefined ? [] : [div().min_w_0().truncate().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(doing.last.path)])]
             : [div().flex_1().min_w_0().child(line.text)])
