@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { ForgeError, type Context } from "../context.ts";
 import { VersionMismatch } from "../diagnostic.ts";
 import { printableText } from "../printable.ts";
-import { prState } from "../laptop/pr.ts";
+import { mergedElsewhere, prState, reachedBase } from "../laptop/pr.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../laptop/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
@@ -40,15 +40,20 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   const host = await selectHost(ctx, opts.host);
   // With --json, standard output carries the passes and nothing else.
   const say = (l: string) => (opts.json ? ctx.err(l) : ctx.out(l));
-  if (!opts.watch) return onePass(ctx, host, opts, say);
+  if (!opts.watch) return onePass(ctx, host, opts, say, (l) => ctx.err(l));
+  // Watching, each line carries its time: the log says when the last pass ran
+  // (the console appends every launch to the same sync-<host>.log).
+  const time = () => new Date().toTimeString().slice(0, 8);
+  const stamped = (l: string) => say(`${time()} ${l}`);
+  stamped(`watching ${host.name}: a pass every ${minutes} minute${minutes === 1 ? "" : "s"}`);
   for (;;) {
-    await onePass(ctx, host, opts, say);
+    await onePass(ctx, host, opts, stamped, (l) => ctx.err(`${time()} ${l}`));
     await new Promise((r) => setTimeout(r, minutes * 60_000));
   }
 }
 
 // 0: the pass ran; 2: the host does not answer (said on stderr).
-async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void): Promise<number> {
+async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void, warn: (l: string) => void): Promise<number> {
   try {
     const pass = await run(ctx, host, say);
     if (opts.json) ctx.out(JSON.stringify(pass));
@@ -56,10 +61,10 @@ async function onePass(ctx: Context, host: LaptopHost, opts: SyncOptions, say: (
   } catch (e) {
     if (!(e instanceof Unreachable)) {
       if (!opts.watch || !(e instanceof ForgeError)) throw e;
-      ctx.err(`forge sync: ${e.message}`);
+      warn(`forge sync: ${e.message}`);
       return 1;
     }
-    ctx.err(e.message);
+    warn(e.message);
     return 2;
   }
 }
@@ -92,13 +97,18 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void): Pr
     }
     const { reply: whole } = await readTicketWhole(ctx, host, t.id);
     const live = whole.subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
+    const base = whole.ticket.repositories.find((r) => r.name === t.repository)?.base ?? t.baseBranch ?? "main";
     const merged: string[] = [];
     for (const s of live) {
       if (s.pr === null) continue;
       try {
-        // forge ship's rule: merged, and no newer pull request open on the branch.
+        // forge ship's rule: merged, and no newer pull request open on the branch;
+        // merged into the repository's base, not into the branch below it.
         const pr = await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`);
-        if (pr.merged && pr.open === undefined) merged.push(s.id);
+        if (pr.open === undefined && pr.merged) {
+          if (await reachedBase(ctx, homedir(), t.repository, pr, base)) merged.push(s.id);
+          else say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
+        }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
         say(`${t.id}: ${s.id}: ${p(e.message)}`);

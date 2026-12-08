@@ -8,13 +8,13 @@ import { closeOverlay, props } from "herdr";
 export default class TerminalBar extends View {
   render() {
     const { title, overlay } = props() as { title?: string; overlay?: string };
-    return h_flex().id("terminal-bar").size_full().items_center().gap(12).px(14).bg("#151821").border_b_1().border_color("#232838")
-      .text_size(13).text_color("#C9CFDB")
-      .child(div().flex_none().w(7).h(7).rounded_full().bg("#3DD6B0"))
+    return h_flex().id("terminal-bar").size_full().items_center().gap(12).px(14).bg("#161920").border_b_1().border_color("#262A33")
+      .text_size(13).text_color("#C0C6CF")
+      .child(div().flex_none().w(7).h(7).rounded_full().bg("#4DD4AE"))
       .child(div().flex_1().min_w_0().truncate().font_family("JetBrains Mono").child(title ?? "Terminal"))
       // Closing the window leaves the terminal running: only the window goes.
-      .child(h_flex().id("back-to-console").flex_none().h(28).px(12).items_center().rounded(8).border_1().border_color("#3A4052")
-        .text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#1F2440"))
+      .child(h_flex().id("back-to-console").flex_none().h(28).px(12).items_center().rounded(8).border_1().border_color("#3A4049")
+        .text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#2A2B5E"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click(() => { if (overlay) closeOverlay(overlay); })
         .child("Revenir à la console"));

@@ -387,7 +387,7 @@ on the same base through `cli/markdown-adapter.ts`, and on your adapter. From a
 clone of this repository (Node 24):
 
 ```bash
-npm ci
+pnpm install --frozen-lockfile
 FORGE_ADAPTER="/path/to/your-adapter --its-flags" \
 FORGE_ADAPTER_CREDENTIAL_FILE=/path/to/a/token-file \
   node --test tests/tickets-conformance.test.ts

@@ -2,6 +2,7 @@
 // operator's machine (runtime docs/reading.md): one JSON line per call,
 // version 1. A write may have taken effect before a failure. Nothing
 // here reads the host by another way.
+import type { AgentEffort, AgentProfile, AgentsView } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../cli/lib/briefs.ts";
@@ -290,4 +291,78 @@ export async function members(forge: Forge): Promise<Member[]> {
   const { members } = await read(forge, ["team", "status", "--quick"]);
   if (!Array.isArray(members)) throw new CommandError(OUTDATED);
   return members as Member[];
+}
+
+const TOOLS = ["claude", "codex", "opencode"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,99}$/;
+const isProfile = (p: unknown): p is AgentProfile => typeof p === "object" && p !== null
+  && TOOLS.includes((p as AgentProfile).agent)
+  && ((p as AgentProfile).model === null || (typeof (p as AgentProfile).model === "string" && MODEL_NAME.test((p as AgentProfile).model!)))
+  && ((p as AgentProfile).effort === null || EFFORTS.includes((p as AgentProfile).effort!));
+
+/** `forge agents … --json`, checked: an answer of another shape is an older forge. */
+function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
+  const settings = value.settings as { roles?: Record<string, unknown>; tickets?: Record<string, Record<string, unknown>> } | undefined;
+  const credentials = value.credentials as Record<string, unknown> | undefined;
+  const running = (value.running ?? {}) as Record<string, unknown>;
+  if (!settings?.roles || !settings.tickets || !credentials) throw new CommandError(OUTDATED);
+  const roles = {} as AgentsView["roles"];
+  for (const role of ["pilot", "dev", "qa"] as const) {
+    if (!isProfile(settings.roles[role])) throw new CommandError(OUTDATED);
+    roles[role] = settings.roles[role] as AgentProfile;
+  }
+  const tickets: AgentsView["tickets"] = {};
+  for (const [id, entry] of Object.entries(settings.tickets)) {
+    if (!/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(id) || typeof entry !== "object" || entry === null) throw new CommandError(OUTDATED);
+    tickets[id] = {};
+    for (const role of ["dev", "qa"] as const) {
+      if (entry[role] === undefined) continue;
+      if (!isProfile(entry[role])) throw new CommandError(OUTDATED);
+      tickets[id][role] = entry[role] as AgentProfile;
+    }
+  }
+  const view: AgentsView = {
+    host, roles, tickets,
+    credentials: { claude: credentials.claude === true, codex: credentials.codex === true, opencode: credentials.opencode === true },
+    running: Object.fromEntries(Object.entries(running).filter(([, p]) => isProfile(p))) as Record<string, AgentProfile>,
+  };
+  const models = value.models as Record<string, unknown> | undefined;
+  if (models) {
+    const list = (tool: string) => (Array.isArray(models[tool]) ? models[tool] as unknown[] : []).flatMap((m) => {
+      const one = m as { name?: unknown; efforts?: unknown };
+      if (typeof one?.name !== "string" || !MODEL_NAME.test(one.name)) return [];
+      const efforts = Array.isArray(one.efforts) ? one.efforts.filter((e): e is AgentEffort => EFFORTS.includes(e as string)) : [];
+      return [{ name: one.name, efforts }];
+    });
+    view.models = { claude: list("claude"), codex: list("codex"), opencode: list("opencode") };
+  }
+  return view;
+}
+
+const AGENTS_REFUSED = (stderr: string) => {
+  const last = stderr.trimEnd().split("\n").at(-1)?.replace(/^(?:Error: )+/, "") ?? "";
+  // An older forge on this machine knows no `agents` command.
+  if (last.includes("unknown command 'agents'")) return new CommandError("Mettez forge à jour sur ce poste et sur l’hôte pour régler les agents.");
+  return new CommandError(last ? `Forge a refusé : ${last}` : REFUSED);
+};
+
+/** The settings, what runs and the models on offer (`forge agents models`: up to 20 s for Codex's and OpenCode's lists);
+ * without the models, `forge agents`: the settings alone, at once. */
+export async function readAgents(forge: Forge & { host: string }, models = true): Promise<AgentsView> {
+  return agentsOf(forge.host, await versionedOr(forge, models ? ["agents", "models"] : ["agents"], AGENTS_REFUSED));
+}
+
+export async function setAgents(forge: Forge & { host: string }, target: string, profile: AgentProfile | null): Promise<AgentsView> {
+  if (!/^(pilot|dev|qa|[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}(\/(dev|qa))?)$/.test(target)) throw new CommandError("Cible inconnue.");
+  if (profile !== null && !isProfile(profile)) throw new CommandError("Réglage invalide.");
+  const args = profile === null ? ["agents", "unset", target]
+    : ["agents", "set", target, profile.agent, ...(profile.model ? ["--model", profile.model] : []), ...(profile.effort ? ["--effort", profile.effort] : [])];
+  return agentsOf(forge.host, await versionedOr(forge, args, AGENTS_REFUSED));
+}
+
+async function versionedOr(forge: Forge, args: string[], refusal: (stderr: string) => CommandError): Promise<Record<string, unknown>> {
+  const value = await read(forge, args, READ_TIMEOUT_MS, refusal);
+  if (value.version !== 1) throw new CommandError(OUTDATED);
+  return value;
 }

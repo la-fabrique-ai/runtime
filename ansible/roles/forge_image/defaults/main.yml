@@ -25,3 +25,13 @@ forge_image_hc_url: "https://releases.herdr.dev/core/{{ forge_image_hc_version }
 forge_image_hc_sha256:
   amd64: 78424755c10a40dde38a0bdb55c20ac19706e9ae05ed68fc2acf1fcff0d941c1
   arm64: e844a2bfab48a226097679d076bc83042fe57fccef5387ef802e5b24e78b529a
+
+# OpenAI's Codex CLI, pinned: the Pilot's chat reads its journal, whose format
+# changed across versions (cli/lib/pilot-transcript.ts), and forge-agent passes
+# it options. 0.174.0 is the version tried.
+forge_image_codex_version: "0.174.0"
+
+# OpenCode, pinned for the same reasons: the Pilot's chat reads its session
+# database (cli/lib/pilot-transcript.ts) and forge-agent passes it options
+# (run, --variant, --prompt, --auto). 1.19.6 is the version tried.
+forge_image_opencode_version: "1.19.6"

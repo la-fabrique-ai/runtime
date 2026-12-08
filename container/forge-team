@@ -443,6 +443,8 @@ function printControl(req, reply) {
     process.exit(2);
   }
   if (!reply.ok) {
+    // Une lecture en JSON (le protocole d'un écran) lit le refus et son code sur stdout.
+    if (process.argv.includes("--json")) process.stdout.write(`${JSON.stringify(reply)}\n`);
     process.stderr.write(`forge-team: ${reply.error}\n`);
     process.exit(1);
   }

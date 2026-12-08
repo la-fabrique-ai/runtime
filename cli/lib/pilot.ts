@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { withMissionLock } from "./api/mission-lock.ts";
 import { apiDataDir } from "./paths.ts";
 import { ForgeError, type Context } from "./context.ts";
+import { readAgentSettings, resolveProfile } from "./agent-settings.ts";
+import { requireAgentCredential } from "./commands/provision.ts";
 import { NoticeRefused, PILOT_OPERATION_MS, sessionInfo, startSession, typeNotice, type NoticeTarget } from "./hc-session.ts";
 import { execAsAgentArgv } from "./incus.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "./pilot-conversation.ts";
@@ -24,8 +26,25 @@ import { CONTROL } from "./project.ts";
 export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";
 
 export class PilotRefusal extends ForgeError {
+  // Le code et la phrase, séparés pour le protocole d'un écran (cli/lib/rpc/pilot.ts).
+  readonly code: PilotSendRefusal;
+  readonly detail: string;
   constructor(code: PilotSendRefusal, message: string = PILOT_SEND_REFUSALS[code]) {
     super(`${code}: ${message}`);
+    this.code = code;
+    this.detail = message;
+  }
+}
+
+// La session du Pilote ne peut pas démarrer, rien n'est lancé : son outil n'a pas de
+// login sur l'hôte, ou les réglages des agents sont illisibles (le protocole les code).
+export class PilotAgentCredential extends ForgeError {}
+export class PilotAgentSettings extends ForgeError {}
+
+// Le délai de démarrage du Pilote écoulé : `timeout` pour le protocole.
+export class PilotDeadlineExpired extends ForgeError {
+  constructor() {
+    super("The Pilot startup deadline expired. Try again in a moment.");
   }
 }
 
@@ -75,7 +94,7 @@ async function withPilotLock<T>(fn: () => Promise<T>, implicitStartup = false): 
 }
 
 function startupBudget(ctx: Context, expiresAt?: number) {
-  return pilotOperation(ctx, expiresAt, new ForgeError("The Pilot startup deadline expired. Try again in a moment."));
+  return pilotOperation(ctx, expiresAt, new PilotDeadlineExpired());
 }
 
 type StartupProbe = { budget?: ReturnType<typeof startupBudget>; timeoutMs?: number; confirmRunning?: boolean };
@@ -97,8 +116,12 @@ export function pilotRunning(ctx: Context, expiresAt?: number): Promise<boolean>
 
 // La session du Pilote, lancée si elle ne tourne pas (jamais lancée, sortie,
 // perdue après un redémarrage de l'hôte) ou si `fresh` le demande (un contexte
-// vidé entre deux tickets, décision 9).
-export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; expiresAt?: number; confirmRunning?: boolean } = {}): Promise<"started" | "running"> {
+// vidé entre deux tickets, décision 9). `bypassPermissions` ne vaut qu'avec
+// `fresh` : la nouvelle session tourne sans le vérificateur du mode auto, le geste
+// de l'humain quand ce vérificateur ne répond plus ; un redémarrage suivant
+// (forge team up, forge pilot) la remet en auto.
+export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassPermissions?: boolean; expiresAt?: number; confirmRunning?: boolean } = {}): Promise<"started" | "running"> {
+  if (opts.bypassPermissions && !opts.fresh) throw new ForgeError("--bypass-permissions only goes with --fresh: the mode is chosen when the session starts");
   const budget = opts.fresh || opts.expiresAt !== undefined
     ? startupBudget(ctx, opts.expiresAt)
     : undefined;
@@ -108,7 +131,18 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; expires
   budget?.remaining();
   return withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
-    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: "auto" });
+    let profile;
+    try {
+      profile = resolveProfile(readAgentSettings(), "pilot");
+    } catch (e) {
+      throw e instanceof ForgeError ? new PilotAgentSettings(e.message) : e;
+    }
+    try {
+      requireAgentCredential(profile.agent);
+    } catch (e) {
+      throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
+    }
+    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
     return "started";
   }, budget === undefined);
 }

@@ -10,8 +10,10 @@ Start
   init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
                                     its size, the install, the project, the team, the first brief; run again,
                                     it resumes at the first step not done (--json: each step's state)
-  start [--host <name>]             Back to your forge after closing everything: start the VM if it is stopped,
+  start [--fresh [--bypass-permissions]] [--host <name>]
+                                    Back to your forge after closing everything: start the VM if it is stopped,
                                     bring the team up if it is not, start the Pilot, open the console on it
+                                    (--fresh: the Pilot in a new session even if one runs)
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
@@ -23,6 +25,17 @@ Start
                                     clones here, its size, where the briefs live (--json: the project as it is)
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
+  add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge
+  add claude [--host <name>]        Store a Claude token (claude setup-token) on the host, replacing its own,
+                                    then converge
+  add opencode [--host <name>]      Store this machine's OpenCode login (opencode auth login) on the host, then
+                                    converge
+  agents [models] [--json] [--host <name>]
+                                    The tool (claude, codex or opencode), model and effort of the Pilot, development, QA
+                                    and of tickets; what each container runs; the models on offer
+  agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | agents unset <target>
+                                    Target: pilot, dev, qa, T-3 (its development and QA), T-3/dev, T-3/qa;
+                                    an OpenCode model is provider/model (anthropic/claude-sonnet-5-5)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
                                     (team assign, release, status and sync also work from here, over SSH)
 
@@ -35,10 +48,11 @@ Work
                                     without one, the briefs folder forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
-  pilot [<ticket>] [--fresh] [--host <name>]
+  pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session); without a ticket, start the Pilot on none
-                                    when its session is not running
+                                    when its session is not running; --bypass-permissions: the new session
+                                    runs without auto mode's checker, until its next restart
   pilot send [--conversation <uuid>] [--host <name>]  Send chat text from stdin, optionally only to the named Pilot conversation
   pilot messages [--json] [--host <name>]
                                     Read the current Pilot session and its recent messages
@@ -82,6 +96,9 @@ Ship
   fetch [<ticket>] [--json] [--host <name>]
                                     Fetch the agents' branches into this clone and list the sub-tasks (with a
                                     ticket, its stack; --json: its clone and the two commits of its stack)
+  preview <ticket> [--yes] [--host <name>]
+                                    Fetch a ticket, put the top of its stack in a worktree apart from the clone, then,
+                                    after a yes (--yes: no question), run its web project here and show it in the console
   ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
                                     sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
   comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done
@@ -125,6 +142,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
   team release <executor>           Free an executor (its branch and clone stay)
   team sync <repository>            Refresh a repository's origin mirror (needs the forwarded SSH agent)
   image build                       Build the agent-base image (Ansible, through Incus)
+  rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
+                                    docs/superpowers/specs/2026-12-06-host-rpc-design.md)
   egress [<owner/repo>] [strict|open]
                                     Show or switch a stopped container's egress
   egress log [<owner/repo>]         Show the proxy's recent requests (old lines may name the
@@ -147,6 +166,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   hc-exec <container> <line>        The host's end of a Herdr App machine (forge hc-via calls it)
   hc-via <host alias> <container> <line>
                                     The computer's end of a Herdr App machine (Herdr App runs it)
+  call <verb> [--params-file <file|->] [--by <name>] [--host <name>]
+                                    One request of the protocol to a host, its answer line (forge call hello)
   image commit                      Print the commit agent-base was built from (forge install reads it)
   completion repos                  List managed owner/repo, one per line (the completion reads it)
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
@@ -163,6 +184,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team project-read | project-write | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
                                     (validated whole, the old file kept as config.json.before), a repository read
+  team agents-read [models] | agents-write
+                                    Called by forge agents: the agents' settings as one JSON line, a change from stdin
   team studio-write                 Called by forge connect studio: the Studio bridge and its token from stdin,
                                     the token kept in a private file next to the configuration
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay

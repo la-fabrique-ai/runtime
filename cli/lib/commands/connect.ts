@@ -148,7 +148,11 @@ export function linkOf(host: LaptopHost, v: Record<string, unknown>): { reposito
 }
 
 export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOptions = {}): Promise<number> {
-  if (args.length !== 1 || args[0] !== "studio") throw new UsageError("forge connect studio [--host <name>]");
+  if (args.length !== 1 || args[0] !== "studio") {
+    throw new UsageError(args[0] === "codex" || args[0] === "claude" || args[0] === "opencode"
+      ? `an agent's tool is added, not connected: forge add ${args[0]} [--host <name>]`
+      : "forge connect studio [--host <name>]");
+  }
   const host = await selectHost(ctx, opts.host);
   if (!(opts.tty ?? process.stdin.isTTY === true)) {
     ctx.err("forge connect studio asks its questions at a terminal: run it in one.");

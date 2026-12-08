@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage, from inside the repository (or `npm run secrets:triage -- ...`):
+# Usage, from inside the repository (or `pnpm run secrets:triage ...`):
 #   triage-secrets.sh                 the staged changes, as .githooks/pre-commit
 #                                     scans them
 #   triage-secrets.sh <base> <head>   the commits <base>..<head>, as CI scans them

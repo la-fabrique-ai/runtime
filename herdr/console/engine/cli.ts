@@ -1,11 +1,13 @@
 // The engine of the screens, on the runtime: the same actions and replies as
 // contract.ts, each answered by `forge … --json` commands. The runtime holds
 // the state; this process keeps the discovered aliases and what it has observed on each ticket.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type Reply } from "./contract.ts";
-import { act, answerTicket, forgePath, isHostAlias, listBriefs, members, sendPilot, PILOT_TIMEOUT_MS, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { act, answerTicket, forgePath, isHostAlias, listBriefs, members, readAgents, sendPilot, setAgents, PILOT_TIMEOUT_MS, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { webRun } from "../../../cli/lib/laptop/preview.ts";
+import { loadHosts } from "../../../cli/lib/laptop/state.ts";
 import { issueOf, missionOf, observe, stageOf, type Seen } from "./from-runtime.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
@@ -16,6 +18,21 @@ const AGENTS = "Cette action n’est pas autorisée pour cet agent.";
 
 // Older settings may name aliases such as ai-dev. They only label a project or guard implicit selection.
 const settingsAlias = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
+
+// Voir : le clone de ce dépôt sur cette machine (hosts.json) est-il un projet web ? Lu dans son dossier de travail,
+// sans rien lancer ; une erreur de lecture vaut non.
+function webClone(host: string, repository: string | null | undefined): boolean {
+  if (!repository) return false;
+  try {
+    const clone = loadHosts().find((h) => h.name === host)?.clones?.[repository];
+    if (clone === undefined) return false;
+    let pkg: string | null = null;
+    try { pkg = readFileSync(join(clone, "package.json"), "utf8"); } catch { /* none */ }
+    return webRun(pkg, readdirSync(clone)) !== null;
+  } catch {
+    return false;
+  }
+}
 
 function saveSnapshot(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -105,6 +122,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
           ship: [bin, "ship", key, "--host", host],
+          ...(webClone(host, whole.ticket.repositories[0]?.name ?? whole.subtasks[0]?.repository) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
         };
       }
       return mission;
@@ -150,8 +168,18 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         return { data: list.tickets.map((line) => ({ ...issueOf(line, kept(line.id).opened), host })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
-        const { ticket: t, problems } = await ticket(forge, id(key));
-        return { data: { ...issueOf({ ...t, problems }, kept(key).opened), host, description: t.description, url: "" } };
+        const whole = await ticket(forge, id(key));
+        const { ticket: t, problems } = whole;
+        // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
+        const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
+      },
+      "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
+      "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
+      // The Pilot's session anew: it starts with its setting (forge pilot --fresh, no ticket).
+      "agents.restartPilot": async () => {
+        await act(forge, ["pilot", "--fresh"], undefined, PILOT_TIMEOUT_MS);
+        return { data: null };
       },
       "tickets.retry": async ({ issueKey }) => {
         await act(forge, ["retry", id(issueKey)]);

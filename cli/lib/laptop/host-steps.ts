@@ -2,8 +2,8 @@
 // the SSH alias: git identity, Claude login (or a cloud host's Claude token),
 // `forge setup`, `agent-base` image; and a cloud host's relay credentials, as
 // the admin.
-import { closeSync, constants, createReadStream, mkdtempSync, openSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, constants, createReadStream, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ForgeError, mustSucceed } from "../context.ts";
 import type { Context } from "../context.ts";
@@ -65,12 +65,26 @@ const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 // machine. An error never quotes it.
 export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture: (ctx: Context) => Promise<string | null> = captureSetupToken): Promise<"stored" | "already"> {
   if ((await remoteExec(ctx, host, ["test", "-s", CLAUDE_TOKEN_FILE])).code === 0) return "already";
+  return (await storeClaudeToken(ctx, host, { capture, codexOnly: true })) ? "stored" : "already";
+}
+
+// Asks for a token and writes it on the host, replacing one already there
+// (forge add claude). `codexOnly`: forge install also offers to go without one,
+// for a host that runs Codex only (forge add codex); false is then returned.
+export async function storeClaudeToken(
+  ctx: Context, host: LaptopHost,
+  opts: { capture?: (ctx: Context) => Promise<string | null>; codexOnly?: boolean; again?: string } = {},
+): Promise<boolean> {
+  const capture = opts.capture ?? captureSetupToken;
+  const again = opts.again ?? "run forge install again";
   const how = await ctx.prompt.pick(`Claude Code on ${host.name} needs a token (claude setup-token: one year, model requests only)`, [
     "get one now: forge runs claude setup-token here, which opens your browser",
     "paste one I already have",
     "stop here",
+    ...(opts.codexOnly ? ["none: this host runs Codex only (forge add codex)"] : []),
   ]);
-  if (how === null || how === 3) throw new ForgeError("no Claude token given: run forge install again, or paste the token claude setup-token prints");
+  if (how === 4) return false;
+  if (how === null || how === 3) throw new ForgeError(`no Claude token given: ${again}, or paste the token claude setup-token prints`);
   let token = how === 1 ? await capture(ctx) : null;
   if (how === 1 && token === null) ctx.out("forge did not find the token in what claude setup-token printed: paste it.");
   token ??= ((await ctx.prompt.askSecret("Claude token")) ?? "").trim();
@@ -82,7 +96,60 @@ export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture:
     // chmod as well: umask narrows a new file only, not one already there.
     ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${CLAUDE_TOKEN_FILE} && chmod 600 ${CLAUDE_TOKEN_FILE}`],
     `${token}\n`));
-  return "stored";
+  return true;
+}
+
+// A host's Codex login: the auth.json `codex login` writes on this machine
+// (a ChatGPT sign-in, or an API key through `codex login --with-api-key`),
+// copied to the host through ssh's stdin, then into each container that runs
+// Codex. Relative to the forge user's home.
+export const CODEX_AUTH_FILE = ".config/agent-forge/codex-auth.json";
+
+export function localCodexAuthPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
+}
+
+// Reads this machine's Codex login, checks that it is a JSON object, and writes
+// it on the host. Never prints it.
+export async function storeCodexAuth(ctx: Context, host: LaptopHost, path = localCodexAuthPath()): Promise<void> {
+  await storeToolLogin(ctx, host, path, CODEX_AUTH_FILE, {
+    label: "Codex", login: "codex login, or codex login --with-api-key", again: "codex login",
+  });
+}
+
+// A host's OpenCode login: the auth.json `opencode auth login` writes on this
+// machine (one entry per provider: an API key, or OAuth tokens), copied to the
+// host, then into each container that runs OpenCode. Relative to the forge
+// user's home.
+export const OPENCODE_AUTH_FILE = ".config/agent-forge/opencode-auth.json";
+
+// OpenCode keeps it in its data folder: $XDG_DATA_HOME/opencode, else
+// ~/.local/share/opencode, on macOS too.
+export function localOpencodeAuthPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", "auth.json");
+}
+
+export async function storeOpencodeAuth(ctx: Context, host: LaptopHost, path = localOpencodeAuthPath()): Promise<void> {
+  await storeToolLogin(ctx, host, path, OPENCODE_AUTH_FILE, {
+    label: "OpenCode", login: "opencode auth login", again: "opencode auth login",
+  });
+}
+
+async function storeToolLogin(
+  ctx: Context, host: LaptopHost, path: string, dest: string, t: { label: string; login: string; again: string },
+): Promise<void> {
+  if (!existsSync(path)) {
+    throw new ForgeError(`${path} not found: sign in to ${t.label} on this machine first (${t.login}), then run this again.`);
+  }
+  const text = readFileSync(path, "utf8");
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { parsed = null; }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new ForgeError(`${path} is not the JSON file ${t.again} writes: sign in again with ${t.again}.`);
+  }
+  await mustSucceed(`writing the ${t.label} login on the host`, remoteExec(ctx, host,
+    ["sh", "-c", `umask 077 && mkdir -p .config/agent-forge && cat > ${dest} && chmod 600 ${dest}`],
+    text));
 }
 
 // claude setup-token needs a terminal (its screen, the code pasted back from the

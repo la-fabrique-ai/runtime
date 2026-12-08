@@ -120,6 +120,28 @@ export interface HostApi {
   // tickets qui pointent vers lui), et les liens d'un ticket.
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
+  // Ce qu'un document du Studio met dans un jeu, ou retire (text null), si le
+  // fichier a encore le hash `expect` (spec de la synchro des briefs, §5.4).
+  syncBrief(set: string, path: string, text: string | null, expect: string | null): Promise<BriefSynced>;
+}
+
+export type BriefSynced = {
+  outcome: "written" | "moved" | "same"; hash: string | null;
+  change: { number: number; tickets: { ticket: string; paths: string[] }[] } | null;
+};
+
+function parseSynced(r: Obj): BriefSynced {
+  if (!exact(r, ["ok", "outcome", "hash", "change"]) || !["written", "moved", "same"].includes(r.outcome as string) ||
+    !(r.hash === null || isStr(r.hash))) throw new Error("réponse brief-sync invalide");
+  let change: BriefSynced["change"] = null;
+  if (r.change !== null) {
+    const c = r.change as Obj;
+    if (typeof c !== "object" || !exact(c, ["number", "tickets"]) || typeof c.number !== "number" || !Array.isArray(c.tickets) ||
+      !c.tickets.every((t: unknown) => exact(t, ["ticket", "paths"]) && isStr((t as Obj).ticket) &&
+        Array.isArray((t as Obj).paths) && ((t as Obj).paths as unknown[]).every(isStr))) throw new Error("changement invalide");
+    change = { number: c.number, tickets: c.tickets as { ticket: string; paths: string[] }[] };
+  }
+  return { outcome: r.outcome as BriefSynced["outcome"], hash: r.hash as string | null, change };
 }
 
 export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
@@ -336,5 +358,6 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
+    syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
   };
 }

@@ -3,7 +3,7 @@
 // le reste de la config : une faute de frappe arrête forge avec le fichier et la clé.
 import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.ts";
 import { ForgeError } from "./context.ts";
-import { parseStudioSettings, type StudioSettings } from "./tickets/studio-source.ts";
+import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioSettings } from "./tickets/studio-source.ts";
 import { validateRepo } from "./validate.ts";
 import { isGitRef, isTicketId, REPO_NAME } from "./tickets/model.ts";
 
@@ -20,7 +20,9 @@ export type ProjectConfig = {
   // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
   tickets: { base: string; prefix: string; studio?: StudioSettings; adapter: { command: string; credential: string | null } | null };
   // Le dossier des briefs sur l'hôte (spec des briefs, §6.1), `~/` permis.
-  briefs: { dir: string };
+  // `studio` : le dossier des spécifications du Studio tenu au pas d'un jeu
+  // (spec de la synchro des briefs avec le Studio, §5.1).
+  briefs: { dir: string; studio?: BriefsStudio };
   // La limite du container de contrôle ; null : celle du profil (limits.memory).
   control: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
@@ -137,12 +139,24 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     if (!Object.hasOwn(repositories, studio.repository)) throw new ForgeError(`${at}.repository must name a repository in this project`);
   }
-  const b = fields(p.briefs ?? {}, "project.briefs", ["dir"]);
+  const b = fields(p.briefs ?? {}, "project.briefs", ["dir", "studio"]);
   const dir = b.dir ?? DEFAULT_BRIEFS_DIR;
   if (typeof dir !== "string" || !(dir.startsWith("/") || dir.startsWith("~/")) || dir.includes("\0")) {
     throw invalid("project.briefs.dir", "an absolute path (or ~/…)", b.dir);
   }
   const c = fields(p.control ?? {}, "project.control", ["memory"]);
   const control = { memory: memory(invalid, "project.control.memory", c.memory) };
-  return { repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) }, briefs: { dir }, control, gitIdentity };
+  let briefsStudio: BriefsStudio | undefined;
+  if (b.studio !== undefined && b.studio !== null) {
+    if (!studio) throw new ForgeError(`${path}: project.briefs.studio uses the Studio connection of project.tickets.studio: declare it first (forge connect studio)`);
+    try {
+      briefsStudio = parseBriefsStudio(b.studio, `${path}: project.briefs.studio`);
+    } catch (error) {
+      throw new ForgeError((error as Error).message);
+    }
+  }
+  return {
+    repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
+    briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, gitIdentity,
+  };
 }

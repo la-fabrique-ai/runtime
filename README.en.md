@@ -43,10 +43,11 @@ The agents write the specs, the code and the QA.
   agents' token;
 - an SSH key that GitHub accepts, loaded in your SSH agent (`ssh-add -L`
   shows it);
-- Node.js 24 or newer, and git:
+- Node.js 24 or newer, git, and [terminal-browser](https://terminal-browser.com/),
+  the console's browser:
 
 ```bash
-brew install node git
+brew install node git terminal-browser
 ```
 
 **Install**
@@ -58,7 +59,7 @@ cd runtime
 ```
 
 `forge init` checks your tools, offers to install the missing ones with
-Homebrew (Lima, Ansible, the GitHub CLI, to log in with `gh auth login`), then
+Homebrew (Lima, Ansible, terminal-browser, the GitHub CLI, to log in with `gh auth login`), then
 guides you to your first brief. Allow about an hour.
 [Every step](docs/install.md).
 
@@ -109,12 +110,12 @@ protects against and what it does not. To report a vulnerability, see
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), then install the secret-scanning hook
-once with `npm run hooks:install`.
+once with `pnpm run hooks:install`.
 
 ```bash
-npm test && npm run check                       # unit, contract and bash tests, then types
-npm run test:ansible && ansible-lint ansible/   # the playbook
-FORGE_INTEGRATION=1 npm run test:integration    # against a real, throwaway Incus
+pnpm test && pnpm run check                     # unit, contract and bash tests, then types
+pnpm run test:ansible && ansible-lint ansible/  # the playbook
+FORGE_INTEGRATION=1 pnpm run test:integration   # against a real, throwaway Incus
 ```
 
 `ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see

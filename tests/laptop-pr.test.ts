@@ -1,14 +1,14 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { ForgeError } from "../cli/lib/context.ts";
-import { ensurePr, prState, prTitle, requireGh } from "../cli/lib/laptop/pr.ts";
+import { ensurePr, mergedElsewhere, prState, prTitle, reachedBase, requireGh } from "../cli/lib/laptop/pr.ts";
 import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
 import { fakeContext } from "./lib/fake-context.ts";
 
 const OR = "acme/widgets";
-const LIST = `gh pr list --repo ${OR} --head agent/t --state all --json url,state`;
+const LIST = `gh pr list --repo ${OR} --head agent/t --state all --json url,state,baseRefName,mergeCommit`;
 const url = "https://github.com/acme/widgets/pull/7";
-const json = (...prs: [string, string][]) => JSON.stringify(prs.map(([u, state]) => ({ url: u, state })));
+const json = (...prs: [string, string][]) => JSON.stringify(prs.map(([u, state]) => ({ url: u, state, baseRefName: "main" })));
 
 let layout: Layout;
 beforeEach(() => { layout = createLayout("agent-acme-widgets"); });
@@ -44,20 +44,33 @@ test("requireGh: ok", async () => {
 
 test("prState: an open PR", async () => {
   const ctx = fakeContext({ rules: [{ match: LIST, stdout: json([url, "OPEN"]) }] });
-  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: url, merged: false, mergedUrl: undefined });
+  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: url, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
   assert.equal(ctx.execOptions[0]?.cwd, "/r");
 });
 
 test("prState: merged only, with the merged PR's URL", async () => {
   const ctx = fakeContext({ rules: [{ match: LIST, stdout: json([url, "MERGED"]) }] });
-  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: undefined, merged: true, mergedUrl: url });
+  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: undefined, merged: true, mergedUrl: url, mergedInto: ["main"], mergeCommits: [] });
 });
 
 test("prState: none, and closed unmerged", async () => {
   const none = fakeContext({ rules: [{ match: LIST, stdout: "[]" }] });
-  assert.deepEqual(await prState(none, "/r", OR, "agent/t"), { open: undefined, merged: false, mergedUrl: undefined });
+  assert.deepEqual(await prState(none, "/r", OR, "agent/t"), { open: undefined, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
   const closed = fakeContext({ rules: [{ match: LIST, stdout: json([url, "CLOSED"]) }] });
-  assert.deepEqual(await prState(closed, "/r", OR, "agent/t"), { open: undefined, merged: false, mergedUrl: undefined });
+  assert.deepEqual(await prState(closed, "/r", OR, "agent/t"), { open: undefined, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
+});
+
+test("a PR merged into the branch below reaches the base only if the base holds its merge commit", async () => {
+  const oid = "b".repeat(40);
+  const listed = { match: LIST, stdout: JSON.stringify([{ url, state: "MERGED", baseRefName: "agent/s", mergeCommit: { oid } }]) };
+  const compare = `gh api repos/${OR}/compare/main...${oid}`;
+  const apart = fakeContext({ rules: [listed, { match: compare, stdout: "diverged\n" }] });
+  const pr = await prState(apart, "/r", OR, "agent/t");
+  assert.equal(await reachedBase(apart, "/r", OR, pr, "main"), false);
+  assert.match(mergedElsewhere(pr, "main"), /merged into agent\/s, not into main/);
+  // A stack merged at once: its merge commit is in main.
+  const together = fakeContext({ rules: [listed, { match: compare, stdout: "behind\n" }] });
+  assert.equal(await reachedBase(together, "/r", OR, await prState(together, "/r", OR, "agent/t"), "main"), true);
 });
 
 test("prState: gh failure", async () => {

@@ -118,6 +118,9 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
       manual: "Herdr App, which brings hc: https://herdr.dev (read its installer before running it)",
     });
   }
+  // forge's own dependencies, installed in the checkout (pnpm-workspace.yaml).
+  await present({ id: "pnpm", label: "pnpm", required: true, brew: "pnpm", manual: "corepack enable pnpm (it comes with Node), or https://pnpm.io/installation" },
+    ["pnpm", "--version"]);
   await present({ id: "gh", label: "gh (GitHub CLI)", required: true, brew: "gh", manual: mac ? "brew install gh (Homebrew: https://brew.sh)" : "the GitHub CLI: https://cli.github.com" },
     ["gh", "--version"], /gh version (\S+)/);
   // github.com seulement : un ancien login sur un autre hôte ne compte pas.
@@ -127,6 +130,12 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
     ["gh", "stack", "--help"]);
   await present({ id: "claude", label: "claude (Claude Code)", required: true, brew: null, manual: "Claude Code: https://claude.com/claude-code" },
     ["claude", "--version"], /(\d+\.\d+\.\d+)/);
+  // Le navigateur de la console (docs/console.md), cherché comme la console le
+  // cherche : aussi là où Homebrew et son propre installeur le posent.
+  await present({
+    id: "terminal-browser", label: "terminal-browser (the console's browser)", required: true, brew: "terminal-browser",
+    manual: mac ? "brew install terminal-browser (Homebrew: https://brew.sh)" : "terminal-browser: https://terminal-browser.com",
+  }, ["sh", "-c", 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"; command -v terminal-browser']);
   return list;
 }
 

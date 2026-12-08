@@ -24,8 +24,8 @@ import { test } from "node:test";
 
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => true;"
-  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, ScrollHandle = {};";
+  + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => true;"
+  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, ScrollHandle = {}, Popover = { new: (...args) => none('popover')(...args) };";
 registerHooks({
   resolve(specifier, context, next) {
     if (["gpui-kit", "gpui-base", "herdr"].includes(specifier)) return { url: `data:text/javascript,${encodeURIComponent(STAND_IN)}`, shortCircuit: true };
@@ -401,7 +401,7 @@ async function play(seed: number, length: number, script?: Played[]): Promise<{ 
     openOverlay: (spec: { props: Record<string, unknown> }) => { overlay = spec.props; return null; },
     closeOverlay: () => { closed = true; return null; },
     pickFolder: async () => picked,
-    div: () => element(), v_flex: () => element(), h_flex: () => element(),
+    div: () => element(), v_flex: () => element(), h_flex: () => element(), svg: () => element(),
     markdown: (_id: string, text: string) => element(text),
     input: (input: { value(): string }) => { drawingInputs?.add(input); return element(input.value()); },
   });

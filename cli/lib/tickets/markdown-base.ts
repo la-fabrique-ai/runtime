@@ -7,6 +7,7 @@ import type { Connector } from "./connector.ts";
 import { formatDocument, parseDocument } from "./header.ts";
 import {
   ConnectorError,
+  ConnectorNotFound,
   isBranchBase,
   isCommentId,
   isCoverLine,
@@ -231,7 +232,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
   // de ses sous-tâches, demandes, commentaires ou fichiers de mission comprise
   // (le contrat, docs/connector.md) : jamais une liste vide.
   function requireTicket(id: string): void {
-    if (!existsSync(join(ticketDir(id), "ticket.md"))) throw new ConnectorError(`ticket not found: ${id}`);
+    if (!existsSync(join(ticketDir(id), "ticket.md"))) throw new ConnectorNotFound(`ticket not found: ${id}`);
   }
 
   function loadTicket(id: string): Ticket {
@@ -348,13 +349,13 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
 
   // Relit seulement le fichier qu'on vient d'écrire.
   function loadRequest(ticket: string, n: string): Request {
-    if (!existsSync(join(ticketDir(ticket), "requests", `${n}.md`))) throw new ConnectorError(`request not found: ${n}`);
+    if (!existsSync(join(ticketDir(ticket), "requests", `${n}.md`))) throw new ConnectorNotFound(`request not found: ${n}`);
     return loadRequestFile(ticket, n);
   }
 
   function loadComment(ticket: string, id: string): Comment {
     const path = join(ticketDir(ticket), "comments", `${id}.md`);
-    if (!existsSync(path)) throw new ConnectorError(`comment not found: ${id}`);
+    if (!existsSync(path)) throw new ConnectorNotFound(`comment not found: ${id}`);
     const { fields, body } = readDocument(path);
     return same(
       parseComment({
@@ -385,7 +386,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
   // Les passages (#240, lot 3) : `runs/<n>.md`, un en-tête sans texte.
   function loadRun(ticket: string, n: string): Run {
     const path = join(ticketDir(ticket), "runs", `${n}.md`);
-    if (!existsSync(path)) throw new ConnectorError(`run not found: ${n}`);
+    if (!existsSync(path)) throw new ConnectorNotFound(`run not found: ${n}`);
     const { fields } = readDocument(path);
     return same(parseRun({
       id: fields.id, ticket, subtask: fields.subtask, executor: fields.executor, kind: fields.kind,
@@ -413,7 +414,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
   const REVISION_NAME = /^(spec|split)-([1-9][0-9]{0,8})\.md$/;
   function loadRevision(ticket: string, file: RevisionFile, n: number): Revision {
     const path = join(ticketDir(ticket), "revisions", `${file}-${n}.md`);
-    if (!existsSync(path)) throw new ConnectorError(`${file} version not found: ${n}`);
+    if (!existsSync(path)) throw new ConnectorNotFound(`${file} version not found: ${n}`);
     const { fields, body } = readDocument(path);
     if (fields.revision !== String(n)) throw new ConnectorError(`${path}: header revision ${fields.revision} does not match its name (${n})`);
     const cut = body.indexOf("\n\n");
@@ -438,7 +439,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
   function subtaskById(id: string): Subtask {
     if (!isSubtaskId(id)) throw new ConnectorError(`invalid sub-task id: ${JSON.stringify(id)}`);
     const found = loadSubtasks(id.slice(0, id.indexOf("."))).find((s) => s.id === id);
-    if (!found) throw new ConnectorError(`sub-task not found: ${id}`);
+    if (!found) throw new ConnectorNotFound(`sub-task not found: ${id}`);
     return found;
   }
 
@@ -873,7 +874,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     async answerRequest({ ticket: ticketId, id, text, by }) {
       requireTicket(ticketId);
       const folder = join(ticketDir(ticketId), "requests");
-      if (!isSeq(id) || !existsSync(join(folder, `${id}.md`))) throw new ConnectorError(`request not found: ${id}`);
+      if (!isSeq(id) || !existsSync(join(folder, `${id}.md`))) throw new ConnectorNotFound(`request not found: ${id}`);
       if (typeof text !== "string") throw new ConnectorError("an answer is a text");
       if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
       const before = loadRequest(ticketId, id);
@@ -939,7 +940,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     },
     async closeRun({ ticket: ticketId, id, outcome }) {
       requireTicket(ticketId);
-      if (!isSeq(id)) throw new ConnectorError(`run not found: ${JSON.stringify(id)}`);
+      if (!isSeq(id)) throw new ConnectorNotFound(`run not found: ${JSON.stringify(id)}`);
       if (!(RUN_OUTCOMES as readonly string[]).includes(outcome)) throw new ConnectorError(`invalid run outcome: ${JSON.stringify(outcome)}`);
       const run = loadRun(ticketId, id);
       if (run.endedAt !== null) throw new ConnectorError(`run ${id} is already closed`);
@@ -1016,7 +1017,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       requireTicket(ticketId);
       if (!(REVISION_FILES as readonly string[]).includes(file)) throw new ConnectorError(`invalid version file: ${JSON.stringify(file)}`);
       if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
-        throw new ConnectorError(`${file} version not found: ${JSON.stringify(revision)}`);
+        throw new ConnectorNotFound(`${file} version not found: ${JSON.stringify(revision)}`);
       }
       if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
       const v = loadRevision(ticketId, file, revision);

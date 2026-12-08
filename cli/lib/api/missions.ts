@@ -13,24 +13,28 @@
 import { knownBase } from "../repo-base.ts";
 import { noBranch } from "../orchestrator/base-messages.ts";
 import { refreshKeyed } from "./refresh.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError, inTime, mustSucceed } from "../context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
 import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
+import { readAgentSettings, resolveProfile, roleOfMission } from "../agent-settings.ts";
+import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../commands/provision.ts";
+import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
 } from "../orchestrator/host.ts";
-import { forgeCommand } from "../paths.ts";
+import { allowlistPath, forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import { cloneDir } from "../project-provision.ts";
 import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
 import { briefsDir, readStoreFile } from "../briefs.ts";
-import { setLinksOnHost, writeBriefOnHost } from "../briefs-host.ts";
+import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../briefs-host.ts";
+import { tellPilot } from "../pilot.ts";
 import { printable } from "../printable.ts";
 import { briefFile } from "../orchestrator/links.ts";
 import { ensureRunning } from "../session.ts";
@@ -80,20 +84,23 @@ export type MissionRequest =
   // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
   // brief du Pilote, et les liens d'un ticket.
   | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
-  | { op: "brief-links"; ticket: unknown; briefs: unknown };
+  | { op: "brief-links"; ticket: unknown; briefs: unknown }
+  // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
+  | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links"],
+  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
   stack: ["branches"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  "brief-sync": ["set", "path", "text", "expect"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -353,6 +360,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-write", set: json.set, path: json.path, text: json.text };
     case "brief-links":
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
+    case "brief-sync":
+      return { op: "brief-sync", set: json.set, path: json.path, text: json.text, expect: json.expect };
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -494,6 +503,9 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
 const briefSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
   typeof r.set === "string" && typeof r.path === "string" && typeof r.text === "string"
     ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${Buffer.byteLength(r.text, "utf8")} bytes` : null;
+const syncSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
+  typeof r.set === "string" && typeof r.path === "string"
+    ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${typeof r.text === "string" ? `${Buffer.byteLength(r.text, "utf8")} bytes from the Studio` : "removed by the Studio"}` : null;
 const linksSummary = (r: { ticket: unknown; briefs: unknown }): string | null =>
   typeof r.ticket === "string" && Array.isArray(r.briefs) ? `${r.ticket.slice(0, 40)}: ${r.briefs.length} brief files` : null;
 
@@ -506,7 +518,7 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
+    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -515,6 +527,13 @@ function entryFields(
     ...(req?.op === "ask" && req.recommended !== null ? { recommended: req.recommended } : {}),
     ...(qa === undefined ? {} : { qa }),
   };
+}
+
+// Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
+// tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
+let pilotNotices: Promise<unknown> = Promise.resolve();
+function notifyPilot(ctx: Context, line: string): void {
+  pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
 }
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
@@ -576,6 +595,16 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "brief-write": {
       const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
       return { reply: () => ({ ok: true, tickets: r.tickets, bytes: r.bytes }) };
+    }
+    case "brief-sync": {
+      const r = syncBriefOnHost(briefsDir(p), req.set, req.path, req.text, req.expect);
+      // Le Pilote apprend qu'un brief est arrivé du Studio, après la réponse :
+      // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
+      if (r.outcome === "written") {
+        const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
+        notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+      }
+      return { reply: () => ({ ok: true, ...r }) };
     }
     case "brief-links": {
       const links = setLinksOnHost(briefsDir(p), req.ticket, req.briefs);
@@ -677,8 +706,13 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     }
   }
 
-  // Avant toute chose : un brief absent ou trop lourd ne laisse rien de fait.
+  // Avant toute chose : un brief absent ou trop lourd, des réglages d'agents
+  // illisibles ou la connexion de l'outil choisi absente ne laissent rien de fait.
   const briefs = missionBriefs(p, m);
+  const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
+  requireAgentCredential(profile.agent);
+  if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
+  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
@@ -696,7 +730,7 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
-    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions" });
+    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile });
   } catch (e) {
     // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
     // ni des briefs copiés à moitié.
@@ -1189,5 +1223,34 @@ export async function copyToTeamMirror(ctx: Context, container: string, reposito
   if (r.timedOut) throw new ForgeError(`copying ${branch} to the team mirror timed out after ${MIRROR_MS / 1000} s`);
   if (r.code !== 0) {
     throw new ForgeError(`${branch} could not be copied to the team mirror: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+  }
+}
+
+// Un exécuteur strict ne sort que par la liste blanche : sans les hôtes de
+// Codex, sa session démarrerait sans pouvoir rien faire, l'exécuteur occupé.
+// La liste lue est celle du fichier ; forge setup l'applique au proxy.
+function requireCodexEgress(): void {
+  requireEgress("Codex", codexHosts(readLogin(requireCodexAuth())));
+}
+
+// De même pour OpenCode : les hôtes des fournisseurs de sa connexion que forge
+// connaît (allowlist.ts) ; un autre fournisseur n'est pas vérifié. Sans
+// connexion, ou avec un modèle opencode/… (les gratuits), opencode.ai.
+function requireOpencodeEgress(model: string | null): void {
+  const hosts = hostHasCredential("opencode") ? opencodeHosts(readLogin(requireOpencodeAuth())) : [];
+  if (!hostHasCredential("opencode") || model?.startsWith("opencode/")) hosts.push("opencode.ai");
+  requireEgress("OpenCode", [...new Set(hosts)]);
+}
+
+function readLogin(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+function requireEgress(tool: string, hosts: string[]): void {
+  const entries = readAllowlist(allowlistPath()) ?? parseAllowlist("default allowlist", DEFAULT_ALLOWLIST);
+  const missing = hosts.filter((h) => !allowlistReaches(entries, h));
+  if (missing.length > 0) {
+    throw new ForgeError(`the executors are strict and their allowlist does not reach ${tool} (${missing.join(", ")}): ` +
+      `add ${missing.length > 1 ? "them" : "it"} to ${allowlistPath()}, then run forge setup on the host, or set this role to claude (forge agents)`);
   }
 }

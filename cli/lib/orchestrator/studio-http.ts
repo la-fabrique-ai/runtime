@@ -5,7 +5,7 @@ export class StudioError extends Error {
   status: number;
   retryAfterMs: number;
   kind: "other" | "network" | "oversize" | "scope";
-  method?: "POST" | "PATCH";
+  method?: "POST" | "PATCH" | "DELETE";
   constructor(message: string, status = 0, retryAfterMs = 0, kind: StudioError["kind"] = "other") {
     super(message);
     this.status = status;
@@ -40,11 +40,12 @@ async function readJson(response: Response, limit: number): Promise<Obj> {
 }
 
 export async function studioRequest(url: URL, token: string, send: typeof fetch, signal?: AbortSignal,
-  write?: { method: "POST" | "PATCH"; data: Record<string, string> }, operation = "Import"): Promise<Obj> {
+  write?: { method: "POST" | "PATCH" | "DELETE"; data?: Record<string, unknown> }, operation = "Import"): Promise<Obj> {
   const timeout = AbortSignal.timeout(6_000);
   try {
-    const response = await send(url, { redirect: "manual", headers: { authorization: `Bearer ${token}`, ...(write && { "content-type": "application/json" }) },
-      ...(write && { method: write.method, body: JSON.stringify(write.data) }),
+    const body = write?.data === undefined ? undefined : JSON.stringify(write.data);
+    const response = await send(url, { redirect: "manual", headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { "content-type": "application/json" }) },
+      ...(write && { method: write.method, ...(body !== undefined && { body }) }),
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     if (!response.ok) {
       const status = response.status;
