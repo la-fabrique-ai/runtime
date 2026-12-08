@@ -22,7 +22,10 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, ...rest } = await import(screen) as {
+const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, actionsSummary, activity, ...rest } = await import(screen) as {
+  actionLabel: (action: { kind: string; path?: string }) => string;
+  actionsSummary: (actions: { kind: string; path?: string }[]) => string;
+  activity: (session: string | undefined, messages: number, actions: { kind: string; path?: string }[][] | undefined) => { last: { kind: string; path?: string }; count: number } | null;
   backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number, truncated?: boolean) => { first: string; count: number; away: number } | null;
   backText: (back: { count: number; away: number }) => string;
   messageKey: (message: { at: string; text: string }) => string;
@@ -30,7 +33,7 @@ const { questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout,
   distanceFromEnd: (handle: object | null | undefined) => number | undefined;
   endMark: (messages: { who: string; at: string; text: string; pending?: true }[]) => string;
   timeSeparator: (previous: string | undefined, at: string, now: number) => string;
-  threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number, back?: { first: string; count: number; away: number } | null) => { kind: string; text?: string; index?: number }[];
+  threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number, back?: { first: string; count: number; away: number } | null, did?: { actions?: { kind: string; path?: string }[][]; session?: string; read: number }) => { kind: string; text?: string; index?: number }[];
   scrolledAway: (away: number, deltaY: number) => number;
   splitBlocks: (text: string) => ({ kind: string; text?: string; lang?: string; head?: string[]; align?: string[]; rows?: string[][] })[];
   tableCells: (line: string) => string[];
@@ -687,6 +690,31 @@ test("around a table, a quote, indented code and an escaped pipe in code keep th
     { kind: "table", head: ["a", "b"], align: ["left", "left"], rows: [["1", "2"]] }, { kind: "prose", text: "> Comparer A | B" }]);
   assert.equal(splitBlocks("    | a | b |\n    | - | - |\n    | 1 | 2 |")[0]!.kind, "prose"); // indented code
   assert.deepEqual(tableCells("| `a\\|b` | c |"), ["`a|b`", "c"]);
+});
+
+test("what Pilot did with its tools is one entry under the message it follows; while it works, the last group is its activity", () => {
+  const at = (minutes: number) => new Date(2026, 11, 7, 14, minutes).toISOString();
+  const talk = [{ who: "human", at: at(0), text: "a" }, { who: "pilot", at: at(1), text: "b" }, { who: "pilot", at: at(2), text: "c" }];
+  const shown = [...talk, { who: "human", at: "", text: "en attente", pending: true as const }];
+  const actions = [[{ kind: "command" }, { kind: "read", path: "src/a.js" }], [], [{ kind: "read" }, { kind: "search" }, { kind: "write", path: "spec.md" }]];
+  const kinds = (session: string) => threadEntries(shown, false, new Date(2026, 11, 7, 15, 0).getTime(), null, { actions, session, read: 3 })
+    .map((entry) => entry.kind === "message" ? entry.index : entry.kind);
+  assert.deepEqual(kinds("done"), ["separator", 0, "actions", 1, 2, "actions", 3]); // an empty group is no entry; a bubble in wait has none
+  assert.deepEqual(kinds("working"), ["separator", 0, "actions", 1, 2, 3]); // the last group is said near the prompt instead
+  assert.deepEqual(activity("working", 3, actions), { last: { kind: "write", path: "spec.md" }, count: 3 });
+  assert.equal(activity("done", 3, actions), null);
+  assert.equal(activity("working", 2, actions), null); // no tool since its last message: the session's line says it thinks
+  assert.equal(activity("working", 3, undefined), null); // a host that sends no actions
+  assert.equal(activity("working", 0, []), null);
+  assert.equal(actionsSummary(actions[0]!), "2 actions · 1 fichier lu · 1 autre");
+  assert.equal(actionsSummary(actions[2]!), "3 actions · 1 fichier lu · 2 autres");
+  assert.equal(actionsSummary([{ kind: "command" }]), "1 action");
+  assert.equal(actionsSummary([{ kind: "read" }, { kind: "read" }]), "2 actions · 2 fichiers lus");
+  assert.deepEqual(["read", "write", "command", "search", "agent", "web", "other"].map((kind) => actionLabel({ kind })),
+    ["Lit un fichier", "Écrit un fichier", "Commande", "Recherche", "Sous-agent", "Web", "Autre outil"]);
+  assert.equal(actionLabel({ kind: "read", path: "src/a.js" }), "Lit");
+  // No actions at all: the thread is as before.
+  assert.deepEqual(threadEntries(shown, false, 0, null, { actions: undefined, session: "done", read: 3 }).filter((entry) => entry.kind === "actions"), []);
 });
 
 test("back after an absence, a line opens what Pilot wrote meanwhile; a short absence or a silent Pilot gets none", () => {

@@ -994,15 +994,48 @@ export function backText(back: Pick<Back, "count" | "away">): string {
   return `${back.count} ${back.count > 1 ? "nouveaux messages" : "nouveau message"} de Pilote · ${away} d’absence`;
 }
 
-type ThreadEntry = { kind: "note" | "separator" | "new"; text: string } | { kind: "message"; message: ChatMessage; index: number };
+/** What Pilot did with a tool, as forge gives it: a kind, and the project file's path for a read or a write. */
+export interface PilotAction { kind: "read" | "write" | "command" | "search" | "agent" | "web" | "other"; path?: string }
+
+/** One action in words (provisional words). The path is shown apart, as code. */
+export function actionLabel(action: PilotAction): string {
+  const file = action.path === undefined ? " un fichier" : "";
+  return { read: `Lit${file}`, write: `Écrit${file}`, command: "Commande", search: "Recherche", agent: "Sous-agent", web: "Web", other: "Autre outil" }[action.kind] ?? "Autre outil";
+}
+
+/** The folded line of a group of actions: "5 actions · 2 fichiers lus · 3 autres" (provisional words). */
+export function actionsSummary(actions: readonly PilotAction[]): string {
+  const read = actions.filter((action) => action.kind === "read").length;
+  const others = actions.length - read;
+  const parts = [`${actions.length} action${actions.length > 1 ? "s" : ""}`];
+  if (read > 0) parts.push(`${read} fichier${read > 1 ? "s" : ""} lu${read > 1 ? "s" : ""}`);
+  if (read > 0 && others > 0) parts.push(`${others} autre${others > 1 ? "s" : ""}`);
+  return parts.join(" · ");
+}
+
+/**
+ * What Pilot is doing while its session works, from the actions after the last message: the last one known and how
+ * many so far. Null when it is not working, or has called no tool since (the session's own line says it thinks).
+ */
+export function activity(session: string | undefined, messages: number, actions: readonly (readonly PilotAction[])[] | undefined): { last: PilotAction; count: number } | null {
+  const group = session === "working" && messages > 0 ? actions?.[messages - 1] : undefined;
+  return group && group.length > 0 ? { last: group.at(-1)!, count: group.length } : null;
+}
+
+type ThreadEntry = { kind: "note" | "separator" | "new"; text: string } | { kind: "message"; message: ChatMessage; index: number }
+  | { kind: "actions"; actions: readonly PilotAction[]; after: number };
 
 /**
  * What the chat's thread holds, in order: the history note when the reading was cut, then each message, a time
  * separator before those that get one, and the line of a return before the first message that came while the operator
- * was away (none once that message has left the reading). One entry is one child of the thread: the thread scrolls to
- * an entry by its place.
+ * was away (none once that message has left the reading), and under a message what Pilot did with its tools after it.
+ * One entry is one child of the thread: the thread scrolls to an entry by its place.
  */
-export function threadEntries(messages: readonly ChatMessage[], truncated: boolean | undefined, now: number, back?: Pick<Back, "first" | "count" | "away"> | null): ThreadEntry[] {
+export function threadEntries(messages: readonly ChatMessage[], truncated: boolean | undefined, now: number, back?: Pick<Back, "first" | "count" | "away"> | null,
+  did?: { actions?: readonly (readonly PilotAction[])[]; session?: string; read: number }): ThreadEntry[] {
+  // The actions that follow a message of the reading (`did.read` of them: the bubbles in wait after have none) are one
+  // entry under it. Those after the last message while Pilot works are its activity, said near the prompt, not here.
+  const live = did && activity(did.session, did.read, did.actions) ? did.read - 1 : -1;
   const entries: ThreadEntry[] = [];
   if (historyNote(truncated)) entries.push({ kind: "note", text: historyNote(truncated) });
   let previous: string | undefined;
@@ -1018,6 +1051,8 @@ export function threadEntries(messages: readonly ChatMessage[], truncated: boole
       if (Number.isFinite(Date.parse(message.at))) previous = message.at;
     }
     entries.push({ kind: "message", message, index });
+    const actions = did && index < did.read && index !== live ? did.actions?.[index] : undefined;
+    if (actions && actions.length > 0) entries.push({ kind: "actions", actions, after: index });
   });
   return entries;
 }
@@ -2308,7 +2343,9 @@ export default class Console extends View {
    */
   drawnTalk: { host: string; conversation: string | null } | undefined = undefined;
   /** Pilot's conversation as the engine last gave it, or why it could not be read. */
-  pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[] } | null = null;
+  pilotTalk: { host?: string; session: string; conversation?: string | null; accepts?: boolean; truncated?: boolean; messages: { who: "human" | "pilot" | "forge"; at: string; text: string }[]; actions?: PilotAction[][] } | null = null;
+  /** The groups of actions the operator unfolded, by the mark of the message they follow. */
+  chatUnfolded = new Set<string>();
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
   /** How far up from the chat's end the operator is, in px (`scrolledAway`); 0: the chat follows its end. */
@@ -4044,6 +4081,7 @@ export default class Console extends View {
     // Only the bubbles sent to the conversation drawn: one sent to an earlier conversation never shows in this one.
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown;
     const line = sessionLine(this.pilotTalk?.session);
+    const doing = activity(this.pilotTalk?.session, this.pilotTalk?.messages.length ?? 0, this.pilotTalk?.actions);
     const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#A9B4FF").cursor_pointer()
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
     const keys = messageKeys(messages);
@@ -4051,7 +4089,19 @@ export default class Console extends View {
     // What came while the operator was away starts under a line in the accent colour (mockup "retour après une absence", B).
     const rule = () => div().flex_1().h(1).bg("#5563D8");
     const fresh = (text: string) => h_flex().items_center().gap(12).child(rule()).child(div().flex_none().text_size(12.5).font_semibold().text_color("#A9B4FF").child(text)).child(rule());
-    const items = threadEntries(messages, this.pilotTalk?.truncated, now, this.backShown()).map((entry) => { if (entry.kind === "new") return fresh(entry.text); if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
+    // What Pilot did after a message: one grey line under it, unfolded into the list by a click (mockup "actions de Pilote", B).
+    const done = (actions: readonly PilotAction[], key: string) => {
+      const open = this.chatUnfolded.has(key);
+      const row = (action: PilotAction, at: number) => h_flex().id(`pilot-actions-${key}-${at}`).gap(6).items_center().text_size(13).text_color("#A9B1D6")
+        .child(div().flex_none().font_semibold().child(actionLabel(action)))
+        .children(action.path === undefined ? [] : [div().min_w_0().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(action.path)]);
+      return v_flex().ml(46).gap(8)
+        .child(h_flex().id(`pilot-actions-${key}`).gap(8).items_center().cursor_pointer().text_size(13).text_color("#8C93A6")
+          .on_click((_event, cx) => { if (open) this.chatUnfolded.delete(key); else this.chatUnfolded.add(key); cx.notify(); })
+          .child(div().flex_none().text_color("#A9B4FF").child(open ? "▾" : "▸")).child(actionsSummary(actions)))
+        .children(open ? [v_flex().gap(6).pl(14).border_l_2().border_color("#2A2F40").children(actions.map(row))] : []);
+    };
+    const items = threadEntries(messages, this.pilotTalk?.truncated, now, this.backShown(), this.did()).map((entry) => { if (entry.kind === "new") return fresh(entry.text); if (entry.kind === "actions") return done(entry.actions, keys[entry.after]!); if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
       ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#8C93A6").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
       : message.who === "forge" ? centred(message.text)
@@ -4097,7 +4147,13 @@ export default class Console extends View {
             .on_click((_event, cx) => { this.chatGestureAt = Date.now(); this.toNewest(); cx.notify(); }).child("↓")))))
       .child(v_flex().px(12).pb(10)
         .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#A9B1D6")
-          .child(div().flex_1().min_w_0().child(line.text))
+          // While Pilot works, the one line that says so also says its last tool call and how many so far.
+          .children(doing ? [h_flex().id("pilot-activity").flex_1().min_w_0().gap(6).items_center()
+            .child(div().flex_none().text_color("#C9D0FF").child("Pilote travaille"))
+            .child(div().flex_none().text_color("#8C93A6").child(`· ${actionLabel(doing.last)}`))
+            .children(doing.last.path === undefined ? [] : [div().min_w_0().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(doing.last.path)])
+            .child(div().flex_none().text_color("#8C93A6").child(`· ${doing.count} action${doing.count > 1 ? "s" : ""}`))]
+            : [div().flex_1().min_w_0().child(line.text)])
           .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
         // Forge's reason for a refusal can run long (a markup refusal says how to write it): wrapped, never cut.
         .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F2C14E").child(this.pilotLine())))
@@ -4288,7 +4344,7 @@ export default class Console extends View {
       const conversation = readConversation(reply.data);
       noteConversation(reply.data.host, conversation);
       const was = { thread: this.chatThread(), end: this.chatEnd() };
-      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages };
+      this.pilotTalk = { host: reply.data.host, session: reply.data.session, conversation, accepts: reply.data.accepts, truncated: reply.data.truncated, messages: reply.data.messages, actions: reply.data.actions };
       if (this.part === "pilot-chat") this.decideMove(was, readAt);
       this.yieldProvisional(reply.data.host, conversation);
       // A text typed before this copy's first reading is kept already (`PILOT_PENDING`, at the keystroke); the next
@@ -5491,10 +5547,15 @@ export default class Console extends View {
     return this.chatBack && this.chatBack.thread === this.chatThread() ? this.chatBack : null;
   }
 
+  /** What Pilot did, for the thread's entries. */
+  did() {
+    return { actions: this.pilotTalk?.actions, session: this.pilotTalk?.session, read: this.pilotTalk?.messages.length ?? 0 };
+  }
+
   /** The thread's entries, as drawn. */
   entries(): ThreadEntry[] {
     const now = Date.now();
-    return threadEntries(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown, this.pilotTalk?.truncated, now, this.backShown());
+    return threadEntries(resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown, this.pilotTalk?.truncated, now, this.backShown(), this.did());
   }
 
   /** What says the thread's end changed: the last message drawn, a pending bubble included. */
@@ -5639,7 +5700,7 @@ export default class Console extends View {
     this.chatEndAt = Date.now();
     this.chatExpected = 0;
     const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), Date.now()).shown;
-    const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now(), this.backShown()).length;
+    const count = threadEntries(messages, this.pilotTalk?.truncated, Date.now(), this.backShown(), this.did()).length;
     if (count > 0) this.chatScroll?.scroll_to_item(count); // the thread's end, drawn after its entries
   }
 
