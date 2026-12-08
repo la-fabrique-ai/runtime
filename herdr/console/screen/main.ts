@@ -1610,7 +1610,7 @@ export interface ConsoleState {
   requested: string;
   requestedHost: string | undefined;
   missions: Mission[] | null;
-  hosts: [string, { up?: boolean; missionsError: string; read?: boolean }][];
+  hosts: [string, { up?: boolean; outdated?: boolean; missionsError: string; read?: boolean }][];
   pilotHost: string | undefined;
   pilotName: string;
   /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
@@ -3546,7 +3546,7 @@ export default class Console extends View {
     const state: ConsoleState = {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
-      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, missionsError: lists.missionsError, read: lists.missions !== null }]),
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, outdated: lists.outdated, missionsError: lists.missionsError, read: lists.missions !== null }]),
       server: this.server, opened: this.opened, scope: this.scope, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
@@ -3576,7 +3576,7 @@ export default class Console extends View {
     this.scope = state.scope ?? "all";
     this.freshHosts = state.servers ?? null;
     this.inboxTold = state.inbox ?? [];
-    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up }]));
+    this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up, outdated: one.outdated }]));
   }
 
   /** The ticks spent waiting for Pilot's terminal at a launch (`console.start`). */

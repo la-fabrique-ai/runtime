@@ -1174,6 +1174,22 @@ test("journey (8): a failed inventory reaches the side menu: an error at first, 
   assert.equal(nav.projectsError, "délai dépassé"); // the side menu says the list is the last known
 });
 
+test("journey (8b): a host without forge rpc reaches the side menu as a forge to update, through the state the page tells", async () => {
+  const h = harness();
+  const page = h.view({ part: "page" });
+  const outdated = { error: { code: "host_outdated", message: "forge doit être mis à jour sur l’hôte" } };
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }, { host: "b", name: "B", reachable: true }] } : outdated;
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  page.tell();
+  const nav = h.view({ part: "nav" });
+  nav.adopt();
+  assert.match(textIn(h.draw(nav)), /forge à mettre à jour · a/);
+  assert.doesNotMatch(textIn(h.draw(nav)), /missions illisibles · a/);
+});
+
 test("(9) the arrow is off when the last reading already says accepts: false", () => {
   assert.equal(more.promptAction({ text: "Bonjour", phase: "free", accepts: false, rechecking: false }), "off");
   assert.equal(more.promptAction({ text: "Bonjour", phase: "free", accepts: true, rechecking: false }), "send");
