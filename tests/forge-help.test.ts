@@ -20,6 +20,9 @@ test("on the human's machine the help lists the laptop's commands only", () => {
     assert.equal(r.status, 0);
     for (const cmd of ["install", "update", "ship", "fetch", "remove", "destroy", "team up"]) assert.ok(lists(r.stdout, cmd), cmd);
     for (const cmd of ["setup", "api serve", "team converge", "upload-pack", "open"]) assert.ok(!lists(r.stdout, cmd), cmd);
+    // The commands written for a screen are listed by forge help internal (step 3 of forge rpc).
+    for (const cmd of ["prepare", "ticket new", "tell", "request-change", "approve", "pilot send", "pilot messages"]) assert.ok(!lists(r.stdout, cmd), cmd);
+    for (const cmd of ["tickets", "ticket", "answer", "retry", "cancel", "agents", "pilot"]) assert.ok(lists(r.stdout, cmd), cmd);
     assert.match(r.stdout, /^forge help host: the commands the host runs$/m);
   }
 });
@@ -37,7 +40,9 @@ test("forge help internal and forge help host, on either side", () => {
     const internal = forge(["help", "internal"], side);
     assert.equal(internal.status, 0);
     assert.ok(lists(internal.stdout, "api serve"), side);
-    assert.ok(lists(internal.stdout, "team tickets-read"), side);
+    // The replaced forge team verbs are gone; the commands written for a screen are here.
+    assert.ok(!lists(internal.stdout, "team tickets-read"), side);
+    for (const cmd of ["prepare", "ticket new", "tell", "approve", "pilot send", "pilot messages"]) assert.ok(lists(internal.stdout, cmd), `${side}: ${cmd}`);
     assert.ok(!lists(internal.stdout, "setup"), side);
     const host = forge(["help", "host"], side);
     assert.equal(host.status, 0);
