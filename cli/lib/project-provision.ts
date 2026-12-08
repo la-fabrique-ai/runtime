@@ -24,7 +24,7 @@ import {
 import { egressNames, PROFILE } from "./objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "./paths.ts";
 import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
-import { readStudioCredential } from "./orchestrator/studio-credential.ts";
+import { readStudioCredential } from "./orchestrator/studio-http.ts";
 import type { StudioSettings } from "./tickets/studio-source.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "./strict.ts";

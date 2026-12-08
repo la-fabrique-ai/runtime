@@ -9,7 +9,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeF
 import { dirname, join } from "node:path";
 import { ForgeError } from "./context.ts";
 import { parseConfig } from "./config.ts";
-import { readStudioCredential } from "./orchestrator/studio-credential.ts";
+import { readStudioCredential } from "./orchestrator/studio-http.ts";
 import { readRaw, replaceConfig } from "./project-write.ts";
 
 export type StudioWrite =

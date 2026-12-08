@@ -8,9 +8,8 @@ import { parseStudioSettings, studioId, studioKey, type StudioSettings } from ".
 import { StudioBaseError, type MarkdownBase, type StudioPlanning } from "../tickets/markdown-base.ts";
 import { isGitRef, isRank, isSprint, isTitle, type Ticket } from "../tickets/model.ts";
 import type { HostApi } from "./host.ts";
-import { readStudioCredential } from "./studio-credential.ts";
 
-import { object, StudioError, studioRequest, type Obj } from "./studio-http.ts";
+import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "./studio-http.ts";
 
 const POLL_MS = 20_000;
 const MAX_PROBLEMS = 64;
