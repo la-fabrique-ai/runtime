@@ -207,6 +207,9 @@ test("a killed publisher releases its lock and simultaneous processes recover th
     ["--input-type=module", "-e", worker, dir, JSON.stringify(settings), state, mode]);
   await assert.rejects(start("kill"), { signal: "SIGKILL" });
   await Promise.all([start("recover"), start("recover")]);
+  // Un journal occupé par l'autre processus fait sauter la passe (il ne bloque jamais) : l'orchestrateur en relance
+  // une, qui doit publier ce qui reste sans doubler le reçu déjà retrouvé.
+  await start("recover");
   const result = JSON.parse(readFileSync(state, "utf8")).comments as { body: string }[];
   assert.equal(result.length, 2);
   assert.match(result[0].body, /todo/);
