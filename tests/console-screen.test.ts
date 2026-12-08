@@ -4984,3 +4984,36 @@ test("a thread at its end stays there when the field under it grows; one gone up
   assert.equal(wasAtEnd(0, 520, 600), false); // the thread gains height: nothing to bring back
   assert.equal(wasAtEnd(0, 600, 600), false);
 });
+
+test("the thread's size changes: a thread at its end is brought back, a reader gone up is left, whatever the content does", () => {
+  const h = harness();
+  const cx = { notify() {} };
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 2, 3, 0, n)).toISOString();
+  const start = (away: number) => {
+    const chat = h.view({ part: "pilot-chat", host: "a" });
+    chat.pilotTalk = { session: "idle", messages: Array.from({ length: 100 }, (_, n) => ({ who: n % 2 ? "pilot" : "human", at: at(n), text: `m${n}` })) };
+    const g = { content: 2000, height: 600, top: 2000 - 600 - away, moves: 0 };
+    chat.chatScroll = { offset: () => ({ y: g.top }), viewport_size: () => ({ height: g.height }), content_size: () => ({ height: g.content }), scroll_to_item: () => { g.moves++; } };
+    chat.chatResized({ width: 800, height: 600 }, cx); // the first size: nothing to compare
+    h.draw(chat);
+    const resize = (content: number, height: number) => { g.content = content; g.height = height; chat.chatResized({ width: 800, height }, cx); return g.moves; };
+    return { chat, g, resize };
+  };
+  assert.equal(distanceFromEnd(start(80).chat.chatScroll), 80); // the stand-in handle reads as the real one
+  // The field grows while the content changes: both end 100 px from the end, and are told apart by where they were.
+  assert.equal(start(80).resize(1940, 520), 0);
+  assert.equal(start(0).resize(2020, 520), 1);
+  assert.equal(start(20).resize(2000, 520.5), 1);
+  assert.equal(start(20.5).resize(2000, 520.5), 0);
+  // A wheel up of 40 px, short of the button (no drawing), then the window shrinks: the reader is left there.
+  const up = start(0);
+  up.chat.chatWheel(40, cx);
+  up.g.top -= 40;
+  assert.equal(up.resize(2000, 520), 0);
+  // The same size again, more height, a first size: nothing moves; and a move is not made twice.
+  const still = start(0);
+  assert.equal(still.resize(2000, 600), 0);
+  assert.equal(still.resize(2000, 680), 0);
+  assert.equal(still.resize(2000, 600), 1);
+  assert.equal(still.resize(2000, 600), 1);
+});

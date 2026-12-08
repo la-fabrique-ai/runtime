@@ -4679,24 +4679,8 @@ export default class Console extends View {
     return v_flex().id("console-pilot-chat").size_full().bg("#1C2029").text_color("#EAEDF1").text_size(14)
       .child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("pilot-chat-thread").flex_1().min_h_0().overflow_y_scrollbar().track_scroll(this.chatScroll!).px(20).pt(16).pb(12).gap(20)
         // The chat follows its end until the operator scrolls up; drawn again only when the button comes or goes.
-        .on_scroll_wheel((event, cx) => {
-          const was = this.chatAway > AWAY_PX;
-          // The event is in window px, the handle in the px written here: the zoom is between the two.
-          const delta = event.delta.y / this.zoom();
-          this.chatGestureAt = Date.now();
-          if (delta > 0) this.chatWheelUpAt = this.chatGestureAt;
-          this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
-          if (was !== this.chatAway > AWAY_PX) cx.notify();
-        })
-        // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
-        // Its height changes when the field under it takes a line: a thread at its end stays there.
-        .on_size_change((size, cx) => {
-          const width = Math.round(size.width / this.zoom()), height = size.height / this.zoom();
-          const before = this.chatHeight;
-          this.chatHeight = height;
-          if (before > 0 && wasAtEnd(this.chatDrawnAway, before, height)) { this.toNewest(); cx.notify(); }
-          if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); }
-        })
+        .on_scroll_wheel((event, cx) => this.chatWheel(event.delta.y, cx))
+        .on_size_change((size, cx) => this.chatResized(size, cx))
         .children(state === "messages"
           // After the messages, the thread's end: a line the chat scrolls to. A last message taller than the thread, already
           // partly on screen, would be brought to its top, not to its end (a scroll handle reveals an item by its near edge).
@@ -6611,6 +6595,30 @@ export default class Console extends View {
     const ahead = written && written.at && (!at || Date.parse(written.at) > Date.parse(at) || (written.at === at && !instant.includes(written.key)));
     const seen: Seen = ahead ? { ...written, when: now } : { at, key, when: now };
     setShared("console.chatSeen", Object.fromEntries(Object.entries({ ...store, [thread]: seen }).sort((a, b) => b[1].when - a[1].when).slice(0, 20)));
+  }
+
+  /** A wheel event on the thread: how far the operator now is from its end, kept for the button and for a change of height. */
+  chatWheel(deltaY: number, cx: Pick<Context, "notify">) {
+    const was = this.chatAway > AWAY_PX;
+    // The event is in window px, the handle in the px written here: the zoom is between the two.
+    const delta = deltaY / this.zoom();
+    this.chatGestureAt = Date.now();
+    if (delta > 0) this.chatWheelUpAt = this.chatGestureAt;
+    this.chatAway = scrolledAway(distanceFromEnd(this.chatScroll) ?? this.chatAway, delta);
+    this.chatDrawnAway = this.chatAway; // a gesture short of the button asks for no drawing: where the thread is, all the same
+    if (was !== this.chatAway > AWAY_PX) cx.notify();
+  }
+
+  /**
+   * The thread changed size. A table's columns are sized in px: the width is kept, and the chat is drawn again when it
+   * changes. The height changes when the field under it takes a line: a thread at its end stays there.
+   */
+  chatResized(size: { width: number; height: number }, cx: Pick<Context, "notify">) {
+    const width = Math.round(size.width / this.zoom()), height = size.height / this.zoom();
+    const before = this.chatHeight;
+    this.chatHeight = height;
+    if (before > 0 && wasAtEnd(this.chatDrawnAway, before, height)) { this.toNewest(); cx.notify(); }
+    if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); }
   }
 
   /** The chat's end on screen, and the chat follows it again. */
