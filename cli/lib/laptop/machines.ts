@@ -5,7 +5,7 @@
 // machine another tool added is never touched.
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
-import { forgeCommand } from "../paths.ts";
+import { forgeCommand } from "./paths.ts";
 import { shellQuote } from "../shell.ts";
 import type { LaptopHost } from "./state.ts";
 

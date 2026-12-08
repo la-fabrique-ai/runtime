@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../paths.ts";
+import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../laptop/paths.ts";
 import {
   applyInteractive, askCloudSettings, askRelaySettings, checkNestedVirt, currentPublicIp, infraFor, infraOutputs,
   loadCloudSettings, saveCloudSettings,

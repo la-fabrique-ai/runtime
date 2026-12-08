@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { laptopStateDir } from "../paths.ts";
+import { laptopStateDir } from "./paths.ts";
 import { isSetName } from "../briefs.ts";
 import { REPO_NAME } from "../project-config.ts";
 

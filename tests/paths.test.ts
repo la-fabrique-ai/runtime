@@ -1,8 +1,10 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { allowlistPath, configPath, forgeCommand, forgeHome, mirrorPath, repoRoot, workspacesDir } from "../cli/lib/paths.ts";
+import { dirname, join, resolve } from "node:path";
+import { allowlistPath, apiDataDir, configPath, forgeCommand, forgeHome, mirrorPath, repoRoot, workspacesDir } from "../cli/lib/paths.ts";
+// Read-only, for the one test below: the workstation's copy of the formulas.
+import * as workstation from "../cli/lib/laptop/paths.ts";
 
 const KEYS = ["FORGE_HOME", "FORGE_REPO_DIR", "FORGE_WORKSPACES", "FORGE_MIRRORS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_INVOKED_AS"];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -82,3 +84,23 @@ test("forgeCommand falls back to the shim of this checkout, never a bare forge",
   delete process.env.FORGE_INVOKED_AS;
   assert.equal(forgeCommand(), resolve(repoRoot(), "cli", "forge"));
 });
+
+// The two programs each own their paths (plan des sous-projets, tâche 1b.1): the formulas they share are
+// copied, and must stay in agreement.
+test("the workstation's and the host's path formulas agree", () => {
+  const environments: Record<string, string | undefined>[] = [
+    { FORGE_HOME: undefined, XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined },
+    { FORGE_HOME: "/h", XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/d" },
+    { FORGE_HOME: "/h", XDG_CONFIG_HOME: "", XDG_DATA_HOME: "" },
+  ];
+  for (const env of environments) {
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    assert.equal(workstation.forgeHome(), forgeHome(), JSON.stringify(env));
+    assert.equal(workstation.configPath(), configPath(), JSON.stringify(env));
+    assert.equal(workstation.laptopDataDir(), dirname(apiDataDir()), JSON.stringify(env));
+  }
+});
+

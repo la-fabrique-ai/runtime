@@ -174,7 +174,7 @@ test("the Inbox's commands are gone", async () => {
 // forge init's team step (relecture finale) : prête quand chaque container est
 // là, l'orchestrateur actif, et chaque machine dans Herdr App.
 import { teamReady } from "../cli/lib/commands/team-laptop.ts";
-import { forgeCommand } from "../cli/lib/paths.ts";
+import { forgeCommand } from "../cli/lib/laptop/paths.ts";
 import { shellQuote } from "../cli/lib/shell.ts";
 
 test("teamReady needs every container present, the orchestrator active and each Herdr App machine", async () => {

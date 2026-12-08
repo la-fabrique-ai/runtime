@@ -14,7 +14,7 @@ import { onProtocol } from "../laptop/answered.ts";
 import { readBrief, Unreachable } from "../laptop/reading.ts";
 import { remoteExec, remoteExecFiles } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
-import { laptopDataDir } from "../paths.ts";
+import { laptopDataDir } from "../laptop/paths.ts";
 
 const USAGE = `Usage: forge briefs [--host <name>]
        forge briefs push [<folder>] [--name <set>] [--host <name>]

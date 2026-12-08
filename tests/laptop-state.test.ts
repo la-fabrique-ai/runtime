@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
 import { ForgeError } from "../cli/lib/context.ts";
-import { laptopDataDir, laptopStateDir, limaHome, sshDir } from "../cli/lib/paths.ts";
+import { laptopDataDir, laptopStateDir, limaHome, sshDir } from "../cli/lib/laptop/paths.ts";
 import {
   forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadHosts, saveHost, selectHost, validHostName,
   type LaptopHost,

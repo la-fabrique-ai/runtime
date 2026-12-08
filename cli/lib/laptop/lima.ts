@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { limaHome } from "../paths.ts";
+import { limaHome } from "./paths.ts";
 import { sshOption } from "./ssh-config.ts";
 import { knownHostsPath } from "./state.ts";
 

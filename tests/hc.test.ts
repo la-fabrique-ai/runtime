@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkLocalHc, compareVersions, HC_MIN_VERSION, parseHcVersion } from "../cli/lib/hc.ts";
 import { fakeContext } from "./lib/fake-context.ts";
-import { repoRoot } from "../cli/lib/paths.ts";
+import { repoRoot } from "../cli/lib/laptop/paths.ts";
 
 const hc = (stdout: string) => fakeContext({ rules: [{ match: "hc --version", stdout }] });
 

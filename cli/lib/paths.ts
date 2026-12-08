@@ -1,6 +1,7 @@
 // Host paths forge reads or writes. Each one can be overridden by an
 // environment variable so that tests never touch a real home; none has a
-// personal default.
+// personal default. The workstation has its own (cli/lib/laptop/paths.ts): the
+// formulas both read are copied, and tests/paths.test.ts keeps them in agreement.
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,16 +24,6 @@ export function forgeCommand(): string {
 // the release directory, where COMMIT lives.
 export function repoRoot(): string {
   return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-}
-
-// Herdr App's directory on the machine of the maintainer: its settings and its
-// mods, of which forge installs one (herdr/mods/forge).
-export function herdrAppDir(): string {
-  return join(forgeHome(), ".config", "herdr-app");
-}
-
-export function herdrAppModsDir(): string {
-  return join(herdrAppDir(), "mods");
 }
 
 export function workspacesDir(): string {
@@ -67,25 +58,6 @@ function configDir(): string {
 export function herdrConfigPath(): string {
   return process.env.HERDR_CONFIG_PATH ||
     join(process.env.XDG_CONFIG_HOME || join(forgeHome(), ".config"), "herdr", "config.toml");
-}
-
-// The laptop-side record of installed hosts lives next to the config.
-export function laptopStateDir(): string {
-  return configDir();
-}
-
-export function laptopDataDir(): string {
-  return dataDir();
-}
-
-// The directory forge keeps its own SSH files in on the laptop (FORGE_SSH_DIR
-// is for tests), and Lima's home (LIMA_HOME is Lima's own variable).
-export function sshDir(): string {
-  return process.env.FORGE_SSH_DIR ?? join(forgeHome(), ".ssh");
-}
-
-export function limaHome(): string {
-  return process.env.LIMA_HOME ?? join(forgeHome(), ".lima");
 }
 
 // Données de forge (miroirs git). Un XDG_DATA_HOME vide compte comme absent.

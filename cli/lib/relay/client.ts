@@ -4,17 +4,19 @@
 // this file sends is all the relay will ever hear from the agent.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { configPath } from "../paths.ts";
 import { printable, printableText } from "../printable.ts";
 import { MAX_REQUEST_BYTES, validTask } from "./policy.ts";
 
 export type RelayClientConfig = { address: string; user: string; key: string; knownHosts: string };
 
+// Next to forge's configuration (the same XDG rule as cli/lib/paths.ts: an empty
+// XDG_CONFIG_HOME counts as unset); the contributor imports none of the two programs' paths.
 export function relayClientConfigPath(): string {
-  return join(dirname(configPath()), "relay.json");
+  const base = process.env.XDG_CONFIG_HOME || join(process.env.FORGE_HOME ?? homedir(), ".config");
+  return join(base, "agent-forge", "relay.json");
 }
 
 // The fields end up in an ssh argv: a leading "-" would be an option, and

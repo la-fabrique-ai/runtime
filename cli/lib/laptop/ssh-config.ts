@@ -6,7 +6,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { forgeHome, sshDir } from "../paths.ts";
+import { forgeHome, sshDir } from "./paths.ts";
 import { forgeKeyPath, knownHostsPath, loadHosts, type LaptopHost } from "./state.ts";
 
 const HEADER = "# Managed by forge install: edits are overwritten.";
