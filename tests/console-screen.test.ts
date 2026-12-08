@@ -22,7 +22,7 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
-const { newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, lastCall, actionsSummary, activity, mergeActions, ...rest } = await import(screen) as {
+const { wasAtEnd, newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, lastCall, actionsSummary, activity, mergeActions, ...rest } = await import(screen) as {
   actionLabel: (action: { kind: string; path?: string }) => string;
   lastCall: (action: { kind: string; path?: string }) => string;
   mergeActions: (before: Map<string, { kind: string; path?: string }[]>, messages: { at: string; text: string }[], actions: { kind: string }[][] | undefined) => { groups: { kind: string }[][] | undefined; kept: Map<string, { kind: string }[]> };
@@ -37,6 +37,7 @@ const { newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, 
   timeSeparator: (previous: string | undefined, at: string, now: number) => string;
   threadEntries: (messages: { who: string; at: string; text: string; pending?: true }[], truncated: boolean | undefined, now: number, back?: { first: string; count: number; away: number } | null, did?: { actions?: { kind: string; path?: string }[][]; session?: string; read: number }) => { kind: string; text?: string; index?: number }[];
   scrolledAway: (away: number, deltaY: number) => number;
+  wasAtEnd: (away: number, before: number, after: number) => boolean;
   splitBlocks: (text: string) => ({ kind: string; text?: string; lang?: string; head?: string[]; align?: string[]; rows?: string[][] })[];
   tableCells: (line: string) => string[];
   codeMarkdown: (text: string) => string;
@@ -4971,4 +4972,13 @@ test("a new line the field put in on Enter is told apart from any other change",
   assert.equal(newLineAdded("Bonjour", "Bonjours"), false);
   assert.equal(newLineAdded("Bonjour", "Bonjour\n\n"), false);
   assert.equal(newLineAdded("", "\n"), true);
+});
+
+test("a thread at its end stays there when the field under it grows; one gone up in the history is left", () => {
+  assert.equal(wasAtEnd(80, 600, 520), true); // at the end, 80 px lost
+  assert.equal(wasAtEnd(100, 600, 520), true); // within the margin of the end
+  assert.equal(wasAtEnd(101, 600, 520), false);
+  assert.equal(wasAtEnd(480, 600, 520), false); // 400 px up in the history
+  assert.equal(wasAtEnd(0, 520, 600), false); // the thread gains height: nothing to bring back
+  assert.equal(wasAtEnd(0, 600, 600), false);
 });

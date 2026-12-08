@@ -1262,6 +1262,15 @@ export function scrolledAway(away: number, deltaY: number): number {
   return Math.max(0, away + deltaY);
 }
 
+/**
+ * Whether the thread was at its end before it lost height (the field under it grew by a line): `away` is how far the
+ * handle says it is from its end now, the height lost included. The thread is then brought back to its end; an
+ * operator who had gone up in the history is left where they read.
+ */
+export function wasAtEnd(away: number, before: number, after: number): boolean {
+  return after < before && away - (before - after) <= AT_END_PX;
+}
+
 /** "à l’instant", "il y a 2 min", else the hour. */
 export function relativeTime(at: string, now: number): string {
   const minutes = Math.floor((now - Date.parse(at)) / 60_000);
@@ -2648,6 +2657,7 @@ export default class Console extends View {
   chatWheelUpAt = 0;
   /** The width of the chat's thread in px, 0 before its first layout (`replyWidth`). */
   chatWidth = 0;
+  chatHeight = 0; // the thread's, in px: it loses some when the field under it grows
   /** What the operator sent from here and no reading has given back yet. */
   pendingSends: PendingSend[] = [];
   /** Ticks between two readings of the conversation, and ticks left before the next one. */
@@ -4676,7 +4686,15 @@ export default class Console extends View {
           if (was !== this.chatAway > AWAY_PX) cx.notify();
         })
         // A table's columns are sized in px: the thread's width is kept, and the chat is drawn again when it changes.
-        .on_size_change((size, cx) => { const width = Math.round(size.width / this.zoom()); if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); } })
+        // Its height changes when the field under it takes a line: a thread at its end stays there.
+        .on_size_change((size, cx) => {
+          const width = Math.round(size.width / this.zoom()), height = Math.round(size.height / this.zoom());
+          const lost = this.chatHeight - height;
+          const before = this.chatHeight;
+          this.chatHeight = height;
+          if (before > 0 && lost > 0 && wasAtEnd(distanceFromEnd(this.chatScroll) ?? this.chatAway + lost, before, height)) { this.toNewest(); cx.notify(); }
+          if (width !== this.chatWidth) { this.chatWidth = width; cx.notify(); }
+        })
         .children(state === "messages"
           // After the messages, the thread's end: a line the chat scrolls to. A last message taller than the thread, already
           // partly on screen, would be brought to its top, not to its end (a scroll handle reveals an item by its near edge).
