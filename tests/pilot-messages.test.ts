@@ -6,7 +6,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readPilotTranscript } from "../cli/lib/pilot-transcript.ts";
-import { hostPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
+import { pilotMessages } from "../cli/lib/rpc/pilot.ts";
+import { RpcError } from "../cli/lib/protocol/envelope.ts";
+
+// The pilot.messages handler, as forge rpc calls it (the host's forge pilot messages is gone, step 3 of
+// forge rpc): its data, or its refusal and 2 (a stopped control, an unverified session).
+async function handlerMessages(ctx: ReturnType<typeof fakeContext>): Promise<number> {
+  try {
+    ctx.out(JSON.stringify({ version: 1, ...(await pilotMessages(ctx)) }));
+    return 0;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    ctx.err(`${e.code.replaceAll("-", "_")}: ${e.message}`);
+    return 2;
+  }
+}
 import { fakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 
@@ -78,7 +92,7 @@ test("the Pilot reader selects the launcher's live Claude child and only its vis
   assert.deepEqual(readPilotTranscript(21, home, proc), { current: false, truncated: false, messages: [] });
 });
 
-test("host Pilot messages read as aiuser in the running control, distinguish an absent session and a stopped control", async () => {
+test("pilot.messages reads as aiuser in the running control, distinguishes an absent session and a stopped control", async () => {
   const conversation = "00000000-0000-4000-8000-000000000001";
   const messages = [{ who: "human", at: "2026-01-02T03:04:05.000Z", text: "Bonjour" }];
   const live = { state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } };
@@ -113,7 +127,7 @@ test("host Pilot messages read as aiuser in the running control, distinguish an 
       observed = last;
       return Promise.resolve({ code: 0, stdout: JSON.stringify(observation), stderr: "", ...observation });
     };
-    assert.equal(await hostPilotMessages(ctx, true), session ? 0 : 2, mode);
+    assert.equal(await handlerMessages(ctx), session ? 0 : 2, mode);
     const reads = ctx.calls.filter(argv => argv.includes("--input-type=module-typescript"));
     if (!session) {
       assert.deepEqual(ctx.out_lines, [], mode);

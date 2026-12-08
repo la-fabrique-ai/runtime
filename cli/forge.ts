@@ -44,7 +44,11 @@ import { cmdTeamLaptop } from "./lib/commands/team-laptop.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdCall } from "./lib/commands/call.ts";
 import { cmdPilot, cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts";
-import { hostPilotMessages, laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
+import { laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
+
+// forge pilot send and messages run on the human's machine; on the host, a screen sends pilot.send and
+// pilot.messages to forge rpc.
+const ON_THE_LAPTOP = (sub: string) => `forge pilot ${sub} runs on your computer; on the host, forge rpc takes pilot.${sub} (forge help internal)`;
 import { cmdHcExec } from "./lib/commands/hc-exec.ts";
 import { cmdTicketPrs } from "./lib/commands/ticket-prs.ts";
 import { cmdRpc } from "./lib/rpc/server.ts";
@@ -96,11 +100,13 @@ function dispatch(
     case "pilot":
       if (a === "send") {
         if (b !== undefined || laptop.fresh || laptop.bypassPermissions) throw new UsageError("usage: forge pilot send [--conversation <uuid>] [--host <name>] < message");
-        return cmdPilotSend(ctx, currentSide(), laptop.host, undefined, laptop.conversation);
+        if (currentSide() !== "laptop") throw new UsageError(ON_THE_LAPTOP("send"));
+        return cmdPilotSend(ctx, laptop.host, undefined, laptop.conversation);
       }
       if (a === "messages") {
         if (b !== undefined || laptop.fresh || laptop.bypassPermissions) throw new UsageError("usage: forge pilot messages [--json] [--host <name>]");
-        return currentSide() === "laptop" ? laptopPilotMessages(ctx, laptop.host, relay.json === true) : hostPilotMessages(ctx, relay.json === true);
+        if (currentSide() !== "laptop") throw new UsageError(ON_THE_LAPTOP("messages"));
+        return laptopPilotMessages(ctx, laptop.host, relay.json === true);
       }
       return currentSide() === "laptop"
         ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief })
@@ -204,7 +210,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
       pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, conversation: { type: "string" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
-      "typed-only": { type: "boolean" }, "checked-send": { type: "boolean" }, "bounded-pilot": { type: "boolean" },
+      "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
       by: { type: "string" }, gesture: { type: "string" }, revision: { type: "string" }, accept: { type: "boolean" },
       model: { type: "string" }, effort: { type: "string" },
@@ -233,10 +239,7 @@ function parseCommandLine(ctx: Context): number | (() => Promise<number>) {
   }
   const pilotMessages = cmd === "pilot" && positionals[1] === "messages";
   const pilotSend = cmd === "pilot" && positionals[1] === "send";
-  if ((values["typed-only"] || values["checked-send"]) && !pilotMessages) {
-    throw new UsageError("--typed-only and --checked-send only go with pilot messages");
-  }
-  if (values["bounded-pilot"] && (cmd !== "pilot" || pilotMessages || !process.env.FORGE_PILOT_DEADLINE_MS)) {
+  if (values["bounded-pilot"] && (cmd !== "pilot" || pilotMessages || pilotSend || !process.env.FORGE_PILOT_DEADLINE_MS)) {
     throw new UsageError("--bounded-pilot requires a Pilot action and a deadline from the console");
   }
   if (values.conversation !== undefined && !pilotSend) throw new UsageError("--conversation only goes with pilot send");

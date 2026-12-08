@@ -1,5 +1,5 @@
 // Les réglages des agents (le protocole d'un écran, §4 : agents.read, agents.write),
-// les fonctions de forge team agents-read et agents-write derrière la table.
+// la lecture (agentsRead) et le changement (agentsChange) de commands/agents.ts derrière la table.
 import { ForgeError, type Context } from "../context.ts";
 import { AgentSettingsUnreadable, applyChange, parseProfile, parseTarget, readAgentSettings, writeAgentSettings } from "../agent-settings.ts";
 import { agentsRead } from "../commands/agents.ts";

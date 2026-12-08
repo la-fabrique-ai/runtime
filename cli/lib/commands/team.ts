@@ -7,7 +7,6 @@
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { restartApiService } from "../api/access.ts";
-import { agentsRead, agentsWrite } from "./agents.ts";
 import { Journal, journalPath } from "../api/journal.ts";
 import { humanAssign, humanRelease, MISSION_KEY, readHeld } from "../api/missions.ts";
 import { INSTRUCTION_MAX } from "../api/protocol.ts";
@@ -33,7 +32,7 @@ import {
   type OrchestratorState,
 } from "../project-provision.ts";
 import {
-  isTicketId, TICKET_STATUSES, type Comment, type TicketStatus,
+  isTicketId, type Comment,
 } from "../tickets/model.ts";
 import { lastVerdict } from "../orchestrator/verdicts.ts";
 import { randomUUID } from "node:crypto";
@@ -50,9 +49,8 @@ import { requireHostLfs } from "./provision.ts";
 import { EMPTY_REPO, knownBase, learnBase, repoBase } from "../repo-base.ts";
 import { checkRepositories, readProject, writeProject } from "../project-write.ts";
 import { writeStudio } from "../studio-write.ts";
-import { RpcError, type Warning } from "../protocol/envelope.ts";
-import { gesture, GESTURE_OPS, type GestureOp } from "../rpc/gestures.ts";
-import { baseState, memberStatuses, readBrief, readRevision, readTicket, readTickets, ticketComments } from "../rpc/reads.ts";
+import { type Warning } from "../protocol/envelope.ts";
+import { baseState, memberStatuses, ticketComments } from "../rpc/reads.ts";
 
 const USAGE = `Usage: forge team converge
        forge team status [--json] [--quick]
@@ -60,15 +58,13 @@ const USAGE = `Usage: forge team converge
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
-       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket> | cancel <ticket> | answer <ticket> <n>
+       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
-       forge team tickets-read [<status>…] | ticket-read <ticket> | brief-read <set>[/<path>] | repositories
-       forge team retry <ticket>   (forget the orchestrator's waits for a ticket: forge retry)
+       forge team repositories   (called by forge sync and forge fetch: one JSON line)
        forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
-         (called by forge tickets, forge ticket and forge briefs: one JSON line, version 1)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
@@ -98,9 +94,9 @@ export type TicketLine = {
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: TicketLine[] | null };
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "cancel", "answer", "pr-states", "retry",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "gesture", "tickets-read", "ticket-read", "revision-read", "brief-read", "repositories",
-  "project-read", "project-write", "repo-check", "studio-write", "agents-read", "agents-write",
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "repositories",
+  "project-read", "project-write", "repo-check", "studio-write",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -117,16 +113,6 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     const { publicKeys } = await writeProject(ctx, configPath(), await (opts.stdin ?? readStdin)());
     ctx.out(JSON.stringify({ version: 1, written: true, publicKeys }));
     return 0;
-  }
-  // forge agents : les réglages des agents, avec ou sans projet ; le changement
-  // sur stdin, et la réponse est la lecture qui le suit.
-  if (sub === "agents-read") {
-    if (a !== undefined && a !== "models") throw new ForgeError("forge team agents-read [models]");
-    return void ctx.out(JSON.stringify(await agentsRead(ctx, a === "models"))), 0;
-  }
-  if (sub === "agents-write") {
-    agentsWrite(await (opts.stdin ?? readStdin)());
-    return void ctx.out(JSON.stringify(await agentsRead(ctx, false))), 0;
   }
   // forge connect studio : le jeton arrive sur stdin, jamais en argument.
   if (sub === "studio-write") {
@@ -158,29 +144,14 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
-    case "cancel": return humanGesture(ctx, a, async (id) => ({ op: "cancel", id }));
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
-    case "retry": return retryCommand(ctx, p, a);
-    // La réponse de l'humain sur stdin, jamais dans un argv (forge answer).
-    case "answer": {
-      const id = requireTicketId(a);
-      if (b === undefined || !/^[1-9][0-9]{0,8}$/.test(b)) throw new ForgeError("forge team answer <ticket> <n>: n is a request number");
-      const text = (await (opts.stdin ?? readStdin)()).replace(/[\r\n]+$/, "");
-      // Comme avant : rien sur stdout, et le Pilote n'est pas réveillé.
-      return legacyGesture(ctx, () => gesture(ctx, p, "answer", { id, request: b, text }, null, { tell: false }), () => {}, false);
-    }
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
-    case "gesture": return gestureCommand(ctx, p, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
     case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
     case "briefs-list": return void ctx.out(JSON.stringify(listSets(briefsDir(p)))), 0;
     case "briefs-changed": return briefsChangedCommand(ctx, p, a);
-    case "tickets-read": return ticketsRead(ctx, p, args.slice(1));
     case "repositories": return repositories(ctx, p);
-    case "ticket-read": return ticketRead(ctx, p, a);
-    case "revision-read": return revisionRead(ctx, a, b, args[3]);
-    case "brief-read": return briefRead(ctx, p, a);
     default: return uploadPack(ctx, p, a);
   }
 }
@@ -694,33 +665,6 @@ async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undef
 
 // ---------------------------------------------------------------- les lectures de la machine de l'humain (plan d)
 
-// Un ancien verbe sur une fonction du protocole (cli/lib/rpc/reads.ts) : sa ligne comme
-// avant, son code de sortie comme avant (2 quand le contrôle ne répond pas, une Error sinon).
-async function legacy<T>(ctx: Context, read: () => Promise<T>, print: (data: T) => void): Promise<number> {
-  try {
-    print(await read());
-    return 0;
-  } catch (e) {
-    if (!(e instanceof RpcError)) throw e;
-    if (e.code === "control-unreachable" || e.code === "timeout") {
-      ctx.err(e.message);
-      return 2;
-    }
-    if (e.code === "usage" || e.code === "not-found") throw new ForgeError(e.message);
-    ctx.err(e.message);
-    return 1;
-  }
-}
-const line = (ctx: Context) => (data: object) => ctx.out(JSON.stringify({ version: 1, ...data }));
-
-// `forge team tickets-read [<status>…]` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
-async function ticketsRead(ctx: Context, p: ProjectConfig, raw: string[]): Promise<number> {
-  for (const s of raw) {
-    if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${printableText(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
-  }
-  return legacy(ctx, () => readTickets(ctx, p, { statuses: raw as TicketStatus[] }), line(ctx));
-}
-
 // `forge team repositories` : les dépôts du projet, et lesquels ont une clé de
 // déploiement (jamais son chemin) ; lu par forge sync.
 function repositories(ctx: Context, p: ProjectConfig): number {
@@ -731,40 +675,8 @@ function repositories(ctx: Context, p: ProjectConfig): number {
   return 0;
 }
 
-// `forge team ticket-read <ticket>` : le ticket entier (sans `actions`, que
-// docs/reading.md n'a pas encore).
-async function ticketRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
-  const id = requireTicketId(raw);
-  return legacy(ctx, () => readTicket(ctx, p, { id }), line(ctx));
-}
-
-// `forge team revision-read <ticket> <spec|split> <n>` : une version entière (lot 4, §7).
-async function revisionRead(ctx: Context, raw: string | undefined, file: string | undefined, n: string | undefined): Promise<number> {
-  const id = requireTicketId(raw);
-  if ((file !== "spec" && file !== "split") || n === undefined || !/^[1-9][0-9]{0,8}$/.test(n)) {
-    throw new ForgeError("forge team revision-read <ticket> <spec|split> <n>: a file and a revision number");
-  }
-  return legacy(ctx, () => readRevision(ctx, { id, file, revision: Number(n) }), line(ctx));
-}
-
-// `forge team brief-read <set>[/<path>]` : les fichiers d'un jeu, ou un fichier.
-function briefRead(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
-  if (raw === undefined) throw new ForgeError(" is not a brief set nor a file of one (<set> or <set>/<path>)");
-  return legacy(ctx, async () => readBrief(p, { path: raw }), line(ctx));
-}
-
 // `forge team pr-states <ticket>` : la liste JSON des sous-tâches fusionnées,
 // sur stdin, au canal réservé ; une ligne `{"done": …}`.
-// `forge team retry <ticket>` : l'orchestrateur oublie les attentes du ticket,
-// par le canal réservé ; `{"cleared":<n>}` sur stdout (lu par forge retry).
-async function retryCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
-  const id = requireTicketId(raw);
-  return legacyGesture(ctx, () => gesture(ctx, p, "retry", { id }, null), (data) => {
-    if (typeof data.cleared !== "number") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
-    ctx.out(JSON.stringify({ cleared: data.cleared }));
-  }, false);
-}
-
 async function prStatesCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
   const id = requireTicketId(raw);
   let merged: unknown;
@@ -833,57 +745,6 @@ async function humanClient(ctx: Context, req: object): Promise<{ code: number; r
     return { code: r.code === 1 ? 1 : 2, reply: r.code === 1 ? r.stdout.trim() : "" };
   }
   return { code: 0, reply: r.stdout.trim() };
-}
-
-// Un ancien verbe sur un geste du protocole (cli/lib/rpc/gestures.ts) : sa ligne et son
-// code de sortie comme avant. Un refus dit sa phrase sur stderr (1) ; un contrôle qui ne
-// répond pas, 2 ; `diagnostic` : un refus `phase` ou `stale` finit stderr par la ligne
-// du diagnostic, que lit la machine de dev ; un avertissement va sur stderr.
-async function legacyGesture<T extends { warnings?: { message: string }[] }>(
-  ctx: Context, run: () => Promise<T>, print: (data: T) => void, diagnostic: boolean,
-): Promise<number> {
-  try {
-    const data = await run();
-    for (const w of data.warnings ?? []) ctx.err(`WARNING: ${w.message}`);
-    print(data);
-    return 0;
-  } catch (e) {
-    if (!(e instanceof RpcError)) throw e;
-    if (e.code === "usage") throw new ForgeError(e.message);
-    ctx.err(e.message);
-    if (e.code === "control-unreachable" || e.code === "timeout") return 2;
-    if (diagnostic && (e.code === "phase" || e.code === "stale")) {
-      ctx.err(JSON.stringify({ version: 1, error: { code: e.code, message: e.message, ...(e.current === undefined ? {} : { current: e.current }) } }));
-    }
-    return 1;
-  }
-}
-
-// `forge team gesture` : un geste, sa requête en JSON sur stdin (les textes et les noms
-// jamais dans un argv), par gesture() (cli/lib/rpc/gestures.ts). Une ligne JSON.
-async function gestureCommand(ctx: Context, p: ProjectConfig, stdin: () => Promise<string>): Promise<number> {
-  let req: unknown;
-  try {
-    req = JSON.parse(await stdin());
-  } catch {
-    throw new ForgeError("forge team gesture reads a JSON object on stdin");
-  }
-  const r0 = req as { op?: unknown; id?: unknown; by?: unknown };
-  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof r0.op !== "string" || !(GESTURE_OPS as readonly string[]).includes(r0.op)) {
-    throw new ForgeError(`forge team gesture: not a gesture of a screen (${GESTURE_OPS.join(", ")})`);
-  }
-  const op = r0.op as GestureOp;
-  if (op !== "new") requireTicketId(r0.id as string | undefined);
-  // `by` va au canal tel quel, comme avant : il le vérifie.
-  const { op: _op, ...fields } = req as Record<string, unknown>;
-  // La commande nomme son option ; le protocole, son paramètre.
-  const repos = Object.keys(p.repositories);
-  if (op === "new" && fields.repository === undefined && repos.length !== 1) {
-    throw new ForgeError(`the project has several repositories: say which one with --repository (${repos.join(", ")})`);
-  }
-  return legacyGesture(ctx, () => gesture(ctx, p, op, fields, null), ({ warnings: _w, ...data }) => {
-    ctx.out(JSON.stringify({ version: 1, ...data }));
-  }, true);
 }
 
 // `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur

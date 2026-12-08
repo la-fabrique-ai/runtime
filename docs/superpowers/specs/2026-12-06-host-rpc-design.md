@@ -298,8 +298,12 @@ the engine and the CLI share: today's `remoteExec` of
   debug or script the protocol without a console, listed under `forge help
   internal`.
 - *Rewritten on the protocol, kept for now*: `tickets`, `ticket <id>`,
-  `briefs show`, `answer` (typed at the terminal), `retry`, `cancel`,
-  `pilot [<ticket>]`. Whether each survives is the CLI design's decision.
+  `briefs show`, `answer` (typed at the terminal), `retry`, `cancel`.
+  Whether each survives is the CLI design's decision. `pilot [<ticket>]`,
+  `start` and `init` keep starting the Pilot through the host's `forge
+  pilot` (with `--bounded-pilot`): the protocol has no `bypassPermissions`,
+  and they are left to the second piece of work, the split into
+  sub-projects (decided with the maintainer in step 3).
 
 The maintainer wants a guided command to handle a ticket at the terminal:
 it reads the ticket, knows its state, and offers only the transitions that
@@ -313,9 +317,9 @@ state machine out again.
 
 **The host.** `forge rpc` is a host command (`forge help host`). The `team`
 verbs it replaces (`gesture`, `tickets-read`, `ticket-read`,
-`revision-read`, `brief-read`, `answer`, `retry`, and `agents-read` and
-`agents-write` once step 2 has replaced them) are removed at the end of
-the migration (§7).
+`revision-read`, `brief-read`, `answer`, `retry`, `cancel`, and
+`agents-read` and `agents-write` once step 2 has replaced them) are removed
+at the end of the migration (§7).
 
 ## 6. Security
 

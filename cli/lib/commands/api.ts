@@ -12,7 +12,7 @@ import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "./pro
 const USAGE = "Usage: forge api serve";
 
 // Les secrets que forge a distribués : un texte qui en contient un est refusé,
-// qu'il vienne d'un agent (l'API) ou de l'humain (`forge team answer`). Avant
+// qu'il vienne d'un agent (l'API) ou de l'humain (`forge answer`). Avant
 // `forge install` (le service démarre avec l'hôte) il n'y a pas de token, donc
 // rien à refuser : `team converge` relance le service quand il y en a un.
 export function handedOutSecrets(_ctx: Context): string[] {

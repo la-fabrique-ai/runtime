@@ -1,10 +1,7 @@
 import { ForgeError, type Context } from "../context.ts";
 import { VersionMismatch } from "../diagnostic.ts";
-import { PILOT_SESSION_UNVERIFIED } from "../pilot-diagnostics.ts";
 import { pilotConversation } from "../pilot-reading.ts";
 import { printableText } from "../printable.ts";
-import { RpcError } from "../protocol/envelope.ts";
-import { readPilotMessages } from "../rpc/pilot.ts";
 import { request } from "./gestures.ts";
 
 function display(ctx: Context, value: unknown, json: boolean): number {
@@ -20,20 +17,6 @@ function display(ctx: Context, value: unknown, json: boolean): number {
     for (const m of reply.messages) ctx.out(`${m.at}  ${m.who}: ${printableText(m.text)}`);
   }
   return 0;
-}
-
-// readPilotMessages (cli/lib/rpc/pilot.ts), affichée comme aujourd'hui : un contrôle
-// arrêté ou une session illisible sortent en 2.
-export async function hostPilotMessages(ctx: Context, json: boolean): Promise<number> {
-  let value;
-  try {
-    value = await readPilotMessages(ctx);
-  } catch (e) {
-    if (!(e instanceof RpcError)) throw e;
-    ctx.err(e.code === "pilot-session-unverified" ? `${PILOT_SESSION_UNVERIFIED}: ${e.message}` : e.message);
-    return 2;
-  }
-  return display(ctx, value, json);
 }
 
 // pilot.messages: --json prints the answer line, as forge call; else the conversation, read as the host shows it.

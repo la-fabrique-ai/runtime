@@ -1,6 +1,5 @@
-// Stable stderr prefixes for Pilot commands. Only a recognised code crosses SSH or the engine boundary.
+// Stable stderr prefixes for Pilot commands, and the sentences of pilot.send's refusals.
 export const PILOT_HOST_UNREACHABLE = "pilot_host_unreachable";
-export const PILOT_SESSION_UNVERIFIED = "pilot_session_unverified";
 
 export const PILOT_SEND_REFUSALS = {
   pilot_message_empty: "Write a message to the Pilot.",
@@ -23,18 +22,3 @@ export const PILOT_SEND_REFUSALS = {
 
 export type PilotSendRefusal = keyof typeof PILOT_SEND_REFUSALS;
 
-// SSH may put a login banner or a host-key warning before Forge's diagnostic.
-export function pilotDiagnosticCode(stderr: string): string | undefined {
-  const last = stderr.trimEnd().split("\n").at(-1) ?? "";
-  return /^(?:Error: )?(\w+):/.exec(last.trimStart())?.[1];
-}
-
-export function pilotSendRefusal(stderr: string, conditional = false, bounded = false): PilotSendRefusal | undefined {
-  const last = stderr.trimEnd().split("\n").at(-1)?.trimStart() ?? "";
-  if (bounded && /^(?:Error: )?Unknown option '--bounded-pilot'(?:\.|$)/.test(last)) return "pilot_deadline_unavailable";
-  if (conditional && /^(?:Error: )?Unknown option '--conversation'(?:\.|$)/.test(last)) {
-    return "pilot_conversation_unavailable";
-  }
-  const code = pilotDiagnosticCode(stderr);
-  if (code && Object.hasOwn(PILOT_SEND_REFUSALS, code)) return code as PilotSendRefusal;
-}

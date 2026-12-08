@@ -101,11 +101,12 @@ test("tickets.list: the tickets and the problems; a stopped control is control-u
   assert.deepEqual(Object.keys(ok.data).sort(), ["problems", "tickets"]);
   assert.equal((await rpc(project(stoppedControl()), { v: 1, verb: "tickets.list" })).error.code, "control-unreachable");
 });
-test("ticket.read: today's fields and the actions; an unknown ticket is not-found", async () => {
+test("ticket.read: today's fields and the actions; an unknown ticket is not-found; a stopped control is control-unreachable", async () => {
   const ok = await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.read", params: { id: "T-1" } });
   assert.ok(Array.isArray(ok.data.actions), JSON.stringify(ok));
   assert.equal(VERBS["ticket.read"].result.safeParse(ok.data).success, true);
   assert.equal((await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.read", params: { id: "T-404" } })).error.code, "not-found");
+  assert.equal((await rpc(project(stoppedControl()), { v: 1, verb: "ticket.read", params: { id: "T-1" } })).error.code, "control-unreachable");
 });
 test("ticket.revision, brief.read and status: one accepted, one refused each", async () => {
   const v = await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.revision", params: { id: "T-1", file: "spec", revision: 1 } });
