@@ -63,15 +63,18 @@ directory for both settings and observations. For a host named
 }
 ```
 
-- `forge` selects the executable. It defaults to `cli/forge` in this checkout.
+- `forge` names the executable for `briefs.push` and for the delivery commands
+  the screen starts in a terminal (`fetch`, `ship`, `preview`). It defaults to
+  `cli/forge` in this checkout. Everything else goes to the host through the
+  protocol (below), not through this executable.
 - `hosts` gives each project a display name in the sidebar. The alias is the
   default name. Select a project to see its issues and missions. A ticket
   belongs to its host, even when another host uses the same ticket ID.
-- The screen passes the selected host to each ticket action. Forge checks
-  that alias directly. Only project discovery and actions that omit the
-  host run `forge team summary --json`. Discovery has a 60-second deadline.
-  If forge reports a team error for one project, the console can still read
-  its tickets. The engine includes forge's reason in `Project.error`.
+- The projects are the hosts of this checkout's `hosts.json` (the one
+  `forge install` writes, under `XDG_CONFIG_HOME` or `FORGE_HOME`, as `cli/forge`
+  reads it). Project discovery, and an action that omits the host, read
+  `status` on every host at once. A host that does not answer stays listed and
+  selectable, with the reason in `Project.error`.
 - Each successful discovery saves the installed aliases in `hosts.json`
   alongside the settings. If discovery later fails or times out,
   `projects.list` returns a nonempty saved list with `stale: true`. The screen can read
@@ -208,44 +211,41 @@ command targets the browser of the terminal tab it runs in.
 
 The screen calls the local engine through `engine.sh`. Their shared action
 and reply types live in [the engine contract](../herdr/console/engine/contract.ts).
-Read host data only through the local forge CLI with `--json`. The engine
-reads `forge tickets`, `forge ticket`, `forge team summary` and
-`forge team status --quick` this way. Keep SSH, host files and parsing of
-human-readable CLI output out of the screen and engine. Operator actions
-use the corresponding forge commands, including `pilot`, `retry` and
-`answer`. The engine sends the answer text on stdin. The ticket JSON is
-described in [Reading the tickets from your machine](reading.md).
+The engine reaches a host only through the protocol
+(`docs/superpowers/specs/2026-12-06-host-rpc-design.md`): one request per
+call, `forge rpc` on the host over its SSH alias, through the same client as
+`forge call` (`cli/lib/laptop/rpc-client.ts`), and one answer line. Each
+answer says `ok` with its data, or a code. The engine turns each code into
+a fixed French sentence (`herdr/console/engine/rpc.ts`) and never reads an
+exit code or a stderr text to guess what happened. `briefs.push` alone
+still runs the console's `forge` (`forge briefs push`).
+
+- **A refusal** (`refused`, `not-found`, `phase`, `stale`, a `pilot-*`
+  refusal, `agent-settings`): nothing was written. The screen gets `failed`,
+  or the `pilot_*` code it already knows.
+- **An outcome in doubt** (no answer from the host for a write, `timeout`,
+  `connector`, `internal`, a `pilot-*-unconfirmed`): the screen gets
+  `outcome_unknown`. For an answer, the engine first reads the ticket once:
+  the same text stored is a success, another text is said, nothing stored
+  stays `outcome_unknown`.
+- **A host not updated** (no `forge rpc`, or an answer of another shape):
+  the engine says to run `forge update --host` from this machine.
+- **Warnings** of an answer (a Pilot not told, a clone left behind…) go back
+  in the reply's `warnings`, which the screen does not show yet.
+- **A gesture whose Pilot was not told** (`pilot-not-told`: a gesture leaves
+  only the rest of its own budget to start a stopped Pilot): the engine
+  starts the Pilot (`pilot.start`, 180 s), then sends the same gesture once
+  more, which answers `already` and wakes the Pilot now running. A refused
+  replay leaves the gesture's success, with the warning.
 
 Global diagnostics from `issues.list` and `missions.list` carry the host
-alias at the start of each line. If forge acknowledges an answer but the
+alias at the start of each line. If an answer is acknowledged but the
 mission cannot be read back, the engine returns the previous snapshot
 with the answer filled in and `stale: true` until the next successful read.
-An explicit refusal from `forge answer`, such as “request already answered”,
-returns `failed`. After an ambiguous exit 1, a transport interruption or
-a local timeout, the engine reads the targeted request once more. It
-returns the refreshed mission only if the stored answer matches the text
-submitted, with trailing CR and LF removed as on the host. A different
-stored answer returns `failed`. If the request has no answer yet, exit 1
-returns `failed` and an interruption or timeout returns `outcome_unknown`.
-A failed read or a missing request also returns `outcome_unknown`.
 
-**Write failures pending a contract decision.** For `tickets.retry` and
-`briefs.push`, exit codes other than 0, 1 and 127 now return
-`outcome_unknown`. Previously these exits returned `failed` with
-“L’hôte du runtime ne répond pas.” The host may have cleared the ticket's
-waits or stored the briefs before its reply was lost or became unreadable.
-Check the ticket or the named brief set before offering another attempt.
-A lost or unreadable retry receipt also returns `outcome_unknown`, as does
-an unconfirmed Pilot opening or send.
-
-For a JSON read, the engine checks the version 1 error on the last line
-of standard error. An unsupported diagnostic envelope asks the operator
-to update Forge. On writes its contents cannot establish a refusal or
-confirm delivery. An answer can still be checked by reading the request.
-For Pilot actions the engine also recognizes the older plain-text
-diagnostics. If an older Forge rejects a required capability option, the
-screen receives the corresponding compatibility error. The engine keeps
-the operator’s original conditions on every call.
+The engine runs with `node`, not through `cli/forge`: without its
+dependencies (`node_modules`), it answers every action with the sentence
+to run `pnpm install` in the checkout.
 
 From the repository root, install the development dependencies with
 `pnpm install --frozen-lockfile`. Run the type checks and the two console test files.
@@ -255,8 +255,9 @@ pnpm run check
 node --test tests/console-engine.test.ts tests/console-screen.test.ts
 ```
 
-The engine tests use a local stand-in for forge. The screen tests cover its
-conversation, navigation and terminal helpers.
+The engine tests use a stand-in host: a fake `ssh` that answers `forge rpc`
+and records each request. The screen tests cover its conversation,
+navigation and terminal helpers.
 
 ## Pilot conversation
 
@@ -269,15 +270,15 @@ UUID identifies a new conversation even if the terminal address is the same.
 An older v1 reading or an unverifiable conversation may omit the UUID.
 Omitting the condition on send selects the current Pilot for legacy callers.
 
-The engine runs `forge pilot send --conversation <uuid>` with the text on stdin.
+The engine sends `pilot.send` with the text and the conversation.
 The host checks the launcher PID and Claude session, then rechecks the terminal
 address, program, PID and status before invoking `hc send`. A startup retry
 checks the same UUID again. While a conditional send holds the host lock, a
 Forge command that would restart the Pilot (including `--fresh`) is refused
 before replacing the terminal. In the other direction, a conditional send
-during a restart or another conditional send exits 1 with `pilot_busy`. No
+during a restart or another conditional send is refused with `pilot_busy`. No
 text reaches hc. Keep the draft and retry in a moment. A refused
-`forge pilot <ticket> --fresh` also exits 1 with `pilot_busy`.
+opening with `fresh` is also `pilot_busy`.
 
 hc 0.1.21 can guard the status at delivery for `idle` and `working`. For
 `done`, it still protects dialogs. An external session replacement can occur
@@ -289,18 +290,12 @@ with a console deadline, Forge allows 120 seconds on the host for identity
 checks, startup retries and draft waiting together. Plain manual sends and
 notices can wait for a draft for longer. An implicit startup outside the
 console waits for its initial terminal lookup and launch. Both the host Incus client and the hc
-client in the control receive the remaining time. For a send or a ticket opening, the engine reserves five seconds to receive
-the result. The workstation reads the host’s boot ID and uptime over SSH,
-then expresses the remaining time in that host’s clock. A delayed SSH launch
-consumes the budget and a reboot invalidates it. The host clock also counts
-suspend time. On wake Forge checks the deadline before the next operation and
-checks a blocked client every half second. The workstation and host can
-use different wall clocks. The internal `--bounded-pilot` option requires
-support on both machines. An older Forge refuses before changing the terminal.
-If the clock probe fails (SSH exits 255, the host cannot read `/proc/uptime`,
-or SSH is still silent at the deadline), Forge exits 2 with `pilot_host_unreachable`. Both
-`pilot.send` and `missions.create` return `failed` with “L’hôte du runtime
-ne répond pas.” The action has not reached the terminal.
+client in the control receive the remaining time. The host counts each
+verb's budget from the moment it reads the request (300 s for `pilot.send`,
+180 s for `pilot.open` and `pilot.start`), and stops five seconds before it
+so that its answer leaves in time; the engine waits the budget plus a margin
+for SSH. A host that does not answer is “L’hôte du runtime ne répond pas.”
+for a read and `outcome_unknown` for a write.
 
 Before submission, expiration releases the lock and returns `pilot_send_timeout`.
 Once hc has received the request, its `--timeout` option applies only to
@@ -311,18 +306,14 @@ released, another conditional send or `--fresh` can proceed while that paste
 is waiting. Read the conversation and check the terminal draft before
 resending or restarting.
 
-The only successful `pilot.send` reply is exactly `{ data: null }`. Forge
-acknowledges submission with exit 0 and empty stdout. Unexpected stdout on
-exit 0 makes the outcome unknown. Keep the draft and refresh before retrying.
-A refused condition returns exit 1 from Forge with empty stdout. The engine
-supplies a French `error.message` and one of these `error.code` values.
+The only successful `pilot.send` reply is `{ data: null }`. A refused
+condition is a code of the protocol; the engine supplies a French
+`error.message` and one of these `error.code` values.
 
 | Code | Meaning |
 |---|---|
 | `pilot_conversation_changed` | A different conversation was verified. Read it again before composing a reply. |
-| `pilot_conversation_unavailable` | Forge on the workstation or host lacks conditional sending. |
 | `pilot_conversation_invalid` | The supplied condition is not a session UUID. |
-| `pilot_deadline_unavailable` | Update Forge on the workstation and host to support bounded Pilot actions. |
 | `pilot_busy` | The Pilot lock is held. Retry in a moment. If it persists, check the PID in the host’s `agent-forge/api/pilot.lock/owner` under `XDG_DATA_HOME` (default `~/.local/share`). |
 | `pilot_lock_error` | Forge could not acquire the host lock. Inspect `$XDG_DATA_HOME/agent-forge/api/pilot.lock` (default `~/.local/share/agent-forge/api/pilot.lock`). |
 | `pilot_send_timeout` | The deadline expired before any submission could take effect. Retry in a moment. |
@@ -332,7 +323,6 @@ The content codes are `pilot_message_empty`, `pilot_message_too_long`,
 `pilot_message_markup`. The markup message explains how to write comparisons
 with spaces, for example `if x < y and z > w then stop`. Session refusals use
 `pilot_session_absent`, `pilot_session_blocked` or `pilot_session_unavailable`.
-An older forge can return a refusal without a reason code (`failed`).
 On `outcome_unknown`, refresh the conversation before resending.
 
 A lost shell or a blocked dialog has `accepts: false`. A blocked Pilot whose
@@ -342,21 +332,18 @@ active session returns `error.code = "pilot_session_unverified"`.
 Use `truncated` to indicate earlier history
 outside the read window. Display messages
 in the supplied order, using `who` to distinguish human, Pilot and forge
-text. Each message also has `at` and `text`. An earlier forge returns
-`error.code = "pilot_messages_unavailable"` so the screen can open the
-Pilot terminal. An unreachable host returns a read error. With a selected host
-the engine allows 30 seconds for reading and 300 seconds for sending, including
-hc’s default 60-second draft wait, startup retries and identity checks.
-Allow another 60 seconds for host discovery when the alias is omitted.
+text. Each message also has `at` and `text`. An unreachable host returns a
+read error. Reading takes up to 30 seconds and sending up to 300 seconds,
+including hc’s default 60-second draft wait, startup retries and identity checks.
 [Forge reading contract](reading.md)
 
 ## Pilot menu actions
 
-| Engine action | Payload | Successful reply in `data` | Forge time with the selected host |
+| Engine action | Payload | Successful reply in `data` | Host budget |
 |---|---|---|---:|
 | `briefs.push` | `{ host, folder, name? }` | `{ host, set, pilotNotified?: false }` | 180 s including verification |
 | `briefs.list` | `{ host, set }` | `{ host, set, files: [{ path, bytes, text }] }` | 30 s |
-| `missions.create` | `{ host, issueKey, fresh? }` | Mission with `host`, `issueKey`, `title`, and `stage` | 240 s |
+| `missions.create` | `{ host, issueKey, fresh? }` | Mission with `host`, `issueKey`, `title`, and `stage` | 180 s, then two reads |
 
 Pass the selected folder's absolute path on the operator's machine. Forge
 uses the folder's lower-case name by default. Supply `name` for a folder such
@@ -379,9 +366,8 @@ with no brief command. The operator can find a set name with `forge briefs --hos
 
 Opening a ticket normally keeps the Pilot's current conversation.
 `fresh: true` stops that session and opens the ticket in a new one with
-no previous conversation context. The 240-second budget covers `forge pilot`
-and the two subsequent reads. Omitting `host` adds up to 60 seconds for
-host discovery to each action. Allow additional time for process startup.
+no previous conversation context. `pilot.open` forwards your SSH agent, as
+`forge pilot <ticket>` does, and is refused for a cloud host.
 
 If SSH disconnects during `missions.create`, the engine returns `outcome_unknown`.
 Inspect the Pilot terminal before starting another fresh conversation.
@@ -389,15 +375,11 @@ Inspect the Pilot terminal before starting another fresh conversation.
 ## What the console still needs from forge
 
 - A JSON inventory of brief sets on the chosen host. `forge briefs` lists
-  their names for a human. `forge briefs show <set> --json` already exposes
-  the files once the name is known.
-- Forge attaches every request to a sub-task today. Pilot questions stay
-  in its terminal. The engine reserves requests with `subtask: null` for
-  the day forge publishes Pilot questions. Ticket creation from the
-  operator's machine and explicit spec and split approvals are also needed.
+  their names for a human. `brief.read` already gives the files of a set
+  once the name is known.
+- The screen's preparation gestures (spec, split, approvals, ticket
+  creation): the protocol has their verbs (`ticket.*`), and `ticket.read`
+  says which ones a ticket accepts (`actions`); the screen does not call
+  them yet.
 - Timestamps and authors for requests.
 - Pull request and CI states for reporting merge progress.
-- A local command that lists installed aliases and project names without
-  probing the hosts. Today `forge team summary` probes each host in turn
-  and publishes the inventory only at the end. On a first launch, several
-  silent hosts can hide a healthy one when discovery reaches its deadline.

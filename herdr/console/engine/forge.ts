@@ -1,52 +1,35 @@
-// The runtime, read and driven through the `forge … --json` commands of the
-// operator's machine (runtime docs/reading.md): one JSON line per call,
-// version 1. A write may have taken effect before a failure. Nothing
-// here reads the host by another way.
+// The runtime, read and driven through the protocol (runtime
+// docs/superpowers/specs/2026-12-06-host-rpc-design.md): one `forge rpc` request per call,
+// over the host's SSH alias (rpc.ts). A refusal says nothing was written; an unknown outcome
+// may have taken effect, and the engine reads back before saying anything else.
+// `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
 import type { AgentEffort, AgentProfile, AgentsView } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../cli/lib/briefs.ts";
 import type { ProjectMemberStatus } from "../../../cli/lib/commands/team.ts";
 import { createContext } from "../../../cli/lib/context.ts";
-import { readDiagnostic } from "../../../cli/lib/diagnostic.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../../cli/lib/laptop/reading.ts";
-import { lacksPilotMessages, legacyPilotConversation, PILOT_MESSAGES_UNAVAILABLE } from "../../../cli/lib/pilot-conversation.ts";
-import { pilotHostUnreachable } from "../../../cli/lib/pilot-deadline.ts";
-import { pilotDiagnosticCode, pilotSendRefusal, PILOT_SESSION_UNVERIFIED, type PilotSendRefusal } from "../../../cli/lib/pilot-diagnostics.ts";
+import { loadHosts, validHostName } from "../../../cli/lib/laptop/state.ts";
+import type { Warning } from "../../../cli/lib/protocol/envelope.ts";
+import type { Params, VerbName } from "../../../cli/lib/protocol/verbs.ts";
 import { pilotConversation } from "../../../cli/lib/pilot-reading.ts";
 import { isConversationId } from "../../../cli/lib/pilot-transcript.ts";
-import { validHostName } from "../../../cli/lib/laptop/state.ts";
 import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../cli/lib/tickets/model.ts";
 import { CommandError, type Project, type Results } from "./contract.ts";
+import { call, hostMessage, OUTDATED, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
+export { REFUSED };
 export type { TicketLine };
 export type Subtask = ForgeTicket["subtasks"][number] & Pick<RuntimeSubtask, "kind" | "status">;
-type TicketRequest = Omit<ForgeTicket["requests"][number], "subtask"> & { subtask: string | null };
+type TicketRequest = Omit<ForgeTicket["requests"][number], "subtask"> & { subtask: string | null; revision?: number };
 export type TicketWhole = Omit<ForgeTicket, "subtasks" | "requests"> & { subtasks: Subtask[]; requests: TicketRequest[] };
 export type Member = ProjectMemberStatus;
 
-export interface Forge { bin: string; host?: string }
+/** `bin`: the console's forge, for briefs.push only; `host`: the SSH alias of the host. */
+export interface Forge { bin: string; host: string }
 
-const UNREACHABLE = "L’hôte du runtime ne répond pas.";
-export const REFUSED = "Le runtime a refusé cette action.";
-const OUTDATED = "forge doit être mis à jour, sur cette machine ou sur l’hôte.";
-const UNREADABLE_DIAGNOSTIC = { code: undefined, message: "" };
-
-// Screen deadlines must cover these sequential forge calls plus process startup and JSON handling.
-// missions.show / develop.start = ticket + team (60 s).
-// issues.list / missions.list / issues.show = one read (30 s).
-// pilot.send = one checked send (300 s including startup retries, identity checks and hc draft wait).
-// pilot.messages = one conversation read (30 s), including the host's read from the control.
-// requests.answer / questions.reply / questions.validate = show + answer + show (150 s).
-// tickets.retry = retry (30 s). tickets.cancel = cancel (30 s). missions.create = pilot + show (240 s). projects.list = one inventory (60 s).
-// briefs.push shares 180 s between the transfer and, after exit 1, one verification read. briefs.list = one set read (30 s), or no forge call without a set.
-// Without an explicit alias, add one inventory (60 s) to each host action.
-const READ_TIMEOUT_MS = 30_000;
-const WRITE_TIMEOUT_MS = 30_000;
 const BRIEF_PUSH_TIMEOUT_MS = 180_000;
-export const PILOT_SEND_TIMEOUT_MS = 300_000;
-export const PILOT_TIMEOUT_MS = 180_000;
-const INVENTORY_TIMEOUT_MS = 60_000;
 
 /** Pin the engine and the visible terminal to the same executable across working directories and PATHs. */
 export function forgePath(bin: string): string {
@@ -61,166 +44,109 @@ export function forgePath(bin: string): string {
   throw new CommandError("L’exécutable forge est introuvable.");
 }
 
-async function run(forge: Forge, args: string[], input: string | undefined, timeoutMs: number) {
-  const bounded = args[0] === "pilot" && args[1] !== "messages";
-  const argv = [forge.bin, ...args, ...(bounded ? ["--bounded-pilot"] : []), ...(forge.host ? ["--host", forge.host] : [])];
-  // Reserve time for SSH to return the host's receipt and for the engine to read it.
-  const env = bounded
-    ? { FORGE_PILOT_DEADLINE_MS: String(Number(process.hrtime.bigint() / 1_000_000n) + timeoutMs - 5_000) } : undefined;
-  const result = await createContext().exec(argv, { input, timeoutMs, env });
-  const last = result.stderr.trimEnd().split("\n").at(-1) ?? "";
-  // Only a v1 envelope may supply a reason. Keep an unreadable envelope opaque,
-  // including when a legacy-looking line precedes it.
-  const diagnostic = result.code !== 0 && last.trimStart().startsWith("{")
-    ? readDiagnostic(last) ?? UNREADABLE_DIAGNOSTIC : undefined;
-  return { ...result, diagnostic, reason: diagnostic?.message ?? result.stderr };
-}
-
-const SEND_REFUSED: Record<PilotSendRefusal, string> = {
-  pilot_message_empty: "Écrivez un message au Pilote.",
-  pilot_message_too_long: "Raccourcissez le message à 4 096 caractères au maximum.",
-  pilot_message_control: "Retirez les caractères de contrôle du message.",
-  pilot_message_command: "Saisissez les commandes qui commencent par / ou ! dans le terminal du Pilote.",
-  pilot_message_reserved: "Le préfixe [forge] est réservé aux notifications de Forge.",
-  pilot_message_markup: "Une partie du message ressemble à une balise. Pour une comparaison, ajoutez des espaces autour de < et >. Pour envoyer une balise, utilisez le terminal du Pilote.",
-  pilot_conversation_changed: "La conversation du Pilote a changé. Relisez-la avant d’envoyer votre message.",
-  pilot_conversation_invalid: "L’identifiant de conversation est invalide. Rouvrez la conversation du Pilote.",
-  pilot_conversation_unavailable: "Mettez forge à jour sur ce poste et sur l’hôte pour envoyer un message à cette conversation.",
-  pilot_deadline_unavailable: "Mettez forge à jour sur ce poste et sur l’hôte pour que le Pilote respecte le délai de la console.",
-  pilot_busy: "Le Pilote est occupé. Réessayez dans un instant. Si le Pilote reste occupé, vérifiez sur l’hôte le PID indiqué dans agent-forge/api/pilot.lock/owner sous XDG_DATA_HOME (par défaut ~/.local/share).",
-  pilot_lock_error: "Vérifiez le fichier owner et les permissions du verrou agent-forge/api/pilot.lock sur l’hôte (sous XDG_DATA_HOME, par défaut ~/.local/share).",
-  pilot_send_timeout: "Le délai d’envoi a expiré avant la saisie du message. Réessayez dans un instant.",
-  pilot_session_absent: "La session du Pilote est absente ou terminée. Ouvrez-la avant d’envoyer le message.",
-  pilot_session_blocked: "Le Pilote attend une réponse dans son terminal. Répondez-y avant d’envoyer le message.",
-  pilot_session_unavailable: "La session du Pilote ne peut pas recevoir ce message. Vérifiez son terminal.",
-};
-
-export async function sendPilot(forge: Forge, text: string, conversation?: string): Promise<void> {
-  if (typeof text !== "string") throw new CommandError(SEND_REFUSED.pilot_message_empty, "pilot_message_empty");
-  if (conversation !== undefined && !isConversationId(conversation)) {
-    throw new CommandError(SEND_REFUSED.pilot_conversation_invalid, "pilot_conversation_invalid");
-  }
-  await act(forge, ["pilot", "send", ...(conversation === undefined ? [] : ["--conversation", conversation])], text, PILOT_SEND_TIMEOUT_MS);
-}
-
-function lastReason(reason: string): string {
-  return reason.trimEnd().split("\n").at(-1)?.replace(/^(?:Error: )+/, "") ?? "";
-}
-
-function answerRefused(reason: string, key: string, n: string): boolean {
-  const last = lastReason(reason);
-  const connector = last.replace(/^adapter .+?: /, "");
-  if ([`request ${n} is already answered`, `request not found: ${n}`, `ticket not found: ${key}`, 'unknown op "answerRequest"'].includes(connector)) return true;
-  return [
-    `${key}'s request ${n} is already answered`, `${key} has no request ${n}`,
-    "answer is not a verb of the channel", "the answer is empty: nothing was sent",
-    "answer: text must be a non-empty text", "the request on stdin is not valid JSON",
-  ].includes(last) || /^(?:answer: text|the request) is longer than \d+ bytes$/.test(last)
-    || /^the instruction is longer than \d+ bytes\.$/.test(last);
-}
-
-export async function answerTicket(forge: Forge, key: string, n: string, text: string): Promise<"accepted" | "exit-1" | "interrupted"> {
-  const { code, timedOut, stdout, diagnostic, reason } = await run(forge, ["answer", key, n], text, WRITE_TIMEOUT_MS);
-  if (timedOut) return "interrupted";
-  if (code === 0) return "accepted";
-  if (code === 127) throw new CommandError(UNREACHABLE);
-  if (code !== 1) return "interrupted";
-  // The reserved channel also exits 1 on adapter failures after storage.
-  // Only a known pre-write refusal settles the answer without a read.
-  const businessRefusal = (!diagnostic || diagnostic.code === "failed") && answerRefused(reason, key, n);
-  if (stdout === "" && (diagnostic?.code === "usage" || businessRefusal)) {
-    throw new CommandError(REFUSED);
-  }
-  return "exit-1";
-}
-
-/** One action of the operator: nothing is read back. */
-export async function act(forge: Forge, args: ["pilot" | "retry" | "cancel", ...string[]], input?: string, timeout = WRITE_TIMEOUT_MS): Promise<void> {
-  const result = await run(forge, args, input, timeout);
-  const { code, timedOut, stdout, reason, diagnostic } = result;
-  const pilot = args[0] === "pilot";
-  const pilotSend = pilot && args[1] === "send";
-  if (pilot && (!diagnostic || diagnostic.code === "unreachable") && pilotHostUnreachable({ ...result, stderr: reason })) {
-    throw new CommandError(UNREACHABLE);
-  }
-  if (!timedOut && code === 127) throw new CommandError(UNREACHABLE);
-  if (!timedOut && code === 0 && !(pilotSend && stdout !== "")) return;
-  // Only a clean exit 1 is a refusal. An internal failure or a bad retry
-  // receipt can follow a successful write, even when forge printed nothing.
-  const last = lastReason(reason);
-  const unreadableRetry = args[0] === "retry" && last.endsWith(" answered something unreadable to retry");
-  if (timedOut || code !== 1 || stdout !== "" || last === "internal error" || unreadableRetry ||
-      (diagnostic && diagnostic.code !== "usage" && diagnostic.code !== "failed")) {
-    throw new CommandError(pilot ? "Vérifiez la conversation du Pilote avant de réessayer. Forge n’a pas confirmé l’envoi."
-      : "Forge n’a pas confirmé l’action. Vérifiez le ticket avant de réessayer.", "outcome_unknown");
-  }
-  if (pilot) {
-    const refusal = pilotSendRefusal(reason, pilotSend && args.includes("--conversation"), true);
-    if (refusal && (pilotSend || refusal === "pilot_busy" || refusal === "pilot_lock_error" || refusal === "pilot_deadline_unavailable")) {
-      throw new CommandError(SEND_REFUSED[refusal], refusal);
-    }
-  }
-  throw new CommandError(REFUSED);
-}
-
-async function read(forge: Forge, args: string[], timeout = READ_TIMEOUT_MS, refusal: string | ((stderr: string) => CommandError) = REFUSED, readError?: (stderr: string) => CommandError): Promise<Record<string, unknown>> {
-  const { code, stdout, reason, timedOut, diagnostic } = await run(forge, [...args, "--json"], undefined, timeout);
-  if (timedOut) throw new CommandError("Le délai de lecture du runtime est dépassé.");
-  if (diagnostic === UNREADABLE_DIAGNOSTIC) throw new CommandError(OUTDATED);
-  if (code === 1) {
-    if (diagnostic?.code === "version-mismatch") throw new CommandError(OUTDATED);
-    if (diagnostic?.code === "internal") throw new CommandError("Forge a rencontré une erreur interne.");
-    if (typeof refusal === "string") throw new CommandError(refusal);
-    if (diagnostic && diagnostic.code !== "failed" && diagnostic.code !== "usage") throw new CommandError(REFUSED);
-    throw refusal(reason);
-  }
-  if (code !== 0) {
-    if (code === 2 && readError && (!diagnostic || diagnostic.code === "unreachable")) throw readError(reason);
-    throw new CommandError(UNREACHABLE);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
-  } catch {
-    throw new CommandError(OUTDATED);
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new CommandError(OUTDATED);
-  return value as Record<string, unknown>;
-}
-
 /** The same alias names the forge host and its local cache directory. */
 export function isHostAlias(value: unknown): value is string {
   return typeof value === "string" && validHostName(value);
 }
 
-export async function projects(bin: string, names: Map<string, string>): Promise<Project[]> {
-  // forge probes hosts in sequence, up to 20 seconds each. Allow two slow hosts plus overhead.
-  const { hosts } = await read({ bin }, ["team", "summary"], INVENTORY_TIMEOUT_MS, "forge n’a pas pu lire la liste des hôtes installés.");
-  if (!Array.isArray(hosts)) throw new CommandError(OUTDATED);
-  return hosts.map((row) => {
-    if (!isHostAlias(row?.host) || (row.error !== null && typeof row.error !== "string")) throw new CommandError(OUTDATED);
-    return { host: row.host, name: names.get(row.host) ?? row.host, reachable: true, error: row.error ?? undefined };
-  });
+/** The hosts of this checkout (hosts.json), each read by `status`, all at once (§4 of the design). */
+export async function projects(names: Map<string, string>): Promise<Project[]> {
+  const hosts = loadHosts().map((h) => h.name);
+  return Promise.all(hosts.map(async (host) => {
+    try {
+      await call(host, "status", {});
+      return { host, name: names.get(host) ?? host, reachable: true };
+    } catch (error) {
+      // A host that does not answer stays selectable: its reason goes with it.
+      return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message };
+    }
+  }));
 }
 
-async function versioned(forge: Forge, args: string[], timeout = READ_TIMEOUT_MS): Promise<Record<string, unknown>> {
-  const value = await read(forge, args, timeout);
-  if (value.version !== 1) throw new CommandError(OUTDATED);
-  return value;
+export async function tickets(forge: Forge): Promise<{ tickets: TicketLine[]; problems: string[] }> {
+  const { data } = await call(forge.host, "tickets.list", {});
+  const { tickets, problems } = data as unknown as { tickets: TicketLine[]; problems: string[] };
+  return { tickets, problems: problems.filter((text) => text.trim()).map((text) => `${forge.host}: ${text}`) };
 }
 
-export async function pilotMessages(forge: Forge & { host: string }): Promise<Results["pilot.messages"]> {
-  const legacy = new CommandError("Cette version de forge permet de suivre le Pilote dans son terminal.", PILOT_MESSAGES_UNAVAILABLE);
-  const raw = await read(forge, ["pilot", "messages", "--typed-only", "--checked-send"], READ_TIMEOUT_MS, stderr =>
-    (lacksPilotMessages(stderr) || lacksPilotMessages(stderr.trimEnd().split("\n").at(-1) ?? "")) ? legacy : new CommandError(REFUSED), stderr =>
-    pilotDiagnosticCode(stderr) === PILOT_SESSION_UNVERIFIED
-      ? new CommandError("Forge n’a pas pu vérifier la conversation du Pilote. Consultez son terminal.", PILOT_SESSION_UNVERIFIED)
-      : new CommandError(UNREACHABLE));
-  if (legacyPilotConversation(raw)) throw legacy;
-  const reply = pilotConversation(raw);
+export async function ticket(forge: Forge, id: string): Promise<TicketWhole> {
+  const whole = (await call(forge.host, "ticket.read", { id })).data as unknown as TicketWhole;
+  if (!whole.ticket || !Array.isArray(whole.subtasks) || !Array.isArray(whole.requests) || !Array.isArray(whole.comments) || !whole.mission) throw new CommandError(OUTDATED);
+  if (!whole.requests.every(r => r && typeof r.id === "string" && (r.answer === null || typeof r.answer === "string"))) throw new CommandError(OUTDATED);
+  if (whole.ticket.id !== id) throw new CommandError("Le ticket reçu ne correspond pas au ticket demandé.");
+  if (!whole.subtasks.every((s) => SUBTASK_STATUSES.includes(s.status) && (s.kind === "implementation" || s.kind === "fix"))) throw new CommandError(OUTDATED);
+  if (!Array.isArray(whole.qa)) delete whole.qa;
+  return whole;
+}
+
+/** The containers and their sessions. */
+export async function members(forge: Forge): Promise<Member[]> {
+  const { data } = await call(forge.host, "status", {});
+  return data.members as unknown as Member[];
+}
+
+export async function pilotMessages(forge: Forge): Promise<Results["pilot.messages"]> {
+  const { data } = await call(forge.host, "pilot.messages", {}, { pilot: true });
+  const reply = pilotConversation({ version: 1, ...data });
   if (!reply) throw new CommandError(OUTDATED);
-  const { version, ...conversation } = reply;
+  const { version: _v, ...conversation } = reply;
   return { host: forge.host, ...conversation };
+}
+
+export async function sendPilot(forge: Forge, text: string, conversation?: string): Promise<Warning[]> {
+  if (typeof text !== "string") throw new CommandError(SEND_REFUSED.pilot_message_empty!, "pilot_message_empty");
+  if (conversation !== undefined && !isConversationId(conversation)) {
+    throw new CommandError(SEND_REFUSED.pilot_conversation_invalid!, "pilot_conversation_invalid");
+  }
+  return (await call(forge.host, "pilot.send", { text, ...(conversation === undefined ? {} : { conversation }) }, { pilot: true })).warnings;
+}
+
+type GestureVerb = Extract<VerbName, `ticket.${string}` | "request.answer">;
+
+/**
+ * A gesture of the screen. A gesture leaves only what is left of its own budget to start a
+ * stopped Pilot: when its answer says `pilot-not-told`, the engine starts the Pilot with
+ * pilot.start (180 s), then sends the same gesture once more, which answers `already` and,
+ * the Pilot now running, wakes it. A refusal is never read as "already applied": a refused
+ * replay, or a failed start, leaves the gesture's success with its warning.
+ */
+export async function gesture<V extends GestureVerb>(forge: Forge, verb: V, params: Params<V>): Promise<Called<V>> {
+  const first = await call(forge.host, verb, params);
+  if (!first.warnings.some((w) => w.code === "pilot-not-told")) return first;
+  try {
+    await call(forge.host, "pilot.start", {}, { pilot: true });
+    const again = await call(forge.host, verb, params);
+    return { data: first.data, warnings: [...first.warnings.filter((w) => w.code !== "pilot-not-told"), ...again.warnings] };
+  } catch {
+    return first;
+  }
+}
+
+/**
+ * An answer: a developer's request by its text, a Pilot's question with the revision the
+ * screen saw, by its text or by accepting its proposal. "unknown": the host could not say
+ * whether it was stored; the caller reads the ticket back.
+ */
+export async function answer(
+  forge: Forge, id: string, n: string, how: { text: string; revision?: number } | { accept: true; revision: number },
+): Promise<{ receipt: "accepted" | "unknown"; warnings: Warning[] }> {
+  try {
+    const { warnings } = await gesture(forge, "request.answer", { id, request: Number(n), ...how });
+    return { receipt: "accepted", warnings };
+  } catch (error) {
+    if (error instanceof CommandError && error.code === "outcome_unknown") return { receipt: "unknown", warnings: [] };
+    throw error;
+  }
+}
+
+/** Opening a ticket with the Pilot (the SSH agent forwarded, as forge pilot <ticket>). */
+export async function openPilot(forge: Forge, id: string, fresh: boolean): Promise<Warning[]> {
+  return (await call(forge.host, "pilot.open", { id, ...(fresh ? { fresh } : {}) }, { pilot: true })).warnings;
+}
+
+/** The Pilot's session anew, on no ticket, with its setting. */
+export async function restartPilot(forge: Forge): Promise<Warning[]> {
+  return (await call(forge.host, "pilot.start", { fresh: true }, { pilot: true })).warnings;
 }
 
 function briefFolder(folder: string): string {
@@ -236,21 +162,20 @@ function briefName(name: unknown): string {
   return name;
 }
 
-export async function pushBriefs(forge: Forge & { host: string }, folder: string, name?: string): Promise<Results["briefs.push"]> {
+// `forge briefs push` stays a command of the console's forge: its archive is not a request
+// of the protocol. Its exit code and its diagnostic lines are read as before.
+export async function pushBriefs(forge: Forge, folder: string, name?: string): Promise<Results["briefs.push"]> {
   const dir = briefFolder(folder);
   const set = briefName(name === undefined ? basename(dir).toLowerCase() : name);
-  const args = ["briefs", "push", dir, ...(name === undefined ? [] : ["--name", set])];
-  const deadline = performance.now() + BRIEF_PUSH_TIMEOUT_MS;
-  const result = await run(forge, args, undefined, BRIEF_PUSH_TIMEOUT_MS);
+  const argv = [forge.bin, "briefs", "push", dir, ...(name === undefined ? [] : ["--name", set]), "--host", forge.host];
+  const result = await createContext().exec(argv, { timeoutMs: BRIEF_PUSH_TIMEOUT_MS });
   if (result.code !== 0 || result.timedOut) {
     const unknown = new CommandError("Forge n’a pas confirmé le dépôt. Vérifiez le jeu de briefs avant de réessayer.", "outcome_unknown");
     if (!result.timedOut && result.code === 127) throw new CommandError(UNREACHABLE);
     if (result.timedOut || result.code !== 1) throw unknown;
-    if (result.diagnostic && result.diagnostic.code !== "failed") throw unknown;
-    const reason = result.reason.split("\n").filter(line => !line.startsWith("pilot_notice_unconfirmed:")).join("\n").trimStart().replace(/^Error: /, "");
+    const reason = result.stderr.split("\n").filter(line => !line.startsWith("pilot_notice_unconfirmed:")).join("\n").trimStart().replace(/^Error: /, "");
     if (!result.stdout && reason.startsWith("brief_push_refused:")) throw new CommandError(REFUSED);
-    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
-    try { await listBriefs(forge, set, Math.min(READ_TIMEOUT_MS, remaining)); } catch { throw unknown; }
+    try { await listBriefs(forge, set); } catch { throw unknown; }
     // A previous deposit may have left a readable set under this name. Only the
     // post-acknowledgement receipt diagnostic establishes this push reached the host.
     if (!reason.startsWith("brief_receipt_failed:")) throw unknown;
@@ -259,38 +184,16 @@ export async function pushBriefs(forge: Forge & { host: string }, folder: string
   return { host: forge.host, set, ...(missed ? { pilotNotified: false as const } : {}) };
 }
 
-export async function listBriefs(forge: Forge & { host: string }, set?: string, timeout = READ_TIMEOUT_MS): Promise<Results["briefs.list"]> {
+export async function listBriefs(forge: Forge, set?: string): Promise<Results["briefs.list"]> {
   if (set === undefined) throw new CommandError("Pour voir les fichiers, indiquez le nom du jeu. Retrouvez les jeux dans le terminal avec « forge briefs --host <hôte> ».", "brief_inventory_unavailable");
-  const reply = await versioned(forge, ["briefs", "show", briefName(set)], timeout);
+  const { data } = await call(forge.host, "brief.read", { path: briefName(set) });
+  const reply = data as { set?: unknown; files?: unknown };
   if (reply.set !== set || !Array.isArray(reply.files)) throw new CommandError(OUTDATED);
-  const files = reply.files.map(file => {
+  const files = reply.files.map((file) => {
     if (!isBriefPath(file?.path) || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.text !== "boolean") throw new CommandError(OUTDATED);
-    return { path: file.path, bytes: file.bytes, text: file.text };
+    return { path: file.path as string, bytes: file.bytes as number, text: file.text as boolean };
   });
   return { host: forge.host, set, files };
-}
-
-export async function tickets(forge: Forge & { host: string }): Promise<{ tickets: TicketLine[]; problems: string[] }> {
-  const { tickets, problems } = await versioned(forge, ["tickets"]);
-  if (!Array.isArray(tickets) || !Array.isArray(problems) || !problems.every((p) => typeof p === "string")) throw new CommandError(OUTDATED);
-  return { tickets, problems: problems.filter((text) => text.trim()).map((text) => `${forge.host}: ${text}`) };
-}
-
-export async function ticket(forge: Forge, id: string): Promise<TicketWhole> {
-  const whole = await versioned(forge, ["ticket", id]) as unknown as TicketWhole;
-  if (!whole.ticket || !Array.isArray(whole.subtasks) || !Array.isArray(whole.requests) || !Array.isArray(whole.comments) || !whole.mission) throw new CommandError(OUTDATED);
-  if (!whole.requests.every(r => r && typeof r.id === "string" && (r.answer === null || typeof r.answer === "string"))) throw new CommandError(OUTDATED);
-  if (whole.ticket.id !== id) throw new CommandError("Le ticket reçu ne correspond pas au ticket demandé.");
-  if (!whole.subtasks.every((s) => SUBTASK_STATUSES.includes(s.status) && (s.kind === "implementation" || s.kind === "fix"))) throw new CommandError(OUTDATED);
-  if (!Array.isArray(whole.qa)) delete whole.qa;
-  return whole;
-}
-
-/** The containers and their sessions. `forge team status --json` carries no version. */
-export async function members(forge: Forge): Promise<Member[]> {
-  const { members } = await read(forge, ["team", "status", "--quick"]);
-  if (!Array.isArray(members)) throw new CommandError(OUTDATED);
-  return members as Member[];
 }
 
 const TOOLS = ["claude", "codex", "opencode"];
@@ -301,7 +204,7 @@ const isProfile = (p: unknown): p is AgentProfile => typeof p === "object" && p 
   && ((p as AgentProfile).model === null || (typeof (p as AgentProfile).model === "string" && MODEL_NAME.test((p as AgentProfile).model!)))
   && ((p as AgentProfile).effort === null || EFFORTS.includes((p as AgentProfile).effort!));
 
-/** `forge agents … --json`, checked: an answer of another shape is an older forge. */
+/** The agents' settings, checked: an answer of another shape is an older forge. */
 function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
   const settings = value.settings as { roles?: Record<string, unknown>; tickets?: Record<string, Record<string, unknown>> } | undefined;
   const credentials = value.credentials as Record<string, unknown> | undefined;
@@ -340,29 +243,20 @@ function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
   return view;
 }
 
-const AGENTS_REFUSED = (stderr: string) => {
-  const last = stderr.trimEnd().split("\n").at(-1)?.replace(/^(?:Error: )+/, "") ?? "";
-  // An older forge on this machine knows no `agents` command.
-  if (last.includes("unknown command 'agents'")) return new CommandError("Mettez forge à jour sur ce poste et sur l’hôte pour régler les agents.");
-  return new CommandError(last ? `Forge a refusé : ${last}` : REFUSED);
-};
-
-/** The settings, what runs and the models on offer (`forge agents models`: up to 20 s for Codex's and OpenCode's lists);
- * without the models, `forge agents`: the settings alone, at once. */
-export async function readAgents(forge: Forge & { host: string }, models = true): Promise<AgentsView> {
-  return agentsOf(forge.host, await versionedOr(forge, models ? ["agents", "models"] : ["agents"], AGENTS_REFUSED));
+/** The settings, what runs and, with `models`, the models on offer (up to 20 s for Codex's and OpenCode's lists). */
+export async function readAgents(forge: Forge, models = true): Promise<AgentsView> {
+  return agentsOf(forge.host, (await call(forge.host, "agents.read", models ? { models } : {})).data as Record<string, unknown>);
 }
 
-export async function setAgents(forge: Forge & { host: string }, target: string, profile: AgentProfile | null): Promise<AgentsView> {
+export async function setAgents(forge: Forge, target: string, profile: AgentProfile | null): Promise<AgentsView> {
   if (!/^(pilot|dev|qa|[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}(\/(dev|qa))?)$/.test(target)) throw new CommandError("Cible inconnue.");
   if (profile !== null && !isProfile(profile)) throw new CommandError("Réglage invalide.");
-  const args = profile === null ? ["agents", "unset", target]
-    : ["agents", "set", target, profile.agent, ...(profile.model ? ["--model", profile.model] : []), ...(profile.effort ? ["--effort", profile.effort] : [])];
-  return agentsOf(forge.host, await versionedOr(forge, args, AGENTS_REFUSED));
-}
-
-async function versionedOr(forge: Forge, args: string[], refusal: (stderr: string) => CommandError): Promise<Record<string, unknown>> {
-  const value = await read(forge, args, READ_TIMEOUT_MS, refusal);
-  if (value.version !== 1) throw new CommandError(OUTDATED);
-  return value;
+  try {
+    return agentsOf(forge.host, (await call(forge.host, "agents.write", { target, profile })).data as Record<string, unknown>);
+  } catch (error) {
+    // A refused setting keeps the host's reason (a model name, an effort), as the Agents page always showed it.
+    const code = protocolCode(error), said = hostMessage(error);
+    if ((code === "usage" || code === "refused") && said) throw new CommandError(`Forge a refusé : ${said}`);
+    throw error;
+  }
 }

@@ -104,12 +104,19 @@ export function parseSettings(v: unknown, where: string): AgentSettings {
   return s;
 }
 
+// Le fichier des réglages illisible (le protocole le code agent-settings).
+export class AgentSettingsUnreadable extends ForgeError {}
+
 // Absent : les réglages par défaut (Claude Code partout).
 export function readAgentSettings(path = agentSettingsPath()): AgentSettings {
   if (!existsSync(path)) return defaultSettings();
   let v: unknown;
-  try { v = JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new ForgeError(`${path}: invalid JSON: ${(e as Error).message}`); }
-  return parseSettings(v, path);
+  try { v = JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new AgentSettingsUnreadable(`${path}: invalid JSON: ${(e as Error).message}`); }
+  try {
+    return parseSettings(v, path);
+  } catch (e) {
+    throw e instanceof ForgeError ? new AgentSettingsUnreadable(e.message) : e;
+  }
 }
 
 // Un temporaire renommé : un lecteur ne voit jamais un fichier à moitié écrit.

@@ -7,6 +7,7 @@ import { actionsOf } from "./actions.ts";
 import { readBrief, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
 import { gesture } from "./gestures.ts";
 import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
+import { readAgents, writeAgents } from "./agents.ts";
 
 // Ce que rend hello : ni projet ni état, seulement ce que ce forge sait de lui-même.
 export const helloData = (commit: string | null) => ({ protocol: PROTOCOL as 1, commit, verbs: Object.keys(VERBS) });
@@ -41,4 +42,7 @@ export const HANDLERS: Handlers = {
   "pilot.send": (ctx, _p, params, _by, deadline) => pilotSend(ctx, params, expiresAt(deadline)),
   "pilot.start": (ctx, p, params, _by, deadline) => pilotStart(ctx, p, params, expiresAt(deadline)),
   "pilot.open": (ctx, p, params, _by, deadline) => pilotOpen(ctx, p, params, expiresAt(deadline)),
+  // Les réglages des agents.
+  "agents.read": (ctx, _p, params) => readAgents(ctx, params),
+  "agents.write": (ctx, _p, params) => writeAgents(ctx, params),
 };

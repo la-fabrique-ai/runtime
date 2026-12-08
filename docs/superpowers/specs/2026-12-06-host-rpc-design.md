@@ -431,6 +431,13 @@ it needs its own design and the maintainer's explicit yes. Requests of v1
 therefore accept an optional `id`, echoed in the answer and ignored
 otherwise.
 
+The progress of a long action is a case it will have to serve. Today the
+screen only knows that an action is under way: while an answer waits for
+the Pilot to start (`pilot-not-told`, then `pilot.start` and the gesture
+again, all inside one call of the engine), it shows « Envoi de votre
+réponse… » for the whole sequence. A live connection could tell it each
+step as it happens.
+
 ## 9. Tests
 
 Fewer than today, at one place:
