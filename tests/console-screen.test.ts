@@ -4709,6 +4709,197 @@ test("the console page's tab names the open ticket, else the list shown", () => 
   assert.equal(consoleTabLabel("request", "T-2"), "T-2");
   assert.equal(consoleTabLabel("development", ""), "DEVELOPMENT");
   assert.equal(consoleTabLabel("issues", ""), "ISSUES");
+  assert.equal(consoleTabLabel("inbox", ""), "INBOX");
+});
+
+test("Pilot opened for A from an older publication while the rail's choice of B was on its way: B's Pilot is the one mounted, under B's name", () => {
+  const h = harness();
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
+  let tree: unknown = null;
+  H.terminals = () => [{ address: "forge-a-control/t1", name: "agent", state: "live" }, { address: "forge-b-control/t1", name: "agent", state: "live" }];
+  H.layout = () => tree;
+  H.run = (action: string, payload: any) => { if (action === "layout.set") tree = payload.layout; return null; };
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h, "page");
+  h.act(page, () => h.draw(page)); // A is published
+  const rail = h.view({ part: "rail" }) as any;
+  h.act(rail, () => h.click(rail, "server-forge-b")); // on its way to the page
+  const tabs = h.view({ part: "tabs" }) as any;
+  h.act(tabs, () => tabs.openPilot("forge-a-control/t1", "Pilot · A")); // the PILOT tab, from what was published
+  assert.equal(pilotInLayout(tree), "forge-a-control/t1");
+  h.act(page, () => page.takeCommand(h.cx));
+  assert.deepEqual([page.project, pilotInLayout(tree), (h.store.get("console.state") as any).pilotHost, h.store.get("console.tab")], ["forge-b", "forge-b-control/t1", "forge-b", "pilot"]);
+  // Stable afterwards: nothing brings A's back.
+  h.act(page, () => { h.draw(page); page.leavePilot(); });
+  assert.equal(pilotInLayout(tree), "forge-b-control/t1");
+});
+
+test("a ticket opened without an alias leaves the page once the hosts are known by theirs: nothing is written to another project's ticket of the same key", async () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = h.view({}) as any;
+  page.open("T-8", h.cx); // an engine without projects
+  assert.deepEqual([page.page, page.requestedHost], ["request", undefined]);
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-b", name: "B", reachable: true }] } : new Promise(() => {});
+  page.loadProjects(h.cx);
+  await flush();
+  assert.equal(page.page, "issues");
+  // An old line of a mission of a server that left, after « Pilote »: refused, and said so to the queue.
+  page.freshHosts = ["forge-b"];
+  page.refused = false;
+  page.carryOut({ kind: "open", key: "T-2", host: "forge-a" }, h.cx);
+  assert.deepEqual([page.refused, page.page], [true, "issues"]);
+  // One mission's page read while its list is not: the list stays unknown, never an empty one.
+  page.listsOf("forge-b").missions = null;
+  page.staged({ issueKey: "T-9", host: "forge-b", title: "Neuf", stage: "develop" }, 1);
+  assert.equal(page.listsOf("forge-b").missions, null);
+});
+
+test("a ticket without an alias is left as soon as aliases are usable, saved ones included; a ticket's Pilot never stays under another project's name", async () => {
+  const h = harness();
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
+  let tree: unknown = null;
+  H.terminals = () => [{ address: "forge-a-control/t1", name: "agent", state: "live" }, { address: "forge-b-control/t1", name: "agent", state: "live" }];
+  H.layout = () => tree;
+  H.run = (action: string, payload: any) => { if (action === "layout.set") tree = payload.layout; return null; };
+  h.state.engine = () => new Promise(() => {});
+  const old = h.view({}) as any;
+  old.open("T-8", h.cx);
+  // The discovery fails and the engine serves the aliases it saved: enough to leave the implicit ticket.
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-b", name: "B", reachable: true }], stale: true } : new Promise(() => {});
+  old.loadProjects(h.cx);
+  await flush();
+  assert.deepEqual([old.projectsStale, old.page], [true, "issues"]);
+  // A's terminal mounted under B (the button of A's ticket, clicked after B was chosen): B's takes its place, in terminal mode too.
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h, "page");
+  page.project = "forge-b";
+  h.act(page, () => { page.openPilot("forge-a-control/t1", "Pilot · A"); page.leavePilot(); });
+  assert.equal(pilotInLayout(tree), "forge-b-control/t1");
+  // B's Pilot is not seen and the terminal mounted is A's: the console's page comes back rather than A's terminal under B.
+  H.terminals = () => [{ address: "forge-a-control/t1", name: "agent", state: "live" }];
+  h.act(page, () => { page.openPilot("forge-a-control/t1", "Pilot · A"); page.leavePilot(); });
+  assert.equal(h.store.get("console.tab"), "console");
+  // Unfolding the project of the ticket on screen keeps that ticket.
+  page.open("T-9", h.cx, "forge-b");
+  page.opened = [];
+  page.carryOut({ kind: "project", host: "forge-b", fold: true }, h.cx);
+  assert.deepEqual([page.page, page.requested], ["request", "T-9"]);
+});
+
+test("A's terminal, alone connected and in terminal mode, does not stay under B once A left; Close names the host the ticket was read from", async () => {
+  const h = harness();
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
+  let tree: unknown = null;
+  H.terminals = () => [{ address: "forge-a-control/t1", name: "agent", state: "live" }]; // B has no terminal
+  H.layout = () => tree;
+  H.run = (action: string, payload: any) => { if (action === "layout.set") tree = payload.layout; return null; };
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h, "page");
+  h.store.set("console.pilotModes", { "forge-a": "terminal" });
+  h.act(page, () => page.carryOut({ kind: "pilot" }, h.cx));
+  assert.deepEqual([pilotInLayout(tree), h.store.get("console.tab")], ["forge-a-control/t1", "pilot"]);
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-b", name: "B", reachable: true }] } : new Promise(() => {});
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  assert.deepEqual([page.hostOnScreen(), h.store.get("console.tab")], ["forge-b", "console"]);
+  // Close from a page opened without an alias whose detail said A: the cancel names A, never left to the engine's choice.
+  const sent: any[] = [];
+  const old = h.view({}) as any;
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  old.open("T-8", h.cx);
+  old.detail = { issueKey: "T-8", host: "forge-a" };
+  old.closing = { key: "T-8", host: "forge-a", phase: "confirm" }; // what the first click keeps: the detail's host
+  old.closeTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, [{ issueKey: "T-8", host: "forge-a" }]);
+});
+
+test("Close stays with the project of its first click: void when a later reading names another, refused without any host unless the engine has no inventory", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-8", h.cx);
+  view.detail = { issueKey: "T-8", host: "forge-a" };
+  view.closing = { key: "T-8", host: "forge-a", phase: "confirm" }; // the first click, on A
+  view.detail = { issueKey: "T-8", host: "forge-b" }; // a reading without an alias brought B's meanwhile
+  view.closeTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual([sent, view.closing], [[], null]);
+  // No host known and the inventory merely failed (not an engine without one): nothing is sent.
+  view.detail = null; view.issue = null;
+  view.projects = null; view.projectsError = "timeout";
+  view.closing = { key: "T-8", host: undefined, phase: "confirm" };
+  view.closeTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
+});
+
+test("no gesture on a ticket whose readings name two projects, whose project is unknown by alias, or without a host after an empty inventory", async () => {
+  const h = harness();
+  const view = h.view({}) as any;
+  view.open("T-8", h.cx);
+  view.issue = { issueKey: "T-8", host: "forge-a" };
+  view.detail = { issueKey: "T-8", host: "forge-b" };
+  assert.equal(view.ticketProject(), false); // a new attempt is refused as long as they disagree
+  view.detail = { issueKey: "T-8", host: "forge-a" };
+  assert.equal(view.ticketProject(), "forge-a");
+  view.projects = [{ host: "forge-b", name: "B", reachable: true }]; // an inventory from the cache, B alone
+  assert.equal(view.ticketProject(), false);
+  view.issue = null; view.detail = null; view.firstHost = undefined; // a ticket no reading ever named a project for
+  view.projects = []; view.projectsError = "";
+  assert.equal(view.ticketProject(), false); // an engine with an inventory, empty: never a cancel without a host
+  view.projects = null; view.projectsError = "timeout";
+  assert.equal(view.ticketProject(), false);
+  view.projectsError = "Action inconnue.";
+  assert.equal(view.ticketProject(), undefined); // the older engine keeps its Close
+});
+
+test("the first project named for an open ticket stays: a later reading of another one voids Close and the Pilot buttons already drawn", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-2", h.cx);
+  view.issue = { issueKey: "T-2" }; // an older ticket, without an alias
+  view.detail = { issueKey: "T-2", host: "forge-a" };
+  const drawn = view.ticketProject();
+  assert.equal(drawn, "forge-a");
+  assert.equal(view.stillOn("T-2", drawn), true);
+  view.detail = { issueKey: "T-2", host: "forge-b" }; // the periodic reading brought B's ticket of the same key
+  assert.equal(view.ticketProject(), false);
+  assert.equal(view.stillOn("T-2", drawn), false);
+  view.closing = { key: "T-2", host: "forge-b", phase: "confirm" };
+  view.closeTicket("T-2", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
+  // Back on a list: a button drawn for the ticket no longer acts, whatever was read since.
+  view.detail = { issueKey: "T-2", host: "forge-a" };
+  view.page = "issues";
+  assert.equal(view.stillOn("T-2", drawn), false);
+  // Opening the ticket again starts from its new readings.
+  view.page = "request";
+  view.open("T-2", h.cx);
+  view.detail = { issueKey: "T-2", host: "forge-b" };
+  assert.equal(view.ticketProject(), "forge-b");
+});
+
+test("the first project is kept when its reading is accepted, on a tab that never asks for it: B's later reading voids Close", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.cancel") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-18", h.cx);
+  view.issue = { issueKey: "T-18" }; // an older ticket, without an alias
+  view.read({ issueKey: "T-18", host: "forge-a", stage: "request" }); // nothing drawn asks for the project meanwhile
+  view.read({ issueKey: "T-18", host: "forge-b", stage: "request" }); // the periodic reading brings B's ticket of the same key
+  assert.equal(view.firstHost, "forge-a");
+  assert.equal(view.ticketProject(), false);
+  view.closing = { key: "T-18", host: "forge-b", phase: "confirm" };
+  view.closeTicket("T-18", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
 });
 
 test("an OpenCode conversation (ses_…) is named like a UUID: the chat sends to it", () => {
