@@ -6,7 +6,7 @@
 import type { AgentEffort, AgentProfile, AgentsView } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
-import { isBriefPath, isSetName } from "../../../cli/lib/briefs.ts";
+import { isBriefPath, isSetName } from "../../../cli/lib/orchestrator/links.ts";
 import type { ProjectMemberStatus } from "../../../cli/lib/commands/team.ts";
 import { createContext } from "../../../cli/lib/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../../cli/lib/laptop/reading.ts";

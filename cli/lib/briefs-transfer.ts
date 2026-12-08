@@ -1,176 +1,24 @@
-// Un jeu de briefs entre la machine de l'humain et l'hôte (spec des briefs,
-// §6.2) : une archive tar sur l'entrée standard de SSH, jamais un chemin dans
-// une ligne de commande.
-//
-// L'archive vient du dehors : forge la lit lui-même (ustar, et les en-têtes pax
-// ou GNU d'un nom long), sans `tar` ni listing à interpréter. Chaque entrée est
-// vérifiée avant que rien ne soit déballé ; il n'écrit que des fichiers
-// ordinaires et des dossiers, jamais un lien. Le jeu nouveau est déballé dans
-// un dossier de travail du dossier des briefs, revérifié, puis remplace
-// l'ancien par des renames : le jeu est l'ancien ou le nouveau, jamais un
-// mélange, et tout échec retire le dossier de travail.
+// Un jeu de briefs reçu ou envoyé par l'hôte (spec des briefs, §6.2). L'archive
+// elle-même, des deux côtés, est dans briefs-archive.ts. Le jeu nouveau est
+// déballé dans un dossier de travail du dossier des briefs, revérifié, puis
+// remplace l'ancien par des renames : le jeu est l'ancien ou le nouveau, jamais
+// un mélange, et tout échec retire le dossier de travail.
 import { randomUUID } from "node:crypto";
-import {
-  closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { ForgeError } from "./context.ts";
-import { BRIEF_BOUNDS, isBriefPath, isSetFolder, isSetName, listSet, readPilotMarks, readStoreFile, writePilotMarks } from "./briefs.ts";
+import { isSetFolder, isSetName, readPilotMarks, readStoreFile, writePilotMarks } from "./briefs.ts";
+import { listSet, unpackArchive, writeArchive, type SentFile, type SetDiff } from "./briefs-archive.ts";
 import { createHash } from "node:crypto";
 import { recordChange } from "./briefs-changes.ts";
 
-const BLOCK = 512;
-const MIB = 1024 * 1024;
-// Un en-tête pax ou un nom GNU : quelques centaines d'octets suffisent.
-const META_MAX = 64 * 1024;
-
-export type SetDiff = { added: string[]; changed: string[]; removed: string[] };
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un
 // ticket (briefs-changes.ts), null sans.
 // Les chemins de chaque ticket se relisent dans `change.json` du changement.
 export type Received = SetDiff & { change: { number: number; tickets: string[] } | null };
-export type SentFile = { path: string; hash: string };
 
+// Le refus d'un dépôt, comme celui du lecteur d'archive (briefs-archive.ts).
 const refuse = (why: string) => new ForgeError(`the deposit is refused: ${why}`);
-
-// ------------------------------------------------------------------ lecture
-
-type Entry = { path: string; kind: "file" | "dir"; size: number; offset: number };
-
-const text = (b: Buffer, from: number, len: number): string => {
-  const end = b.indexOf(0, from);
-  return b.toString("latin1", from, end === -1 || end > from + len ? from + len : end);
-};
-const octal = (b: Buffer, from: number, len: number): number => {
-  if ((b[from]! & 0x80) !== 0) throw refuse("an entry has a binary size");
-  const s = text(b, from, len).trim();
-  if (!/^[0-7]*$/.test(s)) throw refuse("an entry's header is damaged");
-  return s === "" ? 0 : parseInt(s, 8);
-};
-const checksumOk = (h: Buffer): boolean => {
-  let sum = 0;
-  for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 32 : h[i]!;
-  return sum === octal(h, 148, 8);
-};
-// Les enregistrements pax : « <longueur> clé=valeur\n ».
-function paxPath(data: Buffer): string | null {
-  let at = 0;
-  let path: string | null = null;
-  while (at < data.length) {
-    const space = data.indexOf(0x20, at);
-    const len = Number(data.toString("latin1", at, space));
-    if (space === -1 || !Number.isSafeInteger(len) || len <= 0 || at + len > data.length) throw refuse("an entry's pax header is damaged");
-    const record = data.toString("utf8", space + 1, at + len - 1);
-    const eq = record.indexOf("=");
-    if (record.slice(0, eq) === "path") path = record.slice(eq + 1);
-    at += len;
-  }
-  return path;
-}
-
-function readAt(fd: number, length: number, position: number): Buffer {
-  const b = Buffer.alloc(length);
-  let got = 0;
-  while (got < length) {
-    const n = readSync(fd, b, got, length - got, position + got);
-    if (n === 0) throw refuse("the archive is incomplete");
-    got += n;
-  }
-  return b;
-}
-
-// Les entrées de l'archive, toutes vérifiées : chemin, genre, taille, bornes.
-function entries(fd: number, total: number): Entry[] {
-  const out: Entry[] = [];
-  const seen = new Set<string>();
-  const fileSet = new Set<string>();
-  const dirSet = new Set<string>();
-  let files = 0;
-  let bytes = 0;
-  let at = 0;
-  let longName: string | null = null;
-  for (;;) {
-    if (at + BLOCK > total) throw refuse("the archive is incomplete");
-    const h = readAt(fd, BLOCK, at);
-    at += BLOCK;
-    if (h.every((x) => x === 0)) {
-      // La fin : deux blocs nuls.
-      if (at + BLOCK > total || !readAt(fd, BLOCK, at).every((x) => x === 0)) throw refuse("the archive is incomplete");
-      return out;
-    }
-    if (!checksumOk(h)) throw refuse("an entry's header is damaged");
-    const type = String.fromCharCode(h[156]!);
-    const size = octal(h, 124, 12);
-    const padded = Math.ceil(size / BLOCK) * BLOCK;
-    if (at + padded > total) throw refuse("the archive is incomplete");
-    if (type === "x" || type === "L") {
-      if (size > META_MAX) throw refuse("an entry's header is too long");
-      const data = readAt(fd, size, at);
-      longName = type === "x" ? paxPath(data) : text(data, 0, size);
-      at += padded;
-      continue;
-    }
-    const prefix = text(h, 345, 155);
-    const name = longName ?? (prefix === "" ? text(h, 0, 100) : `${prefix}/${text(h, 0, 100)}`);
-    longName = null;
-    const isDir = type === "5";
-    const path = isDir ? name.replace(/\/+$/, "") : name;
-    if (type !== "0" && type !== "\0" && !isDir) throw refuse(`${name} is not a regular file or a folder`);
-    if (!isBriefPath(path)) throw refuse(`${name} is not a path of a brief set`);
-    if (seen.has(path)) throw refuse(`${path} is in the archive twice`);
-    seen.add(path);
-    // Un chemin est un fichier ou un dossier, jamais les deux.
-    const parents = path.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
-    const asFile = [...parents].find((q) => fileSet.has(q));
-    if (asFile !== undefined) throw refuse(`${asFile} is both a file and a folder`);
-    if (!isDir && dirSet.has(path)) throw refuse(`${path} is both a file and a folder`);
-    for (const q of parents) dirSet.add(q);
-    if (isDir) dirSet.add(path);
-    else fileSet.add(path);
-    if (!isDir) {
-      if (size > BRIEF_BOUNDS.fileBytes) throw refuse(`${path} is larger than ${BRIEF_BOUNDS.fileBytes / MIB} MiB`);
-      files += 1;
-      bytes += size;
-      if (files > BRIEF_BOUNDS.files) throw refuse(`the set has more than ${BRIEF_BOUNDS.files} files`);
-      if (bytes > BRIEF_BOUNDS.setBytes) throw refuse(`the set is larger than ${BRIEF_BOUNDS.setBytes / MIB} MiB`);
-    }
-    out.push({ path, kind: isDir ? "dir" : "file", size, offset: at });
-    at += padded;
-  }
-}
-
-// Déballe les entrées vérifiées dans `dest` : des dossiers 0755, des fichiers
-// 0644 créés en exclusif (O_EXCL ne suit aucun lien). L'hôte est le seul à
-// écrire dans le dossier des briefs ; le contrôle le lit.
-function unpack(fd: number, list: Entry[], dest: string): void {
-  for (const e of list) {
-    const target = join(dest, e.path);
-    if (e.kind === "dir") {
-      mkdirSync(target, { recursive: true, mode: 0o755 });
-      continue;
-    }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
-    const out = openSync(target, "wx", 0o644);
-    try {
-      for (let done = 0; done < e.size;) {
-        const chunk = readAt(fd, Math.min(MIB, e.size - done), e.offset + done);
-        writeSync(out, chunk);
-        done += chunk.length;
-      }
-    } finally {
-      closeSync(out);
-    }
-  }
-}
-
-// Le dossier déballé ne tient que des fichiers ordinaires et des dossiers.
-function walkCheck(dir: string): void {
-  for (const name of readdirSync(dir)) {
-    const st = lstatSync(join(dir, name));
-    if (st.isDirectory()) walkCheck(join(dir, name));
-    else if (!st.isFile()) throw refuse(`${name} is not a regular file or a folder`);
-  }
-}
 
 // Les restes d'un dépôt interrompu (une connexion coupée, un processus tué),
 // d'au moins une heure : un dépôt ou un envoi en cours en même temps garde son
@@ -211,12 +59,8 @@ export function receiveSet(store: string, set: string, archive: string): Receive
   dropLeftovers(store, archive);
   restoreAside(store, set);
   const staging = join(store, `.staging-${set}-${randomUUID()}`);
-  const fd = openSync(archive, "r");
   try {
-    const list = entries(fd, statSync(archive).size);
-    mkdirSync(staging, { mode: 0o755 });
-    unpack(fd, list, staging);
-    walkCheck(staging);
+    unpackArchive(archive, staging);
     const current = join(store, set);
     // Un jeu remplacé par un lien n'est ni lu ni remplacé.
     if (lstatSync(current, { throwIfNoEntry: false }) !== undefined && !isSetFolder(store, set)) {
@@ -246,59 +90,7 @@ export function receiveSet(store: string, set: string, archive: string): Receive
     }
     return { ...d, change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) } };
   } finally {
-    closeSync(fd);
     rmSync(staging, { recursive: true, force: true });
-  }
-}
-
-// ------------------------------------------------------------------ écriture
-
-function header(name: string, type: string, size: number): Buffer {
-  const h = Buffer.alloc(BLOCK);
-  const put = (s: string, from: number, len: number) => h.write(s, from, len, "latin1");
-  put(name, 0, 100);
-  put(type === "5" ? "0000755\0" : "0000644\0", 100, 8);
-  put("0000000\0", 108, 8);
-  put("0000000\0", 116, 8);
-  put(`${size.toString(8).padStart(11, "0")}\0`, 124, 12);
-  put("00000000000\0", 136, 12);
-  put("        ", 148, 8);
-  put(type, 156, 1);
-  put("ustar\0", 257, 6);
-  put("00", 263, 2);
-  let sum = 0;
-  for (const x of h) sum += x;
-  put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
-  return h;
-}
-// Un enregistrement pax dont la longueur se compte elle-même.
-function paxRecord(key: string, value: string): Buffer {
-  const body = ` ${key}=${value}\n`;
-  let len = Buffer.byteLength(body) + 1;
-  while (String(len).length + Buffer.byteLength(body) !== len) len = String(len).length + Buffer.byteLength(body);
-  return Buffer.from(`${len}${body}`, "utf8");
-}
-const pad = (n: number) => Buffer.alloc((BLOCK - (n % BLOCK)) % BLOCK);
-
-// Une archive des fichiers `paths` de `root` (des chemins de brief), dans `out`.
-// `read` : comment lire un fichier (l'hôte lit son dossier des briefs sans suivre de lien).
-export function writeArchive(out: string, root: string, paths: string[], read: (path: string) => Buffer = (p) => readFileSync(join(root, p))): void {
-  const fd = openSync(out, "w", 0o600);
-  try {
-    for (const path of paths) {
-      if (!isBriefPath(path)) throw new ForgeError(`${path} is not a path of a brief set`);
-      const data = read(path);
-      if (Buffer.byteLength(path) > 100) {
-        const pax = paxRecord("path", path);
-        writeSync(fd, header("pax", "x", pax.length));
-        writeSync(fd, Buffer.concat([pax, pad(pax.length)]));
-      }
-      writeSync(fd, header(path.slice(0, 100), "0", data.length));
-      writeSync(fd, Buffer.concat([data, pad(data.length)]));
-    }
-    writeSync(fd, Buffer.alloc(BLOCK * 2));
-  } finally {
-    closeSync(fd);
   }
 }
 

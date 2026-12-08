@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { receiveSet, writeArchive } from "../cli/lib/briefs-transfer.ts";
+import { receiveSet } from "../cli/lib/briefs-transfer.ts";
+import { writeArchive } from "../cli/lib/briefs-archive.ts";
 import { hashBrief, readLinks, writeLinks } from "../cli/lib/orchestrator/links.ts";
 
 let root: string;

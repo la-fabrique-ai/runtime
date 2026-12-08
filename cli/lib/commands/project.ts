@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { isSetName } from "../briefs.ts";
+import { isSetName } from "../orchestrator/links.ts";
 import { SIZE } from "../config-fields.ts";
 import { printable, printableText } from "../printable.ts";
 import { REPO_NAME } from "../project-config.ts";

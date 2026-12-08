@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseConfig } from "../cli/lib/config.ts";
-import { briefsDir, hashFile, isBriefPath, isSetName, listSet, readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
+import { briefsDir, isBriefPath, isSetName, readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
+import { hashFile, listSet } from "../cli/lib/briefs-archive.ts";
 
 let home: string;
 beforeEach(() => {

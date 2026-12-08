@@ -5,9 +5,8 @@
 // À côté des jeux, forge garde ce qui est à lui sous `.forge/` (les liens des
 // tickets, les changements, plans b et c, et `.forge/pilot/<jeu>.json` : les
 // fichiers que le Pilote a écrits et que l'humain n'a pas encore rapportés).
-import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync,
+  chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync,
 } from "node:fs";
 import { join, sep } from "node:path";
 import { briefFile } from "./orchestrator/links.ts";
@@ -16,8 +15,6 @@ import { hostPath, realPath, within } from "./host-paths.ts";
 import { mirrorsDir, workspacesDir } from "./paths.ts";
 import type { ProjectConfig } from "./project-config.ts";
 
-// Les bornes d'un jeu, refusées au dépôt.
-export const BRIEF_BOUNDS = { files: 5000, fileBytes: 26_214_400, setBytes: 209_715_200, pathBytes: 400 };
 
 // Les règles d'un jeu et d'un chemin, et les marques du Pilote : écrites dans
 // le dossier de l'orchestrateur, qui n'importe rien d'autre.
@@ -43,34 +40,6 @@ export function briefsDir(p: ProjectConfig): string {
   return dir;
 }
 
-export function hashFile(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}
-
-// Les fichiers d'un jeu, par chemin : jamais un lien (ni suivi ni listé),
-// jamais `.forge`.
-export function listSet(store: string, set: string): { path: string; bytes: number; hash: string }[] {
-  const out: { path: string; bytes: number; hash: string }[] = [];
-  const walk = (dir: string, rel: string) => {
-    for (const name of readdirSync(dir)) {
-      if (rel === "" && name === ".forge") continue;
-      const abs = join(dir, name);
-      const path = rel === "" ? name : `${rel}/${name}`;
-      const st = lstatSync(abs);
-      if (st.isDirectory()) walk(abs, path);
-      else if (st.isFile()) out.push({ path, bytes: st.size, hash: hashFile(abs) });
-    }
-  };
-  walk(join(store, set), "");
-  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-}
-
-// Le contenu d'un fichier du dossier des briefs, lu par l'hôte. Le contrôle
-// peut écrire ce dossier (son montage inscriptible) : aucun lien n'y est suivi.
-// Chaque dossier du chemin est vérifié sans le suivre, le fichier est ouvert
-// avec O_NOFOLLOW, et le fichier ouvert lui-même (/proc/self/fd) doit être
-// dans le dossier des briefs : un dossier remplacé par un lien entre la
-// vérification et l'ouverture ne fait pas lire un fichier de l'hôte.
 export function readStoreFile(store: string, storePath: string): Buffer {
   const refuse = () => new ForgeError(`${storePath} is not a file of the brief store`);
   if (briefFile(store, storePath) === null) throw refuse();

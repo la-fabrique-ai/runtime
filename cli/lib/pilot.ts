@@ -19,7 +19,7 @@ import { execAsAgentArgv } from "./incus.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "./pilot-conversation.ts";
 import { hostUptimeMs } from "./pilot-deadline.ts";
 import { PILOT_SEND_REFUSALS, type PilotSendRefusal } from "./pilot-diagnostics.ts";
-import type { PilotDelivery } from "./pilot-notice.ts";
+import type { PilotDelivery } from "./pilot-diagnostics.ts";
 import { isConversationId } from "./pilot-conversation.ts";
 import { CONTROL } from "./project.ts";
 
