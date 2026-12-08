@@ -9,7 +9,7 @@ import { ForgeError } from "../context.ts";
 import { restartApiService } from "../api/access.ts";
 import { Journal, journalPath } from "../api/journal.ts";
 import { humanAssign, humanRelease, MISSION_KEY, readHeld } from "../api/missions.ts";
-import { INSTRUCTION_MAX } from "../api/protocol.ts";
+import { INSTRUCTION_MAX } from "../orchestrator/missions.ts";
 import { readBranchRecords } from "../branch-records.ts";
 import type { ForgeConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
@@ -20,7 +20,7 @@ import { execAsAgentArgv, forgeProject, incus, listInstances, type Instance } fr
 import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
 import { checkDeployKey } from "../deploy-key.ts";
 import { hostPath } from "../host-paths.ts";
-import type { HeldMission } from "../orchestrator/host.ts";
+import type { HeldMission } from "../orchestrator/missions.ts";
 import { configPath } from "../paths.ts";
 import { printableText } from "../printable.ts";
 import { noticeReceipt, PEER_COMMENT_BATCH, type PilotDelivery } from "../pilot-notice.ts";

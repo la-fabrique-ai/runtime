@@ -27,7 +27,7 @@ import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstanc
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
-} from "../orchestrator/host.ts";
+} from "../orchestrator/missions.ts";
 import { allowlistPath, forgeCommand } from "../paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
 import { cloneDir } from "../project-provision.ts";
@@ -43,7 +43,8 @@ import { isGitRef, isSubtaskId, isTicketId } from "../tickets/model.ts";
 import { validateGitRef } from "../validate.ts";
 import type { ForgeConfig } from "../config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
-import { checkText, hasSecret, INSTRUCTION_MAX, REQUEST_MAX } from "./protocol.ts";
+import { checkText, hasSecret, REQUEST_MAX } from "./protocol.ts";
+import { INSTRUCTION_MAX } from "../orchestrator/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };

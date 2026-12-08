@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { dirname, join } from "node:path";
 import { ForgeError } from "../context.ts";
 import { apiDataDir } from "../paths.ts";
-import type { HeldMission, QaReport } from "../orchestrator/host.ts";
+import type { HeldMission, QaReport } from "../orchestrator/missions.ts";
 import type { MissionVerb } from "./missions.ts";
 
 // Les verbes de mission (api/missions.ts). Un journal tenu avant le modèle à

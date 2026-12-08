@@ -4,7 +4,8 @@ import { createServer, type Server, type Socket } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostError, socketHost, type MissionSpec } from "../cli/lib/orchestrator/host.ts";
+import { HostError, socketHost } from "../cli/lib/orchestrator/host.ts";
+import type { MissionSpec } from "../cli/lib/orchestrator/missions.ts";
 
 // Serveur de test : répond à chaque connexion par la ligne scriptée (ou se tait si null).
 async function withServer(

@@ -2,7 +2,7 @@
 // libre (ticket, sous-tâche, question, réponse, fichier de mission) est copié
 // tel quel : c'est de la donnée, jamais interprétée ici.
 import type { Mission, Request } from "../tickets/model.ts";
-import type { MissionFiles } from "./host.ts";
+import type { MissionFiles } from "./missions.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 
 const MAX_BYTES = 65_536;

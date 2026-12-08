@@ -1,6 +1,6 @@
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
-// n'importe que node:* et ses dossiers (tests/orchestrator-imports.test.ts).
+// n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
 import { pollStudio, StudioDemand } from "./lib/orchestrator/studio.ts";
 import { asProblem, problemText, type Problem } from "./lib/orchestrator/problems.ts";
 import { chmodSync, mkdirSync } from "node:fs";

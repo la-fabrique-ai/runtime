@@ -3,7 +3,7 @@
 // exécuteurs, qui ont un clone de chaque dépôt (/workspace/<nom>). Les fichiers
 // que forge pose dans chacun sont ceux d'agent-files.ts. Le contrôle a aussi
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
-import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/human-client.ts";
+import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/reserved-channel.ts";
 import { createHash } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
@@ -629,7 +629,7 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
 
 // Le code de l'orchestrateur dans le contrôle : orchestrator.ts et ses deux
 // dossiers, dans la même disposition que cli/, pour que ses imports relatifs
-// tiennent (il n'importe que node:* et ces dossiers, tests/orchestrator-imports.test.ts).
+// tiennent (il n'importe que node:* et ces dossiers, tests/import-rule.test.ts).
 export const ORCH_DIR = "/opt/forge";
 export const ORCH_UNIT = "/etc/systemd/system/forge-orchestrator.service";
 export const ORCH_SERVICE = "forge-orchestrator";

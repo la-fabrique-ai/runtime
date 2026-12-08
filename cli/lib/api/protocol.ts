@@ -4,11 +4,12 @@
 // verbes de mission et leur lecture sont dans missions.ts. Un refus dit sa
 // règle et ne répète jamais un secret.
 import { ForgeError } from "../context.ts";
+import { INSTRUCTION_MAX } from "../orchestrator/missions.ts";
 
 // Des plafonds contre un client emballé, pas une règle sur le contenu : le
 // JSON peut multiplier un texte par six en l'échappant.
 export const REQUEST_MAX = 2097152;
-export const INSTRUCTION_MAX = 65536; // des octets UTF-8
+// Le plafond d'une consigne : INSTRUCTION_MAX, le contrat des missions (orchestrator/missions.ts).
 
 // Un texte tapé dans le terminal d'un agent, derrière le préfixe de forge :
 // cette liste n'a ni `[` `]` `@`, ni accent grave, `$`, `\`, `<` `>`, ni
