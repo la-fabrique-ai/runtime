@@ -997,19 +997,32 @@ export function backText(back: Pick<Back, "count" | "away">): string {
 /** What Pilot did with a tool, as forge gives it: a kind, and the project file's path for a read or a write. */
 export interface PilotAction { kind: "read" | "write" | "command" | "search" | "agent" | "web" | "other"; path?: string }
 
-/** One action in words (provisional words). The path is shown apart, as code. */
+/** One action in words. The path, when there is one, is shown after them, as code. */
 export function actionLabel(action: PilotAction): string {
-  const file = action.path === undefined ? " un fichier" : "";
-  return { read: `Lit${file}`, write: `Écrit${file}`, command: "Commande", search: "Recherche", agent: "Sous-agent", web: "Web", other: "Autre outil" }[action.kind] ?? "Autre outil";
+  const path = action.path !== undefined;
+  return { read: path ? "Lecture de" : "Lecture d’un fichier", write: path ? "Écriture dans" : "Écriture dans un fichier", command: "Commande", search: "Recherche",
+    agent: "Appel à un sous-agent", web: "Consultation du Web", other: "Autre outil" }[action.kind] ?? "Autre outil";
 }
 
-/** The folded line of a group of actions: "5 actions · 2 fichiers lus · 3 autres" (provisional words). */
+/** A number of actions of one kind: "2 lectures", "1 commande"; "3 actions" for the tools without a name. */
+function counted(kind: PilotAction["kind"] | "any", count: number): string {
+  const [one, many] = ({ read: ["lecture", "lectures"], write: ["écriture", "écritures"], command: ["commande", "commandes"], search: ["recherche", "recherches"],
+    agent: ["appel à un sous-agent", "appels à un sous-agent"], web: ["consultation du Web", "consultations du Web"] } as Record<string, [string, string]>)[kind] ?? ["action", "actions"];
+  return `${count}\u00A0${count > 1 ? many : one}`;
+}
+
+/**
+ * The folded line of a group of actions: its kind when it has one only ("2 lectures"), else how many, with the reads
+ * and the writes among them ("5 actions · 2 lectures · 1 écriture").
+ */
 export function actionsSummary(actions: readonly PilotAction[]): string {
-  const read = actions.filter((action) => action.kind === "read").length;
-  const others = actions.length - read;
-  const parts = [`${actions.length} action${actions.length > 1 ? "s" : ""}`];
-  if (read > 0) parts.push(`${read} fichier${read > 1 ? "s" : ""} lu${read > 1 ? "s" : ""}`);
-  if (read > 0 && others > 0) parts.push(`${others} autre${others > 1 ? "s" : ""}`);
+  const first = actions[0]?.kind ?? "other";
+  if (actions.every((action) => action.kind === first)) return counted(first, actions.length);
+  const parts = [counted("any", actions.length)];
+  for (const kind of ["read", "write"] as const) {
+    const count = actions.filter((action) => action.kind === kind).length;
+    if (count > 0) parts.push(counted(kind, count));
+  }
   return parts.join(" · ");
 }
 
@@ -4175,10 +4188,9 @@ export default class Console extends View {
           // While Pilot works, the one line that says so also says its last tool call and how many so far.
           .children(doing ? [h_flex().id("pilot-activity").flex_1().min_w_0().gap(6).items_center()
             .child(div().flex_none().text_color("#C9D0FF").child("Pilote travaille"))
-            .child(div().flex_none().text_color("#8C93A6").child(`· ${actionLabel(doing.last)}`))
-            // One line whatever the path: it is cut to the room left, the count stays in view.
-            .children(doing.last.path === undefined ? [] : [div().min_w_0().truncate().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(doing.last.path)])
-            .child(div().flex_none().text_color("#8C93A6").child(`· ${doing.count} action${doing.count > 1 ? "s" : ""}`))]
+            .child(div().flex_none().text_color("#8C93A6").child(`· ${counted("any", doing.count)} · Dernier appel — ${actionLabel(doing.last).toLowerCase()}`))
+            // One line whatever the path: it comes last and is cut to the room left.
+            .children(doing.last.path === undefined ? [] : [div().min_w_0().truncate().font_family("Menlo").text_size(12).text_color("#E6E9F0").child(doing.last.path)])]
             : [div().flex_1().min_w_0().child(line.text)])
           .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
         // Forge's reason for a refusal can run long (a markup refusal says how to write it): wrapped, never cut.

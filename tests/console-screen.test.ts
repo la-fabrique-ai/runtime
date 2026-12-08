@@ -707,13 +707,17 @@ test("what Pilot did with its tools is one entry under the message it follows; w
   assert.equal(activity("working", 2, actions), null); // no tool since its last message: the session's line says it thinks
   assert.equal(activity("working", 3, undefined), null); // a host that sends no actions
   assert.equal(activity("working", 0, []), null);
-  assert.equal(actionsSummary(actions[0]!), "2 actions · 1 fichier lu · 1 autre");
-  assert.equal(actionsSummary(actions[2]!), "3 actions · 1 fichier lu · 2 autres");
-  assert.equal(actionsSummary([{ kind: "command" }]), "1 action");
-  assert.equal(actionsSummary([{ kind: "read" }, { kind: "read" }]), "2 actions · 2 fichiers lus");
+  const n = "\u00A0";
+  assert.equal(actionsSummary(actions[0]!), `2${n}actions · 1${n}lecture`);
+  assert.equal(actionsSummary(actions[2]!), `3${n}actions · 1${n}lecture · 1${n}écriture`);
+  assert.equal(actionsSummary([{ kind: "command" }]), `1${n}commande`);
+  assert.equal(actionsSummary([{ kind: "read" }, { kind: "read" }]), `2${n}lectures`);
+  assert.equal(actionsSummary([{ kind: "other" }, { kind: "other" }]), `2${n}actions`);
+  assert.equal(actionsSummary([{ kind: "command" }, { kind: "search" }, { kind: "agent" }]), `3${n}actions`);
   assert.deepEqual(["read", "write", "command", "search", "agent", "web", "other"].map((kind) => actionLabel({ kind })),
-    ["Lit un fichier", "Écrit un fichier", "Commande", "Recherche", "Sous-agent", "Web", "Autre outil"]);
-  assert.equal(actionLabel({ kind: "read", path: "src/a.js" }), "Lit");
+    ["Lecture d’un fichier", "Écriture dans un fichier", "Commande", "Recherche", "Appel à un sous-agent", "Consultation du Web", "Autre outil"]);
+  assert.equal(actionLabel({ kind: "read", path: "src/a.js" }), "Lecture de");
+  assert.equal(actionLabel({ kind: "write", path: "spec.md" }), "Écriture dans");
   // No actions at all: the thread is as before.
   assert.deepEqual(threadEntries(shown, false, 0, null, { actions: undefined, session: "done", read: 3 }).filter((entry) => entry.kind === "actions"), []);
 });
