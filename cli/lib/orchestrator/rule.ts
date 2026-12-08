@@ -1,7 +1,7 @@
 // La règle de l'orchestrateur : quelle sous-tâche lancer, sur quelle base.
 // Fonctions pures, sans entrée-sortie.
-import type { Subtask, Ticket } from "../tickets/model.ts";
-import type { StackBranch } from "./host.ts";
+import { live, stackOf, type Subtask, type Ticket } from "../tickets/model.ts";
+import type { StackBranch } from "./missions.ts";
 
 export class RuleError extends Error {}
 
@@ -18,26 +18,12 @@ export type QaCandidate = {
   ticket: Ticket; top: Subtask; base: string; stack: StackBranch[]; subtasks: Subtask[]; fixes: Subtask[];
 };
 
-// Les sous-tâches vivantes : celles qui ne sont pas annulées. Une sous-tâche
-// annulée sort de tout : sa pile, la sous-tâche active, la QA (décision 46).
-export function live(subtasks: Subtask[]): Subtask[] {
-  return subtasks.filter((s) => s.status !== "cancelled");
-}
-
 // Un ticket fini : toutes ses sous-tâches vivantes sont `done`, et au moins une.
 export function finished(subtasks: Subtask[]): boolean {
   const l = live(subtasks);
   return l.length > 0 && l.every((s) => s.status === "done");
 }
 
-// La pile d'un dépôt : ses sous-tâches d'implémentation vivantes, par
-// position. Un correctif partage la position de celle qu'il corrige : il n'y est pas.
-// `merged` : les sous-tâches dont la PR est fusionnée, qui en sortent (décision 50).
-export function stackOf(subtasks: Subtask[], repository: string, merged: Set<string> = new Set()): Subtask[] {
-  return live(subtasks)
-    .filter((s) => s.kind === "implementation" && s.repository === repository && !merged.has(s.id))
-    .sort((a, b) => a.position - b.position);
-}
 
 // La sous-tâche d'implémentation qu'un correctif corrige, ou une RuleError.
 function fixedBy(subtasks: Subtask[], fix: Subtask, merged: Set<string> = new Set()): Subtask {

@@ -342,3 +342,18 @@ export function parseProblem(raw: unknown): Problem {
     message: field(raw, "problem", "message", isString),
   };
 }
+
+// Les sous-tâches vivantes : celles qui ne sont pas annulées. Une sous-tâche
+// annulée sort de tout : sa pile, la sous-tâche active, la QA (décision 46).
+export function live(subtasks: Subtask[]): Subtask[] {
+  return subtasks.filter((s) => s.status !== "cancelled");
+}
+
+// La pile d'un dépôt : ses sous-tâches d'implémentation vivantes, par
+// position. Un correctif partage la position de celle qu'il corrige : il n'y est pas.
+// `merged` : les sous-tâches dont la PR est fusionnée, qui en sortent (décision 50).
+export function stackOf(subtasks: Subtask[], repository: string, merged: Set<string> = new Set()): Subtask[] {
+  return live(subtasks)
+    .filter((s) => s.kind === "implementation" && s.repository === repository && !merged.has(s.id))
+    .sort((a, b) => a.position - b.position);
+}

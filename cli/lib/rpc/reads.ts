@@ -12,7 +12,7 @@ import { listInstances, type Instance } from "../incus.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
 import { mergedOf } from "../orchestrator/merged.ts";
 import { preparationReading } from "../orchestrator/preparation.ts";
-import { stackOf } from "../orchestrator/rule.ts";
+import { stackOf } from "../tickets/model.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
 import { awaitsAndSince } from "../orchestrator/waiting.ts";
 import { printableText } from "../printable.ts";
@@ -22,7 +22,7 @@ import { orchestratorState } from "../project-provision.ts";
 import { RpcError } from "../protocol/envelope.ts";
 import type { Params, Result } from "../protocol/verbs.ts";
 import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../tickets/model.ts";
-import type { HeldMission } from "../orchestrator/host.ts";
+import type { HeldMission } from "../orchestrator/missions.ts";
 import type { ProjectMemberStatus } from "../commands/team.ts";
 import { readControl } from "./control.ts";
 

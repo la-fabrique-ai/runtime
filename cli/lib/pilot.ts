@@ -20,7 +20,7 @@ import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "./pilo
 import { hostUptimeMs } from "./pilot-deadline.ts";
 import { PILOT_SEND_REFUSALS, type PilotSendRefusal } from "./pilot-diagnostics.ts";
 import type { PilotDelivery } from "./pilot-notice.ts";
-import { isConversationId } from "./pilot-transcript.ts";
+import { isConversationId } from "./pilot-conversation.ts";
 import { CONTROL } from "./project.ts";
 
 export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";

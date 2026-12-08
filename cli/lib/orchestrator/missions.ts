@@ -1,0 +1,69 @@
+// Le contrat des missions entre un container et l'hôte (design des sous-projets, §5) : les types que
+// l'orchestrateur envoie et reçoit par l'API de l'hôte, et que l'hôte lit aussi. Le client, socketHost,
+// est dans host.ts ; le format sur le fil y est décrit.
+
+// `dev` : développer une sous-tâche (pour un correctif, `subtask` est l'id du
+// correctif et `branch` la branche de la sous-tâche qu'il corrige) ;
+// `rebase` : rejouer la sous-tâche `subtask` sur `base` ; `qa` : tester le haut
+// de la pile (`subtask` en est la sous-tâche du haut), sans rien commiter.
+export type MissionKind = "dev" | "rebase" | "qa";
+
+export type MissionSpec = {
+  kind: MissionKind;
+  ticket: string;
+  subtask: string;
+  repository: string;
+  branch: string;
+  base: string;
+  instruction: string;
+  files: MissionFiles;
+  // Les fichiers de brief du ticket (`<jeu>/<chemin>`, 50 au plus), que l'hôte
+  // copie de son propre dossier des briefs dans l'exécuteur (spec des briefs, §6.5).
+  briefs: string[];
+};
+
+// Les fichiers de mission du ticket, copiés tels quels (null : absent).
+export type MissionFiles = { spec: string | null; answers: string | null; split: string | null };
+
+export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs">;
+
+// `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
+export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown";
+
+export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState };
+
+// Le compte rendu structuré d'une QA ; `subtask` null : un défaut transverse.
+export type QaDefect = { subtask: string | null; text: string };
+// `ran` : ce que la QA a lancé et exercé, une ligne chacun (décision du
+// mainteneur après la recette des briefs : pas d'ok sans).
+export type QaReport = { verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[] };
+
+// `report` : le compte rendu final de l'agent, tel quel ; `mission` : le genre
+// de la mission rendue ; `qa` : null sauf pour une mission `qa`.
+export type DoneEvent = {
+  id: number; kind: "done"; executor: string; ticket: string; subtask: string; branch: string; report: string | null;
+  mission: MissionKind; qa: QaReport | null;
+};
+// Une question pour l'humain (décision 35) : le développeur a rendu son travail
+// en cours ; `recommended` est la réponse qu'il recommanderait, ou null ;
+// `mission` : le genre de la mission qui demande (une QA demande aussi, sans
+// rien rendre).
+export type AskEvent = {
+  id: number; kind: "ask"; executor: string; ticket: string; subtask: string; text: string; recommended: string | null;
+  mission: MissionKind;
+};
+export type HostEvent = DoneEvent | AskEvent;
+
+// Une branche d'une pile, et ce que l'hôte sait d'elle : `builtOn` est le
+// commit de `base` sur lequel elle était posée à son dernier rendu (null :
+// jamais enregistré) ; `current` dit si ce commit est encore la pointe de `base`.
+// `top` : pour une branche posée sur `origin/<b>`, la branche du haut de sa
+// pile (la fusion d'essai la prend), null sinon. `behind` : la base a bougé
+// depuis que la branche y est posée ; `current` faux : la branche doit être
+// rebasée (dans la pile, sa branche d'en dessous a changé ; sur l'origine,
+// le haut de la pile entre en conflit avec la base). Décision 48.
+export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
+export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
+
+// Le plafond d'une consigne de mission, en octets UTF-8 : l'API de l'hôte le tient, la machine de dev le vérifie avant d'envoyer.
+export const INSTRUCTION_MAX = 65536;

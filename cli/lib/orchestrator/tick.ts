@@ -10,7 +10,8 @@ import type { Request, RunKind, RunOutcome, Subtask, Ticket } from "../tickets/m
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "./base-messages.ts";
 import { HostError, HostTimeout } from "./host.ts";
-import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, HostApi, MissionSpec } from "./host.ts";
+import type { HostApi } from "./host.ts";
+import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } from "./missions.ts";
 import { readLinks } from "./links.ts";
 import { mergedOf } from "./merged.ts";
 import { isBriefChange } from "./brief-change.ts";

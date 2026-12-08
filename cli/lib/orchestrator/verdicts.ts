@@ -13,7 +13,7 @@
 // déjà décidée ; relu après un autre tour (le nombre a grandi : des correctifs
 // faits, une revue), il ne s'applique plus.
 import { isCommentId, isSubtaskId, type Comment, type Ticket } from "../tickets/model.ts";
-import type { QaReport } from "./host.ts";
+import type { QaReport } from "./missions.ts";
 
 export const VERDICT_AUTHOR = "orchestrator";
 export type Outcome = "fixes" | "held for the human" | "to human review";

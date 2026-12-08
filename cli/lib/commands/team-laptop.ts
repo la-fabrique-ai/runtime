@@ -3,7 +3,7 @@
 // container of the project as a machine in Herdr App.
 import type { Context, ExecResult } from "../context.ts";
 import { ForgeError } from "../context.ts";
-import { INSTRUCTION_MAX } from "../api/protocol.ts";
+import { INSTRUCTION_MAX } from "../orchestrator/missions.ts";
 import { checkLocalHc } from "../hc.ts";
 import { missingMachines, syncMachines } from "../laptop/machines.ts";
 import { answered, HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";

@@ -16,8 +16,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostApi } from "./host.ts";
 import { briefFile, isBriefPath, isSetName, writeAtomic } from "./links.ts";
-import { readStudioCredential } from "./studio-credential.ts";
-import { object, StudioError, studioRequest, type Obj } from "./studio-http.ts";
+import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "./studio-http.ts";
 import { studioId, type BriefsStudio, type StudioSettings } from "../tickets/studio-source.ts";
 
 export const SETTLE_MS = 60_000;

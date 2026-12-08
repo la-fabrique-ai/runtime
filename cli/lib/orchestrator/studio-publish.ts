@@ -1,9 +1,8 @@
 import type { MarkdownBase } from "../tickets/markdown-base.ts";
 import { commentHash, studioText, type Publication, StudioOutbox } from "../tickets/studio-outbox.ts";
 import { studioId, studioKey, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
-import { readStudioCredential } from "./studio-credential.ts";
 import type { ImportResult } from "./studio.ts";
-import { object, StudioError, studioRequest } from "./studio-http.ts";
+import { object, readStudioCredential, StudioError, studioRequest } from "./studio-http.ts";
 import { subtasksDue, syncSubtasks, type Create, type Read } from "./studio-subtasks.ts";
 
 function comment(ticket: string, event: Publication, token: string, tail: string) {

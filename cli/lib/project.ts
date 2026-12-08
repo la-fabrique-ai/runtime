@@ -8,7 +8,9 @@ import { ForgeError } from "./context.ts";
 import { ensureBareTeamMirror, ensureMirror, fetchMirrorLfs } from "./mirror.ts";
 import { mirrorPath, mirrorsDir } from "./paths.ts";
 import { EMPTY_REPO, learnBase } from "./repo-base.ts";
-import type { ProjectConfig } from "./project-config.ts";
+import type { ProjectConfig, ProjectMember } from "./project-config.ts";
+// ProjectMember vit avec la config du projet (shared) : team status le décrit à la machine de dev.
+export type { ProjectMember };
 import { validateContainerName } from "./validate.ts";
 
 export const CONTROL = "agent-control";
@@ -19,7 +21,6 @@ export function executorName(n: number): string {
   return name;
 }
 
-export type ProjectMember = { name: string; kind: "control" | "executor"; index: number | null };
 
 // Le contrôle d'abord, puis les exécuteurs de 1 à count.
 export function projectMembers(p: ProjectConfig): ProjectMember[] {

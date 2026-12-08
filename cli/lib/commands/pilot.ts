@@ -12,7 +12,7 @@ import { hostPilotDeadline, hostUptimeMs, remotePilotEnv } from "../pilot-deadli
 import { exitOf, UNKNOWN_OUTCOMES } from "../laptop/answered.ts";
 import { callHost } from "../laptop/rpc-client.ts";
 import { printableText } from "../printable.ts";
-import { isConversationId } from "../pilot-transcript.ts";
+import { isConversationId } from "../pilot-conversation.ts";
 import { RpcError } from "../protocol/envelope.ts";
 import { checkPilotMessage, isBriefName, openPilot } from "../rpc/pilot.ts";
 import { isTicketId } from "../tickets/model.ts";

@@ -2,12 +2,12 @@
 // l'utilisateur de l'orchestrateur, seul à pouvoir ouvrir la socket. Une
 // requête JSON sur stdin, envoyée telle quelle ; la ligne de réponse sur
 // stdout. Sortie 0 : acceptée ; 1 : refusée, son message sur stderr ; 2 : la
-// socket ne répond pas. N'importe que node:* (tests/orchestrator-imports.test.ts).
+// socket ne répond pas. N'importe que node:* et le chemin de la socket (tests/import-rule.test.ts).
 // Usage : node human-client.ts [<socket>]
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
+import { HUMAN_SOCKET } from "./reserved-channel.ts";
 
-export const HUMAN_SOCKET = "/run/forge-orch/human.sock";
 const TIMEOUT_MS = 10_000;
 const INPUT_MAX = 2_097_152;
 

@@ -14,7 +14,7 @@ import { loadHosts, validHostName } from "../../../cli/lib/laptop/state.ts";
 import type { Warning } from "../../../cli/lib/protocol/envelope.ts";
 import type { Params, VerbName } from "../../../cli/lib/protocol/verbs.ts";
 import { pilotConversation } from "../../../cli/lib/pilot-reading.ts";
-import { isConversationId } from "../../../cli/lib/pilot-transcript.ts";
+import { isConversationId } from "../../../cli/lib/pilot-conversation.ts";
 import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../cli/lib/tickets/model.ts";
 import { CommandError, type Project, type Results } from "./contract.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
