@@ -174,10 +174,13 @@ back it up, with the folder.
 A host with Markdown tickets can import tasks from one Studio backlog, and
 send its own tickets there ([local tickets](#local-tickets-go-to-the-studio-too)). The
 orchestrator checks at startup and polls again 20 seconds after each completed
-pass. Each direct child of the selected epic whose type is `tache` and whose
-status category is `todo` or `in_progress` becomes one `todo` ticket. This
-includes existing features and bugs. Tasks under other parents and tasks
-already in the `done` category are skipped silently. Moving or completing a
+pass. Each direct child of an epic of the backlog whose type is `tache` and
+whose status category is `todo` or `in_progress` becomes one `todo` ticket,
+whatever the epic: an epic created in the Studio is followed from the next
+pass. This includes existing features and bugs. Tasks without an epic and
+tasks already in the `done` category are skipped silently. The epic picked by
+`forge connect studio` is where the host's own tickets go; it must exist in
+the backlog. Moving or completing a
 task after import leaves its forge ticket at its current status.
 
 The Pilot reads imported titles and descriptions when preparing work. Give
@@ -205,6 +208,15 @@ file 0600, outside every directory mounted in a container) and writes
 control container for `forge-orch`. The control must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
+
+`forge start` does not wait for the next pass: before it opens the console, it
+asks the orchestrator for a pass of every bridge now (tasks, publication,
+briefs) and waits for it a few seconds (`forge team studio-sync` on the host,
+through the reserved channel). A bridge held by a quota keeps its wait. When
+the host's briefs folder on your computer holds the bridge's set (`forge
+project`), it then pulls that set there, as `forge briefs pull`; otherwise it
+names the command. A Studio out of reach never stops `forge start`: the
+orchestrator catches up at its next pass.
 
 Run `forge tickets --host forge-local`. Under normal network conditions a task
 added under the epic appears within a minute. Its branch comes from the

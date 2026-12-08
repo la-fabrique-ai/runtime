@@ -813,6 +813,15 @@ test("retry on the reserved channel forgets the ticket's waits; the Pilot's chan
   assert.match((pilot as { error: string }).error, /retry/);
 });
 
+test("studio-sync on the reserved channel asks the Studio bridge for a pass now; without a bridge it says so; the Pilot has no such verb", async () => {
+  const { d } = await setup();
+  assert.deepEqual(await human(d, { op: "studio-sync" }), { ok: true, configured: false, done: true, problems: [] });
+  d.studioSync = async () => ({ done: true, problems: ["Studio DEMO (DEMO-2): could not reach the Studio."] });
+  assert.deepEqual(await human(d, { op: "studio-sync" }),
+    { ok: true, configured: true, done: true, problems: ["Studio DEMO (DEMO-2): could not reach the Studio."] });
+  assert.equal((await ask(d, { op: "studio-sync" })).ok, false);
+});
+
 // Un refus de l'hôte dit pourquoi, jamais « internal error ».
 test("a refusal of the host reaches the Pilot as it is said, not as an internal error", async () => {
   const { d, tickets } = await setup();
