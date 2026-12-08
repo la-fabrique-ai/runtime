@@ -12,7 +12,8 @@ Start
                                     it resumes at the first step not done (--json: each step's state)
   start [--fresh [--bypass-permissions]] [--host <name>]
                                     Back to your forge after closing everything: start the VM if it is stopped,
-                                    bring the team up if it is not, start the Pilot, open the console on it
+                                    bring the team up if it is not, sync Le Studio (tickets and briefs, the
+                                    briefs pulled here), start the Pilot, open the console on it
                                     (--fresh: the Pilot in a new session even if one runs)
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM

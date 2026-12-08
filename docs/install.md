@@ -74,7 +74,9 @@ forge start
 ```
 
 It starts the local VM if it is stopped, runs `forge team up` only when the
-team is not up, starts the Pilot, then opens the console on it (macOS, once
+team is not up, syncs Le Studio when the project has a bridge (see
+[Import tasks from Le Studio](project.md#import-tasks-from-le-studio)), starts
+the Pilot, then opens the console on it (macOS, once
 `forge init` has set it up; otherwise it says where the Pilot is in Herdr App).
 It installs nothing: a forge that is not fully installed sends you to
 `forge init`. `--host <name>` picks another installed host.

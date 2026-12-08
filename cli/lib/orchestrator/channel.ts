@@ -48,12 +48,15 @@ import {
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
 // `retry` : oublie les attentes d'un ticket (forge retry), rend leur nombre ;
 // seul le canal réservé le sert.
+// `studioSync` : une passe du pont du Studio tout de suite, attendue un temps
+// borné (forge start) ; absente, aucun pont n'est configuré.
 // Un fichier de texte finit par un saut de ligne (#197).
 const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}\n`);
 
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number;
+  studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
 };
 // Un refus dit son code (#240, lot 4 ; le protocole d'un écran) : `phase`, hors de
 // sa phase ; `stale`, sur une version ou une révision qui n'est plus la dernière
@@ -97,6 +100,8 @@ const HUMAN_VERBS: VerbSet = {
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
   retry: { need: ["id"] },
+  // Une passe du Studio maintenant (forge start) : aucun ticket visé.
+  "studio-sync": { need: [] },
   // Les gestes d'un écran sur un ticket qu'il prépare (spec du lot 4, §6). `by` :
   // le nom que l'écran donne, gardé où l'enregistrement a sa place (décision 91).
   prepare: { need: ["id"], may: ["by"] },
@@ -723,6 +728,12 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Un id inconnu reste « rien n'attendait », comme avant : sa phase est null.
       const phase = await phaseOf(tickets, id).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
       return { ok: true, cleared, already: cleared === 0, phase, wake: false };
+    }
+    case "studio-sync": {
+      if (!d.studioSync) return { ok: true, configured: false, done: true, problems: [] };
+      const r = await d.studioSync();
+      d.log(`studio-sync: ${r.done ? `done, ${r.problems.length} problem${r.problems.length === 1 ? "" : "s"}` : "still running"}`);
+      return { ok: true, configured: true, done: r.done, problems: r.problems };
     }
     default:
       return { ok: true, problems: d.problems().map(problemText) };

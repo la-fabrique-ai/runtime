@@ -65,6 +65,7 @@ const USAGE = `Usage: forge team converge
        forge team repositories   (called by forge sync and forge fetch: one JSON line)
        forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
+       forge team studio-sync   (called by forge start: a pass of the Studio bridge now; one JSON line)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
@@ -96,7 +97,7 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "repositories",
-  "project-read", "project-write", "repo-check", "studio-write",
+  "project-read", "project-write", "repo-check", "studio-write", "studio-sync",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -145,6 +146,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "shipped": return humanGesture(ctx, a, async (id) => ({ op: "shipped", id, prs: readPrs(await (opts.stdin ?? readStdin)()) }));
     case "merged": return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
+    case "studio-sync": return studioSyncCommand(ctx, p);
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
     case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
@@ -672,6 +674,31 @@ function repositories(ctx: Context, p: ProjectConfig): number {
     version: 1,
     repositories: Object.entries(p.repositories).map(([name, r]) => ({ name, repo: r.repo, deployKey: r.deployKey !== null, base: repoBase(p, name) })),
   }));
+  return 0;
+}
+
+// `forge team studio-sync` : une passe du pont du Studio tout de suite, par le
+// canal réservé (forge start, avant d'ouvrir la console). Une ligne JSON :
+// `configured`, `done` (la passe finie à temps), ses `problems`, et le jeu de
+// briefs que le pont tient (`set`, ou null), que forge start rapatrie.
+async function studioSyncCommand(ctx: Context, p: ProjectConfig): Promise<number> {
+  const set = p.briefs.studio?.set ?? p.tickets.studio?.briefs?.set ?? null;
+  if (!p.tickets.studio) {
+    ctx.out(JSON.stringify({ configured: false, done: true, problems: [], set: null }));
+    return 0;
+  }
+  const r = await humanClient(ctx, { op: "studio-sync" });
+  if (r.code !== 0) return r.code;
+  let reply: { configured?: unknown; done?: unknown; problems?: unknown } = {};
+  try {
+    reply = JSON.parse(r.reply) as typeof reply;
+  } catch {}
+  const problems = Array.isArray(reply.problems) && reply.problems.every((x) => typeof x === "string") ? reply.problems : null;
+  if (typeof reply.done !== "boolean" || problems === null) {
+    ctx.err("the reserved channel answered something unreadable");
+    return 2;
+  }
+  ctx.out(JSON.stringify({ configured: reply.configured !== false, done: reply.done, problems, set }));
   return 0;
 }
 

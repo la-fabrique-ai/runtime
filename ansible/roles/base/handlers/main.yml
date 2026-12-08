@@ -3,3 +3,8 @@
   ansible.builtin.systemd_service:
     name: systemd-journald
     state: restarted
+
+- name: Restart chrony for agent-forge's settings
+  ansible.builtin.systemd_service:
+    name: chrony
+    state: restarted

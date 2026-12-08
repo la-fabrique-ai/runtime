@@ -144,7 +144,7 @@ set (`listSet`, no request) and the record, then for each pair:
 | unchanged | file removed | `DELETE` (to the trash) |
 
 **Decision 102: a Studio document crosses only once it has settled.** Settled
-means its `updatedAt` is at least five minutes old. An empty document never
+means its `updatedAt` is at least one minute old (five at first, shortened so a change reaches the set within about two minutes). An empty document never
 crosses. The set side has no delay: a push and a Pilot's write are
 deliberate.
 
@@ -257,7 +257,7 @@ writing:
 
 - the sync rides on `project.tickets.studio` instead of its own connection
   (decision 101);
-- five minutes to settle, fixed rather than configured;
+- one minute to settle (five at first), fixed rather than configured;
 - a rename in the set is a removal and an addition, not a move;
 - a Studio document crossing stops tickets exactly as a push (decision 103),
   including a typo fix;

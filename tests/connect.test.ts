@@ -79,7 +79,7 @@ test("the URL and the token are enough: one open backlog and one repository are 
   assert.ok(seen.some((s) => s.startsWith("/api/v1/items?backlog=PLAN&type=epic")));
   // The done epic is not offered; the token never shows in an argv or in what is said.
   const said = [...ctx.out_lines, ...ctx.err_lines].join("\n");
-  assert.match(said, /Epic to import> \[PLAN-2 {2}Onboarding \| PLAN-9 {2}Billing\]/);
+  assert.match(said, /Epic for the tickets created in forge> \[PLAN-2 {2}Onboarding \| PLAN-9 {2}Billing\]/);
   assert.ok(!said.includes("SECRET") && !ctx.calls.flat().join(" ").includes("SECRET"));
   assert.deepEqual(ups, ["forge-test"]);
 });

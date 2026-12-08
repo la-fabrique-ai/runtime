@@ -9,7 +9,7 @@
 // l'orchestrateur, qui survit à la recréation du contrôle.
 //
 // Décision 102 : un document du Studio ne passe qu'une fois posé (son
-// `updatedAt` a cinq minutes), jamais vide. Décision 104 : changé des deux
+// `updatedAt` a une minute), jamais vide. Décision 104 : changé des deux
 // côtés depuis la dernière passe, il n'est écrit d'aucun côté.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -20,7 +20,7 @@ import { readStudioCredential } from "./studio-credential.ts";
 import { object, StudioError, studioRequest, type Obj } from "./studio-http.ts";
 import { studioId, type BriefsStudio, type StudioSettings } from "../tickets/studio-source.ts";
 
-export const SETTLE_MS = 5 * 60_000;
+export const SETTLE_MS = 60_000;
 const PASS_MS = 60_000;
 const DOC_MAX = 800_000;
 const TITLE_MAX = 200;
@@ -170,7 +170,7 @@ export function createBriefSync(d: BriefSyncDeps) {
   return async (signal?: AbortSignal): Promise<BriefSyncResult> => {
     const problems: string[] = [];
     // L'heure du Studio (l'en-tête Date de sa dernière réponse) : « posé depuis
-    // cinq minutes » se compte sur son horloge, celle qui date ses documents,
+    // une minute » se compte sur son horloge, celle qui date ses documents,
     // pas sur celle de l'hôte, qu'une VM mise en veille peut laisser en retard.
     let studioNow: { at: number; local: number } | null = null;
     const clock = () => studioNow === null ? now() : studioNow.at + (now() - studioNow.local);
