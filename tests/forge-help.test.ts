@@ -17,19 +17,58 @@ function forge(args: string[], side: "host" | "laptop") {
 // A command line of the help: two spaces, the command.
 const lists = (text: string, cmd: string) => new RegExp(`^ {2}${cmd}\\b`, "m").test(text);
 
-test("on the human's machine the help lists the laptop's commands only", () => {
+test("on the human's machine the short help fits on one screen; forge help all lists every command", () => {
   for (const args of [[], ["--help"]]) {
     const r = forge(args, "laptop");
     assert.equal(r.status, 0);
-    for (const cmd of ["install", "update", "ship", "fetch", "remove", "destroy", "team up"]) assert.ok(lists(r.stdout, cmd), cmd);
-    for (const cmd of ["setup", "api serve", "team converge", "upload-pack", "open"]) assert.ok(!lists(r.stdout, cmd), cmd);
-    // The commands written for a screen are listed by forge help internal (step 3 of forge rpc).
-    for (const cmd of ["prepare", "ticket new", "tell", "request-change", "approve", "pilot send", "pilot messages"]) assert.ok(!lists(r.stdout, cmd), cmd);
-    for (const cmd of ["tickets", "ticket", "answer", "retry", "cancel", "agents", "pilot"]) assert.ok(lists(r.stdout, cmd), cmd);
-    assert.match(r.stdout, /^forge help host: the commands the host runs$/m);
-    // A blank line only before a section's title: no gap left where a command was removed.
-    assert.doesNotMatch(r.stdout, /\n\n {2}/);
+    assert.ok(r.stdout.trimEnd().split("\n").length <= 20, r.stdout);
+    for (const cmd of ["forge", "init", "start", "install", "update", "project", "tickets", "ticket", "briefs", "pilot", "fetch", "ship", "comments", "hosts"]) {
+      assert.ok(lists(r.stdout, cmd), cmd);
+    }
+    for (const cmd of ["setup", "api serve", "team converge", "remove", "answer"]) assert.ok(!lists(r.stdout, cmd), cmd);
+    assert.match(r.stdout, /^forge help all: every command$/m);
   }
+  const all = forge(["help", "all"], "laptop");
+  assert.equal(all.status, 0);
+  for (const cmd of ["install", "update", "ship", "fetch", "remove", "destroy", "team up", "team assign", "tickets", "ticket", "agents", "pilot"]) {
+    assert.ok(lists(all.stdout, cmd), cmd);
+  }
+  for (const cmd of ["setup", "api serve", "team converge", "upload-pack", "open"]) assert.ok(!lists(all.stdout, cmd), cmd);
+  // The commands written for a screen are listed by forge help internal (step 3 of forge rpc).
+  for (const cmd of ["prepare", "ticket new", "tell", "request-change", "approve", "pilot send", "pilot messages"]) assert.ok(!lists(all.stdout, cmd), cmd);
+  assert.match(all.stdout, /^forge help host: the commands the host runs$/m);
+  // A blank line only before a section's title: no gap left where a command was removed.
+  assert.doesNotMatch(all.stdout, /\n\n {2}/);
+});
+
+// forge alone (plan de la petite CLI, tâche 5): at a terminal, the loop; without one, the short help. The
+// terminal is script's pseudo-terminal (util-linux); the loop is seen by the error of its first step, the
+// choice of the host, which reaches no host.
+const SCRIPT = spawnSync("script", ["--version"], { encoding: "utf8" });
+const PTY = SCRIPT.status === 0 && /util-linux/.test(SCRIPT.stdout);
+function atTerminal(args: string[]) {
+  const home = mkdtempSync(join(tmpdir(), "forge-tty-"));
+  try {
+    const line = [process.execPath, ENTRY.laptop, ...args].map((a) => `'${a}'`).join(" ");
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_") && !k.startsWith("XDG_"))), FORGE_HOME: home };
+    return spawnSync("script", ["-qec", line, "/dev/null"], { encoding: "utf8", input: "", env });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("forge alone runs the loop at a terminal, --host too", { skip: !PTY && "no util-linux script" }, () => {
+  assert.match(atTerminal([]).stdout, /no forge host yet: run forge install/);
+  assert.match(atTerminal(["--host", "forge-nope"]).stdout, /unknown host forge-nope/);
+});
+
+test("forge alone without a terminal prints the short help and exits 0; forge help laptop names all", () => {
+  const r = forge([], "laptop");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^forge help all: every command$/m);
+  const laptop = forge(["help", "laptop"], "laptop");
+  assert.notEqual(laptop.status, 0);
+  assert.match(laptop.stderr, /forge help takes all, host or internal/);
 });
 
 test("on the host the help lists what a human runs there, not what forge calls", () => {
@@ -49,7 +88,6 @@ test("each program's help names the other machine's in one line", () => {
   const host = forge(["help", "laptop"], "host");
   assert.equal(host.status, 0);
   assert.equal(host.stdout, "The computer's commands: forge help, in the agent-forge checkout\n");
-  assert.equal(forge(["help", "laptop"], "laptop").stdout, forge([], "laptop").stdout);
   assert.equal(forge(["help", "host"], "host").stdout, forge([], "host").stdout);
 });
 

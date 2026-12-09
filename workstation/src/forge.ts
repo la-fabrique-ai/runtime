@@ -47,10 +47,9 @@ import { cmdPilotSend } from "./commands/pilot/send.ts";
 import { laptopPilotMessages } from "./commands/pilot/messages.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
-import { help } from "./ui/help.ts";
+import { help, usage } from "./ui/help.ts";
+import { cmdGuide } from "./commands/guide/index.ts";
 
-// L'aide de la machine de l'humain (décision 71) : workstation/src/ui/help.ts.
-const usage = (): string => help("laptop");
 
 // The host's commands (forge-host, host/src/forge-host.ts): typed here, each says where it runs, and what
 // does it from here when something does.
@@ -160,9 +159,9 @@ function dispatch(
     case "cancel": return cmdCancel(ctx, a, { host: laptop.host, yes: laptop.yes, json: relay.json, by: laptop.by });
     case "hosts": return cmdHosts(ctx, { json: relay.json });
     case "help": {
-      // forge help [laptop|host|internal] : la liste de la machine, ou une autre.
-      if (a !== undefined && a !== "laptop" && a !== "host" && a !== "internal") {
-        throw new UsageError(`forge help takes laptop, host or internal: forge help internal\n${usage()}`);
+      // forge help [all|host|internal] : l'aide courte, toutes les commandes de la machine, ou une autre liste.
+      if (a !== undefined && a !== "all" && a !== "host" && a !== "internal") {
+        throw new UsageError(`forge help takes all, host or internal: forge help all\n${usage()}`);
       }
       ctx.out(a === undefined ? usage() : help(a));
       return Promise.resolve(0);
@@ -228,7 +227,14 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     allowPositionals: true,
   });
   parsedWords(positionals);
-  if (values.help || positionals.length === 0) {
+  // forge alone (plan de la petite CLI, tâche 5): the loop at a terminal, the short help otherwise; nothing
+  // is ever asked without a terminal on stdin.
+  if (values.help) {
+    ctx.out(usage());
+    return 0;
+  }
+  if (positionals.length === 0) {
+    if (process.stdin.isTTY) return () => cmdGuide(ctx, { host: values.host });
     ctx.out(usage());
     return 0;
   }

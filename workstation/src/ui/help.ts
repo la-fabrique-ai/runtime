@@ -1,8 +1,33 @@
-// L'aide de la machine de l'humain (first install, §6.2, décision 71) : ses commandes, groupées par
-// moment, et celles que forge appelle lui-même de ce côté. Celles de l'hôte sont dans le programme
+// L'aide de la machine de l'humain (first install, §6.2, décision 71) : une aide courte, en trois blocs
+// (plan de la petite CLI, tâche 5), toutes ses commandes groupées par moment (forge help all), et
+// celles que forge appelle lui-même de ce côté. Celles de l'hôte sont dans le programme
 // de l'hôte, forge-host (host/src/services/help.ts) : `forge help host` le dit en une ligne (décision 4).
 
-const LAPTOP = `Usage: forge <command> [args]   (on your computer)
+const SHORT = `Usage: forge [<command>] [args]   (on your computer)
+
+  forge                     The loop: what waits for you, then every ticket, briefs and the Pilot
+Set up
+  init                      From nothing to a Pilot that knows what to build
+  start                     Back to your forge after closing everything
+  install                   Install or update a forge host, its system included
+  update                    Deploy this checkout's forge on an installed host
+  project                   Declare the host's project, or change it
+Work and deliver
+  tickets                   The tickets under way, and what waits for you
+  ticket <id>               One ticket whole
+  briefs                    The brief sets on the host
+  pilot [<ticket>]          Open a ticket with the Pilot
+  fetch [<ticket>]          Fetch the agents' branches into this clone
+  ship <ticket>             Re-sign a ticket's stack, push it, one PR per sub-task
+  comments <ticket>         Hand the members' new PR comments to the Pilot
+  hosts                     The forge hosts of this computer
+forge help all: every command`;
+
+const ALL = `Usage: forge [<command>] [args]   (on your computer)
+
+The loop
+  (no command)                      At a terminal: what waits for you, then every ticket, a new ticket, the
+                                    briefs and the Pilot; a gesture the host offers appears there
 
 Start
   init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
@@ -36,7 +61,6 @@ Start
                                     Target: pilot, dev, qa, T-3 (its development and QA), T-3/dev, T-3/qa;
                                     an OpenCode model is provider/model (anthropic/claude-sonnet-5-5)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
-                                    (team assign, release, status and sync also work from here, over SSH)
 
 Work
   briefs [--host <name>]            The brief sets on the host
@@ -69,6 +93,13 @@ Work
                                     executor is released, its branches stay; --json needs --yes
   team status [--json] [--host <name>]
                                     Each container: its mission, its session, the orchestrator's state
+  team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]
+                                    Your hand on an executor, without the orchestrator: give it a sub-task
+                                    (the instruction is read from stdin)
+  team release <executor> [--host <name>]
+                                    Free an executor
+  team sync <repository> [--host <name>]
+                                    Refresh a repository's mirrors on the host
 
 Ship
   fetch [<ticket>] [--json] [--host <name>]
@@ -140,8 +171,11 @@ answer line, as forge call)
   pilot messages [--json] [--host <name>]
                                     Read the current Pilot session and its recent messages`;
 
-export type HelpList = "laptop" | "host" | "internal";
+export type HelpList = "all" | "host" | "internal";
+
+/** The short help (forge, forge --help). */
+export const usage = (): string => SHORT;
 
 export function help(list: HelpList): string {
-  return list === "laptop" ? LAPTOP : list === "host" ? "The host's commands: ssh <host> forge-host help" : INTERNAL;
+  return list === "all" ? ALL : list === "host" ? "The host's commands: ssh <host> forge-host help" : INTERNAL;
 }
