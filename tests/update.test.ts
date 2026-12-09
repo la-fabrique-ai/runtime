@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdUpdate } from "../cli/lib/commands/update.ts";
+import { cmdUpdate, outsideAreas } from "../cli/lib/commands/update.ts";
 import { HC_MIN_VERSION } from "../cli/lib/hc.ts";
 import { inventoryPath, loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
@@ -142,13 +142,13 @@ test("a host that stops answering after the converge exits 2", async () => {
 });
 
 // #230 : ce que la release change hors du tag forge-deploy, et l'image.
-const diff = (files: string[]): ExecRule => ({ match: "diff --name-only", stdout: files.map((f) => `${f}\n`).join("") });
+const diff = (files: string[]): ExecRule => ({ match: "diff --name-status", stdout: files.map((f) => `M\t${f}\n`).join("") });
 
 test("a release that changes a role outside forge-deploy ends on forge install; one that changes forge alone does not", async () => {
   host();
   const outside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/firewall/tasks/main.yml"]), ...rules()] });
   assert.equal(await run(outside), 0);
-  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-only ${OLD} ${NEW} -- ansible infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
+  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- ansible infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
   assert.match(outside.out_lines.at(-1)!, /ansible\/roles\/firewall[^]*forge install --host forge-local/);
 
   host();
@@ -182,7 +182,7 @@ test("the comparison starts at the whole playbook's last commit, not at the last
   host({ deployed: MID, playbookDeployed: OLD });
   const ctx = fakeContext({ rules: [{ match: `merge-base --is-ancestor ${MID} ${NEW}`, code: 0 }, ...rules()] });
   assert.equal(await run(ctx), 0);
-  assert.ok(ctx.calls.some((c) => c.join(" ").includes(`diff --name-only ${OLD} ${NEW}`)), ctx.calls.map((c) => c.join(" ")).join("\n"));
+  assert.ok(ctx.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW}`)), ctx.calls.map((c) => c.join(" ")).join("\n"));
 });
 
 test("an image older than what builds it ends on forge install, which rebuilds it", async () => {
@@ -212,3 +212,20 @@ test("a whole playbook whose last run is not recorded is said once, not at every
   assert.equal(await run(again), 0);
   assert.ok(!again.out_lines.some((l) => l.includes("is not recorded")), again.out_lines.join("\n"));
 });
+
+// Plan des sous-projets, tâche 3b.3 : a file moved without a change (R100) is unchanged for forge update; a
+// file moved with a change is named by its new path. The move (step C) adds host/ansible to the roots.
+test("forge update skips a file moved unchanged, and names a moved and changed one by its new role", () => {
+  const nameStatus = [
+    "R100\tansible/roles/base/x.yml\thost/ansible/roles/base/x.yml",
+    "R087\tansible/roles/forge_memory_watchdog/defaults/main.yml\thost/ansible/roles/forge_memory_watchdog/defaults/main.yml",
+    "R100\tansible/roles/forge_users/tasks/forge.yml\thost/ansible/roles/forge_users/tasks/forge.yml",
+    "M\thost/ansible/roles/forge_users/tasks/forge.yml",
+  ].join("\n") + "\n";
+  assert.deepEqual(outsideAreas(nameStatus, false, ["host/ansible", "ansible"], ["contributor/infra", "infra"]),
+    ["host/ansible/roles/forge_memory_watchdog"]);
+  // Today's roots: a change under ansible/ keeps today's line.
+  assert.deepEqual(outsideAreas("M\tansible/roles/firewall/tasks/main.yml\nM\tansible/roles/forge_users/tasks/forge.yml\n", false),
+    ["ansible/roles/firewall"]);
+});
+
