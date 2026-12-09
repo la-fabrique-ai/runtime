@@ -44,20 +44,20 @@ test("requireGh: ok", async () => {
 
 test("prState: an open PR", async () => {
   const ctx = fakeContext({ rules: [{ match: LIST, stdout: json([url, "OPEN"]) }] });
-  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: url, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
+  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: url, openInto: "main", merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
   assert.equal(ctx.execOptions[0]?.cwd, "/r");
 });
 
 test("prState: merged only, with the merged PR's URL", async () => {
   const ctx = fakeContext({ rules: [{ match: LIST, stdout: json([url, "MERGED"]) }] });
-  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: undefined, merged: true, mergedUrl: url, mergedInto: ["main"], mergeCommits: [] });
+  assert.deepEqual(await prState(ctx, "/r", OR, "agent/t"), { open: undefined, openInto: undefined, merged: true, mergedUrl: url, mergedInto: ["main"], mergeCommits: [] });
 });
 
 test("prState: none, and closed unmerged", async () => {
   const none = fakeContext({ rules: [{ match: LIST, stdout: "[]" }] });
-  assert.deepEqual(await prState(none, "/r", OR, "agent/t"), { open: undefined, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
+  assert.deepEqual(await prState(none, "/r", OR, "agent/t"), { open: undefined, openInto: undefined, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
   const closed = fakeContext({ rules: [{ match: LIST, stdout: json([url, "CLOSED"]) }] });
-  assert.deepEqual(await prState(closed, "/r", OR, "agent/t"), { open: undefined, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
+  assert.deepEqual(await prState(closed, "/r", OR, "agent/t"), { open: undefined, openInto: undefined, merged: false, mergedUrl: undefined, mergedInto: [], mergeCommits: [] });
 });
 
 test("a PR merged into the branch below reaches the base only if the base holds its merge commit", async () => {

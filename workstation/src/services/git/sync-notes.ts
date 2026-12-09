@@ -1,0 +1,61 @@
+// What `forge sync` read of the pull requests of each ticket in `pr-review`:
+// each sub-task's, open, merged into the base, merged into another branch (the
+// one below it in a stack, so its work never reached the base), closed without
+// a merge, or none yet. The pass writes it for its host, the console reads it
+// and shows it on the ticket: the host does not know it, only this machine's gh does.
+// One file per host, rewritten whole at each pass that read the pull requests;
+// a file older than STALE_MS is ignored (no watch runs any more to clear it).
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { laptopStateDir } from "../install/paths.ts";
+
+export const PR_STATES = ["open", "merged", "elsewhere", "closed", "none"] as const;
+export type PrLine = {
+  subtask: string; branch: string; state: typeof PR_STATES[number]; url: string | null; mergedInto: string[]; base: string;
+  // The branch an open PR goes into: the base, or the branch below it in a stack.
+  openInto?: string;
+};
+type Notes = { version: 1; at: string; tickets: Record<string, PrLine[]> };
+
+const STALE_MS = 10 * 60_000;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function syncNotesPath(host: string): string {
+  if (!NAME.test(host)) throw new Error(`not a host name: ${host}`);
+  return join(laptopStateDir(), "sync", `${host}.json`);
+}
+
+export function writeSyncNotes(host: string, tickets: Record<string, PrLine[]>, at = new Date()): void {
+  const path = syncNotesPath(host);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const notes: Notes = { version: 1, at: at.toISOString(), tickets };
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(notes) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+const prLine = (v: unknown): v is PrLine => {
+  const o = v as Partial<PrLine> | null;
+  return typeof o === "object" && o !== null && typeof o.subtask === "string" && typeof o.branch === "string" &&
+    typeof o.base === "string" && strings(o.mergedInto) && PR_STATES.includes(o.state as PrLine["state"]) &&
+    (o.openInto === undefined || typeof o.openInto === "string") &&
+    (o.url === null || (typeof o.url === "string" && /^https:\/\/[^\s]+$/.test(o.url)));
+};
+
+// The notes of a host, by ticket; none when there is no file, an unreadable or
+// stale one: a reading never fails, the console only loses the explanation.
+export function readSyncNotes(host: string, now = Date.now()): Record<string, PrLine[]> {
+  try {
+    const v = JSON.parse(readFileSync(syncNotesPath(host), "utf8")) as Partial<Notes>;
+    const at = Date.parse(v.at ?? "");
+    if (v.version !== 1 || !(now - at <= STALE_MS) || typeof v.tickets !== "object" || v.tickets === null) return {};
+    const out: Record<string, PrLine[]> = {};
+    for (const [id, list] of Object.entries(v.tickets)) {
+      if (Array.isArray(list) && list.every(prLine)) out[id] = list;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}

@@ -4,9 +4,9 @@
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
-import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "agents";
 type Spawner = Pick<Context, "spawn">;
@@ -102,6 +102,51 @@ export function canPreview(detail: Pick<MissionDetail, "delivery" | "deliveryCom
   return canRead(detail, stage) && detail.deliveryCommands?.preview !== undefined;
 }
 
+
+/**
+ * What a ticket in pr-review still waits for, in one line, from forge sync's reading: the pull requests not merged
+ * into the base yet, by number. None read: the general sentence.
+ */
+export function awaitingMerge(prs: readonly PullRequestState[] | undefined): string {
+  const left = (prs ?? []).filter((pr) => pr.state !== "merged");
+  if (!prs?.length || !left.length) return "Sur GitHub · le ticket passe à « terminé » quand toutes les PR sont fusionnées";
+  const number = (pr: PullRequestState) => /\/pull\/([1-9][0-9]*)$/.exec(pr.url ?? "")?.[1];
+  const named = left.map((pr) => number(pr) ? `PR #${number(pr)}` : pr.subtask);
+  return `Reste à fusionner dans ${left[0]!.base} : ${named.join(", ")} · ${prs.length - left.length} sur ${prs.length} fusionnée${prs.length - left.length > 1 ? "s" : ""}`;
+}
+
+/**
+ * A row of cards that scrolls sideways, with its bar always shown under it: a wheel over a card scrolls the card's
+ * text, so the bar is the way to the cards past the edge.
+ */
+export function scrolledRow(id: string, row: NativeElement): NativeElement {
+  return v_flex().relative().flex_1().min_h_0().min_w_0()
+    .child(row.id(id).size_full().min_w_0().overflow_x_scroll().pb(16))
+    .child(Scrollbar.horizontal(id).mode("always").absolute().left(0).right(0).bottom(0).h(12));
+}
+
+/** The colour of a pull request's state: done green, to do grey, a problem amber. */
+export const toneColor = (tone: "done" | "todo" | "problem"): `#${string}` => tone === "done" ? "#4DD4AE" : tone === "problem" ? "#F1C25B" : "#9AA2AD";
+
+/**
+ * What the PR list says of a sub-task's pull request: forge sync's reading when there is one (its state on GitHub),
+ * else the pull request the runtime recorded, else none yet. The tone colours it: done, to do, or a problem.
+ */
+export function pullRequestSaid(pr: PullRequestState | undefined, recorded?: { number: number }): { text: string; tone: "done" | "todo" | "problem" } {
+  const number = Number(/\/pull\/([1-9][0-9]*)$/.exec(pr?.url ?? "")?.[1]) || recorded?.number;
+  const name = number ? `PR #${number}` : "La PR";
+  if (!pr) return { text: recorded ? `PR #${recorded.number}` : "à livrer", tone: "todo" };
+  switch (pr.state) {
+    // Still stacked on the branch below it: merged now, it would land there, not in the base.
+    case "open": return pr.openInto && pr.openInto !== pr.base
+      ? { text: `${name} · ouverte vers ${pr.openInto} : attendez qu’elle vise ${pr.base} avant de la fusionner`, tone: "problem" }
+      : { text: `${name} · ouverte, à fusionner`, tone: "todo" };
+    case "merged": return { text: `${name} · fusionnée dans ${pr.base}`, tone: "done" };
+    case "elsewhere": return { text: `${name} · fusionnée dans ${pr.mergedInto.join(", ") || "une autre branche"}, pas dans ${pr.base}`, tone: "problem" };
+    case "closed": return { text: `${name} · fermée sans fusion`, tone: "problem" };
+    case "none": return { text: "à livrer", tone: "todo" };
+  }
+}
 /** The delivery gestures, each run in a terminal the operator sees. */
 type Gesture = "fetch" | "preview" | "ship";
 
@@ -7164,7 +7209,7 @@ export default class Console extends View {
     const [test, testColor]: [string, `#${string}`] = qa === "waiting" ? ["Vous attend", "#F1C25B"] : qa === "running" ? ["En cours", "#B7B8FF"] : qa === "ok" ? ["Réussi", "#4DD4AE"] : qa === "ko" ? ["Échec", "#F1C25B"] : ["À venir", "#6F7883"];
     const delivery = detail?.delivery;
     const [validation, validationColor]: [string, `#${string}`] = delivery === "human-review" ? ["À vous", "#B7B8FF"] : delivery === "held" ? ["Retenu", "#F1C25B"]
-      : delivery === "pr-review" ? ["Livré", "#4DD4AE"] : detail?.stage === "validate" ? ["Terminé", "#4DD4AE"] : ["À venir", "#6F7883"];
+      : delivery === "pr-review" ? ["PR à fusionner", "#B7B8FF"] : detail?.stage === "validate" ? ["Terminé", "#4DD4AE"] : ["À venir", "#6F7883"];
     return [
       this.closingCard("▶", "Test", "La QA du runtime teste le haut de la pile.", test, testColor),
       this.closingCard("✓", "Validation", "Vous relisez, puis vous livrez en PR.", validation, validationColor),
@@ -7333,8 +7378,8 @@ export default class Console extends View {
     const teamRow = h_flex().h(32).flex_none().items_center().gap(8)
       .child(div().mr(4).text_size(17).font_semibold().child("Plan"))
       .children(atWork.map((one) => this.executorChip(one.executor)));
-    const board = h_flex().id("plan-board").flex_1().min_h_0().overflow_x_scrollbar().items_stretch().gap(12)
-      .children([...tickets.map((ticket) => this.ticketCard(ticket, plan)), ...this.closings(detail)]);
+    const board = scrolledRow("plan-board", h_flex().items_stretch().gap(12)
+      .children([...tickets.map((ticket) => this.ticketCard(ticket, plan)), ...this.closings(detail)]));
 
     const chosen = launched ? undefined : tickets.find((ticket) => ticket.id === this.ticket);
     const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
@@ -7436,7 +7481,7 @@ export default class Console extends View {
       : detail.delivery === "human-review" ? ["blue", "✓", "À vous : relisez, puis livrez",
         `Test réussi${qa.pass > 1 ? ` au ${ordinal(qa.pass)} passage` : ""} · ${branches === 1 ? "1 branche prête" : `${branches} branches prêtes`} · rien n’est poussé sans vous`,
         readable ? ["fetch", "Relire", (cx) => this.deliver("fetch", detail, cx)] : null]
-      : detail.delivery === "pr-review" ? ["green", "✓", "Livré : les PR attendent votre fusion", "Sur GitHub · le ticket passe à « terminé » quand toutes les PR sont fusionnées", null]
+      : detail.delivery === "pr-review" ? ["green", "✓", "Livré : les PR attendent votre fusion", awaitingMerge(detail.pullRequests), null]
       : detail.stage === "validate" ? ["green", "✓", "Terminé", "Toutes les PR sont fusionnées", null]
       : ["blue", "○", "La validation vient après le test", "Vous relirez, puis vous livrerez en PR", null];
 
@@ -7524,14 +7569,19 @@ export default class Console extends View {
           .child(div().flex_1().child(state === "running" && run?.executor ? `${run.executor} ${target(ticket) ? "corrige" : "construit"}`
             : doing[state].replace(/^./, (first) => first.toUpperCase())))
           .when(shown > 0, (el) => el.child(div().font_normal().text_color("#9AA2AD").child(duration(shown)))))
+        // The code is done; what the ticket waits for now is the pull request: said on the card, as forge sync read it.
+        .when(detail.delivery === "pr-review" && !target(ticket), (el) => {
+          const said = pullRequestSaid(detail.pullRequests?.find((pr) => pr.subtask === ticket.id), run?.pr);
+          return el.child(div().text_size(12.5).text_color(toneColor(said.tone)).child(said.text));
+        })
         .child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6)
           .when(run !== undefined && work_(run).length > 0, (el) => el.child(section("ÉTAPES", work_(run!).map((step) => stepLine(run!, step)))))
           .when(ticket.change !== "", (el) => el.child(div().mt(run ? 6 : 0).text_size(13.5).text_color("#C0C6CF").child(ticket.change)))
           .when(ticket.covers.length > 0, (el) => el.child(section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6).text_size(12.5).text_color("#B3BAC4")
             .child(div().flex_none().text_size(10).text_color("#4DD4AE").child("✓")).child(div().flex_1().min_w_0().child(line)))))));
     };
-    const board = () => h_flex().id("develop-board").flex_1().min_h_0().overflow_x_scrollbar().items_stretch().gap(12)
-      .children([...tickets.map(card), ...this.closings(detail)]);
+    const board = () => scrolledRow("develop-board", h_flex().items_stretch().gap(12)
+      .children([...tickets.map(card), ...this.closings(detail)]));
 
     const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
     const sent = shown !== undefined && writeState(writes(), this.answerKey({ kind: "request", id: shown.id }), Date.now()) === "sending";
@@ -7703,6 +7753,27 @@ export default class Console extends View {
         .border_color(on ? "#4DD4AE" : "#262A33").bg(on ? "#224C43" : "#1C2029").text_color(on ? "#ffffff" : "#9AA2AD").child(text);
       return on ? button.cursor_pointer().on_click((_event, cx) => this.deliver(id, detail, cx)) : button;
     };
+    // Each sub-task's pull request: at the top while the ticket waits for the merge, at the bottom otherwise.
+    const prList = () => [
+      this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
+      // Stacked PRs: each one goes into the branch below it, and GitHub retargets it only once that branch is gone.
+      ...(implementations.length > 1 && detail.delivery === "pr-review" ? [div().px(10).py(4).text_size(12.5).text_color("#F1C25B").child(
+        "PR empilées : fusionnez-les dans l’ordre, chacune seulement quand GitHub la montre vers la branche principale. "
+        + "Fusionnée avant, elle part dans la branche du dessous et son travail n’arrive pas. Pour que GitHub les recible seul, "
+        + "activez « Automatically delete head branches » dans les réglages du dépôt.")] : []),
+      ...implementations.map((ticket) => {
+        // forge sync's reading of GitHub first: the runtime only knows the pull request it opened.
+        const read = detail.pullRequests?.find((pr) => pr.subtask === ticket.id);
+        const said = pullRequestSaid(read, runOf(ticket)?.pr);
+        const url = read?.url ?? runOf(ticket)?.pr?.url;
+        return v_flex().px(10).py(7).gap(2)
+          .child(h_flex().items_center().gap(10).text_size(13.5).text_color("#C0C6CF")
+            .child(div().flex_none().font_semibold().text_color("#ffffff").child(name(ticket)))
+            .child(div().flex_1().min_w_0().truncate().child(ticket.title)))
+          .child(div().text_size(12.5).text_color(toneColor(said.tone)).child(said.text))
+          .children(url ? [div().font_family("JetBrains Mono").text_size(11.5).text_color("#6F7883").truncate().child(url)] : []);
+      }),
+    ];
     const validateColumn = () => this.column("VALIDATION", "validate-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(detail.delivery === "held" ? "Retenu" : detail.delivery === "human-review" ? "Prêt à relire"
         : detail.delivery === "pr-review" ? "Livré" : detail.stage === "validate" ? "Terminé" : "Après le test"),
@@ -7711,6 +7782,7 @@ export default class Console extends View {
         : detail.delivery || detail.stage === "validate" ? "Le test est passé. La suite est à vous : relire, livrer, fusionner."
         : "Elle vient quand le test est passé : rien n’est livré sans vous."),
       ...(detail.delivery === "held" ? [h_flex().px(10).mt(4).child(this.pilotButton(detail))] : []),
+      ...(detail.delivery === "pr-review" ? prList() : []),
       this.label("VOS TROIS GESTES"),
       this.line("1", "Relire", "les branches arrivent dans votre clone", detail.delivery === "pr-review" ? "done" : "todo"),
       this.line("2", "Livrer", "une PR par implémentation, empilées ; un correctif part dans celle de sa cible · un appui sur votre clé par commit, dans un terminal visible", detail.delivery === "pr-review" ? "done" : "todo"),
@@ -7735,14 +7807,7 @@ export default class Console extends View {
         ...verbatim("LES COMMANDES, À COPIER AU BESOIN", [detail.deliveryCommands.fetch, detail.deliveryCommands.preview, detail.deliveryCommands.ship]
           .flatMap((argv) => argv ? [shownCommand(argv)] : []).join("\n")),
       ] : []),
-      this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
-      ...implementations.map((ticket) => {
-        const pr = runOf(ticket)?.pr;
-        return h_flex().items_center().gap(10).px(10).py(7).text_size(13.5).text_color("#C0C6CF")
-          .child(div().flex_none().font_semibold().text_color("#ffffff").child(name(ticket)))
-          .child(div().flex_1().min_w_0().truncate().child(ticket.title))
-          .child(div().flex_none().text_size(12).text_color("#9AA2AD").child(pr ? `PR #${pr.number}` : "à livrer"));
-      }),
+      ...(detail.delivery === "pr-review" ? [] : prList()),
     ]);
     const column = () => chosen ? side() : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();
 
@@ -7819,7 +7884,7 @@ export default class Console extends View {
     }
     return h_flex().flex_none().items_center().gap(10)
       .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.closeError)))
-      .child(button("ticket-close", "Close", false, (cx) => {
+      .child(button("ticket-close", "Clôturer le ticket", false, (cx) => {
         const project = this.ticketProject();
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();

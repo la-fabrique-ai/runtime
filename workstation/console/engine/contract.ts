@@ -220,12 +220,28 @@ export interface MissionDetail extends Mission {
    * run on this machine) only when the ticket's clone holds a web project. */
   deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[] };
   problems?: TicketProblem[];
+  /** forge sync's reading of each sub-task's pull request on GitHub, while the ticket waits for the merge (pr-review). */
+  pullRequests?: PullRequestState[];
   /** The team status could not be read. Pilot's session and current executors are unknown. */
   team?: "unavailable";
   /** Find this named terminal on this machine in Herdr's terminals() and show its address. */
   pilotTerminal?: { machine: string; name: "agent" };
   /** Runtime requests without an associated sub-task. */
   questions: Question[];
+}
+
+/**
+ * A sub-task's pull request as forge sync last read it: open, merged into the base, merged into another branch
+ * (`mergedInto`, the one below it in a stack: its work is not in the base), closed without a merge, or none yet.
+ */
+export interface PullRequestState {
+  subtask: string;
+  state: "open" | "merged" | "elsewhere" | "closed" | "none";
+  url: string | null;
+  mergedInto: string[];
+  base: string;
+  /** The branch an open PR goes into: the base, or the branch below it in a stack, until GitHub retargets it. */
+  openInto?: string;
 }
 
 interface OfMission extends OnHost {

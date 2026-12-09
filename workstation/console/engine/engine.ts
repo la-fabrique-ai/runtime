@@ -8,7 +8,8 @@ import { CommandError, type Action, type MissionDetail, type Payloads, type Repl
 import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
 import { webRun } from "../../src/services/git/preview.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
-import { issueOf, missionOf, observe, stageOf, type Seen } from "./from-runtime.ts";
+import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
+import { readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
@@ -109,7 +110,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       saveSnapshot(join(dir, key + ".json"), value);
     };
     const show = async (key: string): Promise<MissionDetail> => {
-      const whole = await ticket(forge, id(key));
+      const read = await ticket(forge, id(key));
+      const notes = readSyncNotes(host)[key];
+      const whole = withElsewhere({ ...read, status: read.ticket.status }, notes);
       const was = kept(key);
       const stage = stageOf(whole.ticket.status, was.opened);
       if (!stage) throw new CommandError("Mission introuvable.");
@@ -118,6 +121,10 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       const team = await members(forge).catch(() => undefined);
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
       if (team === undefined) mission.team = "unavailable";
+      if (whole.ticket.status === "pr-review" && notes?.length) {
+        mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base, openInto }) =>
+          ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
+      }
       if (mission.delivery) {
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
@@ -171,11 +178,12 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
       "issues.list": async () => {
         const list = await tickets(forge);
-        return { data: list.tickets.map((line) => ({ ...issueOf(line, kept(line.id).opened), host })), problems: list.problems };
+        const notes = readSyncNotes(host);
+        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
         const whole = await ticket(forge, id(key));
-        const { ticket: t, problems } = whole;
+        const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
         const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
