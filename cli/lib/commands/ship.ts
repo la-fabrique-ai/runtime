@@ -139,7 +139,7 @@ export async function cmdShip(
 
   // 7. The host marks the ticket shipped, with every pull request.
   const prs = t.subtasks.filter((s) => urls.has(s.id)).map((s) => ({ subtask: s.id, url: urls.get(s.id)! }));
-  const told = await remoteExec(ctx, host, ["forge", "team", "shipped", t.id], JSON.stringify(prs));
+  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(prs));
   if (told.code !== 0) {
     for (const p of prs) ctx.out(`  ${p.subtask}  ${p.url}`);
     ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}. ` +

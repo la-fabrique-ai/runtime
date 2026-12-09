@@ -26,7 +26,7 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
     const hashes = Object.fromEntries(paths.map((p) => [p, hashFile(join(dir, p))]));
     ctx.out(`Sending ${paths.length} file${paths.length === 1 ? "" : "s"} to ${host.name} as ${set}…`);
     attempted = true;
-    const r = await remoteExecFiles(ctx, host, ["forge", "team", "briefs-receive", set], { inputFile: archive });
+    const r = await remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-receive", set], { inputFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name} refused the set: ${r.stderr.trim() || `exit code ${r.code}`}`);
     const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {
       tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string;

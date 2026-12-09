@@ -19,7 +19,7 @@ export type Called<V extends VerbName> =
 // Ce que SSH ajoute au budget du verbe, que l'hôte tient.
 export const SSH_MARGIN_MS = 15_000;
 
-const RPC = ["forge", "rpc"];
+const RPC = ["forge-host", "rpc"];
 
 export async function callHost<V extends VerbName>(
   ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string } = {},
@@ -48,7 +48,11 @@ export async function callHost<V extends VerbName>(
     }
     return { ok: true, data: (verb === "pilot.messages" ? checkedActions(data.data) : data.data) as Result<V> };
   }
-  if (r.code === 127 || (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr))) {
+  // 127: the shell found no forge-host, a host from before it (plan des sous-projets, étape B).
+  if (r.code === 127) {
+    return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge, without forge-host: forge update --host ${host.name}` } };
+  }
+  if (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr)) {
     return { ok: false, error: { code: "host-outdated", message: `${host.name} runs a forge without the protocol: forge update --host ${host.name}` } };
   }
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;

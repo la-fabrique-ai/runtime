@@ -71,7 +71,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
 
 // Asks the host, then picks the stack of `repository` (this clone's).
 export async function readTicket(ctx: Context, host: LaptopHost, id: string, repository: string): Promise<TicketStack> {
-  const r = await remoteExec(ctx, host, ["forge", "team", "ticket", id]);
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "ticket", id]);
   if (r.code !== 0) {
     throw new ForgeError(`forge team ticket ${id} failed on ${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
   }

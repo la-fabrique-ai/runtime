@@ -27,7 +27,7 @@ const commits = (n: number): string => `${n} commit${n === 1 ? "" : "s"}`;
 // The ticket's repository, from the host: the project's only one, or the one
 // its stack is in (`forge team ticket <id>`).
 async function ticketRepository(ctx: Context, host: LaptopHost, ticket: string): Promise<Repository> {
-  const r = await remoteExec(ctx, host, ["forge", "team", "repositories"]);
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"]);
   let list: Repository[] = [];
   try {
     const v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { repositories?: { name?: unknown; repo?: unknown }[] };
@@ -37,7 +37,7 @@ async function ticketRepository(ctx: Context, host: LaptopHost, ticket: string):
     throw new ForgeError(`forge team repositories failed on ${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
   }
   if (list.length === 1) return list[0]!;
-  const t = await remoteExec(ctx, host, ["forge", "team", "ticket", ticket]);
+  const t = await remoteExec(ctx, host, ["forge-host", "team", "ticket", ticket]);
   let name: unknown;
   try {
     name = (JSON.parse(t.stdout) as { stacks?: { repository?: unknown }[] }).stacks?.[0]?.repository;
@@ -81,7 +81,7 @@ export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: str
   const known = loadHosts().find((h) => aliases.includes(h.name));
   const host = known ?? (await selectHost(ctx, opts.host));
 
-  const asked = await remoteExec(ctx, host, ["forge", "team", "for-repo", ownerRepo]);
+  const asked = await remoteExec(ctx, host, ["forge-host", "team", "for-repo", ownerRepo]);
   const team = asked.stdout.trim();
   if (asked.code !== 0 || team === "") {
     // Exit 1 and no output: the host answered, and its project does not hold this repository.
@@ -119,7 +119,7 @@ export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: str
   await mustSucceed("git fetch origin",
     ctx.exec(["git", "fetch", "--prune", "--no-prune-tags", "origin", ...configured, AGENT_BRANCHES], { cwd: root }));
 
-  const listed = await remoteExec(ctx, host, ["forge", "team", "task-base", team]);
+  const listed = await remoteExec(ctx, host, ["forge-host", "team", "task-base", team]);
   if (listed.code !== 0) {
     throw new ForgeError(`forge team task-base ${team} failed on ${host.name}: ${listed.stderr.trim() || `exit code ${listed.code}`}`);
   }

@@ -205,12 +205,17 @@
     - Regenerate forge's bash completion
     - Restart forge-api
 
-- name: Put forge on the PATH
+# The host's program, forge-host (plan des sous-projets, étape B). `forge` leads to it too: on the host
+# both names run the host's commands (design §7.1).
+- name: Put forge-host and forge on the PATH
   ansible.builtin.file:
     src: "{{ forge_users_install_root }}/current/{{ forge_users_cli_entrypoint }}"
-    dest: /usr/local/bin/forge
+    dest: "/usr/local/bin/{{ item }}"
     state: link
     force: true
+  loop:
+    - forge-host
+    - forge
 
 - name: Read the previous release
   ansible.builtin.stat:

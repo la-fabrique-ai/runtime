@@ -71,7 +71,7 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
   let lastNoticeCoveredTicket = false;
   for (let i = 0; i < found.length; i += PEER_COMMENT_BATCH) {
     const batch = found.slice(i, i + PEER_COMMENT_BATCH).map(({ key, author, subtask, where, text }) => ({ key, author, subtask, where, text }));
-    const r = await remoteExec(ctx, host, ["forge", "team", "peer-comments", t.id], JSON.stringify(batch));
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "peer-comments", t.id], JSON.stringify(batch));
     if (r.code !== 0) throw new ForgeError(`forge team peer-comments ${t.id} failed on ${host.name}: ${printable(r.stderr.trim()) || `exit code ${r.code}`}`);
     let v: { added?: unknown; pilot?: unknown; pilotDelivery?: unknown };
     try { v = JSON.parse(r.stdout) as typeof v; } catch { throw new ForgeError(`${host.name} answered something unreadable to forge team peer-comments`); }
@@ -90,7 +90,7 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
   const all = rows.filter((r) => r.state !== null);
   let done = false;
   if (all.length === t.subtasks.length && all.every((r) => r.state === "merged")) {
-    const r = await remoteExec(ctx, host, ["forge", "team", "merged", t.id]);
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "merged", t.id]);
     if (r.code !== 0) {
       report(ctx, t.id, t.status, t.title, rows);
       ctx.err(printable(r.stderr.trim()) || `forge team merged ${t.id} failed: exit code ${r.code}`);

@@ -126,7 +126,7 @@ test("a remote host's removal runs nothing on it, and lists what forge installed
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
   // ssh-keygen -R edits forge's known_hosts here; only ssh reaches the host.
   const onHost = called(ctx).filter((c) => c.startsWith("ssh ") && (c.includes(" forge-acme ") || c.includes("203.0.113.10")));
-  assert.deepEqual(onHost.map((c) => c.split(" -- ")[1]), ["'forge' 'rpc'"]);
+  assert.deepEqual(onHost.map((c) => c.split(" -- ")[1]), ["'forge-host' 'rpc'"]);
   const out = ctx.out_lines.join("\n");
   assert.match(out, /forge-acme itself was not changed\. forge installed there: /);
   assert.match(out, /Incus/);

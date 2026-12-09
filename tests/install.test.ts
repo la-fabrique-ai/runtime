@@ -147,8 +147,8 @@ test("a first local install runs every step in order", async () => {
     ["limactl", "start", "--tty=false", "forge-local"],
     ["ansible-galaxy", "collection", "install", "-r", `${CHECKOUT}/ansible/requirements.yml`, "-p", collections],
     ["ansible-playbook", "-i", inventoryPath("forge-local"), `${CHECKOUT}/ansible/site.yml`],
-    ["ssh", "-o", "ForwardAgent=no", "forge-local", "--", "'forge' 'setup'"],
-    ["ssh", "-o", "ForwardAgent=no", "-t", "forge-local", "--", "'forge' 'image' 'build'"],
+    ["ssh", "-o", "ForwardAgent=no", "forge-local", "--", "'forge-host' 'setup'"],
+    ["ssh", "-o", "ForwardAgent=no", "-t", "forge-local", "--", "'forge-host' 'image' 'build'"],
   ]);
   // From the checkout: an ansible.cfg in the developer's current directory is
   // never read. Pipelining: one SSH session per task instead of several.
@@ -273,10 +273,10 @@ test("a re-run of a finished host updates it", async () => {
   assert.deepEqual(attached(ctx), [
     `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
     `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
-    "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
-    "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
+    "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
+    "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
   ]);
-  assert.ok(called(ctx).some((c) => c.includes("forge-local -- 'forge' 'image' 'commit'")));
+  assert.ok(called(ctx).some((c) => c.includes("forge-local -- 'forge-host' 'image' 'commit'")));
   // VM, inventory, identity and login are skipped.
   assert.ok(!called(ctx).some((c) => c.startsWith("ssh -o BatchMode=yes -o ConnectTimeout=5")));
   assert.ok(!called(ctx).some((c) => c.includes("'git' 'config'") || c.includes("git config --global")));
@@ -291,14 +291,14 @@ test("a re-run of a finished host updates it", async () => {
 test("an update that fails resumes at the failed step", async () => {
   const world: World = { vm: null };
   await finishedLocal(world);
-  const failed = laptop(world, { attachRules: [{ match: "'forge' 'setup'", code: 1 }] });
+  const failed = laptop(world, { attachRules: [{ match: "'forge-host' 'setup'", code: 1 }] });
   await assert.rejects(cmdInstall(failed, OPTS), /forge setup/);
   assert.deepEqual(loadHosts()[0].done, ["vm", "inventory", "playbook", "ssh", "identity", "claude"]);
 
   const ctx = laptop(world);
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.ok(!attached(ctx).some((a) => a.startsWith("ansible")));
-  assert.ok(attached(ctx).includes("ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'"));
+  assert.ok(attached(ctx).includes("ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'"));
 });
 
 // An inventory deleted by hand would let ansible-playbook -i <missing> exit 0
@@ -319,7 +319,7 @@ test("a deleted inventory is written again on the next run", async () => {
 
 // After `git pull`, a resume deploys the new forge, not only the failed step.
 async function failedAtSetup(world: World): Promise<void> {
-  const first = laptop(world, { answers: [1, 1], attachRules: [{ match: "'forge' 'setup'", code: 1 }] });
+  const first = laptop(world, { answers: [1, 1], attachRules: [{ match: "'forge-host' 'setup'", code: 1 }] });
   await assert.rejects(cmdInstall(first, OPTS), /forge setup/);
   assert.deepEqual(loadHosts()[0].done, ["vm", "inventory", "playbook", "ssh", "identity", "claude"]);
   assert.equal(loadHosts()[0].deployed, HEAD);
@@ -331,16 +331,16 @@ test("a resume after a setup failure with the same checkout skips the playbook",
   const ctx = laptop(world);
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.deepEqual(attached(ctx), [
-    "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
-    "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
+    "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
+    "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
   ]);
 });
 
 const replayed = (): string[] => [
   `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
   `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
-  "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
-  "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
+  "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
+  "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
 ];
 
 test("a resume after a setup failure with an inventory edited since re-runs the playbook", async () => {
@@ -377,8 +377,8 @@ test("a resume after a setup failure with a new checkout commit re-runs playbook
     assert.deepEqual(attached(ctx), [
       `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
       `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
-      "ssh -o ForwardAgent=no forge-local -- 'forge' 'setup'",
-      "ssh -o ForwardAgent=no -t forge-local -- 'forge' 'image' 'build'",
+      "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
+      "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
     ], rule.stdout ?? rule.stderr);
     assert.ok(!called(ctx).some((c) => c.includes("'git' 'config'") || c.includes("'test' '-e'")));
     const h = loadHosts()[0];
@@ -1114,7 +1114,7 @@ test("a new cloud host: settings asked, infra applied, address recorded, contrib
   ]);
   // No forge setup, no image, and never this machine's git identity: the dev VM commits as the bot.
   assert.ok(!called(ctx).some((c) =>
-    /forge setup|image build|'forge' 'setup'|'image' 'build'|'git' 'config'/.test(c)), called(ctx).join("\n"));
+    /forge setup|image build|'forge-host' 'setup'|'image' 'build'|'git' 'config'/.test(c)), called(ctx).join("\n"));
   const inventory = readFileSync(inventoryPath("forge-dev"), "utf8");
   assert.match(inventory, /forge_contributor_fork: "bot-example\/agent-forge"/);
   assert.match(inventory, /ansible_ssh_common_args: ".*-o ForwardAgent=no.*"/);
@@ -1339,7 +1339,7 @@ test("an install copies the forge mod on every run and leaves an existing keys.j
 // The terminal interface goes (decision 59): install ends on its summary and
 // one line saying what comes next, by whether the host has a project.
 test("install opens nothing and ends on the line that says what comes next", async () => {
-  const noProject: ExecRule = { match: "'forge' 'team' 'status' '--json' '--quick'", code: 1, stderr: "Error: no project in /x/config.json\n" };
+  const noProject: ExecRule = { match: "'forge-host' 'team' 'status' '--json' '--quick'", code: 1, stderr: "Error: no project in /x/config.json\n" };
   const world: World = { vm: null };
   const ctx = laptop(world, { rules: [noProject], answers: [1, 1, 1] });
   assert.equal(await cmdInstall(ctx, OPTS), 0);

@@ -29,7 +29,7 @@ test("hc-via runs the host's hc-exec over ssh, the line as one quoted word, no a
   await cmdHcVia(ctx, "forge-local", "agent-web-dev-1", line);
   assert.deepEqual(ctx.attachCalls[0].argv, [
     "ssh", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no", "forge-local", "--",
-    `'forge' 'hc-exec' 'agent-web-dev-1' '${line.replaceAll("'", "'\\''")}'`,
+    `'forge-host' 'hc-exec' 'agent-web-dev-1' '${line.replaceAll("'", "'\\''")}'`,
   ]);
 });
 

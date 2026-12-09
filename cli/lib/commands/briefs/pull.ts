@@ -15,7 +15,7 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
   const work = mkdtempSync(join(tmpdir(), "forge-briefs-"));
   try {
     const archive = join(work, "sent.tar");
-    const r = await remoteExecFiles(ctx, host, ["forge", "team", "briefs-send", set], { stdoutFile: archive });
+    const r = await remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-send", set], { stdoutFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
     // Every entry checked as the host checks a deposit, into a scratch store (the
     // archive's reader is the host's: briefs-archive.ts).
@@ -53,7 +53,7 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
     }
     const sent: SentFile[] = incoming.map((f) => ({ path: f.path, hash: f.hash }));
     writeRecord(dir, { set, host: host.name, files: { ...known, ...Object.fromEntries(sent.map((f) => [f.path, f.hash])) } });
-    const c = await remoteExec(ctx, host, ["forge", "team", "briefs-sent", set], JSON.stringify(sent));
+    const c = await remoteExec(ctx, host, ["forge-host", "team", "briefs-sent", set], JSON.stringify(sent));
     if (c.code !== 0) throw new ForgeError(`the files are written, but ${host.name} did not record it: ${c.stderr.trim()}; pull again`);
     ctx.out(incoming.length === 0 ? `${set}: nothing written by the Pilot since your last pull.`
       : `${set}: ${incoming.length} ${incoming.length === 1 ? "file" : "files"} written.`);

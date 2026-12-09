@@ -224,7 +224,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv, uid: number): Config {
 async function main(): Promise<void> {
   const config = configFromEnv(process.env, process.getuid!());
   const log = (line: string) => console.log(line);
-  const forge = process.env.FORGE_WATCHDOG_FORGE || "forge";
+  const forge = process.env.FORGE_WATCHDOG_FORGE || "forge-host";
   // argv, never a shell, and the process name on stdin. Its failure is only logged.
   const notify = (container: string, v: Proc) => {
     const { args, input } = notifyCall(container, v);

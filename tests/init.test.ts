@@ -231,14 +231,14 @@ test("a VM under the minimum is a size to do, unless the host already has a proj
 import { startPilot } from "../cli/lib/commands/init.ts";
 
 test("forge init's Pilot step hides the host's running-session message, and shows the rest", async () => {
-  const running = fakeContext({ rules: [{ match: "'forge' 'pilot'", code: 3, stderr: "The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.\n" }] });
+  const running = fakeContext({ rules: [{ match: "'forge-host' 'pilot'", code: 3, stderr: "The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.\n" }] });
   assert.equal(await startPilot(running, LOCAL, undefined), 0);
   assert.doesNotMatch([...running.out_lines, ...running.err_lines].join("\n"), /name a ticket/);
-  const started = fakeContext({ rules: [{ match: "'forge' 'pilot'", stdout: "Started the Pilot's session: talk to it.\n" }] });
+  const started = fakeContext({ rules: [{ match: "'forge-host' 'pilot'", stdout: "Started the Pilot's session: talk to it.\n" }] });
   assert.equal(await startPilot(started, LOCAL, "product/a.md"), 0);
   assert.match(started.out_lines.join("\n"), /Started the Pilot's session/);
   assert.ok(started.calls.some((c) => c.join(" ").includes("'--brief' 'product/a.md'")));
-  const failed = fakeContext({ rules: [{ match: "'forge' 'pilot'", code: 1, stderr: "no project\n" }] });
+  const failed = fakeContext({ rules: [{ match: "'forge-host' 'pilot'", code: 1, stderr: "no project\n" }] });
   assert.equal(await startPilot(failed, LOCAL, undefined), 1);
   assert.match(failed.err_lines.join("\n"), /no project/);
 });

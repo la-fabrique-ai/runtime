@@ -84,7 +84,7 @@ test("one pull request of each state, in the order of the stack; a cancelled sub
   // Of a check, its name and its state: the query asks for no text of it.
   assert.doesNotMatch(call.join(" "), /\b(summary|title|text|description|detailsUrl|targetUrl|annotations)\b/);
   // Decision 100: one call to the host, the ticket read, before gh is asked anything.
-  const order = ctx.calls.map((c) => (c[0] === "gh" && c[1] === "api" ? "gh" : c.join(" ").includes("'forge' 'rpc'") ? "host" : "other")).filter((k) => k !== "other");
+  const order = ctx.calls.map((c) => (c[0] === "gh" && c[1] === "api" ? "gh" : c.join(" ").includes("'forge-host' 'rpc'") ? "host" : "other")).filter((k) => k !== "other");
   assert.deepEqual(order, ["host", "gh", "gh", "gh"]);
 });
 
@@ -157,5 +157,5 @@ test("gh logged out: the command fails before any call, with forge sync's senten
     hostSays(whole([{ id: "T-1.1", position: 1, pr: URL(40) }])),
   ] });
   await assert.rejects(cmdTicketPrs(ctx, "T-1", { host: "forge-local", json: true }), /gh auth status failed: .*\(logged out\? run gh auth login\)/);
-  assert.equal(ctx.calls.filter((c) => c.join(" ").includes("'forge' 'rpc'") || c[1] === "api").length, 0);
+  assert.equal(ctx.calls.filter((c) => c.join(" ").includes("'forge-host' 'rpc'") || c[1] === "api").length, 0);
 });

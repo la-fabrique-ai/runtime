@@ -31,19 +31,19 @@ const host = (name: string, kind: LaptopHost["kind"] = "remote"): LaptopHost => 
 const HC: ExecRule = { match: "hc --version", stdout: `hc ${HC_MIN_VERSION}\n` };
 
 test("assign forwards the instruction as stdin, with the host's own command and no agent forwarding", async () => {
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'assign'", stdout: "Assigned T-3.1 to agent-executor-1 (web, from origin/main).\n" }] });
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'assign'", stdout: "Assigned T-3.1 to agent-executor-1 (web, from origin/main).\n" }] });
   const code = await cmdTeamLaptop(ctx, ["assign", "agent-executor-1", "T-3.1"], { stdin: async () => "X" });
   assert.equal(code, 0);
   assert.deepEqual(ctx.calls[0], ["ssh", "-o", "BatchMode=yes", "-o", "ForwardAgent=no", "forge-local", "--",
-    "'forge' 'team' 'assign' 'agent-executor-1' 'T-3.1'"]);
+    "'forge-host' 'team' 'assign' 'agent-executor-1' 'T-3.1'"]);
   assert.equal(ctx.execOptions[0]?.input, "X");
   assert.deepEqual(ctx.out_lines, ["Assigned T-3.1 to agent-executor-1 (web, from origin/main)."]);
 });
 
 test("assign relays --repository and --base; without a sub-task it asks for one before any SSH", async () => {
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'assign'", stdout: "ok\n" }] });
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'assign'", stdout: "ok\n" }] });
   await cmdTeamLaptop(ctx, ["assign", "agent-executor-1", "T-3.2"], { stdin: async () => "X", repository: "api", base: "agent/T-3.1" });
-  assert.equal(ctx.calls[0].at(-1), "'forge' 'team' 'assign' 'agent-executor-1' 'T-3.2' '--repository' 'api' '--base' 'agent/T-3.1'");
+  assert.equal(ctx.calls[0].at(-1), "'forge-host' 'team' 'assign' 'agent-executor-1' 'T-3.2' '--repository' 'api' '--base' 'agent/T-3.1'");
   const none = fakeContext();
   await assert.rejects(() => cmdTeamLaptop(none, ["assign", "agent-executor-1"], { stdin: async () => "X" }), /an executor and a sub-task are required/);
   assert.deepEqual(none.calls, []);
@@ -52,14 +52,14 @@ test("assign relays --repository and --base; without a sub-task it asks for one 
 test("up checks hc, converges with the agent forwarded, then registers the machines of every declared container", async () => {
   const rows = JSON.stringify({ members: [{ name: "agent-control" }, { name: "agent-executor-1" }] });
   const ctx = fakeContext({ rules: [
-    HC, { match: "'forge' 'team' 'status' '--json'", stdout: rows },
+    HC, { match: "'forge-host' 'team' 'status' '--json'", stdout: rows },
     { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
   ] });
   assert.equal(await cmdTeamLaptop(ctx, ["up"]), 0);
   // Hors de la connexion partagée : une connexion maître ouverte sans agent ne
   // transmettrait pas l'agent à cette session.
   assert.deepEqual(ctx.attachCalls[0].argv,
-    ["ssh", "-A", "-o", "ControlPath=none", "forge-local", "--", "'forge' 'team' 'converge'"]);
+    ["ssh", "-A", "-o", "ControlPath=none", "forge-local", "--", "'forge-host' 'team' 'converge'"]);
   const adds = ctx.calls.filter((c) => c[0] === "hc" && c[2] === "add");
   assert.deepEqual(adds.map((c) => c[4]), ["forge-local-control", "forge-local-executor-1"]);
   assert.equal(adds[0][6], viaCommand("forge-local", "agent-control"));
@@ -70,7 +70,7 @@ test("up on a project host registers one machine per member, from the project's 
   const rows = JSON.stringify({ members: ["agent-control", "agent-executor-1", "agent-executor-2"].map((name) =>
     ({ name, kind: name === "agent-control" ? "control" : "executor", present: true, mission: null, session: "none" })) });
   const ctx = fakeContext({ rules: [
-    HC, { match: "'forge' 'team' 'status' '--json'", stdout: rows },
+    HC, { match: "'forge-host' 'team' 'status' '--json'", stdout: rows },
     { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
   ] });
   assert.equal(await cmdTeamLaptop(ctx, ["up"]), 0);
@@ -131,9 +131,9 @@ test("up assumes nothing about what converge created when the host cannot say (n
 });
 
 test("status relays --json and --quick to the host's own command", async () => {
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'status'", stdout: "{}\n" }] });
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status'", stdout: "{}\n" }] });
   assert.equal(await cmdTeamLaptop(ctx, ["status"], { json: true, quick: true }), 0);
-  assert.ok(String(ctx.calls[0].at(-1)).endsWith("'forge' 'team' 'status' '--json' '--quick'"), ctx.calls[0].join(" "));
+  assert.ok(String(ctx.calls[0].at(-1)).endsWith("'forge-host' 'team' 'status' '--json' '--quick'"), ctx.calls[0].join(" "));
 });
 
 // `forge team summary --json` : une ligne de JSON, un hôte injoignable est une entrée en erreur.
@@ -195,7 +195,7 @@ test("status --json relays the host's diagnostic as the one diagnostic line at t
   const { runWithDiagnostic } = await import("../cli/lib/diagnostic.ts");
   const said = "agent-control is not running: forge team up";
   const diagnostic = JSON.stringify({ version: 1, error: { code: "unreachable", message: said } });
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team' 'status' '--json'", code: 2, stderr: `${said}\n${diagnostic}\n` }] });
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status' '--json'", code: 2, stderr: `${said}\n${diagnostic}\n` }] });
   assert.equal(await runWithDiagnostic(ctx, true, (c) => cmdTeamLaptop(c, ["status"], { json: true })), 2);
   const lines = ctx.err_lines.join("\n").split("\n");
   const diagnostics = lines.filter((l) => l.startsWith("{"));

@@ -43,7 +43,7 @@ test("the emitted bash script reads the machine subcommands, not the table", asy
   const c = ctx();
   await cmdCompletion(c, "bash");
   const script = c.out_lines.join("\n");
-  assert.ok(script.includes("forge completion repos"));
+  assert.ok(script.includes("forge-host completion repos"));
   assert.ok(!script.includes("awk"));
   assert.ok(script.includes("complete -F _forge_completions forge"));
 });
@@ -57,7 +57,7 @@ test("the emitted script calls forge by absolute path, not by name", async () =>
   // doit donc pas dependre du nom. FORGE_BIN pointe le shim, pas forge.ts,
   // parce que c'est le shim qui est executable.
   assert.ok(FORGE_BIN.startsWith("/"), `FORGE_BIN must be absolute, got: ${FORGE_BIN}`);
-  assert.ok(FORGE_BIN.endsWith("/forge"), `FORGE_BIN must point at the shim, got: ${FORGE_BIN}`);
+  assert.ok(FORGE_BIN.endsWith("/forge-host"), `FORGE_BIN must point at the shim, got: ${FORGE_BIN}`);
   assert.ok(script.includes(`${FORGE_BIN} completion repos`),
     `script must call forge by absolute path, got: ${script}`);
   assert.ok(!/\$\(forge completion/.test(script),
@@ -106,8 +106,11 @@ test("egress completes repos and log, then the modes, and log's repos", () => {
 // The workstation's copy (decision 5): the same script, its own cli/forge; no container to list there.
 test("the workstation's completion is the host's script, and lists no repository", async () => {
   const laptop = await import("../cli/lib/laptop/completion.ts");
-  assert.equal(laptop.FORGE_BIN, FORGE_BIN);
-  assert.equal(laptop.completionScript(laptop.FORGE_BIN), completionScript(FORGE_BIN));
+  assert.match(laptop.FORGE_BIN, /\/cli\/forge$/);
+  // The same function; only the host's completes forge-host too (decision 14).
+  const body = (script: string) => script.split("\n").slice(0, -1).join("\n");
+  assert.equal(body(laptop.completionScript(laptop.FORGE_BIN)), body(completionScript(laptop.FORGE_BIN)));
+  assert.match(laptop.completionScript(laptop.FORGE_BIN), /^complete -F _forge_completions forge$/m);
   const c = ctx();
   assert.equal(await laptop.cmdCompletion(c, "repos"), 0);
   await assert.rejects(() => laptop.cmdCompletion(ctx(), "zsh"), /Usage: forge completion/);

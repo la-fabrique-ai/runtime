@@ -148,7 +148,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
 // What the host declares (`forge team repositories`); a host that does not
 // answer is Unreachable.
 async function readRepositories(ctx: Context, host: LaptopHost): Promise<{ name: string; deployKey: boolean }[]> {
-  const r = await remoteExec(ctx, host, ["forge", "team", "repositories"]);
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"]);
   if (r.code === 1) throw new ForgeError(said(r.stderr, r.code));
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code) || `${host.name} does not answer`);
   let v: unknown;
@@ -172,7 +172,7 @@ async function readRepositories(ctx: Context, host: LaptopHost): Promise<{ name:
 // null when refreshed; the reason otherwise. A cloud host never gets the agent.
 async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
   if (host.kind === "cloud") return "a cloud host never gets your SSH agent: give the repository a deploy key";
-  const r = await remoteExecForwarding(ctx, host, ["forge", "team", "sync", name]);
+  const r = await remoteExecForwarding(ctx, host, ["forge-host", "team", "sync", name]);
   return r.code === 0 ? null : said(r.stderr, r.code);
 }
 
@@ -187,7 +187,7 @@ export async function ghReady(ctx: Context): Promise<string | null> {
 
 // The merged sub-tasks, through the reserved channel; whether the ticket is done.
 async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[]): Promise<boolean> {
-  const r = await remoteExec(ctx, host, ["forge", "team", "pr-states", id], JSON.stringify(merged));
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(merged));
   if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
   try {

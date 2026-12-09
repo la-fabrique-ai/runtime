@@ -6,7 +6,7 @@ import { MIB, type BriefsOptions } from "../../laptop/briefs-local.ts";
 
 export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);
-  const r = await remoteExec(ctx, host, ["forge", "team", "briefs-list"]);
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "briefs-list"]);
   if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
   const sets = JSON.parse(r.stdout.trim() || "[]") as { set: string; files: number; bytes: number; modified: string; pilot: number }[];
   if (sets.length === 0) ctx.out(`No brief set on ${host.name}: forge briefs push <folder>`);

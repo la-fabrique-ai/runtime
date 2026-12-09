@@ -53,7 +53,7 @@ const realDeps: StartDeps = {
 };
 
 async function studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }> {
-  const r = await remoteExec(ctx, host, ["forge", "team", "studio-sync"]);
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "studio-sync"]);
   if (r.code !== 0) return { error: printableText(r.stderr.trim().split("\n").at(-1) ?? "") || `exit code ${r.code}` };
   try {
     const v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as Partial<StudioSync>;

@@ -8,9 +8,9 @@ import { forgeRepos } from "../containers.ts";
 
 const USAGE = "Usage: forge completion bash|repos";
 
-// Chemin absolu du shim `cli/forge`. import.meta.url designe forge.ts ;
-// le shim est son voisin, et c'est lui l'executable.
-export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "forge");
+// Chemin absolu de `cli/forge-host`, le lien vers le lanceur : le programme de l'hôte. Sa complétion
+// couvre forge et forge-host (décision 14), forge menant à forge-host sur l'hôte.
+export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "forge-host");
 
 // La fonction emise appelle forge par CHEMIN ABSOLU, jamais par son nom. Un
 // `eval "$(forge completion bash)"` place dans un .bashrc avant la ligne qui
@@ -56,7 +56,7 @@ export function completionScript(forgeBin: string): string {
   esac
   return 0
 }
-complete -F _forge_completions forge`;
+complete -F _forge_completions forge forge-host`;
 }
 
 export async function cmdCompletion(

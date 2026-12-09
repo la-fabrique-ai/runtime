@@ -1215,7 +1215,7 @@ async function recordPublished(git: ReturnType<typeof gitIn>, m: HeldMission, fr
 export async function copyToTeamMirror(ctx: Context, container: string, repository: string, branch: string): Promise<void> {
   const mirror = repoTeamMirror(repository);
   await ensureBareTeamMirror(ctx, mirror);
-  const uploadpack = `FORGE_SIDE=host ${shellQuote(forgeCommand())} upload-pack ${container}`;
+  const uploadpack = `${shellQuote(forgeCommand())} upload-pack ${container}`;
   const r = await ctx.exec([
     "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null",
     "-c", `remote.src.url=${cloneDir(repository)}`, "-c", `remote.src.uploadpack=${uploadpack}`,

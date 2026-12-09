@@ -17,5 +17,5 @@ export function cmdHcVia(ctx: Context, alias: string | undefined, container: str
   validateContainerName(container ?? "");
   if (line === undefined || line === "") throw new ForgeError("Usage: forge hc-via <host alias> <container> <line>");
   return ctx.attach(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no", alias, "--",
-    remoteCommand(["forge", "hc-exec", container as string, line])]);
+    remoteCommand(["forge-host", "hc-exec", container as string, line])]);
 }

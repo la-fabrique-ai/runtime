@@ -10,7 +10,7 @@ import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.
 
 // The host answers `forge team for-repo` with the team the layout stands for.
 const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>
-  hybridContext({ ...opts, rules: [{ match: "'forge' 'team' 'for-repo'", stdout: "web\n" }, ...(opts.rules ?? []), { match: "'forge' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
+  hybridContext({ ...opts, rules: [{ match: "'forge-host' 'team' 'for-repo'", stdout: "web\n" }, ...(opts.rules ?? []), { match: "'forge-host' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
 
 const T = "web";
 // The clone's remote for the team.
@@ -37,7 +37,7 @@ const host = (name: string): LaptopHost => ({
   adminKey: "/keys/admin", exposure: "public", done: [],
 });
 
-const taskBase = (stdout: string) => ({ match: `'forge' 'team' 'task-base' '${T}'`, stdout });
+const taskBase = (stdout: string) => ({ match: `'forge-host' 'team' 'task-base' '${T}'`, stdout });
 // The task listing, without the lines about the remote and the fetches.
 const listing = (ctx: FakeContext) => ctx.out_lines.filter((l) => !l.endsWith("…") && !/^(Added|Fixed) remote /.test(l));
 const warning = (name: string) =>
@@ -144,7 +144,7 @@ test("a project's sub-task branches, T-1.2 stacked on T-1.1, list with their bas
   layout.commit(layout.container, "agent/T-1.2", "b.txt", "c.txt");
   const ctx = teamContext({ rules: [taskBase("T-1.1\torigin/main\nT-1.2\tagent/T-1.1\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.equal(git(layout.clone, "config", `remote.${C}.uploadpack`), `forge team upload-pack ${T}`);
+  assert.equal(git(layout.clone, "config", `remote.${C}.uploadpack`), `forge-host team upload-pack ${T}`);
   assert.deepEqual(listing(ctx), [
     "agent/T-1.1  1 commit on origin/main",
     "agent/T-1.2  2 commits on agent/T-1.1",
@@ -276,7 +276,7 @@ test("a tag with a C1 control is warned about without the control", async () => 
 
 test("a host with no team for the repository is named, with the repository, before git is asked anything", async () => {
   saveHost(host("forge-local"));
-  const ctx = hybridContext({ rules: [{ match: "'forge' 'team' 'for-repo'", code: 1 }] });
+  const ctx = hybridContext({ rules: [{ match: "'forge-host' 'team' 'for-repo'", code: 1 }] });
   await assert.rejects(cmdFetch(ctx, { cwd: layout.clone }), /forge-local has no repository acme\/widgets: its project does not declare it/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
 });
@@ -293,7 +293,7 @@ test("a single-agent remote from before teams stays in the clone and is said", a
 // ------------------------------------------------- forge fetch <ticket> (plan 3d, tâche 3)
 
 const ticketReply = (over: Record<string, unknown> = {}) => ({
-  match: "'forge' 'team' 'ticket' 'T-3'",
+  match: "'forge-host' 'team' 'ticket' 'T-3'",
   stdout: JSON.stringify({
     id: "T-3", title: "Paginate", status: "human-review",
     stacks: [{ repository: T, base: "origin/main", specDir: null, subtasks: [

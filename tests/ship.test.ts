@@ -13,8 +13,8 @@ import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.
 
 // The host answers `forge team for-repo` with the team the layout stands for.
 const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>
-  hybridContext({ ...opts, rules: [{ match: "'forge' 'team' 'for-repo'", stdout: "web\n" },
-    { match: "'forge' 'team' 'task-base'", stdout: "" }, ...(opts.rules ?? []), { match: "'forge' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
+  hybridContext({ ...opts, rules: [{ match: "'forge-host' 'team' 'for-repo'", stdout: "web\n" },
+    { match: "'forge-host' 'team' 'task-base'", stdout: "" }, ...(opts.rules ?? []), { match: "'forge-host' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
 import { hookScript } from "./lib/hostile-repo.ts";
 
 const T = "web";
@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 const url = (n: number) => `https://github.com/${OR}/pull/${n}`;
-const taskBase = (stdout: string): ExecRule => ({ match: `'forge' 'team' 'task-base' '${T}'`, stdout });
+const taskBase = (stdout: string): ExecRule => ({ match: `'forge-host' 'team' 'task-base' '${T}'`, stdout });
 // gh's answer for the PRs of `branch`; none by default (an unmatched gh call prints nothing).
 const prs = (branch: string, ...list: [string, string][]): ExecRule => ({
   match: `gh pr list --repo ${OR} --head ${branch} --state`,
@@ -67,7 +67,7 @@ const sub = (n: number, text: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.$
 const ticket = (over: Record<string, unknown> = {}): ExecRule => {
   const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, ...rest } = over;
   return {
-    match: "'forge' 'team' 'ticket' 'T-1'",
+    match: "'forge-host' 'team' 'ticket' 'T-1'",
     stdout: JSON.stringify({
       id: "T-1", title: "Paginate", status: "human-review",
       stacks: [{ repository: T, base: "origin/main", specDir, subtasks }],
@@ -77,7 +77,7 @@ const ticket = (over: Record<string, unknown> = {}): ExecRule => {
 };
 // The pull requests sent with `forge team shipped T-1`, on stdin; null when not sent.
 const shippedSent = (ctx: FakeContext): string | null => {
-  const i = ctx.calls.findIndex((c) => c.join(" ").includes("'forge' 'team' 'shipped' 'T-1'"));
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("'forge-host' 'team' 'shipped' 'T-1'"));
   return i < 0 ? null : (ctx.execOptions[i]?.input ?? null);
 };
 // What ship says, without the lines announcing a fetch or a push, nor the list
@@ -196,7 +196,7 @@ test("run again with nothing new, it signs nothing, opens nothing, and marks the
 test("a forge team shipped that fails leaves exit 1, the pull requests printed and the command to run", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1)),
-    { match: "'forge' 'team' 'shipped' 'T-1'", code: 1, stderr: "T-1 is dev: only a reviewed ticket is shipped\n" }], answers: [1] });
+    { match: "'forge-host' 'team' 'shipped' 'T-1'", code: 1, stderr: "T-1 is dev: only a reviewed ticket is shipped\n" }], answers: [1] });
   assert.equal(await ship(ctx), 1);
   assert.ok(ctx.out_lines.includes(`  T-1.1  ${url(1)}`), ctx.out_lines.join("\n"));
   assert.ok(ctx.err_lines.some((l) => l.startsWith("T-1 was not marked shipped: T-1 is dev") && l.endsWith("Run forge ship T-1 again: it signs nothing new and marks it.")),

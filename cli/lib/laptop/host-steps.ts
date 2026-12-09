@@ -264,7 +264,7 @@ async function storeBotToken(ctx: Context, host: LaptopHost, relay: string): Pro
 }
 
 export async function runSetup(ctx: Context, host: LaptopHost): Promise<void> {
-  const code = await remoteAttach(ctx, host, ["forge", "setup"]);
+  const code = await remoteAttach(ctx, host, ["forge-host", "setup"]);
   // 255 : ssh n'a pas atteint l'hôte.
   if (code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (code !== 0) throw new ForgeError("forge setup failed on the host: fix the error above");
@@ -275,7 +275,7 @@ export async function runSetup(ctx: Context, host: LaptopHost): Promise<void> {
 export async function imageDecision(
   ctx: Context, host: LaptopHost, checkout: string,
 ): Promise<"build" | "fresh" | "ask"> {
-  const image = (await remoteExec(ctx, host, ["forge", "image", "commit"])).stdout.trim();
+  const image = (await remoteExec(ctx, host, ["forge-host", "image", "commit"])).stdout.trim();
   if (!image) return "build";
   const git = (...args: string[]) => ctx.exec(["git", "-C", checkout, ...args]);
   if ((await git("cat-file", "-e", `${image}^{commit}`)).code !== 0) return "ask";
@@ -296,7 +296,7 @@ export async function ensureImage(ctx: Context, host: LaptopHost, checkout: stri
     decision = pick === 1 ? "build" : "fresh";
   }
   if (decision === "fresh") return "fresh";
-  if (answered(host, { code: await remoteAttach(ctx, host, ["forge", "image", "build"], true) }).code !== 0) {
+  if (answered(host, { code: await remoteAttach(ctx, host, ["forge-host", "image", "build"], true) }).code !== 0) {
     throw new ForgeError("the image build failed");
   }
   return "built";

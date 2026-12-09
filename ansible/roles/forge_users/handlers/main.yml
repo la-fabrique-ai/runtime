@@ -1,7 +1,7 @@
 ---
 - name: Regenerate forge's bash completion
   ansible.builtin.command:
-    cmd: /usr/local/bin/forge completion bash
+    cmd: /usr/local/bin/forge-host completion bash
   register: forge_users_completion
   changed_when: true
   notify: Write forge's bash completion

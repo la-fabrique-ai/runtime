@@ -9,7 +9,7 @@ import { cmdCall } from "../cli/lib/commands/call.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 
 // remoteCommand quote chaque mot de la commande distante.
-const RPC = "'forge' 'rpc'";
+const RPC = "'forge-host' 'rpc'";
 const host: LaptopHost = { name: "forge-test", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] };
 const answering = (line: string) => fakeContext({ rules: [{ match: RPC, stdout: `${line}\n` }] });
 

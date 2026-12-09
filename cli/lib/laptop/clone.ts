@@ -82,7 +82,7 @@ export async function ensureForgeRemote(
   const remote = teamRemote(team);
   const url = teamUrl(alias, team);
   const wanted: [string, string][] = [
-    ["uploadpack", `forge team upload-pack ${team}`], ["tagOpt", "--no-tags"], ["pruneTags", "false"],
+    ["uploadpack", `forge-host team upload-pack ${team}`], ["tagOpt", "--no-tags"], ["pruneTags", "false"],
   ];
   const key = (name: string) => `remote.${remote}.${name}`;
   const set = (name: string, value: string) =>

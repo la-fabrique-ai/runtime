@@ -114,7 +114,7 @@ export async function startPilot(ctx: Context, host: LaptopHost, brief: string |
 // dépôt qu'il ne lit pas encore ramène forge init à forge project, jamais à
 // l'équipe.
 export async function projectReady(ctx: Context, host: LaptopHost): Promise<boolean> {
-  const r = answered(host, await remoteExec(ctx, host, ["forge", "team", "project-read"]));
+  const r = answered(host, await remoteExec(ctx, host, ["forge-host", "team", "project-read"]));
   if (r.code !== 0) return false;
   try {
     const v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { project?: unknown; read?: unknown };
@@ -128,7 +128,7 @@ export async function projectReady(ctx: Context, host: LaptopHost): Promise<bool
 // La taille du projet de l'hôte, lue par project-read, chaque valeur vérifiée
 // avant d'être montrée.
 export async function projectSize(ctx: Context, host: LaptopHost): Promise<string | null> {
-  const r = answered(host, await remoteExec(ctx, host, ["forge", "team", "project-read"]));
+  const r = answered(host, await remoteExec(ctx, host, ["forge-host", "team", "project-read"]));
   if (r.code !== 0) return null;
   try {
     const p = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { project?: { executors?: { count?: unknown; memory?: unknown }; control?: { memory?: unknown } } | null }).project;

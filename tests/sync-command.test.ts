@@ -32,7 +32,7 @@ const line = (o: object) => `${JSON.stringify({ version: 1, ...o })}\n`;
 // The reads go through the protocol (tickets.list, ticket.read); the other verbs stay forge team's.
 const VERB: Record<string, string> = { "tickets-read": "tickets.list", "ticket-read": "ticket.read" };
 const hostSays = (cmd: string, stdout: string, code = 0, stderr = ""): ExecRule => {
-  if (!VERB[cmd]) return { match: `'forge' 'team' '${cmd}'`, stdout, code, stderr };
+  if (!VERB[cmd]) return { match: `'forge-host' 'team' '${cmd}'`, stdout, code, stderr };
   if (code !== 0) return rpcFails(VERB[cmd], code, stderr);
   const { version: _v, ...data } = JSON.parse(stdout) as Record<string, unknown>;
   return rpcAnswers(VERB[cmd], data);
@@ -69,7 +69,7 @@ test("a pass refreshes the repository without a key (agent forwarded), leaves th
     ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "OPEN" }), PR_STATES] });
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
   const calls = joined(ctx);
-  const syncs = calls.filter((c) => c.includes("'forge' 'team' 'sync'"));
+  const syncs = calls.filter((c) => c.includes("'forge-host' 'team' 'sync'"));
   assert.deepEqual(syncs.length, 1);
   assert.ok(syncs[0]!.includes("'sync' 'web'") && syncs[0]!.includes(" -A "), syncs[0]);
   const i = ctx.calls.findIndex((c) => c.join(" ").includes("'pr-states' 'T-4'"));

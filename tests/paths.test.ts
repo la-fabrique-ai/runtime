@@ -83,7 +83,7 @@ test("forgeCommand is the invoked path, made absolute but not resolved", () => {
 
 test("forgeCommand falls back to the shim of this checkout, never a bare forge", () => {
   delete process.env.FORGE_INVOKED_AS;
-  assert.equal(forgeCommand(), resolve(repoRoot(), "cli", "forge"));
+  assert.equal(forgeCommand(), resolve(repoRoot(), "cli", "forge-host"));
 });
 
 // The two programs each own their paths (plan des sous-projets, tâche 1b.1): the formulas they share are

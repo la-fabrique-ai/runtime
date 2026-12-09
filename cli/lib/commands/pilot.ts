@@ -32,7 +32,7 @@ function ticketArg(args: string[]): string {
 // Forge init and both laptop openings pass the deadline in the host's boot clock.
 export async function pilotStartupCommand(ctx: Context, host: LaptopHost, args: string[]): Promise<string[]> {
   const env = await remotePilotEnv(ctx, host, new ForgeError("The Pilot startup deadline expired. Try again in a moment."));
-  return [...env, "forge", "pilot", ...args, ...(env.length ? ["--bounded-pilot"] : [])];
+  return [...env, "forge-host", "pilot", ...args, ...(env.length ? ["--bounded-pilot"] : [])];
 }
 
 // Sur la machine de dev : la même commande sur l'hôte, l'agent SSH transmis

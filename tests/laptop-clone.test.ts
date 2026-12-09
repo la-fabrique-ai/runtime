@@ -74,7 +74,7 @@ test("ensureForgeRemote adds the remote, then finds it ok", async () => {
     assert.deepEqual(await forgeRemoteAliases(ctx, dir), []);
     assert.equal(await ensureForgeRemote(ctx, dir, "web", "forge-local"), "added");
     assert.equal(await git(dir, "config", "remote.forge-web.url"), "forge-local:team-web");
-    assert.equal(await git(dir, "config", "remote.forge-web.uploadpack"), "forge team upload-pack web");
+    assert.equal(await git(dir, "config", "remote.forge-web.uploadpack"), "forge-host team upload-pack web");
     // The agent's tags never reach the clone, even with the developer's fetch.pruneTags.
     assert.equal(await git(dir, "config", "remote.forge-web.tagOpt"), "--no-tags");
     assert.equal(await git(dir, "config", "remote.forge-web.pruneTags"), "false");
@@ -88,7 +88,7 @@ test("ensureForgeRemote fixes a missing or different tagOpt or pruneTags", async
     const ctx = createContext();
     // A remote added by hand, as the manual block of ansible/README.md did before.
     await git(dir, "remote", "add", "forge-web", "forge-local:team-web");
-    await git(dir, "config", "remote.forge-web.uploadpack", "forge team upload-pack web");
+    await git(dir, "config", "remote.forge-web.uploadpack", "forge-host team upload-pack web");
     assert.equal(await ensureForgeRemote(ctx, dir, "web", "forge-local"), "fixed");
     assert.equal(await git(dir, "config", "remote.forge-web.tagOpt"), "--no-tags");
     assert.equal(await git(dir, "config", "remote.forge-web.pruneTags"), "false");
@@ -111,7 +111,7 @@ test("ensureForgeRemote fixes a different url or uploadpack", async () => {
     assert.deepEqual(await forgeRemoteAliases(ctx, dir), ["forge-local"]);
     await git(dir, "config", "remote.forge-web.uploadpack", "git-upload-pack");
     assert.equal(await ensureForgeRemote(ctx, dir, "web", "forge-local"), "fixed");
-    assert.equal(await git(dir, "config", "remote.forge-web.uploadpack"), "forge team upload-pack web");
+    assert.equal(await git(dir, "config", "remote.forge-web.uploadpack"), "forge-host team upload-pack web");
     assert.equal(await ensureForgeRemote(ctx, dir, "web", "forge-local"), "ok");
   });
 });

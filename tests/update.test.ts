@@ -42,10 +42,10 @@ const rules = (head = NEW, ancestor = 1): ExecRule[] => [
   { match: `merge-base --is-ancestor ${OLD} ${head}`, code: ancestor === 0 ? 1 : 0 },
   { match: `merge-base --is-ancestor ${head} ${OLD}`, code: ancestor },
   { match: "hc --version", stdout: `hc ${HC_MIN_VERSION}\n` },
-  { match: "'forge' 'team' 'status' '--json'", stdout: ROWS },
+  { match: "'forge-host' 'team' 'status' '--json'", stdout: ROWS },
   { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
   // agent-base built from OLD, after the last change to what builds it.
-  { match: "'forge' 'image' 'commit'", stdout: `${OLD}\n` },
+  { match: "'forge-host' 'image' 'commit'", stdout: `${OLD}\n` },
   { match: "log -1 --format=%H -- ansible/image.yml", stdout: `${OLD}\n` },
 ];
 const run = (ctx: FakeContext, o: { host?: string } = {}) => cmdUpdate(ctx, { checkout: CHECKOUT, now: () => NOW, ...o });
@@ -61,8 +61,8 @@ test("update deploys with the forge-deploy tag only, then runs setup, then conve
     `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml --tags forge-deploy --skip-tags always`,
   ]);
   const play = a.indexOf(plays[0]);
-  const setup = a.findIndex((c) => c.endsWith("'forge' 'setup'"));
-  const converge = a.findIndex((c) => c.endsWith("'forge' 'team' 'converge'"));
+  const setup = a.findIndex((c) => c.endsWith("'forge-host' 'setup'"));
+  const converge = a.findIndex((c) => c.endsWith("'forge-host' 'team' 'converge'"));
   assert.ok(play >= 0 && play < setup && setup < converge, a.join("\n"));
   assert.ok(ctx.out_lines.includes("forge-local: forge 1111111 → 2222222"), ctx.out_lines.join("\n"));
   assert.equal(loadHosts()[0].deployed, NEW);
@@ -97,7 +97,7 @@ test("a host that does not answer the playbook exits 2", async () => {
   host();
   const ctx = fakeContext({ rules: rules(), attachRules: [{ match: "ansible-playbook", code: 4 }] });
   assert.equal(await run(ctx), 2);
-  assert.ok(!attached(ctx).some((c) => c.endsWith("'forge' 'setup'")));
+  assert.ok(!attached(ctx).some((c) => c.endsWith("'forge-host' 'setup'")));
 });
 
 test("a cloud host is deployed and nothing more", async () => {
@@ -106,7 +106,7 @@ test("a cloud host is deployed and nothing more", async () => {
   assert.equal(await run(ctx, { host: "forge-dev" }), 0);
   const a = attached(ctx);
   assert.ok(a.some((c) => c.startsWith("ansible-playbook") && c.includes("--tags forge-deploy")), a.join("\n"));
-  assert.ok(!a.some((c) => c.includes("'forge' 'setup'") || c.includes("converge")), a.join("\n"));
+  assert.ok(!a.some((c) => c.includes("'forge-host' 'setup'") || c.includes("converge")), a.join("\n"));
   assert.ok(ctx.out_lines.some((l) => l.includes("cloud host")), ctx.out_lines.join("\n"));
 });
 
@@ -132,7 +132,7 @@ test("a host that stops answering after the converge exits 2", async () => {
   const exec = ctx.exec;
   // The status before the converge answers; the one after does not.
   ctx.exec = async (argv, o) => {
-    if (argv.join(" ").includes("'forge' 'team' 'status' '--json'")) {
+    if (argv.join(" ").includes("'forge-host' 'team' 'status' '--json'")) {
       ctx.calls.push(argv);
       return ++status === 1 ? { code: 0, stdout: ROWS, stderr: "" } : { code: 255, stdout: "", stderr: "ssh: connect to host: Connection refused" };
     }

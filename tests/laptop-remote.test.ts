@@ -50,7 +50,7 @@ const OLD_USAGE = "Error: Usage: forge team converge\n       forge team status [
 // verbs that remain (forge fetch, ship, comments…) keep this one line.
 test("an older host's usage becomes one line naming forge update, for a forge team verb that remains", async () => {
   const h: LaptopHost = { name: "forge-acme", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] };
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'team'", code: 1, stderr: OLD_USAGE }] });
-  const r = await remoteExec(ctx, h, ["forge", "team", "ticket", "T-3"]);
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team'", code: 1, stderr: OLD_USAGE }] });
+  const r = await remoteExec(ctx, h, ["forge-host", "team", "ticket", "T-3"]);
   assert.equal(r.stderr, "forge-acme runs an older forge, which does not know forge team ticket: forge update --host forge-acme\n");
 });

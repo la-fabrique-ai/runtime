@@ -24,7 +24,7 @@ export async function assign(ctx: Context, args: string[], opts: TeamLaptopOptio
   if (a === undefined || b === undefined) throw new ForgeError(`an executor and a sub-task are required.\n${TEAM_USAGE}`);
   const text = await (opts.stdin ?? readStdin)();
   const host = await selectHost(ctx, opts.host);
-  return relayed(ctx, await remoteExec(ctx, host, ["forge", "team", "assign", a, b,
+  return relayed(ctx, await remoteExec(ctx, host, ["forge-host", "team", "assign", a, b,
     ...(opts.repository !== undefined ? ["--repository", opts.repository] : []),
     ...(opts.base !== undefined ? ["--base", opts.base] : [])], text));
 }

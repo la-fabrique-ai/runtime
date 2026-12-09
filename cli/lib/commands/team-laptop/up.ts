@@ -7,7 +7,7 @@ import { missingMachines, syncMachines } from "../../laptop/machines.ts";
 import { answered, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
 import { selectHost, type LaptopHost } from "../../laptop/state.ts";
 
-export const STATUS = ["forge", "team", "status", "--json", "--quick"];
+export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
 
 // Whether the host has a project: its team status answers (forge install's
 // last line). A host that cannot say counts as one without.
@@ -55,7 +55,7 @@ export async function up(ctx: Context, host: LaptopHost): Promise<number> {
   // Which containers exist before the host converges: the ones that appear were
   // created by this `team up`, and their machines (if any) hold an old core.
   const before = await presentContainers(ctx, host);
-  const converged = await remoteAttachForwarding(ctx, host, ["forge", "team", "converge"]);
+  const converged = await remoteAttachForwarding(ctx, host, ["forge-host", "team", "converge"]);
   if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (converged !== 0) return converged;
   const status = await remoteExec(ctx, host, STATUS);

@@ -171,7 +171,7 @@ test("a token already on the relay can be replaced: the new one goes on stdin, n
 test("runSetup attaches forge setup and fails on a non-zero code", async () => {
   const ok = fakeContext();
   await runSetup(ok, host);
-  assert.deepEqual(ok.attachCalls[0].argv, ["ssh", "-o", "ForwardAgent=no", "forge-acme", "--", "'forge' 'setup'"]);
+  assert.deepEqual(ok.attachCalls[0].argv, ["ssh", "-o", "ForwardAgent=no", "forge-acme", "--", "'forge-host' 'setup'"]);
   await assert.rejects(runSetup(fakeContext({ attachCode: 2 }), host), ForgeError);
 });
 
@@ -205,7 +205,7 @@ function repo(): { dir: string; c: string[]; clean: () => void } {
 // ssh calls are answered from `commit`; every other call runs for real.
 function withImageCommit(commit: string): Context {
   const real = createContext();
-  const ctx = fakeContext({ rules: [{ match: "'forge' 'image' 'commit'", stdout: commit }] });
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'image' 'commit'", stdout: commit }] });
   const fake = ctx.exec;
   return { ...ctx, exec: (argv, o) => argv[0] === "ssh" ? fake(argv, o) : real.exec(argv, o) };
 }
@@ -289,7 +289,7 @@ test("ensureImage builds with a tty when the image is stale", async () => {
     const ctx = withImageCommit(r.c[2]);
     assert.equal(await ensureImage(ctx, host, r.dir), "built");
     assert.deepEqual((ctx as ReturnType<typeof fakeContext>).attachCalls[0].argv,
-      ["ssh", "-o", "ForwardAgent=no", "-t", "forge-acme", "--", "'forge' 'image' 'build'"]);
+      ["ssh", "-o", "ForwardAgent=no", "-t", "forge-acme", "--", "'forge-host' 'image' 'build'"]);
   } finally { r.clean(); }
 });
 
@@ -305,7 +305,7 @@ test("ensureImage asks about an unknown commit and keeps it on null", async () =
 test("ensureImage rebuilds an unknown commit when the user says so", async () => {
   const r = repo();
   try {
-    const base = fakeContext({ rules: [{ match: "'forge' 'image' 'commit'", stdout: "0123456789abcdef0123456789abcdef01234567" }], answers: [1] });
+    const base = fakeContext({ rules: [{ match: "'forge-host' 'image' 'commit'", stdout: "0123456789abcdef0123456789abcdef01234567" }], answers: [1] });
     const ctx: Context = { ...base, exec: (argv, o) => argv[0] === "ssh" ? base.exec(argv, o) : createContext().exec(argv, o) };
     assert.equal(await ensureImage(ctx, host, r.dir), "built");
     assert.equal(base.attachCalls.length, 1);
@@ -315,7 +315,7 @@ test("ensureImage rebuilds an unknown commit when the user says so", async () =>
 test("a failed image build names the step", async () => {
   const r = repo();
   try {
-    const base = fakeContext({ rules: [{ match: "'forge' 'image' 'commit'", stdout: "" }], attachCode: 1 });
+    const base = fakeContext({ rules: [{ match: "'forge-host' 'image' 'commit'", stdout: "" }], attachCode: 1 });
     const ctx: Context = { ...base, exec: (argv, o) => argv[0] === "ssh" ? base.exec(argv, o) : createContext().exec(argv, o) };
     await assert.rejects(ensureImage(ctx, host, r.dir), (e: Error) => e instanceof ForgeError && /image build/.test(e.message));
   } finally { r.clean(); }

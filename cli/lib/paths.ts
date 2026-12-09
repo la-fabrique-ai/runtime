@@ -16,7 +16,7 @@ export function forgeHome(): string {
 // shim), le shim de ce checkout ou de cette release, jamais un `forge` nu que le
 // PATH pourrait résoudre vers un autre forge.
 export function forgeCommand(): string {
-  return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), "cli", "forge");
+  return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), "cli", "forge-host");
 }
 
 // cli/lib/paths.ts → the repository (or release) root is two levels up. The

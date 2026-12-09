@@ -11,7 +11,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 // Une commande de forge team sur l'hôte, sa dernière ligne JSON, version 1.
 // `forward` : l'agent transmis, pour un dépôt que l'hôte lit par lui.
 export async function hostLine(ctx: Context, host: LaptopHost, argv: string[], input?: string, forward = false): Promise<{ raw: string; value: Record<string, unknown> }> {
-  const full = ["forge", "team", ...argv];
+  const full = ["forge-host", "team", ...argv];
   const r = answered(host, forward ? await remoteExecForwarding(ctx, host, full) : await remoteExec(ctx, host, full, input));
   if (r.code !== 0) throw new ForgeError(`${host.name}: ${printableText(r.stderr.trim()) || `forge team ${argv[0]} exited with ${r.code}`}`);
   const raw = r.stdout.trim().split("\n").at(-1) ?? "";

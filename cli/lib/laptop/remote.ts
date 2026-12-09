@@ -29,7 +29,7 @@ const NO_AGENT = ["-o", "ForwardAgent=no"];
 // with its whole usage (#233): one line instead, naming forge update. A
 // current host prints its bare usage only for an unknown verb.
 function olderHost(host: { name: string }, argv: string[], r: ExecResult): ExecResult {
-  if (r.code === 0 || argv[0] !== "forge" || argv[1] !== "team" || !/^(Error: )?Usage: forge team /.test(r.stderr.trimStart())) return r;
+  if (r.code === 0 || argv[0] !== "forge-host" || argv[1] !== "team" || !/^(Error: )?Usage: forge(-host)? team /.test(r.stderr.trimStart())) return r;
   return { ...r, stderr: `${host.name} runs an older forge, which does not know forge team ${argv[2] ?? ""}: forge update --host ${host.name}\n` };
 }
 

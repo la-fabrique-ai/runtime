@@ -349,7 +349,7 @@ test("from the laptop, the command sent over SSH is forge pilot T-3 --fresh", wi
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const ctx = fakeContext();
   await cmdPilotLaptop(ctx, ["T-3"], { fresh: true });
-  assert.ok(lines(ctx).some((c) => c.endsWith("'forge' 'pilot' 'T-3' '--fresh'")), lines(ctx).join("\n"));
+  assert.ok(lines(ctx).some((c) => c.endsWith("'forge-host' 'pilot' 'T-3' '--fresh'")), lines(ctx).join("\n"));
 }));
 
 test("forge pilot brings the control's clones up to date as aiuser, after the mirrors; a failure is a warning", withProject(async () => {
@@ -817,9 +817,9 @@ test("from the laptop, forge pilot without a ticket goes without the agent; a ru
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const ctx = fakeContext();
   assert.equal(await cmdPilotLaptop(ctx, [], {}), 0);
-  const sent = lines(ctx).find((c) => c.endsWith("'forge' 'pilot'"))!;
+  const sent = lines(ctx).find((c) => c.endsWith("'forge-host' 'pilot'"))!;
   assert.ok(sent && !sent.includes(" -A "), lines(ctx).join("\n"));
-  const busy = fakeContext({ attachRules: [{ match: "'forge' 'pilot'", code: 3 }], rules: [rpcRefuses("tickets.list", "refused", "no ticket")] });
+  const busy = fakeContext({ attachRules: [{ match: "'forge-host' 'pilot'", code: 3 }], rules: [rpcRefuses("tickets.list", "refused", "no ticket")] });
   await assert.rejects(cmdPilotLaptop(busy, [], {}), /no ticket/);
 }));
 

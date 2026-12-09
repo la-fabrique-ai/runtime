@@ -33,7 +33,7 @@
           - "'Environment=FORGE_WATCHDOG_INTERVAL=1\n' in unit_text"
           - "'Environment=FORGE_WATCHDOG_PREFIX=lxc.payload.agent-forge_\n' in unit_text"
           - "'Environment=FORGE_WATCHDOG_CONTAINER_PREFIX=agent-\n' in unit_text"
-          - "'Environment=FORGE_WATCHDOG_FORGE=/opt/agent-forge/current/cli/forge\n' in unit_text"
+          - "'Environment=FORGE_WATCHDOG_FORGE=/opt/agent-forge/current/cli/forge-host\n' in unit_text"
           - "'User=root' not in unit_text"
           - "'NoNewPrivileges=yes' in unit_text"
           # The group exempt from hidepid replaces CAP_SYS_PTRACE: no capability at all.
