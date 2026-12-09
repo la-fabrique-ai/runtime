@@ -30,7 +30,8 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
     },
     async confirm(label) {
       if (!input.isTTY) return null;
-      return answered<boolean>(await confirm({ message: label, output }));
+      // « No » d'abord : un Entrée tapé trop vite ne supprime ni n'annule rien.
+      return answered<boolean>(await confirm({ message: label, initialValue: false, output }));
     },
   };
 }

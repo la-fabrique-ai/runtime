@@ -51,10 +51,10 @@ const NO_WORK: ExecRule = rpcAnswers("tickets.list", { tickets: [], problems: []
 const NO_MACHINES: ExecRule = { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) };
 const TOOLS: ExecRule[] = [{ match: "limactl --version", code: 127 }, { match: "gh --version", code: 127 }];
 const run = (ctx: FakeContext, force = false) => cmdDestroy(ctx, { checkout: CHECKOUT, force });
-const asked = (ctx: FakeContext) => ctx.err_lines.filter((l) => /> \[.*\]$/.test(l)).map((l) => l.replace(/> \[.*\]$/, ""));
+const asked = (ctx: FakeContext) => ctx.err_lines.filter((l) => / \[y\/N\]> $/.test(l)).map((l) => l.replace(/ \[y\/N\]> $/, ""));
 test("after yes to everything, what forge put on this computer is gone and ~/.ssh/config keeps the human's lines", async () => {
   installedForge();
-  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [1, 1] });
+  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [true, true] });
   assert.equal(await run(ctx), 0);
   assert.deepEqual(asked(ctx), ["Remove forge-acme from this machine?", "Remove all of this from this computer?"]);
   for (const p of [".config/agent-forge", ".local/share/agent-forge", ".ssh/config.d/agent-forge.config", ".config/herdr-app/mods/forge"]) {
@@ -68,7 +68,7 @@ test("after yes to everything, what forge put on this computer is gone and ~/.ss
 
 test("a no to the last question deletes nothing of forge's own", async () => {
   installedForge();
-  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [1, 2] });
+  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [true, false] });
   assert.equal(await run(ctx), 1);
   assert.equal(existsSync(join(home, ".local/share/agent-forge")), true);
   assert.equal(existsSync(forgeSshConfigPath()), true);
@@ -78,7 +78,7 @@ test("a no to the last question deletes nothing of forge's own", async () => {
 
 test("a machine kept stops before the last question", async () => {
   installedForge();
-  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [2] });
+  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [false] });
   assert.equal(await run(ctx), 1);
   assert.deepEqual(asked(ctx), ["Remove forge-acme from this machine?"]);
   assert.ok(ctx.out_lines.includes("kept forge-acme: nothing else was removed"), ctx.out_lines.join("\n"));
@@ -87,7 +87,7 @@ test("a machine kept stops before the last question", async () => {
 
 test("a link to another checkout is left", async () => {
   installedForge({ link: "/elsewhere/agent-forge/cli/forge" });
-  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [1, 1] });
+  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [true, true] });
   assert.equal(await run(ctx), 0);
   assert.ok(!ctx.out_lines.some((l) => l.includes(".local/bin/forge")), ctx.out_lines.join("\n"));
   assert.equal(readlinkSync(join(home, ".local/bin/forge")), "/elsewhere/agent-forge/cli/forge");
@@ -115,7 +115,7 @@ test("removeInclude takes forge's line only", () => {
 test("a computer that holds a forge host's data is refused before anything is deleted", async () => {
   installedForge();
   writeFileSync(join(home, ".config/agent-forge/config.json"), "{}\n");
-  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [1, 1] });
+  const ctx = fakeContext({ rules: [NO_WORK, NO_MACHINES, ...TOOLS], answers: [true, true] });
   await assert.rejects(run(ctx), /config\.json/);
   assert.deepEqual(asked(ctx), []);
   assert.equal(existsSync(join(home, ".config/agent-forge/hosts.json")), true);

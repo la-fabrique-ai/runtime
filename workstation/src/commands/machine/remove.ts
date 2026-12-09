@@ -73,9 +73,9 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
       ctx.err(`${why}. Start it or check it, then run forge remove --host ${host.name} again; --force removes it without knowing.`);
       return risk.unreachable ? "unreachable" : "refused";
     }
-    const go = await ctx.prompt.pick(`${why}. Remove it anyway?`, ["yes", "no"]);
+    const go = await ctx.prompt.confirm(`${why}. Remove it anyway?`);
     if (go === null) throw noTerminal();
-    if (go !== 1) return "kept";
+    if (!go) return "kept";
   } else if (risk.tickets.length > 0) {
     const names = risk.tickets.map((t) => `${t.id} (${t.title})`).join(", ");
     if (!opts.force) {
@@ -85,9 +85,9 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
         `then forge remove --host ${host.name} --force removes the host.`,
       );
     }
-    const go = await ctx.prompt.pick(`${host.name} holds work not fetched: ${names}. Remove it anyway, and lose that work?`, ["yes", "no"]);
+    const go = await ctx.prompt.confirm(`${host.name} holds work not fetched: ${names}. Remove it anyway, and lose that work?`);
     if (go === null) throw noTerminal();
-    if (go !== 1) return "kept";
+    if (!go) return "kept";
   }
 
   // 3. La liste de ce qui sera supprimé, puis la question.
@@ -110,9 +110,9 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
   for (const m of machines) ctx.out(`  the Herdr App machine ${m}`);
   if (machinesNote) ctx.out(`  ${machinesNote}`);
   if (host.kind !== "lima") ctx.out(`  nothing on ${host.name} itself`);
-  const yes = await ctx.prompt.pick(`Remove ${host.name} from this machine?`, ["yes", "no"]);
+  const yes = await ctx.prompt.confirm(`Remove ${host.name} from this machine?`);
   if (yes === null) throw noTerminal();
-  if (yes !== 1) {
+  if (!yes) {
     ctx.out(`${host.name} is kept: nothing was removed.`);
     return "kept";
   }
