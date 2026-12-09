@@ -135,6 +135,7 @@ async function main(): Promise<number> {
     const journey = args.studio && markdown ? new JourneyStore(join(args.state, "studio-journey")) : null;
     // La pause de la squad dans le Studio (squad-pause.ts) : aucun nouveau ticket ne démarre.
     const pause = args.studio && markdown ? new SquadPause(join(args.state, "studio-squad.json")) : null;
+    const begun = new Set<string>();
     const studio = args.studio && markdown
       ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
           const previous = new Set(studioProblems.map(problemText));
@@ -192,7 +193,7 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs, ...(pause && { paused: () => pause.paused() }) });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);

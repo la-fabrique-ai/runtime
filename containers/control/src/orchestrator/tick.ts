@@ -218,6 +218,8 @@ type TickDeps = {
   // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
   // un ticket déjà commencé continue (correctifs, rebases, QA). Absent : jamais en pause.
   paused?: () => boolean;
+  // Les tickets vus commencés, d'un tour à l'autre (en mémoire, comme `refusals`).
+  begun?: Set<string>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -347,7 +349,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // Les tickets commencés, vus avant la reprise (la pause de la squad, plus bas).
-  const begun = new Set(picture.filter((p) => p.subtasks.some((s) => s.status === "in-dev" || s.status === "done")).map((p) => p.ticket.id));
+  const begun = d.begun ?? new Set<string>();
+  for (const p of picture) if (p.subtasks.some((s) => s.status === "in-dev" || s.status === "done")) begun.add(p.ticket.id);
 
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
   // crash entre les deux écritures du marquage d'un rebase, plus bas).
