@@ -152,7 +152,10 @@ export function createJourneyReport(
   let authIssue: string | null = null;
   const waits = new Map<string, { failures: number; at: number; issue: string }>();
   return async (signal) => {
-    if (Date.now() < blockedUntil) return { problems: authIssue ? [authIssue] : [], retryAfterMs: blockedUntil - Date.now() };
+    // Un jeton refusé ou un quota n'arrête que l'envoi : les faits se tirent toujours.
+    let stop: ImportResult | null = Date.now() < blockedUntil
+      ? { problems: authIssue ? [authIssue] : [], retryAfterMs: Math.min(POLL_MS, blockedUntil - Date.now()) }
+      : null;
     let token: string;
     let targets: { ticket: string; source: StudioSource }[];
     try {
@@ -161,7 +164,7 @@ export function createJourneyReport(
     } catch {
       return { problems: ["Studio journey: cannot read the token file or the Markdown base. Run forge team up."], retryAfterMs: POLL_MS };
     }
-    authIssue = null;
+    if (!stop) authIssue = null;
     const tickets = new Set(targets.map((t) => t.ticket));
     for (const ticket of waits.keys()) if (!tickets.has(ticket)) waits.delete(ticket);
     let sent = 0;
@@ -181,7 +184,7 @@ export function createJourneyReport(
         log(`${ticket}: cannot keep the journey state: ${e instanceof Error ? e.message : String(e)}`);
         continue;
       }
-      if ((waits.get(ticket)?.at ?? 0) > Date.now()) continue;
+      if (stop || (waits.get(ticket)?.at ?? 0) > Date.now()) continue;
       while (state.pending.length > 0 && !signal?.aborted && sent < PER_PASS) {
         const body = state.pending[0]!;
         sent++;
@@ -197,9 +200,14 @@ export function createJourneyReport(
           if (e.status === 401 || e.kind === "scope") {
             blockedUntil = Date.now() + Math.min(3_600_000, POLL_MS * 2 ** Math.min(authFailures++, 8));
             authIssue = `Studio journey: ${e.message}`;
-            return { problems: [authIssue], retryAfterMs: blockedUntil - Date.now() };
+            stop = { problems: [authIssue], retryAfterMs: Math.min(POLL_MS, blockedUntil - Date.now()) };
+            break;
           }
-          if (e.status === 429) return { problems: [`Studio journey: ${e.message}`], quota: true, retryAfterMs: e.retryAfterMs || 60_000 };
+          if (e.status === 429) {
+            blockedUntil = Date.now() + (e.retryAfterMs || 60_000);
+            stop = { problems: [`Studio journey: ${e.message}`], quota: true, retryAfterMs: Math.min(POLL_MS, blockedUntil - Date.now()) };
+            break;
+          }
           if (!PERMANENT.includes(e.status)) {
             // Les évènements suivants attendent : un ticket garde son ordre.
             const failures = (waits.get(ticket)?.failures ?? 0) + 1;
@@ -213,6 +221,7 @@ export function createJourneyReport(
         store.write(ticket, state);
       }
     }
+    if (stop) return stop;
     const issues = [...waits.values()];
     const problems = issues.length ? [`Studio journey: ${issues.length} waiting. ${issues.at(-1)!.issue}`] : [];
     return { problems, retryAfterMs: sent >= PER_PASS ? 1_000 : POLL_MS };

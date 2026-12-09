@@ -119,7 +119,8 @@ test("report: a server error keeps the ticket's events in order; a refusal drops
   const h = fixture(t);
   h.setReply(json(401, {}));
   assert.match((await h.report()).problems[0]!, /Studio journey/);
+  h.setTicket(ticket({ status: "dev", updatedAt: "2026-12-08T16:40:00.000Z" }));
   await h.report();
   assert.equal(h.requests.length, 1, "paused");
-  assert.equal(h.store.read("T-12").pending.length, 2);
+  assert.equal(h.store.read("T-12").pending.length, 3, "still captured");
 });
