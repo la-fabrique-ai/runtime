@@ -447,6 +447,46 @@ reported and not recreated: a 409 on its creation means its key is spent.
 Problems appear in `forge tickets` with code `studio-import`, and a failing
 ticket is retried after 20 seconds, doubling up to one hour.
 
+#### What each agent consumed
+
+Each run of an executor on a ticket linked to a Studio task (a mission, from
+the assign to its end) is reported to the task's « Agents » panel with
+`POST /api/v1/items/{KEY}/agent-runs`. A `dev` or `rebase` mission reports as
+`dev`, a QA as `qa`. The Pilot is not reported: its session follows the human
+from one ticket to the next, and no run bounds it.
+
+The host starts each Claude Code mission with a session id it chooses
+(`--session-id`) and keeps the last eight sessions of each executor in the
+instance key `user.forge.sessions`. When the orchestrator closes a run, it asks
+the host (`usage`, a verb of the control container) for the session started
+before the run began. The host reads that session's transcript and its
+sub-agents' transcripts in the executor, as aiuser, and returns only totals per
+model: the model's answers (assistant messages carrying `message.usage`, each
+counted once however many lines Claude Code wrote for it) and the sums of
+input, output, cache-read and cache-creation tokens. No line of a transcript
+leaves the executor. A model name is read from a transcript the agent can write,
+so the host lets through only the names it knows: those of the agents' settings
+(`forge agents`) and Claude Code's own ids (`claude-<family>-<version>`). Any
+other name is reported as `autre`, with its tokens.
+
+One run makes one report. Its model is the session's busiest (most answers);
+its usage sums every model, so a sub-agent on a smaller model counts in the same
+run and the run's duration is counted once. Its dates are the run's,
+`completed` for `done`, `interrupted` for a question or a release, `failed`
+when the session was lost. The report has no cost: the agents run under the
+Claude subscription. Its `externalId`, `runtime/<ticket>/run-<n>/<session>`,
+stays the same from one attempt to the next.
+
+The body waits in the orchestrator's state
+(`~/.local/share/agent-forge/orchestrator/<project>/studio-agent-runs/` on the
+host) until the Studio answers 201, or 200 with `replayed: true`. A refusal that
+cannot change (400, 404, 409 for an id sent to another task, 413, 422) drops
+the report; another failure is retried after 20 seconds, doubling up to one
+hour, and a 401 or a token without the write scope pauses every report. None of
+this holds a mission back: a failure is written to the orchestrator's log,
+and `forge tickets` shows the reports still waiting with code `studio-import`.
+Sessions of Codex or OpenCode are not reported.
+
 ### Executors have a `.env`
 
 `"env": "<path on the host>"` on `project.executors` names a dotenv file;

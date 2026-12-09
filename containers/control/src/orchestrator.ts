@@ -2,8 +2,10 @@
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
 import { pollStudio, StudioDemand } from "./studio/bridge.ts";
+import { AgentRunQueue, captureAgentRuns } from "./studio/agent-runs.ts";
+import { parseStudioSettings } from "../../../shared/src/ticket/studio-source.ts";
 import { asProblem, problemText, type Problem } from "./orchestrator/problems.ts";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openMarkdownBase } from "./tickets/markdown-base.ts";
@@ -125,12 +127,15 @@ async function main(): Promise<number> {
     const problems = () => [...lastProblems, ...studioProblems];
     // Une passe du Studio demandée par l'humain (forge start), servie par la boucle.
     const studioDemand = args.studio && markdown ? new StudioDemand() : null;
+    // Les passages d'agents à déclarer au Studio (agent-runs.ts), gardés dans l'état.
+    const agentRuns = args.studio && markdown ? new AgentRunQueue(join(args.state, "studio-agent-runs")) : null;
     const studio = args.studio && markdown
       ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
           const previous = new Set(studioProblems.map(problemText));
           studioProblems = lines.map(line => asProblem(line, "studio-import"));
           for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
-        }, fetch, args.briefs === null ? undefined : { store: args.briefs, stateFile: join(args.state, "studio-briefs.json"), host }, studioDemand!)
+        }, fetch, args.briefs === null ? undefined : { store: args.briefs, stateFile: join(args.state, "studio-briefs.json"), host }, studioDemand!,
+        agentRuns!)
       : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
     // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
@@ -168,6 +173,18 @@ async function main(): Promise<number> {
     let previous = new Set<string>();
     // Depuis quand chaque mission tenue n'annonce aucun état de session.
     const silent = new Map<string, number>();
+    // Une tâche du Studio : un ticket importé ou exporté sous la config du pont.
+    const studioTicket = (ticket: string): boolean => {
+      try {
+        const { origin } = parseStudioSettings(JSON.parse(readFileSync(args.studio!, "utf8")), "Studio");
+        return markdown!.studioTargets(origin).some((t) => t.ticket === ticket);
+      } catch {
+        return false;
+      }
+    };
+    // Les passages fermés d'un tour sont lus à côté de la boucle, un tour après l'autre :
+    // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
+    let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
       const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs });
       lastProblems = r.problems;
@@ -175,6 +192,12 @@ async function main(): Promise<number> {
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);
       for (const s of r.recovered) console.log(`[orchestrator] recovered ${s}`);
       for (const q of r.qa) console.log(`[orchestrator] qa ${q.ticket}: ${q.verdict}`);
+      if (agentRuns && r.closedRuns.length > 0) {
+        const closed = r.closedRuns;
+        reporting = reporting
+          .then(() => captureAgentRuns(host, agentRuns, closed, studioTicket, (line) => console.log(`[orchestrator] studio agent runs: ${line}`)))
+          .catch(() => {});
+      }
       const now = new Set(r.problems.map(problemText));
       for (const p of now) if (!previous.has(p)) console.log(`[orchestrator] problem: ${p}`);
       previous = now;
@@ -183,6 +206,7 @@ async function main(): Promise<number> {
     await channel;
     await human;
     await studio;
+    await reporting;
     return 0;
   } catch (e) {
     console.error(`[orchestrator] fatal: ${e instanceof Error ? e.message : String(e)}`);

@@ -13,6 +13,7 @@
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { refreshKeyed } from "./refresh.ts";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -46,6 +47,7 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
+import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
 
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
@@ -87,27 +89,32 @@ export type MissionRequest =
   | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
   | { op: "brief-links"; ticket: unknown; briefs: unknown }
   // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
-  | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown };
+  | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown }
+  // Ce qu'a consommé la session Claude Code d'un exécuteur qui tenait une mission
+  // à l'instant `since` (le début d'un passage) : des totaux par modèle, jamais la
+  // transcription (les passages d'agents du Studio, lot 2 des métriques).
+  | { op: "usage"; executor: string; since: string };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync"],
+  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
   stack: ["branches"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
-  "brief-sync": ["set", "path", "text", "expect"],
+  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
 const HELD_FIELDS = MISSION_FIELDS.filter((k) => k !== "instruction");
 
 const EXECUTOR = /^agent-executor-[1-9][0-9]*$/;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const PUT_IN_A_FILE = "put it in a file of your branch and send its path";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -363,6 +370,14 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
     case "brief-sync":
       return { op: "brief-sync", set: json.set, path: json.path, text: json.text, expect: json.expect };
+    case "usage": {
+      const { executor, since } = json;
+      if (typeof executor !== "string" || !EXECUTOR.test(executor)) throw new ForgeError("usage: executor must be an executor name (agent-executor-<n>)");
+      if (typeof since !== "string" || !ISO_INSTANT.test(since) || !Number.isFinite(Date.parse(since))) {
+        throw new ForgeError("usage: since must be an ISO 8601 instant");
+      }
+      return { op: "usage", executor, since };
+    }
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -574,6 +589,11 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
     case "events":
       return events(d, req.after);
+    case "usage": {
+      requireExecutor(req.executor);
+      const usage = await sessionUsage(bounded(d.ctx), req.executor, req.since);
+      return { reply: () => ({ ok: true, usage }), quiet: true };
+    }
     case "stack": {
       for (const b of req.branches) {
         if (!Object.hasOwn(p.repositories, b.repository)) throw new ForgeError(`repository ${b.repository} is not declared in the project`);
@@ -727,11 +747,17 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   }
   await mustSucceed("record the mission",
     inTime(`recording the mission of ${to}`, INCUS_MS, configSet(ctx, to, MISSION_KEY, JSON.stringify(heldOf(m)), { timeoutMs: INCUS_MS })));
+  // Claude Code reçoit l'id de sa conversation ; une autre session (Codex, OpenCode) laisse sa
+  // marque sans id, pour qu'un passage ne prenne jamais la consommation d'une session d'avant.
+  const sessionId = profile.agent === "claude" ? randomUUID() : null;
+  await markSession(ctx, to, target.config[SESSIONS_KEY], sessionId);
   try {
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
-    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile });
+    await startSession(ctx, { name: to }, m.subtask, m.instruction, {
+      cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile, ...(sessionId && { sessionId }),
+    });
   } catch (e) {
     // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
     // ni des briefs copiés à moitié.
@@ -912,6 +938,67 @@ async function prepareQa(ctx: Context, to: string, m: MissionSpec): Promise<void
     throw new ForgeError(`${m.branch} is not in the team mirror of ${m.repository}`);
   }
   await mustSucceed(`detach on ${team}`, git(SWITCH_MS, "switch", "--detach", team));
+}
+
+// Les sessions lancées sur un exécuteur, les plus récentes au bout : l'id de la
+// conversation Claude Code (null pour un autre outil) et l'heure de l'hôte avant
+// son lancement. Le passage qu'une mission ouvre commence après : sa session est
+// la dernière lancée avant lui, même quand une reprise en a lancé une autre depuis.
+export const SESSIONS_KEY = "user.forge.sessions";
+const SESSIONS_KEPT = 8;
+type SessionMark = { id: string | null; at: string };
+const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+// Une valeur abîmée (éditée à la main) vaut une liste vide : rien n'est déclaré.
+export function readSessionMarks(value: string | undefined): SessionMark[] {
+  try {
+    const v: unknown = JSON.parse(value ?? "");
+    if (!Array.isArray(v)) return [];
+    return v.filter((m): m is SessionMark => isObj(m) && (m.id === null || (typeof m.id === "string" && UUID.test(m.id))) &&
+      typeof m.at === "string" && Number.isFinite(Date.parse(m.at)));
+  } catch {
+    return [];
+  }
+}
+
+// Une marque qui ne s'écrit pas ne retient pas la mission : son passage ne sera pas déclaré.
+async function markSession(ctx: Context, to: string, previous: string | undefined, id: string | null): Promise<void> {
+  const marks = [...readSessionMarks(previous), { id, at: new Date().toISOString() }].slice(-SESSIONS_KEPT);
+  const r = await configSet(ctx, to, SESSIONS_KEY, JSON.stringify(marks), { timeoutMs: INCUS_MS }).catch(() => null);
+  if (r === null || r.code !== 0) ctx.err(`WARNING: could not record the session of ${to}: its agent run will not be reported.`);
+}
+
+// Le lecteur de transcription, envoyé tel quel et lancé en aiuser dans l'exécuteur :
+// seuls ses totaux en sortent, relus ici à la forme exacte.
+const USAGE_MS = 20_000;
+async function sessionUsage(ctx: Context, executor: string, since: string): Promise<SessionUsage | null> {
+  const at = Date.parse(since);
+  const mark = readSessionMarks(await configRead(ctx, executor, SESSIONS_KEY, { timeoutMs: STATUS_MS }))
+    .filter((m) => Date.parse(m.at) <= at).at(-1);
+  if (!mark || mark.id === null) return null;
+  const reader = readFileSync(new URL("../services/sessions/agent-usage.ts", import.meta.url), "utf8");
+  const script = reader + "\nconsole.log(JSON.stringify(readSessionUsage(process.argv[1])));";
+  const r = await execAsAgentArgv(ctx, executor, ["node", "--input-type=module-typescript", "-e", script, mark.id], { timeoutMs: USAGE_MS });
+  if (r.timedOut || r.code !== 0) throw new ForgeError(`${executor}: could not read the session's transcript`);
+  let usage: SessionUsage | null;
+  try {
+    usage = parseSessionUsage(JSON.parse(r.stdout));
+  } catch {
+    throw new ForgeError(`${executor}: unreadable session usage`);
+  }
+  // Décision 35 : seuls les noms de modèle que l'hôte connaît passent (knownModels).
+  return usage && { ...usage, models: knownModels(usage.models, configuredModels()) };
+}
+
+// Les modèles que les réglages des agents nomment ; illisibles, aucun (les ids de Claude Code passent encore).
+function configuredModels(): Set<string> {
+  try {
+    const s = readAgentSettings();
+    const profiles = [...Object.values(s.roles), ...Object.values(s.tickets).flatMap((t) => Object.values(t))];
+    return new Set(profiles.flatMap((p) => (p?.model ? [p.model] : [])));
+  } catch {
+    return new Set();
+  }
 }
 
 // Libérer un exécuteur libre ne change rien et n'est pas un refus. Un échec de

@@ -65,5 +65,12 @@ export type HostEvent = DoneEvent | AskEvent;
 export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
 export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
 
+// Ce qu'a consommé une session Claude Code, par modèle, le plus sollicité d'abord (verbe `usage`,
+// lu par l'hôte dans la transcription : host/src/services/sessions/agent-usage.ts, la même forme).
+export type ModelUsage = {
+  model: string; requests: number; inputTokens: number; outputTokens: number; cacheReadInputTokens: number; cacheCreationInputTokens: number;
+};
+export type SessionUsage = { sessionId: string; models: ModelUsage[] };
+
 // Le plafond d'une consigne de mission, en octets UTF-8 : l'API de l'hôte le tient, la machine de dev le vérifie avant d'envoyer.
 export const INSTRUCTION_MAX = 65536;
