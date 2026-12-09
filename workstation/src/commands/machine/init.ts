@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../../services/install/sizing.ts";
@@ -73,14 +74,16 @@ const realDeps: InitDeps = {
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
   briefsPush: (ctx, host) => cmdBriefs(ctx, ["push"], { host: host.name }),
   pilot: (ctx, host, brief) => startPilot(ctx, host, brief),
-  // Une ligne par question, par ctx.prompt, jusqu'à la ligne « . » ; Ctrl-C, une ligne vide ou
-  // l'absence de terminal arrêtent la saisie (plan de la petite CLI, tâche 1).
-  typeText: async (ctx) => {
+  typeText: async () => {
+    const rl = createInterface({ input: process.stdin, terminal: false });
     const typed: string[] = [];
-    for (;;) {
-      const line = await ctx.prompt.ask("Brief (a line holding only a dot ends it)");
-      if (line === null || line === ".") break;
-      typed.push(line);
+    try {
+      for await (const line of rl) {
+        if (line === ".") break;
+        typed.push(line);
+      }
+    } finally {
+      rl.close();
     }
     const text = typed.join("\n").trim();
     return text === "" ? "" : `${text}\n`;
