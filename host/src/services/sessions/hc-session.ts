@@ -139,7 +139,7 @@ export class SessionStartUnconfirmed extends ForgeError {}
 // `permissionMode` : le mode de la session, `auto` par défaut.
 export async function startSession(
   ctx: Context, m: { name: string }, task: string | null, instruction: string,
-  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile } = {},
+  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile; sessionId?: string } = {},
 ): Promise<void> {
   const t = opts.timeoutMs;
   const hc = (step: string, args: string[]) => inTime(`${step} in ${m.name}`, t, execMaybeTimed(ctx, hcArgv(m.name, args), t));
@@ -165,6 +165,8 @@ export async function startSession(
       // l'outil choisi (--forge-agent…), puis les arguments de claude.
       "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH,
       ...(opts.profile ? profileArgs(opts.profile, { mission: task !== null }) : []), "--permission-mode", opts.permissionMode ?? "auto",
+      // Claude Code seulement : la conversation a l'id que l'hôte a choisi, d'où sa transcription connue (agent-usage.ts).
+      ...(opts.sessionId ? ["--session-id", opts.sessionId] : []),
     ]));
     await requireStarted(ctx, m.name, t);
     // Ce qui tourne, pour forge team status et la console : jamais lu pour décider.

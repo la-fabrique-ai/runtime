@@ -13,7 +13,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, stackStates } from "../host/src/container-api/missions.ts";
+import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -179,7 +179,10 @@ test("assign of a first sub-task: git switch -c from origin/main in /workspace/w
   const run = calls.find((c) => c.includes("hc run") && c.includes("--cwd /workspace/web"));
   assert.ok(run, calls.join("\n"));
   // Un exécuteur travaille sans boîte de permission : le container est son bac à sable.
-  assert.ok(run.endsWith("--permission-mode bypassPermissions"), run);
+  // Claude Code reçoit l'id de sa conversation, gardé dans les sessions de l'exécuteur (agent-usage.ts).
+  const id = /--permission-mode bypassPermissions --session-id ([\da-f-]{36})$/.exec(run)?.[1];
+  assert.ok(id, run);
+  assert.deepEqual(JSON.parse(keys(E1)[SESSIONS_KEY]).map((m: { id: string }) => m.id), [id]);
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
   assert.deepEqual(readBranchRecords(), [{ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1, builtOn: null }]);
   const e = d.journal.entries()[0];
@@ -1362,4 +1365,26 @@ test("every incus and hc call of assign, release and done has a timeout: none ca
   assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
   const untimed = seen.filter((c) => c.argv[0] === "incus" && !c.timed).map((c) => c.argv.join(" "));
   assert.deepEqual(untimed, []);
+});
+
+// Les passages d'agents du Studio (lot 2 des métriques) : la session d'un passage est la dernière
+// lancée avant son début ; seuls ses totaux reviennent, relus à la forme exacte.
+test("usage: the session launched before the run began is read in the executor; none, or another tool's, is null", async () => {
+  const old = "11111111-2222-4333-8444-555555555555";
+  const now = "0f8e2c1a-1b2c-4d3e-8f90-123456789abc";
+  keys(E1)[SESSIONS_KEY] = JSON.stringify([{ id: old, at: "2026-12-09T09:00:00.000Z" }, { id: now, at: "2026-12-09T10:00:00.000Z" }, { id: null, at: "2026-12-09T11:00:00.000Z" }]);
+  const totals = { model: "claude-opus-5-5", requests: 3, inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 };
+  setup([{ match: `node --input-type=module-typescript -e`, stdout: JSON.stringify({ sessionId: now, models: [totals] }) }]);
+  assert.deepEqual(await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T10:00:05.000Z" }), { ok: true, usage: { sessionId: now, models: [totals] } });
+  const read = joined().find((c) => c.includes("--input-type=module-typescript"))!;
+  assert.ok(read.includes(`exec ${E1} --user 1001 --group 1001`) && read.endsWith(` ${now}`), read);
+  // Une session d'un autre outil, puis un passage d'avant toute session : rien.
+  assert.deepEqual(await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T11:30:00Z" }), { ok: true, usage: null });
+  assert.deepEqual(await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T08:00:00Z" }), { ok: true, usage: null });
+  // Une sortie hors forme est un refus, jamais des chiffres.
+  setup([{ match: `node --input-type=module-typescript -e`, stdout: JSON.stringify({ sessionId: now, models: [{ ...totals, requests: -1 }] }) }]);
+  assert.equal((await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" })).ok, false);
+  // Un verbe du contrôle seulement, sur un exécuteur du projet.
+  assert.equal((await call(E1, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" })).ok, false);
+  assert.equal((await call(CONTROL, { op: "usage", executor: E1, since: "yesterday" })).ok, false);
 });
