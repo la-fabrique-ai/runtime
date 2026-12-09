@@ -227,6 +227,8 @@ As decided:
 
 In-place folders mirror the future ones so that step 4 is one `git mv` per file. Folders whose future name collides with the other program's (`team/`) get a project suffix in place. Each new file is added to `FUTURE` of `import-rule.test.ts`, and the cut file's line is removed. Each sub-command's function keeps its name and signature; `cli/forge.ts` imports each one from its file. A helper used by one sub-command goes with it; one used by several goes where the tables say.
 
+**The `index.ts` rule (the maintainer, 2026-12-09, deviation 4):** a group of commands that has a folder in the map has an `index.ts`, which holds the switch over its sub-commands and the checks shared by several of them, nothing else; each sub-command stays in its own file. Top-level commands that are not sub-commands of a group (`tell`, `approve`, the other gestures) have none.
+
 ### PR 2a — `agent/sub-projects-2a`: the workstation's commands
 
 | Created (in place) | Future path | From | Holds |
@@ -240,10 +242,12 @@ In-place folders mirror the future ones so that step 4 is one `git mv` per file.
 | `…/ticket/workflow/approve.ts` | `…/workflow/approve.ts` | `gestures.ts` | `approve` |
 | `cli/lib/commands/ticket/list.ts` | `workstation/src/commands/ticket/list.ts` | `tickets.ts` | `cmdTickets` |
 | `cli/lib/commands/ticket/show.ts` | `workstation/src/commands/ticket/show.ts` | `tickets.ts` | `cmdTicket` (with `revision`) |
+| `cli/lib/commands/briefs/index.ts` | `workstation/src/commands/briefs/index.ts` | `briefs.ts` | `cmdBriefs` (the `index.ts` rule) |
 | `cli/lib/commands/briefs/push.ts` | `workstation/src/commands/briefs/push.ts` | `briefs.ts` | `push` |
 | `cli/lib/commands/briefs/pull.ts` | `…/briefs/pull.ts` | `briefs.ts` | `pull` |
 | `cli/lib/commands/briefs/show.ts` | `…/briefs/show.ts` | `briefs.ts` | `show` |
 | `cli/lib/commands/briefs/list.ts` | `…/briefs/list.ts` (decision 9) | `briefs.ts` | `listCommand` |
+| `cli/lib/commands/team-laptop/index.ts` | `workstation/src/commands/team/index.ts` | `team-laptop.ts` | `cmdTeamLaptop` (the `index.ts` rule) |
 | `cli/lib/commands/team-laptop/up.ts` | `workstation/src/commands/team/up.ts` | `team-laptop.ts` | `up`, `presentContainers`, `parseMembers`, `hasProject`, `teamReady` |
 | `…/team-laptop/status.ts` | `…/team/status.ts` | `team-laptop.ts` | `status` |
 | `…/team-laptop/assign.ts` | `…/team/assign.ts` | `team-laptop.ts` | `assign`, its `readStdin` (the instruction, `INSTRUCTION_MAX`) |
@@ -252,7 +256,7 @@ In-place folders mirror the future ones so that step 4 is one `git mv` per file.
 | `…/team-laptop/summary.ts` | `…/team/summary.ts` | `team-laptop.ts` | `summary`, `Summary` |
 | `cli/lib/commands/pilot/send.ts` | `workstation/src/commands/pilot/send.ts` | `commands/pilot.ts` | `cmdPilotSend`, `sendOutcome` |
 
-The other workstation commands are already one per file; the table of step 4 renames them (`commands/answer.ts` → `ticket/workflow/answer.ts`, `cancel.ts`, `retry.ts`, `ticket-prs.ts` → `ticket/prs.ts`, `pilot-messages.ts` → `pilot/messages.ts`, `commands/pilot.ts` → `pilot/open.ts`, `connect.ts` → `project/connect-studio.ts`, …). `cmdGesture`, `cmdBriefs`, `cmdTeamLaptop` disappear: each was a `switch` over the sub-commands, which moves to `cli/forge.ts` (where `cmdGesture`'s callers already name the kind).
+The other workstation commands are already one per file; the table of step 4 renames them (`commands/answer.ts` → `ticket/workflow/answer.ts`, `cancel.ts`, `retry.ts`, `ticket-prs.ts` → `ticket/prs.ts`, `pilot-messages.ts` → `pilot/messages.ts`, `commands/pilot.ts` → `pilot/open.ts`, `connect.ts` → `project/connect-studio.ts`, …). `cmdGesture` disappears: its callers in `cli/forge.ts` already name the gesture. `cmdBriefs` and `cmdTeamLaptop` stay, each in its group's `index.ts` (deviation 4): they are not mere switches (the folder `forge project` set, the set's name, the option checks across sub-commands), and their tests and callers (`init`, `start`, `add`, `connect`) change their import paths only.
 
 Shared helpers of these commands:
 
@@ -290,7 +294,7 @@ Tests: `tickets-command.test.ts`, `briefs-command.test.ts`, `team-laptop.test.ts
 | `cli/lib/commands/image-build.ts`, `image-commit.ts` | `host/src/commands/runtime/image-build.ts`, `image-commit.ts` | `image.ts` |
 | `cli/lib/commands/egress-log.ts` | `host/src/commands/runtime/egress-log.ts` | `egress.ts`: `LogEntry`, `resultOf`, `parseSquidLine`, `cmdLog` |
 
-`cli/lib/commands/team.ts` keeps `cmdTeam` until step 3 (the dispatch over 24 verbs, its option checks and `USAGE`); in step 3 it becomes the `team` case of `forge-host.ts` (`host/src/forge-host.ts` holds argv → command; a `team/` sub-folder has one file per verb, no `team.ts`). Same for `cmdImage`.
+`cmdTeam` (the dispatch over 24 verbs, its option checks and `USAGE`) goes to `cli/lib/commands/team/index.ts` → `host/src/commands/team/index.ts` (the `index.ts` rule, deviation 4), instead of staying in `team.ts` and melting into `forge-host.ts` in step 3. `cmdImage` and `egress` have no folder in the map (`image-build.ts`, `image-commit.ts`, `egress.ts`, `egress-log.ts` under `runtime/`): whether their tests call the switch directly is told to the maintainer when 2b starts, before deciding.
 
 Shared helpers:
 
@@ -620,6 +624,19 @@ My VM is the contributor's Linux dev VM: it runs the unit and contract tests, th
 2. **2026-12-09, PR 1b — Task 1b.7 moves to step 3** (the maintainer agreed). Its cuts only serve once there are two programs, and 3a changes the help outputs anyway (decision 4); done in 1b, `forge help internal` would be reassembled from interleaved pieces to stay identical until 3a. `diagnostic.ts` and `completion.ts` go in PR 3a-0, before the rest of 3a; `help.ts` with Task 3a.1. Until then `cli/lib/help.ts` → `side.ts` stays in `PENDING`.
 3. **2026-12-09, PR 1b — `relayClientConfigPath` stays in `relay/client.ts`**, not in `relay/paths.ts` as Task 1b.1 said: `relay/paths.ts` holds the relay's own paths (its token, GitHub over SSH), and `client.ts` is the formula's only reader. It is a third copy of the configuration folder's formula, so `tests/paths.test.ts` checks it against the host's and the workstation's, in the same three environments.
 
+4. **2026-12-09, step 2 — the `index.ts` rule** (the maintainer agreed). `cmdBriefs` and `cmdTeamLaptop` check more than they switch (the folder `forge project` set, the set's name, the options shared by several sub-commands), and 31 test calls use them: moving them to `cli/forge.ts` would rewrite tests. A group of commands with a folder in the map has an `index.ts` holding its switch and the checks shared by several sub-commands, nothing else: `cli/lib/commands/briefs/index.ts` → `workstation/src/commands/briefs/index.ts`, `cli/lib/commands/team-laptop/index.ts` → `workstation/src/commands/team/index.ts`, and in 2b `cli/lib/commands/team/index.ts` → `host/src/commands/team/index.ts`. `cmdGesture` disappears as planned (the gestures are top-level commands). `forge team`'s usage, read by each sub-command, goes to `laptop/remote.ts` as `TEAM_USAGE`, with `relayed` and `TeamLaptopOptions`; `team up`'s argument check is `upCommand` in `up.ts` (`up` keeps its signature, `forge update` calls it).
+5. **2026-12-09, after PR 1b — one branch and one pull request for steps 2 to 6** (the maintainer's decision). The steps are A (step 2, one file per sub-command), B (step 3, `forge-host`), C (step 4, the move), D (step 5, packaging), E (step 6, the pages), on `agent/sub-projects-2a`, without waiting for a merge. Each ends with an empty milestone commit, `chore: fin de l'étape <X> (<subject>)`; commits stay one per cut file or task. C holds only `git mv`, imports and the path literals of Task 4.2, with the script proving it on the range from milestone B to milestone C. At each milestone: unit, contract, check, integration, and `vm-test.sh --lima` when the step touches Ansible, the result posted on the pull request. `origin/main` is merged in (never rebased), and each merge is reported. The pull request is merged without squash; contributors rebase in two steps, onto milestone B, then onto `main` (the description gives both commands). The "Recette finale" below is the maintainer's single list of manual checks, completed at each milestone.
+
+## Recette finale
+
+What the maintainer checks by hand, on macOS, Herdr App and the real host (my VM has none of them). Completed at each milestone.
+
+- [ ] **A (step 2):** one gesture of each kind from Herdr App's console on macOS (`ticket new`, `prepare`, `ticket note`, `tell`, `spec request`, `request-change`, `approve`, `answer`); `forge briefs push`, `pull` and `forge briefs` from macOS; `forge team up` from macOS (Herdr App's machines).
+- [ ] **B (step 3):** Task 3a.8 on the real host from macOS (`forge update`, checks, `forge install`, checks); real clones' `uploadpack` rewritten by `forge fetch`; Herdr App's machines (`forge-host hc-exec`); hardware-key touches unchanged; converge with the Studio bridge, `/opt/forge` holding only the copied set.
+- [ ] **C (step 4):** a contributor's rebase over the move in two steps; Task 4.5 on the real host from macOS; Herdr App and the console after it; `forge install` of a fresh Lima host from macOS.
+- [ ] **D (step 5):** `forge update` on the dev VM (`contributor.yml`) and `forge relay read`; `forge cloud rebuild-relay`; a plain host's release without `workstation/`.
+- [ ] **E (step 6):** reading the READMEs.
+
 ## Annex A — the table (current file → future path)
 
 Every `.ts` file of `cli/` today. `herdr/console/**` → `workstation/console/**` (same names), `herdr/mods/forge/*` → `workstation/console/forge-bar/*`, `ansible/**` → `host/ansible/**`. A file marked † is cut in step 1 or 2: the path is the half it keeps.
@@ -632,7 +649,7 @@ Every `.ts` file of `cli/` today. `herdr/console/**` → `workstation/console/**
 
 **`cli/lib/` → `workstation/src/…`**: `diagnostic.ts` → `ui/diagnostic.ts`; `hc.ts` → `services/herdr/hc.ts`; `sizing.ts` → `services/install/sizing.ts`; `laptop/answered.ts`, `host-line.ts`, `reading.ts`, `remote.ts`, `rpc-client.ts`, `state.ts` → `services/host/`; `laptop/ticket.ts` → `services/host/stack.ts`; `laptop/clone.ts`, `clones.ts`, `github-comments.ts`, `pr.ts`, `preview.ts`, `replay.ts`, `ship-plan.ts` → `services/git/`; `laptop/cloud.ts`, `host-steps.ts`, `inventory.ts`, `keys.ts`, `lima.ts`, `prereqs.ts`, `prereqs-install.ts`, `ssh-config.ts` → `services/install/`; `laptop/console.ts`, `machines.ts` → `services/herdr/`; `laptop/herdr-bar.ts` → `services/herdr/bar.ts`; `laptop/pick-ticket.ts` → `ui/pick-ticket.ts`. New in step 1: `laptop/paths.ts` → `services/install/paths.ts`; `laptop/pilot-deadline.ts` → `services/host/pilot-deadline.ts`; `laptop/help.ts` → `ui/help.ts`.
 
-**`cli/lib/commands/` → `workstation/src/commands/…`**: `add.ts` → `project/add.ts`; `agents.ts`† → `project/agents.ts`; `answer.ts`, `cancel.ts`, `retry.ts` → `ticket/workflow/`; `call.ts` → `call.ts`; `cloud.ts`, `destroy.ts`, `hosts.ts`, `init.ts`, `install.ts`, `remove.ts`, `start.ts`, `update.ts` → `machine/`; `comments.ts`, `fetch.ts`, `preview.ts`, `ship.ts`, `sync.ts` → `git/`; `connect.ts` → `project/connect-studio.ts`; `hc-via.ts` → `team/hc-via.ts`; `pilot-messages.ts` → `pilot/messages.ts`; `pilot.ts`† → `pilot/open.ts`; `project.ts` → `project/project.ts`; `ticket-prs.ts` → `ticket/prs.ts`; `gestures.ts`, `tickets.ts`, `briefs.ts`, `team-laptop.ts` → cut in step 2a (its table).
+**`cli/lib/commands/` → `workstation/src/commands/…`**: `add.ts` → `project/add.ts`; `agents.ts`† → `project/agents.ts`; `answer.ts`, `cancel.ts`, `retry.ts` → `ticket/workflow/`; `call.ts` → `call.ts`; `cloud.ts`, `destroy.ts`, `hosts.ts`, `init.ts`, `install.ts`, `remove.ts`, `start.ts`, `update.ts` → `machine/`; `comments.ts`, `fetch.ts`, `preview.ts`, `ship.ts`, `sync.ts` → `git/`; `connect.ts` → `project/connect-studio.ts`; `hc-via.ts` → `team/hc-via.ts`; `pilot-messages.ts` → `pilot/messages.ts`; `pilot.ts`† → `pilot/open.ts`; `project.ts` → `project/project.ts`; `ticket-prs.ts` → `ticket/prs.ts`; `gestures.ts`, `tickets.ts`, `briefs.ts`, `team-laptop.ts` → cut in step 2a (its table, with `briefs/index.ts` → `briefs/index.ts` and `team-laptop/index.ts` → `team/index.ts`, deviation 4).
 
 New in step 2a: `commands/ticket/workflow/options.ts` → `commands/ticket/workflow/options.ts`; `laptop/briefs-local.ts` → `services/briefs/local.ts`.
 
