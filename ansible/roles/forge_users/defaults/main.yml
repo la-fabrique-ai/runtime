@@ -18,7 +18,7 @@ forge_users_claude_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 forge_users_claude_uri: https://downloads.claude.ai/claude-code/apt/stable
 # nodejs from NodeSource (Node 24); claude-code, the agent itself;
 # Ubuntu's ansible (with community.general) for `forge image build`.
-# nodejs carries cli/forge's floor as its minimum: with a bare name,
+# nodejs carries the launcher's floor (cli/launcher.sh) as its minimum: with a bare name,
 # state: present would keep a Node already installed from Ubuntu (22 on
 # 26.04), on which forge refuses to run. Replacing it removes Ubuntu's npm and
 # what depends on it: NodeSource's nodejs conflicts with that npm and ships
