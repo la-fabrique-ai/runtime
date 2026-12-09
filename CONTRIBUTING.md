@@ -104,6 +104,58 @@ workflow, the ignore files and the Betterleaks configuration come from the
 pull request's own branch, and Betterleaks loads `betterleaks.toml` and
 `.gitleaksignore` from the scanned repository by default.
 
+## How the repository is laid out
+
+The repository is cut into projects, one folder per place the code runs
+(design: `docs/superpowers/specs/2026-12-08-sub-projects-design.md`, with its
+file map). Each project's `README.md` says what it does, where it runs, whom it
+trusts, what crosses its boundary and which of its files are critical; the
+code projects also have a short `CLAUDE.md` for agents.
+
+| Project | Runs |
+|---|---|
+| [`workstation/`](workstation/README.md) | on the human's machine: the `forge` CLI and the console |
+| [`host/`](host/README.md) | on the VM that holds Incus: Ansible, the `forge-host` CLI, the host's two APIs |
+| [`containers/common/`](containers/common/README.md) | in every container: scripts, instructions, skills, settings |
+| [`containers/control/`](containers/control/README.md) | in `agent-control`: the orchestrator, the ticket base, the Pilot |
+| [`containers/executor/`](containers/executor/README.md) | in each executor: its instruction |
+| [`shared/`](shared/README.md) | everywhere: the contracts, the ticket vocabulary, safe text, the launcher |
+| [`contributor/`](contributor/README.md) | on the relay VM and the dev VM: the relay and its client, OpenTofu |
+
+The rules that keep it that way:
+
+1. **One folder per place the code runs.** Each is a project, with its own
+   `package.json`, `README.md` and, for code, `CLAUDE.md`.
+2. **TypeScript lives under `src/`** in its project. What is not TypeScript
+   (Ansible, scripts, prompts) sits beside `src/`.
+3. **A CLI has one entry, then `commands/`: one file per sub-command**, in a
+   sub-folder per subject. The path reads like the command: `forge briefs
+   push` is `workstation/src/commands/briefs/push.ts`.
+4. **What commands share is in `services/`**, one sub-folder per thing they
+   talk to (the host, GitHub, Herdr App, Incus…). Never a catch-all.
+5. **`shared/` keeps the technical apart from the domain**: the contracts on
+   the wire and safe text on one side; a ticket and a project's configuration
+   on the other.
+6. **A project imports only `shared/`**, never another project. `shared/`
+   imports only `node:*` and zod, and zod only under `workstation-api/`: the
+   rest of `shared/` is copied into the control container, which has no
+   `node_modules`. `containers/common/` imports nothing. One exception:
+   `forge-host` loads the relay's command from `contributor/`.
+   `tests/import-rule.test.ts` checks it.
+7. **A folder is named by what it is for, not by its technique**:
+   `container-api` and `workstation-api`, not `api` and `rpc`.
+8. **A launcher is not copied.** `forge`, `forge-host` and `forge-relay` are
+   links to one script, `shared/launcher.sh`, which checks Node 24 and the
+   dependencies, then runs `src/<its own name>.ts`.
+9. **Files stay digestible.** A file that holds several commands or several
+   subjects is cut.
+
+A change to a critical file (each project's README lists them) is said in the
+pull request and needs a human review. Tests follow their code into
+`<project>/tests/`; the root `tests/` holds what checks two sides together, the
+integration tests and the test kit (`tests/lib/`). `pnpm test`, `test:unit`,
+`test:contract` and `check` at the root run every project.
+
 ## Rules worth knowing
 
 These are summarized from [CLAUDE.md](CLAUDE.md), which is in French and has
