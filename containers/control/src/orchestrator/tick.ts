@@ -215,7 +215,17 @@ type TickDeps = {
   restarts?: Map<string, number>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
+  // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
+  // un ticket déjà commencé continue (correctifs, rebases, QA). Absent : jamais en pause.
+  paused?: () => boolean;
 };
+
+// Un ticket commencé : une sous-tâche déjà confiée ou finie, ou un passage déjà ouvert.
+async function started(tickets: Connector, c: Candidate): Promise<boolean> {
+  const subtasks = await tickets.listSubtasks({ ticket: c.ticket.id });
+  if (subtasks.some((s) => s.status === "in-dev" || s.status === "done")) return true;
+  return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
+}
 
 export async function tick(d: TickDeps): Promise<TickReport> {
   const report: TickReport = { completed: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
@@ -523,9 +533,14 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), held, waiting);
   say(report, "ticket-invalid", ...found.problems);
+  const paused = d.paused?.() ?? false;
   for (const c of found.candidates) {
     const id = c.subtask.id;
     if (failed.has(id) || refusals.has(id)) continue;
+    if (paused && free.length > 0 && !(await started(tickets, c))) {
+      say(report, "notice", `${c.ticket.id}: waits: the squad is paused in Le Studio`);
+      continue;
+    }
     const to = free.shift();
     if (to === undefined) break;
     if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
