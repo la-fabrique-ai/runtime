@@ -1,7 +1,7 @@
 // Les verbes de mission de l'API d'un projet (forge à tickets) : le container
 // de contrôle (l'orchestrateur) confie, libère et observe ; un exécuteur dit
 // qu'il a fini. Le contrat sur le fil est celui du client de l'orchestrateur,
-// cli/lib/orchestrator/host.ts : mêmes clés, mêmes valeurs. `forge team assign`
+// containers/control/src/orchestrator/host-client.ts : mêmes clés, mêmes valeurs. `forge team assign`
 // et `release`, la main de l'humain, passent par les mêmes fonctions.
 //
 // L'appelant vient de la socket, jamais de la requête ; une requête est
@@ -291,7 +291,7 @@ function parseFiles(v: unknown, secrets: readonly string[]): MissionFiles {
 // d'aiuser, sous un parent à root (/etc/forge) : root n'écrit jamais dans un
 // dossier qu'aiuser possède, où un lien symbolique planté détournerait
 // l'écriture. Le même chemin que MISSION_DIR de
-// cli/lib/orchestrator/instruction.ts (un test le vérifie).
+// containers/control/src/orchestrator/instruction.ts (un test le vérifie).
 export const MISSION_FILES_DIR = "/etc/forge/mission";
 
 // En root, dans le container : /etc/forge (sous /etc, à root), puis le dossier

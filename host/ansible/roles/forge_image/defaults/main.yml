@@ -11,7 +11,7 @@ forge_image_orch_uid: 1002
 forge_image_subid_start: 200000
 forge_image_subid_count: 65536
 # herdr-core (hc), pinned (DX 5 spec §5.6). The Mac only needs a 0.x hc from
-# HC_MIN_VERSION on (cli/lib/hc.ts), which a test keeps at or below this
+# HC_MIN_VERSION on (workstation/src/services/herdr/hc.ts), which a test keeps at or below this
 # version (#166). The URLs and sums are
 # the release's own manifest, https://releases.herdr.dev/core/<version>/manifest.json
 # (the sums were also recomputed from the downloaded archives); they are keyed
@@ -27,11 +27,11 @@ forge_image_hc_sha256:
   arm64: e844a2bfab48a226097679d076bc83042fe57fccef5387ef802e5b24e78b529a
 
 # OpenAI's Codex CLI, pinned: the Pilot's chat reads its journal, whose format
-# changed across versions (cli/lib/pilot-transcript.ts), and forge-agent passes
+# changed across versions (containers/control/src/pilot-transcript.ts), and forge-agent passes
 # it options. 0.174.0 is the version tried.
 forge_image_codex_version: "0.174.0"
 
 # OpenCode, pinned for the same reasons: the Pilot's chat reads its session
-# database (cli/lib/pilot-transcript.ts) and forge-agent passes it options
+# database (containers/control/src/pilot-transcript.ts) and forge-agent passes it options
 # (run, --variant, --prompt, --auto). 1.19.6 is the version tried.
 forge_image_opencode_version: "1.19.6"

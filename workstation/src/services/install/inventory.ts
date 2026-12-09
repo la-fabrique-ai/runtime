@@ -1,5 +1,5 @@
 // The Ansible inventory `forge install` generates for a host, in the shape of
-// ansible/inventory.lima.example.yml and ansible/inventory.example.yml, and
+// host/ansible/inventory.lima.example.yml and host/ansible/inventory.example.yml, and
 // the one of a cloud host's relay.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -75,7 +75,7 @@ export function renderInventory(
   ].join("\n");
 }
 
-// A cloud host's relay, for ansible/relay.yml: the same admin, key and SSH
+// A cloud host's relay, for host/ansible/relay.yml: the same admin, key and SSH
 // arguments as its dev VM (OpenTofu gives both instances the same
 // cloud-init), and the relay's inputs (roles/forge_relay/defaults/main.yml).
 // The bot works on its fork: the fork's owner is the bot's login.

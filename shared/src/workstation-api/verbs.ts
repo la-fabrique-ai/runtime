@@ -6,12 +6,12 @@ import { z } from "zod";
 import type { ErrorCode } from "./envelope.ts";
 import * as r from "./results.ts";
 
-// Les motifs d'isTicketId et d'isGesture (cli/lib/tickets/model.ts), recopiés : ce
+// Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés : ce
 // dossier n'importe que node:* et zod.
 const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
 const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
 const seq = z.number().int().min(1).max(999_999_999);
-// CHANNEL_TEXT_MAX (cli/lib/orchestrator/channel.ts) ; le canal compte en octets et refuse au-delà.
+// CHANNEL_TEXT_MAX (containers/control/src/orchestrator/channel.ts) ; le canal compte en octets et refuse au-delà.
 const text = z.string().min(1).max(65_536);
 const file = z.enum(["spec", "split"]);
 const TICKET_STATUSES = ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"] as const;
@@ -35,7 +35,7 @@ const PILOT_AGENT: readonly ErrorCode[] = ["pilot-agent-credential", "agent-sett
 const agentProfile = z.strictObject({
   agent: z.enum(["claude", "codex", "opencode"]), model: z.string().min(1).max(100).nullable(), effort: z.string().min(1).max(20).nullable(),
 });
-// L'id d'une conversation du Pilote, celui d'isConversationId (cli/lib/pilot-transcript.ts) :
+// L'id d'une conversation du Pilote, celui d'isConversationId (containers/control/src/pilot-transcript.ts) :
 // un UUID (Claude Code, Codex) ou une session OpenCode.
 const conversation = z.string().regex(/^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|ses_[\dA-Za-z]{26})$/i, "a session UUID, or an OpenCode session such as ses_…");
 

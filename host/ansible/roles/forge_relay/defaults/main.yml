@@ -14,16 +14,16 @@ forge_relay_writes_per_hour: 20
 forge_relay_client_key: "{{ lookup('ansible.builtin.file', forge_relay_client_key_file) }}"
 
 forge_relay_install_root: /opt/forge-relay
-# The entry point inside a release: a shim that runs cli/forge-relay.ts.
+# The entry point inside a release: a shim that runs contributor/src/forge-relay.ts.
 forge_relay_cli_entrypoint: contributor/forge-relay
-# The repository root on the controller (relay.yml lives in ansible/).
+# The repository root on the controller (relay.yml lives in host/ansible/).
 forge_relay_repo_root: "{{ playbook_dir | dirname | dirname }}"
 
 # Keep in step with forge_users' defaults.
 forge_relay_nodesource_key_url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
 forge_relay_nodesource_fingerprint: 6F71F525282841EEDAF851B42F59B5F99B1BE0B4
 forge_relay_nodesource_uri: https://deb.nodesource.com/node_24.x
-# nodejs carries cli/forge-relay's floor as its minimum, as in forge_users: a
+# nodejs carries contributor/forge-relay's floor as its minimum, as in forge_users: a
 # bare name would keep a Node already installed from Ubuntu (22 on 26.04).
 # ssh-keygen (openssh-client) makes the push and signing keys and signs with
 # the latter, ssh pushes with the former; acl lets Ansible run tasks as
@@ -42,7 +42,7 @@ forge_relay_betterleaks_url: "https://github.com/betterleaks/betterleaks/release
 forge_relay_betterleaks_sha256: 9d9ad503cd5d80d18a939352266c3fcca52f10da9b83cd5cfe646989b13940fe
 
 # GitHub's SSH host keys for github.com, the only ones the relay's ssh to
-# GitHub accepts (StrictHostKeyChecking=yes, cli/lib/relay/paths.ts). Public
+# GitHub accepts (StrictHostKeyChecking=yes, contributor/src/relay/paths.ts). Public
 # values, pinned here and never fetched at run time, so that no one on the
 # network can substitute a key of their own. Taken on 2026-11-09 from
 # https://api.github.com/meta (ssh_keys), and checked against GitHub's

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Vérifie le contenu de container/claude.json.
+# Vérifie le contenu de containers/common/claude.json.
 # Lancer : bash tests/test-claude-onboarding-state.sh
 set -e
 

@@ -198,7 +198,7 @@ test("tofu and aws run with the settings' profile and the static AWS keys emptie
   for (const [k, v] of Object.entries(want)) assert.equal(ctx.attachCalls[0].opts?.env?.[k], v, `tofu apply: ${k}`);
 });
 
-test("tofu runs in the checkout's infra/aws with the host's data directory and state", async () => {
+test("tofu runs in the checkout's contributor/infra/aws with the host's data directory and state", async () => {
   const ctx = fakeContext({ rules: [{ match: " show -json ", stdout: planJson([]) }] });
   await applyQuiet(ctx, INFRA, true);
   const init = ctx.calls.find((c) => c.includes("init"))!;

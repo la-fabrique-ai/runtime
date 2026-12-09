@@ -1,4 +1,4 @@
-// L'installeur de la console (herdr/console/install.ts) : il n'écrit que dans
+// L'installeur de la console (workstation/console/install.ts) : il n'écrit que dans
 // un home marqué, et fait du layout console celui que l'app ouvre, sans perdre
 // l'état des mods.
 import { test } from "node:test";

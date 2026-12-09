@@ -6,7 +6,7 @@ data "aws_ssm_parameter" "ami" {
 }
 
 # A network of its own: one public subnet, no NAT gateway, no IPv6.
-# Never around forge's bridge (10.77.0.1/24 by default, cli/lib/config.ts):
+# Never around forge's bridge (10.77.0.1/24 by default, host/src/services/config/config.ts):
 # AWS puts the VPC's resolver at its base + 2 and DHCP routes the VM to it,
 # so a 10.77.0.0/16 VPC would send forge-proxy's traffic (10.77.0.2) away
 # from the bridge.

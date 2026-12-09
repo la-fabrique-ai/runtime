@@ -11,7 +11,7 @@ import { ENABLED, FORGE, must, raw } from "./lib.ts";
 import { pause, projectHarness, runAsync, type ProjectHarness } from "./project-lib.ts";
 
 const PROJECT = "forge-selftest-rpc";
-// Les sept slots (1 à 7, cli/lib/objects.ts) sont pris : celui de channel (6), que
+// Les sept slots (1 à 7, host/src/services/incus/objects.ts) sont pris : celui de channel (6), que
 // cette suite partage. Les suites tournent une à une (--test-concurrency=1) et
 // chacune défait son projet.
 const SLOT = "6";

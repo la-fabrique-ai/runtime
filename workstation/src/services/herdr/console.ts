@@ -2,8 +2,8 @@
 // séparée de Herdr App (`~/.mc1`, ou `$CONSOLE_INSTALL`), qui ne touche jamais
 // celle de l'humain. forge init la prépare après un oui : une copie de
 // Herdr.app, un env.sh qui nomme son home (HERDR_APP_HOME), le repère
-// .mission-control, puis les écrans (herdr/console/install.ts), le layout
-// console présélectionné ; et l'ouvre par herdr/console/launch.sh.
+// .mission-control, puis les écrans (workstation/console/install.ts), le layout
+// console présélectionné ; et l'ouvre par workstation/console/launch.sh.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

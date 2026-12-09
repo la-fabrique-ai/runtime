@@ -1,5 +1,5 @@
 # OpenAI's Codex CLI, at the pinned version (defaults/main.yml), for the
-# sessions forge agents sets to codex (cli/lib/agent-settings.ts). Like Claude
+# sessions forge agents sets to codex (host/src/services/project/agents.ts). Like Claude
 # Code, a root-owned binary the agent cannot modify; forge-agent picks one or
 # the other from its --forge-agent option.
 - name: Install the Codex CLI

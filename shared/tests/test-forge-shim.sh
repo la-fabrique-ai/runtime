@@ -1,5 +1,5 @@
 #!/bin/bash
-# Structural tests of the launcher (cli/launcher.sh, plan des sous-projets, tâche 3a.2): `forge` and
+# Structural tests of the launcher (shared/launcher.sh, plan des sous-projets, tâche 3a.2): `forge` and
 # `forge-host` are links to it, and it runs the program named by the last link. tests/e2e.test.ts runs
 # the real entries.
 # Run: bash tests/test-forge-shim.sh
@@ -59,7 +59,7 @@ for pp in workstation/forge host/forge-host; do
 done
 ln -s ../workstation/forge "$tmp/repo/cli/forge"
 
-# The host's chain: /usr/local/bin/forge → cli/forge-host → launcher.sh runs forge-host.ts.
+# The host's chain: /usr/local/bin/forge → host/forge-host → launcher.sh runs forge-host.ts.
 ln -s "$tmp/repo/host/forge-host" "$tmp/usr/forge"
 assert_eq "the host's forge runs forge-host" "$("$tmp/usr/forge" list)" "forge-host list"
 # The workstation's chain, through two links: ~/.local/bin/forge → a link → cli/forge → launcher.sh.

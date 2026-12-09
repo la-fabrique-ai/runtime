@@ -91,7 +91,7 @@ test("a kit file missing from the repository stops before any push", async () =>
     rmSync(join(root, "containers", "common", "skills", "diagnose", "SKILL.md"));
     const c = fakeContext();
     await assert.rejects(() => installReferenceKit(c, DEV),
-      (e: unknown) => e instanceof ForgeError && e.message.includes("teams/reference/skills/diagnose/SKILL.md"));
+      (e: unknown) => e instanceof ForgeError && e.message.includes("containers/common/skills/diagnose/SKILL.md"));
     assert.ok(!lines(c).some(removal), lines(c).join("\n"));
   } finally {
     rmSync(root, { recursive: true, force: true });

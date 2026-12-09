@@ -18,7 +18,7 @@
 # ligne et ses variables exportées à ce seul processus, donc à claude : jamais au
 # core hc. Il n'est ni `source` ni `eval` : une valeur est du texte, `$(…)` compris.
 # L'outil, son modèle et son effort viennent de l'hôte, qui les lit dans ses
-# réglages (cli/lib/agent-settings.ts) à chaque lancement :
+# réglages (host/src/services/project/agents.ts) à chaque lancement :
 # `--forge-agent claude|codex|opencode`, `--forge-model <nom>`, `--forge-effort
 # <niveau>`, après --instruction-file. claude par défaut. Pour codex et
 # opencode, forge-agent traduit les arguments de claude que forge passe
@@ -146,7 +146,7 @@ else
   set -- "${translated[@]}"
 fi
 
-# Mêmes règles que cli/lib/dotenv.ts : `[export ]CLE=VALEUR`, la valeur prise telle
+# Mêmes règles que host/src/services/project/dotenv.ts : `[export ]CLE=VALEUR`, la valeur prise telle
 # quelle (une paire de guillemets autour est retirée), pas d'interpolation. Une
 # ligne mal formée arrête le lanceur avec son numéro, sans jamais la répéter :
 # elle peut porter un secret.

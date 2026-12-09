@@ -1,6 +1,6 @@
 // The engine's transport (runtime docs/superpowers/specs/2026-12-06-host-rpc-design.md, §5):
 // one request of the protocol per call, `forge rpc` on the host over its SSH alias, through
-// the same client as `forge call` (cli/lib/laptop/rpc-client.ts). Each code the screen can
+// the same client as `forge call` (workstation/src/services/host/rpc-client.ts). Each code the screen can
 // meet becomes a fixed French sentence; nothing is guessed from an exit code or a stderr text.
 import { createContext } from "../../../shared/src/system/context.ts";
 import { callHost, type ClientCode } from "../../src/services/host/rpc-client.ts";

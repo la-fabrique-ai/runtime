@@ -1,5 +1,5 @@
 // La VM Lima locale `forge-local` : création, démarrage, attente de SSH et de
-// cloud-init. Reprend le flux de ansible/tests/vm-test.sh (--lima).
+// cloud-init. Reprend le flux de host/ansible/tests/vm-test.sh (--lima).
 import { createServer } from "node:net";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";

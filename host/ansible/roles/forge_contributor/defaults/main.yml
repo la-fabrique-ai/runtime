@@ -14,7 +14,7 @@ forge_contributor_apt_packages:
   - qemu-system-x86
   - qemu-utils
   - ansible-lint
-  # container/pre-bash.sh refuses every command without it (fail-closed), and
+  # containers/common/pre-bash.sh refuses every command without it (fail-closed), and
   # pnpm test runs its tests.
   - jq
   # The tests of forge ship's replay on a repository with Git LFS files, and
@@ -31,7 +31,7 @@ forge_contributor_tofu_key_url: https://packages.opentofu.org/opentofu/tofu/gpgk
 forge_contributor_tofu_fingerprint: F4AF70F66EAC4337EEECC97407D3DFCD4C61499F
 forge_contributor_tofu_uri: https://packages.opentofu.org/opentofu/tofu/any/
 
-# Lima >= 2.1.2 is needed by ansible/tests/vm-test.sh --lima. The sha256 is
+# Lima >= 2.1.2 is needed by host/ansible/tests/vm-test.sh --lima. The sha256 is
 # the line of the release's SHA256SUMS for lima-<v>-Linux-x86_64.tar.gz.
 forge_contributor_lima_version: "2.3.0"
 forge_contributor_lima_url: >-

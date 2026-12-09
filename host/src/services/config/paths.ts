@@ -1,6 +1,6 @@
 // Host paths forge reads or writes. Each one can be overridden by an
 // environment variable so that tests never touch a real home; none has a
-// personal default. The workstation has its own (cli/lib/laptop/paths.ts): the
+// personal default. The workstation has its own (workstation/src/services/install/paths.ts): the
 // formulas both read are copied, and tests/paths.test.ts keeps them in agreement.
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -19,7 +19,7 @@ export function forgeCommand(): string {
   return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), "host", "forge-host");
 }
 
-// cli/lib/paths.ts → the repository (or release) root is two levels up. The
+// host/src/services/config/paths.ts → the repository (or release) root is two levels up. The
 // shim resolves symlinks first, so an installed /usr/local/bin/forge lands on
 // the release directory, where COMMIT lives.
 export function repoRoot(): string {

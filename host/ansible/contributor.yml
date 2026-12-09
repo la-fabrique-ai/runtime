@@ -3,8 +3,8 @@
 # (hardening, firewall, Incus, the forge user), then the forge_contributor
 # role (clone, toolchain, bot identity, `contributor` mode, launcher).
 # `forge cloud create` runs it, before relay.yml. By hand, from a checkout:
-#   ansible-galaxy collection install -r ansible/requirements.yml
-#   ansible-playbook -i inventory.yml ansible/contributor.yml -e @relay-link.json
+#   ansible-galaxy collection install -r host/ansible/requirements.yml
+#   ansible-playbook -i inventory.yml host/ansible/contributor.yml -e @relay-link.json
 # The inventory also sets the forge_contributor_* inputs (see the role).
 # relay-link.json, which forge writes next to the inventory, holds the three
 # inputs about the relay:

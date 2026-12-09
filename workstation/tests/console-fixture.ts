@@ -73,7 +73,7 @@ export function runtime(t: TestContext, host: string | string[] | null = "forge-
   mkdirSync(path("bin"));
   const hosts = Array.isArray(host) ? host : [host ?? "forge-local"];
   writeFileSync(path("settings.json"), JSON.stringify({ runtimeHost: typeof host === "string" ? host : undefined, forge: path("bin/forge") }));
-  // The checkout's hosts, as forge install writes them (cli/lib/laptop/state.ts).
+  // The checkout's hosts, as forge install writes them (workstation/src/services/host/state.ts).
   mkdirSync(path("config", "agent-forge"), { recursive: true });
   writeFileSync(path("config", "agent-forge", "hosts.json"), JSON.stringify(hosts.map(HOST)));
   writeFileSync(path("bin/ssh"), FAKE_SSH(home, hosts), { mode: 0o700 });

@@ -1,5 +1,5 @@
 // The `.env` of a role (DX 5, part 3): a strict subset of dotenv, parsed the same
-// way here and in container/forge-agent, and never executed. No `source`, no
+// way here and in containers/common/forge-agent, and never executed. No `source`, no
 // `eval`, no interpolation, no escapes, no multi-line value.
 import { readFileSync, statSync } from "node:fs";
 import { ForgeError } from "../../../../shared/src/system/context.ts";

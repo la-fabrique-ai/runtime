@@ -62,13 +62,13 @@ const AIUSER_GROUP = "1001";
 const NO_ORCH = "the image has no forge-orch user: run forge image build";
 
 // Le kit d'un exécuteur et son prompt : le rôle `executor` de roles.json et
-// teams/reference/prompts/executor.md. Les instructions du container (la mission,
-// container/CLAUDE.md) sont les mêmes pour le contrôle, qui les lit pour
+// containers/executor/executor-prompt.md. Les instructions du container (la mission,
+// containers/common/agent-instructions.md) sont les mêmes pour le contrôle, qui les lit pour
 // comprendre ce que font les exécuteurs.
 export const executorKit = (): ReferenceKit => referenceKit("executor");
 const executorPrompt = (): string => join(repoRoot(), "containers", "executor", "executor-prompt.md");
 // Le contrôle : le Pilote et les sessions de question (le rôle `control`,
-// teams/reference/prompts/control.md).
+// containers/control/pilot-prompt.md).
 export const controlKit = (): ReferenceKit => referenceKit("control");
 const controlPrompt = (): string => join(repoRoot(), "containers", "control", "pilot-prompt.md");
 

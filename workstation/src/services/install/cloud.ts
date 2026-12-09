@@ -352,7 +352,7 @@ function quietAction(c: PlanChange, action: string, sshCidr: string): boolean {
 // Start and stop run without review, so they apply only a plan that starts or
 // stops the instances, sets the SSH rules' source and turns metadata services
 // off: a plan that would create, destroy or change anything else, such as a
-// replaced VM or a widened rule after a git pull of infra/aws, is refused and
+// replaced VM or a widened rule after a git pull of contributor/infra/aws, is refused and
 // left to `forge cloud create`. Both metadata services are off in the
 // variables, so that a start or stop never turns one on.
 export async function applyQuiet(ctx: Context, infra: Infra, running: boolean): Promise<void> {
@@ -374,7 +374,7 @@ export async function applyQuiet(ctx: Context, infra: Infra, running: boolean): 
   if (unsafe.length > 0) {
     const verbs = [...new Set(unsafe.flatMap(refused))].join("/");
     throw new ForgeError(
-      `this checkout's infra/aws would also ${verbs} ${unsafe.map((c) => c.address).join(", ")}: ` +
+      `this checkout's contributor/infra/aws would also ${verbs} ${unsafe.map((c) => c.address).join(", ")}: ` +
       `forge cloud start and stop only start and stop the VMs, set the SSH address and turn metadata services off. ` +
       `Run forge cloud create --host ${infra.name} to review and apply it.`,
     );

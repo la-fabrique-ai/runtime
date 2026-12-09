@@ -1,6 +1,6 @@
 // The connector conformance suite (tests/lib/connector-conformance.ts), three
 // times: on the Markdown base itself; on the same base through the adapter
-// protocol, cli/markdown-adapter.ts run by execAdapter as forge would run an
+// protocol, containers/control/src/markdown-adapter.ts run by execAdapter as forge would run an
 // adapter; and on an external adapter when FORGE_ADAPTER names one.
 //
 //   FORGE_ADAPTER="/path/to/adapter --flag" [FORGE_ADAPTER_CREDENTIAL_FILE=/path/to/file] \
@@ -23,7 +23,7 @@ conformance("Markdown base", () => openMarkdownBase(fresh()));
 // One base for the whole run, as an adapter's ticket space would be.
 const served = fresh();
 const ADAPTER = join(import.meta.dirname, "..", "src", "markdown-adapter.ts");
-conformance("cli/markdown-adapter.ts through execAdapter", () =>
+conformance("containers/control/src/markdown-adapter.ts through execAdapter", () =>
   execAdapter(createContext(), { argv: [process.execPath, ADAPTER, served] }));
 
 const external = process.env.FORGE_ADAPTER?.split(" ").filter((a) => a !== "") ?? [];

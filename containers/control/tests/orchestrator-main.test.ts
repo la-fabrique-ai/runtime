@@ -196,10 +196,10 @@ test("une base absente est fatale : sortie 1, [orchestrator] fatal: sur stderr",
 });
 
 
-// La forge tourne un tour complet à travers cli/markdown-adapter.ts, branché
+// La forge tourne un tour complet à travers containers/control/src/markdown-adapter.ts, branché
 // comme adaptateur : l'exécutable que l'orchestrateur lance à chaque appel,
 // le fichier d'identifiants passé par l'environnement.
-test("a full turn through cli/markdown-adapter.ts plugged in as the adapter", async () => {
+test("a full turn through containers/control/src/markdown-adapter.ts plugged in as the adapter", async () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-orch-adapter-"));
   const base = join(dir, "base");
   const state = join(dir, "state");

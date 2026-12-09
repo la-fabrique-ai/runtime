@@ -4,7 +4,7 @@
 // workstation runs it before sending, pilot.send runs it again).
 //
 // Not in pilot-diagnostics.ts: that file imports nothing, because the console's screen reads it
-// through engine/contract.ts and is type-checked with Herdr App's types alone (herdr/console
+// through engine/contract.ts and is type-checked with Herdr App's types alone (workstation/console
 // tsconfig), where context.ts, process and node:* do not exist. What needs them lives here.
 import { ForgeError, type ExecResult } from "../system/context.ts";
 import { isConversationId, isConversationText } from "./pilot-conversation.ts";
@@ -12,7 +12,7 @@ import { PILOT_HOST_UNREACHABLE, PILOT_SEND_REFUSALS, type PilotSendRefusal } fr
 import { printableText } from "../safe-text/printable.ts";
 
 export class PilotRefusal extends ForgeError {
-  // Le code et la phrase, séparés pour le protocole d'un écran (cli/lib/rpc/pilot.ts).
+  // Le code et la phrase, séparés pour le protocole d'un écran (host/src/workstation-api/pilot.ts).
   readonly code: PilotSendRefusal;
   readonly detail: string;
   constructor(code: PilotSendRefusal, message: string = PILOT_SEND_REFUSALS[code]) {

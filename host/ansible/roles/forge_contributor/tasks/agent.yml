@@ -54,7 +54,7 @@
     state: directory
     mode: "0755"
 
-# Security: container/pre-bash.sh treats a missing or unreadable forge-mode as
+# Security: containers/common/pre-bash.sh treats a missing or unreadable forge-mode as
 # autonomous, which would allow pushes and PRs. No ignore_errors, no condition:
 # the play must fail if this marker cannot be written.
 - name: Mark the agent as a contributor

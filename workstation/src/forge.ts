@@ -1,6 +1,6 @@
 // Le programme de la machine de l'humain, forge : argv vers une commande, et une seule place où les
 // erreurs deviennent un message et un code de sortie. Les commandes de l'hôte sont celles de
-// forge-host (cli/forge-host.ts, plan des sous-projets, étape B).
+// forge-host (host/src/forge-host.ts, plan des sous-projets, étape B).
 import { parseArgs } from "node:util";
 import type { Context } from "../../shared/src/system/context.ts";
 import { createContext, ForgeError } from "../../shared/src/system/context.ts";
@@ -48,10 +48,10 @@ import { laptopPilotMessages } from "./commands/pilot/messages.ts";
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { help } from "./ui/help.ts";
 
-// L'aide de la machine de l'humain (décision 71) : cli/lib/laptop/help.ts.
+// L'aide de la machine de l'humain (décision 71) : workstation/src/ui/help.ts.
 const usage = (): string => help("laptop");
 
-// The host's commands (forge-host, cli/forge-host.ts): typed here, each says where it runs, and what
+// The host's commands (forge-host, host/src/forge-host.ts): typed here, each says where it runs, and what
 // does it from here when something does.
 const HOST_COMMANDS = [
   "setup", "stop", "delete", "list", "egress", "upload-pack", "image", "relay", "hc-exec", "api", "notify", "rpc",

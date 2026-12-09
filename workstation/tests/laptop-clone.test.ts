@@ -86,7 +86,7 @@ test("ensureForgeRemote adds the remote, then finds it ok", async () => {
 test("ensureForgeRemote fixes a missing or different tagOpt or pruneTags", async () => {
   await withRepo("git@github.com:o/r.git", async (dir) => {
     const ctx = createContext();
-    // A remote added by hand, as the manual block of ansible/README.md did before.
+    // A remote added by hand, as the manual block of host/ansible/README.md did before.
     await git(dir, "remote", "add", "forge-web", "forge-local:team-web");
     await git(dir, "config", "remote.forge-web.uploadpack", "forge-host team upload-pack web");
     assert.equal(await ensureForgeRemote(ctx, dir, "web", "forge-local"), "fixed");

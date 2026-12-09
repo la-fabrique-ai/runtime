@@ -1,6 +1,6 @@
 // L'aide de la machine de l'humain (first install, §6.2, décision 71) : ses commandes, groupées par
 // moment, et celles que forge appelle lui-même de ce côté. Celles de l'hôte sont dans le programme
-// de l'hôte, forge-host (cli/lib/help.ts) : `forge help host` le dit en une ligne (décision 4).
+// de l'hôte, forge-host (host/src/services/help.ts) : `forge help host` le dit en une ligne (décision 4).
 
 const LAPTOP = `Usage: forge <command> [args]   (on your computer)
 

@@ -104,7 +104,7 @@ test("a commit made during the publish is kept, and the message gives commands t
   const command = `git reset --keep fork/agent/t && git cherry-pick ${before}..${now}`;
   assert.ok(err !== null && /moved during the publish/.test(err.message) && err.message.endsWith(command), String(err));
 
-  // container/pre-bash.sh, in the dev VM's mode, lets the agent run it...
+  // containers/common/pre-bash.sh, in the dev VM's mode, lets the agent run it...
   const mode = path.join(root, "forge-mode");
   fs.writeFileSync(mode, "contributor");
   execFileSync("bash", [path.join(import.meta.dirname, "..", "..", "containers", "common", "pre-bash.sh")], {

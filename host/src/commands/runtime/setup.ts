@@ -96,7 +96,7 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     ctx.err(`NOTICE: Incus ${version} is too old for strict mode, which needs 7.0.2 or later on the 7.0 LTS line ` +
       "(or 7.5.0 or later). Nothing to fix now: containers get the default open egress (private ranges stay " +
       "blocked), forge-proxy is not created and a strict role (or `forge egress … strict`) is refused. To update Incus, re-run " +
-      "the host playbook (ansible/site.yml) from your machine, then `forge setup`.");
+      "the host playbook (host/ansible/site.yml) from your machine, then `forge setup`.");
   } else {
     const names = egressNames(project);
     const plan = proxyPlan(config.network.ipv4Address, names.slot);

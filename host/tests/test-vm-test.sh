@@ -1,5 +1,5 @@
 #!/bin/bash
-# Argument handling of ansible/tests/vm-test.sh: the cases that stop before
+# Argument handling of host/ansible/tests/vm-test.sh: the cases that stop before
 # any VM, SSH or Ansible work, so they run anywhere (npm run test:bash).
 set -e
 

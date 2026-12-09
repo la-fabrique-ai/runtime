@@ -148,7 +148,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   // 5-6. The machine: the Lima VM (started again when it is stopped, after a
   // reboot), the cloud VM OpenTofu creates, or the remote's first connection.
   // A cloud host's runs every time: OpenTofu applies what start and stop
-  // refuse (a changed infra/aws), and starts a VM the idle alarm stopped.
+  // refuse (a changed contributor/infra/aws), and starts a VM the idle alarm stopped.
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const reached = host.done.includes("vm");
   const machine = (): Promise<Outcome> => (host.kind === "lima" ? limaVm(ctx, host, checkout, opts.lima)
@@ -761,7 +761,7 @@ async function herdrAppTelemetry(ctx: Context, declined: boolean, decline: () =>
   return "off";
 }
 
-// The forge mod (herdr/mods/forge): copied on every run into Herdr App's mods
+// The forge mod (workstation/console/forge-bar): copied on every run into Herdr App's mods
 // directory. The mod's directory is forge's own: it is replaced whole, so a file
 // an older forge shipped (the inbox) goes with it. Nothing else in the mods
 // directory is touched, and keys.json never is: any edit makes that file the

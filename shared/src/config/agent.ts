@@ -10,7 +10,7 @@ export type Agent = {
   marker(container: string, task: string): string;
 };
 
-// forge-agent (container/forge-agent) carries the marker in its own command
+// forge-agent (containers/common/forge-agent) carries the marker in its own command
 // line and runs the agent (claude, codex or opencode) as its child.
 export const AGENT: Agent = {
   marker: (container, task) => `--forge-task ${container}-${task}`,

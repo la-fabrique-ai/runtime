@@ -1,5 +1,5 @@
 // forge image build | commit (spec "Image → forge image build"). forge drives the
-// lifecycle (launch, publish, stamp); ansible/image.yml only configures the
+// lifecycle (launch, publish, stamp); host/ansible/image.yml only configures the
 // one instance it is given. Ansible's output streams live, as v1's
 // v1's image script did.
 import { join } from "node:path";

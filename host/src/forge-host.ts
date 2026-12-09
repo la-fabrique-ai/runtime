@@ -1,7 +1,7 @@
 // Le programme de l'hôte, forge-host (plan des sous-projets, étape B ; design §7.1) : argv vers une
 // commande de l'hôte, et une seule place où les erreurs deviennent un message et un code de sortie.
 // Sur l'hôte, /usr/local/bin/forge mène aussi ici. Les vérifications d'options sont celles de
-// cli/forge.ts, mot pour mot : une option donnée à la mauvaise commande dit la même chose des deux côtés.
+// workstation/src/forge.ts, mot pour mot : une option donnée à la mauvaise commande dit la même chose des deux côtés.
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { Context } from "../../shared/src/system/context.ts";
@@ -28,10 +28,10 @@ import { help } from "./services/help.ts";
 // pilot.messages to forge rpc.
 const ON_THE_LAPTOP = (sub: string) => `forge pilot ${sub} runs on your computer; on the host, forge rpc takes pilot.${sub} (forge help internal)`;
 
-// The commands of the human's machine (cli/forge.ts): typed here, each gets a line that says where it runs.
+// The commands of the human's machine (workstation/src/forge.ts): typed here, each gets a line that says where it runs.
 const LAPTOP_COMMANDS = ["init", "start", "connect", "add", "agents", "install", "update", "project", "remove", "destroy", "fetch", "preview", "ship", "comments", "briefs", "cancel", "tickets", "ticket", "answer", "prepare", "tell", "spec", "request-change", "approve", "sync", "retry", "cloud", "hc-via", "hosts", "call"] as const;
 
-// L'aide de l'hôte (décision 71) : cli/lib/help.ts.
+// L'aide de l'hôte (décision 71) : host/src/services/help.ts.
 const usage = (): string => help("host");
 
 type LaptopOptions = {

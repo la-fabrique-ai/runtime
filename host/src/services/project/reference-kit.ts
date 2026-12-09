@@ -40,7 +40,7 @@ export function opencodeAgent(content: string): string {
   return ["---", ...(description ? [description] : []), "mode: subagent", "---", content.slice(m[0].length)].join("\n");
 }
 
-// Ce qu'un rôle de référence reçoit en plus de son prompt (teams/reference/roles.json).
+// Ce qu'un rôle de référence reçoit en plus de son prompt (containers/common/roles.json).
 export type ReferenceKit = { skills: string[]; agents: string[]; memory: boolean };
 
 // Lu à l'appel, pas au chargement : les tests pointent FORGE_REPO_DIR ailleurs.
@@ -61,7 +61,7 @@ function readKitFile(rel: string, dest: string): KitFile {
   try {
     return { rel, dest, content: readFileSync(path, "utf8") };
   } catch (e) {
-    throw new ForgeError(`cannot read teams/reference/${rel}: ${(e as Error).message}`);
+    throw new ForgeError(`cannot read containers/common/${rel}: ${(e as Error).message}`);
   }
 }
 

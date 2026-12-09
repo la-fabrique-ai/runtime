@@ -313,7 +313,7 @@ test("when the team could not be read, the page says so instead of showing that 
 });
 
 // What the engine may take for each action, recomputed from the protocol's budgets (VERBS) and the client's SSH
-// margin, call by call as herdr/console/engine/forge.ts and engine.ts make them.
+// margin, call by call as workstation/console/engine/forge.ts and engine.ts make them.
 test("no delay of the screen is under what the engine may take for the action, the Pilot's start included for an answer", async () => {
   const { VERBS } = await import("../shared/src/workstation-api/verbs.ts");
   const { SSH_MARGIN_MS } = await import("../workstation/src/services/host/rpc-client.ts");
@@ -1463,7 +1463,7 @@ test("journey (11): on a host without readable conversation, a confirmed new con
 
 // ---- refusals of pilot.send and readings forge cannot vouch for (contract of console 13) ----------------------------
 
-/** The engine's own words for each refusal code (herdr/console/engine/forge.ts). */
+/** The engine's own words for each refusal code (workstation/console/engine/forge.ts). */
 const REFUSALS: Record<string, string> = {
   pilot_message_empty: "Écrivez un message au Pilote.",
   pilot_message_too_long: "Raccourcissez le message à 4 096 caractères au maximum.",
@@ -2732,7 +2732,7 @@ test("relecture 11 (a3): pasted for request 4 while a poll is on its way, the po
 });
 
 const PRECISION_REFUSED = "Le runtime ne sait pas encore ajouter une précision à un ticket : donnez-la à Pilot dans son terminal.";
-/** The engine's `missions.create` as it is today (herdr/console/engine/cli.ts): refused as soon as `details` is not empty. */
+/** The engine's `missions.create` as it is today (workstation/console/engine/cli.ts): refused as soon as `details` is not empty. */
 const createRefusingDetails = (issueKey: string, title: string) => (payload: any) => payload.details?.length
   ? { error: { code: "failed", message: PRECISION_REFUSED } } : { data: { issueKey, host: "a", title, stage: "prepare" } };
 

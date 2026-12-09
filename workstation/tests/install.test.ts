@@ -1253,7 +1253,7 @@ const relaySetupCall = () =>
 const BOT_TOKEN_STORED: ExecRule = { match: "'sudo' 'test' '-s' '/etc/forge-relay/github-token'", code: 0 };
 const KEEP_OR_PASTE = "A bot token is already stored on the relay";
 
-// After a change to infra/aws, `forge cloud start` refuses and points here: a
+// After a change to contributor/infra/aws, `forge cloud start` refuses and points here: a
 // re-run applies OpenTofu again (its plan asks, an empty one asks nothing),
 // then the playbooks and the relay's setup; never a first connection or the
 // Claude token again.

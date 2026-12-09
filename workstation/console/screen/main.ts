@@ -757,10 +757,10 @@ export interface PendingSend {
 /**
  * Whether a text read back is the text the screen sent: exactly, `print("a b")` and `print("a  b")` are two texts.
  * The screen sends a field without its leading and trailing blanks (`sentText`), and nothing on the way changes it:
- * forge refuses a Pilot message with a control character such as \r (cli/lib/commands/pilot.ts, `printableText`),
- * hands it to hc as one argument (cli/lib/hc-session.ts, `typeNotice`), and reads the transcript's text as written
- * (cli/lib/pilot-transcript.ts, `visible`, cut only past 4096 characters, which forge refuses to send); an answer loses
- * only its final line endings (cli/lib/commands/team.ts, `answer`), which a trimmed text does not have.
+ * forge refuses a Pilot message with a control character such as \r (workstation/src/commands/pilot/open.ts, `printableText`),
+ * hands it to hc as one argument (host/src/services/sessions/hc-session.ts, `typeNotice`), and reads the transcript's text as written
+ * (containers/control/src/pilot-transcript.ts, `visible`, cut only past 4096 characters, which forge refuses to send); an answer loses
+ * only its final line endings (host/src/commands/team/, `answer`), which a trimmed text does not have.
  */
 export function sameText(sent: string, read: string): boolean {
   return sent === read;
@@ -2321,9 +2321,9 @@ function stageName(stage: Stage): string {
   return STAGES.find(([key]) => key === stage)?.[1] ?? stage;
 }
 
-// What the engine may take (herdr/console/engine/forge.ts and engine.ts). Change them with the engine.
-// Each call of the protocol waits its verb's budget (VERBS, cli/lib/protocol/verbs.ts) plus SSH_MARGIN_MS
-// (cli/lib/laptop/rpc-client.ts). The screen cannot import them (it is installed as one file), so they are
+// What the engine may take (workstation/console/engine/forge.ts and engine.ts). Change them with the engine.
+// Each call of the protocol waits its verb's budget (VERBS, shared/src/workstation-api/verbs.ts) plus SSH_MARGIN_MS
+// (workstation/src/services/host/rpc-client.ts). The screen cannot import them (it is installed as one file), so they are
 // written here as the engine composes them; tests/console-screen.test.ts recomputes each maximum from VERBS and
 // SSH_MARGIN_MS and fails if a delay below is under it.
 /** SSH_MARGIN_MS: what a client adds to a verb's budget. */
@@ -2410,7 +2410,7 @@ export const ODD_SUCCESS = "Le moteur a rendu un succès d’une forme inattendu
 const STAGE_NAMES = ["prepare", "develop", "test", "validate"];
 
 /**
- * Whether a write's `data` is the success its contract writes (herdr/console/engine/contract.ts, `Results`), for the
+ * Whether a write's `data` is the success its contract writes (workstation/console/engine/contract.ts, `Results`), for the
  * target it was asked for: `null` for `pilot.send` and `tickets.retry`; the mission of the ticket asked, with its stage,
  * for an answer and an opening; the set on the host asked, with `pilotNotified` absent or false, for a deposit. Any other
  * form (`{"data": false}`, a field missing, another ticket) is no success: its result is unknown.

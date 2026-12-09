@@ -1,9 +1,9 @@
 ---
 # Provisions an agent-forge host (v2, sub-project 1). Run from a git checkout,
 # on the controller:
-#   ansible-galaxy collection install -r ansible/requirements.yml
-#   ansible-playbook -i inventory.yml ansible/site.yml
-# See ansible/README.md and ansible/inventory.example.yml.
+#   ansible-galaxy collection install -r host/ansible/requirements.yml
+#   ansible-playbook -i inventory.yml host/ansible/site.yml
+# See host/ansible/README.md and host/ansible/inventory.example.yml.
 - name: Preflight
   hosts: all
   gather_facts: false

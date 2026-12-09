@@ -1,7 +1,7 @@
 // Les lectures du protocole d'un écran : celles de `forge team status --json --quick`,
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
-// enveloppent encore (cli/lib/commands/team.ts).
+// enveloppent encore (host/src/commands/team/).
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";

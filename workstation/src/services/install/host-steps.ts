@@ -207,7 +207,7 @@ export function tokenFromTranscript(text: string): string | null {
   return null;
 }
 
-// The bot's GitHub token on the relay (cli/lib/relay/paths.ts). Like
+// The bot's GitHub token on the relay (contributor/src/relay/paths.ts). Like
 // config.json, root:forge-relay 0640: the service reads it and cannot change
 // it. Written to a temporary file next to it, then renamed: a token is never
 // half there. `cat`, not `install /dev/stdin`, which uutils' install (Ubuntu

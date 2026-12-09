@@ -128,7 +128,7 @@ export const REPO_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const EXECUTOR_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 // Une date et heure ISO 8601.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T/;
-// Même charset que validateGitRef (cli/lib/validate.ts), sans sa forme qui lève.
+// Même charset que validateGitRef (shared/src/safe-text/validate.ts), sans sa forme qui lève.
 const REF = /^[A-Za-z0-9._/-]+$/;
 
 export const isTicketId = (s: unknown): s is string => typeof s === "string" && TICKET_ID.test(s);

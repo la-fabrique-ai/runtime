@@ -34,7 +34,7 @@
           ({{ unit_expect_message | default('') }}), got {{ unit_outcome }}:
           {{ unit_message | default('') }}
 
-# cli/lib/relay/config.ts refuses a configuration with a missing key or a
+# contributor/src/relay/config.ts refuses a configuration with a missing key or a
 # writesPerHour that is not an integer, and the relay then refuses every
 # request.
 - name: Forge relay configuration

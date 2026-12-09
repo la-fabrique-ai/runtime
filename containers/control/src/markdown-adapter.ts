@@ -3,8 +3,8 @@
 // request: one JSON line on stdin, one JSON line on stdout, exit 0. The ticket
 // base is the folder given as argument; `--prefix` sets the prefix of the
 // ticket ids it creates (T by default).
-// Usage: node cli/markdown-adapter.ts <folder> [--prefix <p>]
-// It imports only node:* and cli/lib/tickets/, like the orchestrator.
+// Usage: node containers/control/src/markdown-adapter.ts <folder> [--prefix <p>]
+// It imports only node:* and containers/control/src/tickets/, like the orchestrator.
 import { openMarkdownBase } from "./tickets/markdown-base.ts";
 import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import { serveLine } from "./tickets/adapter-protocol.ts";

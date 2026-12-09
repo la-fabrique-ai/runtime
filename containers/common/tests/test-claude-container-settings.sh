@@ -1,5 +1,5 @@
 #!/bin/bash
-# Vérifie le contenu de container/settings.json.
+# Vérifie le contenu de containers/common/settings.json.
 # Lancer : bash tests/test-claude-container-settings.sh
 set -e
 

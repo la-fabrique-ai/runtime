@@ -1,7 +1,7 @@
 ---
-# Example inventory for ansible/site.yml. Copy it outside the repository (it
+# Example inventory for host/ansible/site.yml. Copy it outside the repository (it
 # names your host and keys), adjust it, then run:
-#   ansible-playbook -i inventory.yml ansible/site.yml
+#   ansible-playbook -i inventory.yml host/ansible/site.yml
 all:
   hosts:
     forge-vm:

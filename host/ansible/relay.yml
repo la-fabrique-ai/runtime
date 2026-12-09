@@ -4,8 +4,8 @@
 # model spec, §5.4). Hardened like a forge host, with no Incus and no forge
 # user.
 # `forge cloud create` runs it after contributor.yml. By hand, from a checkout:
-#   ansible-galaxy collection install -r ansible/requirements.yml
-#   ansible-playbook -i relay-inventory.yml ansible/relay.yml \
+#   ansible-galaxy collection install -r host/ansible/requirements.yml
+#   ansible-playbook -i relay-inventory.yml host/ansible/relay.yml \
 #     -e forge_relay_client_key_file=<the dev VM's relay key, public half>
 # The inventory sets forge_exposure and the forge_relay_* inputs (see
 # roles/forge_relay/defaults/main.yml).

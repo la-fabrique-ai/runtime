@@ -1,5 +1,5 @@
 #!/bin/bash
-# Throwaway-machine test of ansible/site.yml (agent-forge v2, sub-project 1).
+# Throwaway-machine test of host/ansible/site.yml (agent-forge v2, sub-project 1).
 #
 # Provisions a fresh Ubuntu 26.04 machine twice with site.yml (the second run
 # must change nothing), runs tests/verify.yml, reboots the machine, and
@@ -11,17 +11,17 @@
 #     SSH as a passwordless-sudo admin (ubuntu by default). Create it with the
 #     cloud-init that --user-data prints, and rebuild it before every run: the
 #     first run must start from a fresh image;
-#   - with --lima, a throwaway Lima VM from ansible/lima/forge.yaml (local
+#   - with --lima, a throwaway Lima VM from host/ansible/lima/forge.yaml (local
 #     mode), on a Mac or on a Linux machine with KVM. It gets its own name and
 #     a free SSH port of its own, so a forge-local VM is never touched. Lima's
 #     user is the admin; sshd stays on 22, which Lima forwards.
 #
 # Usage:
-#   ansible/tests/vm-test.sh [--exposure public|lan|local] [--keep]
-#   ansible/tests/vm-test.sh --host ADDRESS --admin-key PRIVATE_KEY [--admin USER]
+#   host/ansible/tests/vm-test.sh [--exposure public|lan|local] [--keep]
+#   host/ansible/tests/vm-test.sh --host ADDRESS --admin-key PRIVATE_KEY [--admin USER]
 #                            [--exposure public|lan|local] [--keep]
-#   ansible/tests/vm-test.sh --lima [--exposure public|lan|local] [--keep]
-#   ansible/tests/vm-test.sh --user-data PUBLIC_KEY
+#   host/ansible/tests/vm-test.sh --lima [--exposure public|lan|local] [--keep]
+#   host/ansible/tests/vm-test.sh --user-data PUBLIC_KEY
 set -e
 set -o pipefail
 
@@ -105,7 +105,7 @@ fi
 # when Ansible is missing too.
 if [ "$LIMA" -eq 1 ]; then
   command -v limactl >/dev/null 2>&1 || die "--lima needs limactl (Lima 2.1.2 or newer)"
-  # Lima ships the ubuntu-26.04 base template (ansible/lima/forge.yaml) from
+  # Lima ships the ubuntu-26.04 base template (host/ansible/lima/forge.yaml) from
   # 2.1.2 on; older versions fail at create with an unclear message.
   read -r lima_major lima_minor lima_patch <<<"$(limactl --version \
     | sed -nE 's/.* ([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/p')"
@@ -202,7 +202,7 @@ wait_ssh() {  # $1 = port; succeeds once the admin can log in on it
 SSH_PORT=22
 if [ "$LIMA" -eq 1 ]; then
   VM="forge-host-test-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
-  echo "vm-test: creating Lima VM $VM from ansible/lima/forge.yaml"
+  echo "vm-test: creating Lima VM $VM from host/ansible/lima/forge.yaml"
   # A free port, fixed for the VM's life: the developer's forge-local (60022)
   # is untouched, and the port survives the restart. Lima's own "0" would pick
   # a new port at every start, and known_hosts, keyed by port, would then

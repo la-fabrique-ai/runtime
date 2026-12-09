@@ -149,7 +149,7 @@ const VERBS: VerbSet = {
 // Les bornes d'un jeu (spec des briefs, §6.1), que l'écriture du Pilote respecte aussi.
 const SET_FILES_MAX = 5000;
 const SET_BYTES_MAX = 209_715_200;
-// Le plafond d'une requête de l'API de l'hôte (cli/lib/api/protocol.ts, REQUEST_MAX) :
+// Le plafond d'une requête de l'API de l'hôte (host/src/container-api/limits.ts, REQUEST_MAX) :
 // ce dossier n'importe pas l'API.
 const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;

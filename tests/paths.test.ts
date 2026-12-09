@@ -21,7 +21,7 @@ test("the home is the caller's, never a fixed path", () => {
   assert.equal(forgeHome(), homedir());
 });
 
-test("the repo root is the directory above cli/", () => {
+test("the repo root is the directory above host/", () => {
   delete process.env.FORGE_REPO_DIR;
   assert.equal(repoRoot(), resolve(import.meta.dirname, ".."));
 });

@@ -1,4 +1,4 @@
-// Le lanceur de processus de l'orchestrateur (cli/lib/tickets/spawn.ts) : un
+// Le lanceur de processus de l'orchestrateur (containers/control/src/tickets/spawn.ts) : un
 // adaptateur qui laisse un enfant en vie rend la main au délai ; une sortie
 // trop grande est dite comme telle.
 import { test } from "node:test";

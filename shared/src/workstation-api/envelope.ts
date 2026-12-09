@@ -11,7 +11,7 @@ export const REQUEST_MAX = 2_097_152;
 export const ERROR_CODES = [
   "usage", "unknown-verb", "version", "phase", "stale", "not-found", "refused", "connector",
   "control-unreachable", "timeout", "internal",
-  // Un par clé de PILOT_SEND_REFUSALS (cli/lib/pilot-diagnostics.ts), `_` écrit `-`, sans
+  // Un par clé de PILOT_SEND_REFUSALS (shared/src/workstation-api/pilot-diagnostics.ts), `_` écrit `-`, sans
   // pilot_conversation_unavailable ni pilot_deadline_unavailable (ils décrivaient un hôte plus ancien).
   "pilot-message-empty", "pilot-message-too-long", "pilot-message-control", "pilot-message-command",
   "pilot-message-reserved", "pilot-message-markup", "pilot-conversation-changed", "pilot-conversation-invalid",
@@ -96,7 +96,7 @@ export function parseAnswer(line: string): Answer | null {
 // ---------------------------------------------------------------- the diagnostic line (decision 3)
 // With --json, a failure ends standard error with one line a console reads (#240, lot 3):
 // {"version": 1, "error": {"code", "message"}}, plus `expected` and `received` for a version
-// mismatch. Each program's runner writes it (cli/lib/diagnostic.ts on the workstation).
+// mismatch. Each program's runner writes it (workstation/src/ui/diagnostic.ts on the workstation).
 
 // The command line itself is wrong: an unknown option, an option with the wrong
 // command, a missing argument caught before the command runs.

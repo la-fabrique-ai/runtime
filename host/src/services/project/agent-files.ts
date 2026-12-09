@@ -1,6 +1,6 @@
 // Ce que forge pose dans un container de projet (le contrôle ou un exécuteur)
 // et qu'une mise à jour de forge ou du kit change : les instructions
-// (container/CLAUDE.md, plus le prompt du rôle), le .env, le lanceur, le canal
+// (containers/common/agent-instructions.md, plus le prompt du rôle), le .env, le lanceur, le canal
 // d'API et forge-team, les réglages, le kit et les plugins.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ import { CODEX_HOME } from "./provision-parts.ts";
 export const OPENCODE_CONFIG_DIR = "/home/aiuser/.config/opencode";
 const OPENCODE_AGENTS_MD = `${OPENCODE_CONFIG_DIR}/AGENTS.md`;
 export const OPENCODE_CONFIG = `${OPENCODE_CONFIG_DIR}/opencode.json`;
-// Son plugin de statut (container/opencode-status.js), qu'OpenCode charge de
+// Son plugin de statut (containers/common/opencode-status.js), qu'OpenCode charge de
 // lui-même depuis ce dossier.
 const OPENCODE_PLUGIN_DIR = `${OPENCODE_CONFIG_DIR}/plugin`;
 export const OPENCODE_STATUS_PLUGIN = `${OPENCODE_PLUGIN_DIR}/forge-status.js`;
@@ -105,7 +105,7 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   };
 }
 
-// Ce que Codex doit savoir de plus que Claude Code en lisant container/CLAUDE.md.
+// Ce que Codex doit savoir de plus que Claude Code en lisant containers/common/agent-instructions.md.
 const CODEX_NOTE = `## Running as Codex
 
 You are OpenAI's Codex CLI, not Claude Code. These instructions were written for
@@ -116,7 +116,7 @@ tell you to ask one, read their description in ~/.codex/forge-agents/<name>.md
 and do that work yourself. Run forge-team as these instructions say.
 `;
 
-// Ce qu'OpenCode doit savoir de plus que Claude Code en lisant container/CLAUDE.md.
+// Ce qu'OpenCode doit savoir de plus que Claude Code en lisant containers/common/agent-instructions.md.
 const OPENCODE_NOTE = `## Running as OpenCode
 
 You are OpenCode, not Claude Code. These instructions were written for Claude
@@ -129,7 +129,7 @@ instructions say.
 
 // ~/.config/opencode/opencode.json : pas de mise à jour automatique (le binaire
 // est à root, dans l'image), aucun partage de session vers opencode.ai, et le
-// serveur MCP de Chrome comme pour Claude Code (container/claude.json).
+// serveur MCP de Chrome comme pour Claude Code (containers/common/claude.json).
 export function opencodeConfig(): string {
   return `${JSON.stringify({
     $schema: "https://opencode.ai/config.json",
@@ -149,11 +149,11 @@ const tomlString = (s: string) => JSON.stringify(s);
 
 // ~/.codex/config.toml : pas de vérification de mise à jour (le binaire est à
 // root, dans l'image), le serveur MCP de Chrome comme pour Claude Code
-// (container/claude.json), et la confiance de chaque dossier où une session
+// (containers/common/claude.json), et la confiance de chaque dossier où une session
 // démarre (sans elle, Codex le demande à son écran).
 export function codexConfig(trusted: string[]): string {
   const lines = [
-    "# Written by forge (cli/lib/agent-files.ts) at each converge.",
+    "# Written by forge (host/src/services/project/agent-files.ts) at each converge.",
     "check_for_update_on_startup = false",
     "",
     "[notice]",
@@ -183,7 +183,7 @@ async function installEnv(ctx: Context, m: AgentFiles, env: string | null): Prom
   return before !== env;
 }
 
-// container/settings.json, plus `enabledPlugins` quand il y a des plugins.
+// containers/common/settings.json, plus `enabledPlugins` quand il y a des plugins.
 function settingsFor(m: AgentFiles): string {
   const base = JSON.parse(readFileSync(join(repoRoot(), "containers", "common", "settings.json"), "utf8")) as Record<string, unknown>;
   if (m.plugins.length > 0) base.enabledPlugins = Object.fromEntries(m.plugins.map((p) => [p, true]));

@@ -15,7 +15,7 @@
     - name: Stat the entry point in this checkout
       ansible.builtin.stat:
         path: "{{ unit_repo_root }}/{{ forge_users_cli_entrypoint }}"
-        # A link to the launcher (cli/launcher.sh): followed, an executable file.
+        # A link to the launcher (shared/launcher.sh): followed, an executable file.
         follow: true
       register: unit_entrypoint
 
@@ -40,7 +40,7 @@
     - ../../roles/forge_users/defaults/main.yml
   vars:
     unit_repo_root: "{{ (playbook_dir ~ '/../../../..') | realpath }}"
-    # The guard in cli/launcher.sh (cli/forge links to it): `if ! [ "$major" -ge 24 ]`.
+    # The guard in shared/launcher.sh (cli/forge links to it): `if ! [ "$major" -ge 24 ]`.
     unit_cli_floor: >-
       {{ lookup('ansible.builtin.file', unit_repo_root ~ '/shared/launcher.sh')
          | regex_search('"\$major" -ge (\d+)', '\1') | first }}
@@ -53,7 +53,7 @@
           - (forge_users_packages | select('match', 'nodejs') | list) == ['nodejs>=' ~ unit_cli_floor]
           - unit_repo_major == unit_cli_floor
         fail_msg: >-
-          forge_users_packages must hold nodejs>={{ unit_cli_floor }} (cli/launcher.sh's
+          forge_users_packages must hold nodejs>={{ unit_cli_floor }} (shared/launcher.sh's
           floor), from NodeSource's node_{{ unit_cli_floor }}.x: got
           {{ forge_users_packages | select('match', 'nodejs') | list }} and
           {{ forge_users_nodesource_uri }}

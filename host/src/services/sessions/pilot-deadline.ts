@@ -1,5 +1,5 @@
 // The host's side of the Pilot's deadline: its own clock, and the deadline a workstation sent in the
-// host's boot clock (cli/lib/laptop/pilot-deadline.ts sends it). Wall clocks may differ.
+// host's boot clock (workstation/src/services/host/pilot-deadline.ts sends it). Wall clocks may differ.
 import os from "node:os";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { PILOT_CLOCK, PILOT_CLOCK_FAILURE, PilotClockUnreadable, pilotDeadlineFromEnv, readHostClock } from "../../../../shared/src/workstation-api/pilot-checks.ts";

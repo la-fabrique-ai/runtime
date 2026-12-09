@@ -1,8 +1,8 @@
 // Le dossier des briefs vu de l'orchestrateur (spec des briefs, §6.1, §6.3) :
 // les règles d'un jeu et d'un chemin, les marques du Pilote, et les liens d'un
 // ticket vers les fichiers de brief dont il vient. Écrit ici, et non dans
-// cli/lib/briefs.ts, parce que l'orchestrateur n'importe que node:* et ses
-// dossiers ; l'hôte l'importe d'ici (cli/lib/briefs.ts le réexporte).
+// host/src/services/briefs/store.ts, parce que l'orchestrateur n'importe que node:* et ses
+// dossiers ; l'hôte l'importe d'ici (host/src/services/briefs/store.ts le réexporte).
 //
 // Un lien : `<jeu>/<chemin dans le jeu>`, et le hash du fichier quand le ticket
 // l'a lu ; null : le fichier a quitté le dossier des briefs. forge ne lit

@@ -8,7 +8,7 @@ import { forgeRepos } from "../services/incus/containers.ts";
 
 const USAGE = "Usage: forge completion bash|repos";
 
-// Chemin absolu de `cli/forge-host`, le lien vers le lanceur : le programme de l'hôte. Sa complétion
+// Chemin absolu de `host/forge-host`, le lien vers le lanceur : le programme de l'hôte. Sa complétion
 // couvre forge et forge-host (décision 14), forge menant à forge-host sur l'hôte.
 export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "forge-host");
 

@@ -12,7 +12,7 @@ import { MAX_REQUEST_BYTES, validTask } from "./policy.ts";
 
 export type RelayClientConfig = { address: string; user: string; key: string; knownHosts: string };
 
-// Next to forge's configuration (the same XDG rule as cli/lib/paths.ts: an empty
+// Next to forge's configuration (the same XDG rule as host/src/services/config/paths.ts: an empty
 // XDG_CONFIG_HOME counts as unset); the contributor imports none of the two programs' paths.
 export function relayClientConfigPath(): string {
   const base = process.env.XDG_CONFIG_HOME || join(process.env.FORGE_HOME ?? homedir(), ".config");

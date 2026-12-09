@@ -1,5 +1,5 @@
 ---
-# Inventory of the controller-only unit tests (ansible/tests/unit.yml). Every
+# Inventory of the controller-only unit tests (host/ansible/tests/unit.yml). Every
 # host is the local machine; each one is a test case with its own variables,
 # so facts set by one case never leak into another.
 all:

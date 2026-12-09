@@ -158,7 +158,7 @@
         owner: root
         group: root
 
-    # At the release root, beside scripts/ (later cli/) and ansible/: the
+    # At the release root, beside the projects (host/ and the others): the
     # image build of sub-project 2 reads it there.
     - name: Record the release's commit
       ansible.builtin.copy:

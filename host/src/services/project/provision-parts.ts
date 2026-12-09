@@ -188,7 +188,7 @@ export async function requireHostLfs(ctx: Context): Promise<void> {
   const r = await ctx.exec(["git", "lfs", "version"], { cwd: HOST_GIT_CWD });
   if (r.code !== 0) {
     throw new ForgeError("git-lfs is not installed on this host, and a role asks for LFS (\"lfs\": true). " +
-      "Install the package (the base role of ansible/site.yml does: run the playbook again, see ansible/README.md).");
+      "Install the package (the base role of host/ansible/site.yml does: run the playbook again, see host/ansible/README.md).");
   }
 }
 

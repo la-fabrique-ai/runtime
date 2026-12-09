@@ -249,7 +249,7 @@ test("strict executors: a Codex mission is refused until the allowlist reaches C
 // Le défaut de la recette R1 : la session démarrait dans un dossier que le
 // ~/.claude.json de l'exécuteur n'acceptait pas, et restait à l'écran de
 // confiance de Claude Code. Le .claude.json qu'un exécuteur reçoit
-// (container/claude.json, puis le script de confiance de project-provision)
+// (containers/common/claude.json, puis le script de confiance de project-provision)
 // doit accepter chaque dossier où assign lance une session.
 test("the .claude.json an executor gets trusts every folder assign starts a session in", async () => {
   const cwds: string[] = [];

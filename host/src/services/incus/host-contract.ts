@@ -32,7 +32,7 @@ export function readProc(path: string): string | null {
 
 function sysctlFix(key: string, value: string, file: string): string {
   return [
-    "On an agent-forge VM: re-run the host playbook (ansible/site.yml), which sets it.",
+    "On an agent-forge VM: re-run the host playbook (host/ansible/site.yml), which sets it.",
     "In local Linux mode:",
     `  sudo sysctl -w ${key}=${value}`,
     `  echo '${key} = ${value}' | sudo tee /etc/sysctl.d/${file}`,
@@ -148,7 +148,7 @@ export async function requireStrictIncus(ctx: Context): Promise<string> {
     throw new ForgeError(
       "strict mode needs Incus 7.0.2 or later on the 7.0 LTS line, or 7.5.0 or later " +
       `(this host runs ${version}): earlier releases can leave a NIC unfiltered when a filter update fails. ` +
-      "On an agent-forge VM, re-run the host playbook (ansible/site.yml); in local Linux mode, install Incus " +
+      "On an agent-forge VM, re-run the host playbook (host/ansible/site.yml); in local Linux mode, install Incus " +
       "from Zabbly (lts-7.0 or the feature channel).");
   }
   return version;

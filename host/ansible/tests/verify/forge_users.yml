@@ -79,7 +79,7 @@
   ansible.builtin.stat:
     path: "/opt/agent-forge/current/{{ item }}"
   register: verify_forge_legacy
-  loop: [cli/forge, cli/forge-host]
+  loop: [cli/forge, host/forge-host]
 
 # The projects of the release (plan des sous-projets, étape 5): those the host receives, never workstation/.
 # forge_users_projects as the run set it: the role's default, or contributor.yml's for the dev VM.
@@ -98,7 +98,7 @@
       - "('/home/' ~ forge_users[0].name ~ '/.local/bin') in verify_forge_tools.results[5].stdout.split(':')"
       - "'vm-test-forge' in verify_forge_agent.stdout"
       - (verify_commit.content | b64decode | trim) == verify_head.stdout
-      # Both names lead to the host's program (cli/forge-host), a link to the launcher of the release.
+      # Both names lead to the host's program (host/forge-host), a link to the launcher of the release.
       - verify_forge_link.results | map(attribute='stat.islnk') | list == [true, true]
       - verify_forge_link.results | map(attribute='stat.lnk_target') | list == ['/opt/agent-forge/current/host/forge-host'] * 2
       - >-

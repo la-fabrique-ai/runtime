@@ -12,7 +12,7 @@
     mode: "0755"
 
 # 0700 matters: ssh's ControlPath sockets live next to the key
-# (cli/lib/relay/client.ts), and no other user may reach them.
+# (contributor/src/relay/client.ts), and no other user may reach them.
 - name: Create the relay's directory
   become: true
   become_user: "{{ forge_contributor_user }}"

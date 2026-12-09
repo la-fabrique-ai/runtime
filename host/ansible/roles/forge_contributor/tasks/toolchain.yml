@@ -63,6 +63,6 @@
       - forge_contributor_user in ansible_facts.getent_group.kvm[2].split(',')
     fail_msg: >-
       {{ forge_contributor_user }} is not in the kvm group, which
-      ansible/tests/vm-test.sh --lima needs: set forge_users_extra_groups: [kvm]
+      host/ansible/tests/vm-test.sh --lima needs: set forge_users_extra_groups: [kvm]
       in the inventory's vars.
     quiet: true

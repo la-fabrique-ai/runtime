@@ -26,7 +26,7 @@ else
 fi
 . "$install/env.sh"
 if [ ! -S "$HERDR_APP_HOME/herdr-app.sock" ]; then
-  echo "The console is not open: start it with herdr/console/launch.sh." >&2
+  echo "The console is not open: start it with workstation/console/launch.sh." >&2
   exit 1
 fi
 # The console owns its browsers: it alone knows which one takes the page. Each

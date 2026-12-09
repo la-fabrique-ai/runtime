@@ -1,9 +1,9 @@
 ---
 # Lima template for agent-forge's local mode: an Ubuntu 26.04 VM that
-# ansible/site.yml provisions with forge_exposure: local, then used like a
+# host/ansible/site.yml provisions with forge_exposure: local, then used like a
 # remote host (herdr --remote forge-local). See docs/install.md, "Quick start: local".
 #
-#   limactl create --tty=false --name forge-local ansible/lima/forge.yaml
+#   limactl create --tty=false --name forge-local host/ansible/lima/forge.yaml
 #   limactl start forge-local
 #
 # Lima picks vz on macOS and QEMU on Linux, and the VM's architecture follows
@@ -19,7 +19,7 @@ base:
 plain: true
 
 # Defaults only: forge init creates the VM with the memory and CPUs of the
-# size chosen (cli/lib/sizing.ts), and offers to resize a smaller one. The
+# size chosen (workstation/src/services/install/sizing.ts), and offers to resize a smaller one. The
 # disk is sparse: it grows with use (about 11 GiB after the first image
 # build). Change these later with `limactl edit forge-local --cpus 6
 # --memory 10` while the VM is stopped.

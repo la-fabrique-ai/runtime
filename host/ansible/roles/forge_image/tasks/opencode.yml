@@ -1,5 +1,5 @@
 # OpenCode, at the pinned version (defaults/main.yml), for the sessions forge
-# agents sets to opencode (cli/lib/agent-settings.ts). Like Claude Code and
+# agents sets to opencode (host/src/services/project/agents.ts). Like Claude Code and
 # Codex, a root-owned binary the agent cannot modify; the package's postinstall
 # picks the binary of the image's architecture among its optional dependencies.
 - name: Install OpenCode

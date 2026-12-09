@@ -52,8 +52,8 @@
     msg: >-
       The controller's HEAD ({{ forge_relay_head.stdout[:12] }}) is not on
       origin/main as last fetched: the relay gets code that main has not
-      merged. Read the changes to cli/lib/relay/, cli/forge-relay* and
-      ansible/ first, or deploy from an up-to-date main.
+      merged. Read the changes to contributor/src/relay/, contributor/forge-relay and
+      host/ansible/ first, or deploy from an up-to-date main.
   when: forge_relay_on_main.rc != 0
   run_once: true
 

@@ -1,6 +1,6 @@
 ---
 # ansible-lint configuration, used by CI (job ansible-lint) and by
-# `ansible-lint ansible/` locally.
+# `ansible-lint host/ansible/` locally.
 profile: production
 exclude_paths:
   - .github/

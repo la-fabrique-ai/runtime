@@ -1,7 +1,7 @@
 // The workstation's paths: what forge reads or writes on the human's machine.
 // Each one can be overridden by an environment variable so that tests never
 // touch a real home; none has a personal default. The host has its own
-// (cli/lib/paths.ts): the formulas both read (forgeHome, the config and data
+// (host/src/services/config/paths.ts): the formulas both read (forgeHome, the config and data
 // folders) are copied, each program owning its paths, and a test keeps the two
 // copies in agreement (tests/paths.test.ts).
 import { homedir } from "node:os";
@@ -21,14 +21,14 @@ export function forgeCommand(): string {
   return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), "cli", "forge");
 }
 
-// cli/lib/laptop/paths.ts → the checkout's root is three levels up. The shim
+// workstation/src/services/install/paths.ts → the checkout's root is three levels up. The shim
 // resolves symlinks first, so a linked ~/.local/bin/forge lands on the checkout.
 export function repoRoot(): string {
   return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 }
 
 // Herdr App's directory on the machine of the maintainer: its settings and its
-// mods, of which forge installs one (herdr/mods/forge).
+// mods, of which forge installs one (workstation/console/forge-bar).
 export function herdrAppDir(): string {
   return join(forgeHome(), ".config", "herdr-app");
 }

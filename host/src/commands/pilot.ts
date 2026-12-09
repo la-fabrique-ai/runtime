@@ -34,7 +34,7 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
   if (expiresAt !== undefined && hostUptimeMs() >= expiresAt) throw new ForgeError("The Pilot startup deadline expired. Try again in a moment.");
   const project = loadConfig(configPath()).project;
   if (project === null) throw new ForgeError(`no project in ${configPath()}: declare it from your machine with forge project.`);
-  // openPilot (cli/lib/rpc/pilot.ts) ; ses avertissements sur stderr, ses refus comme
+  // openPilot (host/src/workstation-api/pilot.ts) ; ses avertissements sur stderr, ses refus comme
   // aujourd'hui : une issue inconnue sort en 2, le reste est une ForgeError.
   let r;
   try {

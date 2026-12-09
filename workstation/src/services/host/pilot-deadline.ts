@@ -1,6 +1,6 @@
 // The workstation's side of the Pilot's deadline. The engine and laptop share a monotonic clock; for SSH,
 // express the same deadline in the remote kernel's uptime, bound to that boot (the host reads it back,
-// cli/lib/pilot-deadline.ts). Wall clocks may differ.
+// host/src/services/sessions/pilot-deadline.ts). Wall clocks may differ.
 import type { ForgeError, Context } from "../../../../shared/src/system/context.ts";
 import { HostUnreachable, remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";

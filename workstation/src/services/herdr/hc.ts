@@ -2,7 +2,7 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 
 // herdr-core (hc). The image pins an exact version, its sum checked,
-// `forge_image_hc_version` in ansible/roles/forge_image/defaults/main.yml.
+// `forge_image_hc_version` in host/ansible/roles/forge_image/defaults/main.yml.
 // The Mac's hc is not forge's to pin: Herdr App updates it by itself. forge
 // accepts on the Mac any version of the 0.x line from this minimum on, and
 // tests/hc.test.ts keeps the minimum at or below the image's version (#166).

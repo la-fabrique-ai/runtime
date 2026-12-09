@@ -19,7 +19,7 @@ import { pilotSend } from "../host/src/workstation-api/pilot.ts";
 import { hostPilotDeadline } from "../host/src/services/sessions/pilot-deadline.ts";
 import { RpcError } from "../shared/src/workstation-api/envelope.ts";
 
-// The pilot.send handler (cli/lib/rpc/pilot.ts), which forge rpc calls (the host's forge pilot send is
+// The pilot.send handler (host/src/workstation-api/pilot.ts), which forge rpc calls (the host's forge pilot send is
 // gone, step 3 of forge rpc), within the deadline the test sets: 0 sent; a refusal `code: message`, 1;
 // an unconfirmed delivery, 2.
 async function hostSend(ctx: ReturnType<typeof fakeContext>, text: string, conversation?: string): Promise<number> {

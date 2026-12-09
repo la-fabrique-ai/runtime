@@ -66,7 +66,7 @@ test("forge help internal lists the commands forge itself calls on that machine"
   for (const cmd of ["team tickets-read", "prepare", "pilot send", "setup"]) assert.ok(!lists(host.stdout, cmd), `host: ${cmd}`);
 });
 
-// The sentences of the wrong machine (they were cli/lib/side.ts's): one test per program.
+// The sentences of the wrong machine: one test per program.
 test("forge, a host command: where it runs, and what does it from here", () => {
   const list = forge(["list"], "laptop");
   assert.equal(list.status, 1);

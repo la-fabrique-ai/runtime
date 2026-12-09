@@ -1,7 +1,7 @@
 ---
 # Checks the relay's inputs before anything changes on the relay: relay.yml's
 # preflight runs this file through the role, so the defaults apply.
-# cli/lib/relay/config.ts checks config.json again with the same rules: a
+# contributor/src/relay/config.ts checks config.json again with the same rules: a
 # value it would refuse fails here, at install time, rather than on the
 # agent's first request. \Z, not $: $ also matches before a final newline.
 
