@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { ForgeError } from "../cli/lib/context.ts";
-import { cmdEgress, parseSquidLine } from "../cli/lib/commands/egress.ts";
+import { cmdEgress } from "../cli/lib/commands/egress.ts";
+import { parseSquidLine } from "../cli/lib/commands/egress-log.ts";
 import { ENV_KEYS, currentPlan, proxyEnv } from "../cli/lib/strict.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "forge-egress-"));

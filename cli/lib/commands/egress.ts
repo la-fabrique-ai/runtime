@@ -11,100 +11,15 @@ import { validateRepo } from "../validate.ts";
 import { readAllowlist } from "../allowlist.ts";
 import { allowlistPath } from "../paths.ts";
 import { requireContainerForRepo } from "../containers.ts";
-import {
-  configSet, configSetMany, configUnset, deviceOverride, deviceRemove, deviceSet, execArgv, forgeProject,
-  listInstances, listLeases, type Instance,
-} from "../incus.ts";
-import { BRIDGE, effectiveEgress, egressNames, proxyInstance, type EgressMode } from "../objects.ts";
-import { SQUID_ACCESS_LOG } from "../proxy.ts";
-// The log's fields come from the agents' requests.
-import { printable } from "../printable.ts";
-import { ADDRESS_KEY, ENV_KEYS, currentPlan, egressMismatch, proxyEnv, requireStrictRuntime } from "../strict.ts";
-import { columnWidths, formatRow } from "../table.ts";
+import { configSet, configSetMany, configUnset, deviceOverride, deviceRemove, deviceSet, forgeProject, listInstances, type Instance } from "../incus.ts";
+import { effectiveEgress, egressNames, type EgressMode } from "../objects.ts";
+import { ENV_KEYS, currentPlan, egressMismatch, proxyEnv, requireStrictRuntime } from "../strict.ts";
 import { resolveRepo } from "./resolve.ts";
+import { cmdLog } from "./egress-log.ts";
 
 const USAGE = "Usage: forge egress [<owner/repo>] [strict|open] | forge egress log [<owner/repo>]\n" +
   "Old lines of the log may name the wrong container: addresses are reused.";
 const MARKER = "user.forge.egress";
-
-export type LogEntry = {
-  time: string; client: string; result: "allowed" | "denied" | "error"; method: string; host: string;
-};
-
-// squid's action: TCP_DENIED* is the proxy's refusal; NONE* is a request squid
-// could not serve at all (an invalid request, a squid-side error); anything
-// else reached the destination (an origin's own 403 included).
-function resultOf(action: string): LogEntry["result"] {
-  if (action.startsWith("TCP_DENIED")) return "denied";
-  if (action.startsWith("NONE")) return "error";
-  return "allowed";
-}
-
-// One line of squid's native access.log:
-// time elapsed client action/code size method url ident hierarchy type
-export function parseSquidLine(line: string): LogEntry | null {
-  const f = line.trim().split(/\s+/);
-  if (f.length < 7 || !/^\d+(\.\d+)?$/.test(f[0])) return null;
-  const [action, code] = f[3].split("/");
-  if (!action || !code) return null;
-  const [client, method, target] = [f[2], f[5], f[6]];
-  let host = target;
-  if (method !== "CONNECT") {
-    try {
-      // A URL without a host (squid's "error:invalid-request") keeps the field.
-      host = new URL(target).host || target;
-    } catch {
-      // Not a URL: keep the field as is.
-    }
-  }
-  return {
-    time: new Date(Number(f[0]) * 1000).toISOString().replace(/\.\d+Z$/, "Z"),
-    client,
-    result: resultOf(action),
-    method,
-    host,
-  };
-}
-
-async function cmdLog(ctx: Context, repo: string | undefined): Promise<number> {
-  let only: string | null = null;
-  if (repo) {
-    validateRepo(repo);
-    only = await requireContainerForRepo(ctx, repo);
-  }
-  const r = await execArgv(ctx, proxyInstance(), ["tail", "-n", "200", SQUID_ACCESS_LOG]);
-  if (r.code !== 0) {
-    throw new ForgeError(`${proxyInstance()} is not reachable; run 'forge setup' (${r.stderr.trim() || `exit code ${r.code}`})`);
-  }
-  // The holder of each address: the DHCP leases first, then the address forge
-  // recorded when each instance last started (Incus 7.0.2 drops a stopped
-  // instance's lease, and `incus list` shows it no address), then the current
-  // addresses, which win. An address nobody holds is shown as is, and so is
-  // one whose lease names no host ("*" is dnsmasq's placeholder).
-  const holders = new Map<string, string>();
-  for (const l of await listLeases(ctx, BRIDGE)) {
-    if (l.hostname !== "" && l.hostname !== "*") holders.set(l.address, l.hostname);
-  }
-  const instances = await listInstances(ctx);
-  for (const i of instances) {
-    for (const a of (i.config[ADDRESS_KEY] ?? "").split(",")) if (a !== "") holders.set(a, i.name);
-  }
-  for (const i of instances) for (const a of i.ipv4) holders.set(a, i.name);
-
-  const rows: string[][] = [];
-  for (const line of r.stdout.split("\n")) {
-    const e = parseSquidLine(line);
-    if (!e) continue;
-    const container = holders.get(e.client) ?? e.client;
-    if (only && container !== only) continue;
-    rows.push([e.time, container, e.result, e.method, e.host].map(printable));
-  }
-  const header = ["TIME", "CONTAINER", "RESULT", "METHOD", "HOST"];
-  const widths = columnWidths([header, ...rows]);
-  ctx.out(formatRow(header, widths));
-  for (const row of rows) ctx.out(formatRow(row, widths));
-  return 0;
-}
 
 function switchComplete(instance: Instance, mode: EgressMode): boolean {
   const marker = instance.config[MARKER];

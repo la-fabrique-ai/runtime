@@ -51,6 +51,7 @@ const FUTURE: Record<string, string | null> = {
   "cli/lib/commands/connect.ts": "workstation/src/commands/project/connect-studio.ts",
   "cli/lib/commands/delete.ts": "host/src/commands/runtime/delete.ts",
   "cli/lib/commands/destroy.ts": "workstation/src/commands/machine/destroy.ts",
+  "cli/lib/commands/egress-log.ts": "host/src/commands/runtime/egress-log.ts",
   "cli/lib/commands/egress.ts": "host/src/commands/runtime/egress.ts",
   "cli/lib/commands/fetch.ts": "workstation/src/commands/git/fetch.ts",
   "cli/lib/commands/hc-exec.ts": "host/src/commands/internal/hc-exec.ts",
