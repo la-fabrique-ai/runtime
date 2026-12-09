@@ -8,7 +8,8 @@ import { ForgeError, type Context } from "../context.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
 import { UsageError } from "../diagnostic.ts";
-import { byOf, sendRequest } from "./gestures.ts";
+import { byOf } from "./ticket/workflow/options.ts";
+import { sendRequest } from "../laptop/answered.ts";
 
 export type RetryOptions = { host?: string; json?: boolean; by?: string };
 

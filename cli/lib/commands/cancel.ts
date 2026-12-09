@@ -14,7 +14,8 @@ import { readTicketWhole } from "../laptop/reading.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
 import { UsageError } from "../diagnostic.ts";
-import { byOf, said, sendRequest } from "./gestures.ts";
+import { byOf } from "./ticket/workflow/options.ts";
+import { said, sendRequest } from "../laptop/answered.ts";
 
 export async function cmdCancel(
   ctx: Context, id: string | undefined, opts: { host?: string; yes?: boolean; json?: boolean; by?: string } = {},

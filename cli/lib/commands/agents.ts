@@ -14,7 +14,7 @@ import {
   AGENT_KINDS, describeProfile, EFFORTS_OF, isAgentKind, MODEL, modelFits, parseTarget, ROLES, type AgentProfile, type Effort,
 } from "../agent.ts";
 import type { AgentsRead } from "../protocol/results.ts";
-import { request } from "./gestures.ts";
+import { request } from "../laptop/answered.ts";
 import { selectHost } from "../laptop/state.ts";
 
 const USAGE = "forge agents [models] [--json] | forge agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | " +

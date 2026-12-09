@@ -2,7 +2,7 @@ import { ForgeError, type Context } from "../context.ts";
 import { VersionMismatch } from "../diagnostic.ts";
 import { pilotConversation } from "../pilot-reading.ts";
 import { printableText } from "../printable.ts";
-import { request } from "./gestures.ts";
+import { request } from "../laptop/answered.ts";
 
 function display(ctx: Context, value: unknown, json: boolean): number {
   if (value !== null && typeof value === "object") {

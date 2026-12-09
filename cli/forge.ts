@@ -34,7 +34,13 @@ import { cmdTicket, cmdTickets } from "./lib/commands/tickets.ts";
 import { cmdSync } from "./lib/commands/sync.ts";
 import { cmdRetry } from "./lib/commands/retry.ts";
 import { cmdAnswer } from "./lib/commands/answer.ts";
-import { cmdGesture } from "./lib/commands/gestures.ts";
+import { cmdTicketNew } from "./lib/commands/ticket/workflow/new.ts";
+import { cmdPrepare } from "./lib/commands/ticket/workflow/prepare.ts";
+import { cmdTicketNote } from "./lib/commands/ticket/workflow/note.ts";
+import { cmdTell } from "./lib/commands/ticket/workflow/tell.ts";
+import { cmdSpecRequest } from "./lib/commands/ticket/workflow/spec-request.ts";
+import { cmdRequestChange } from "./lib/commands/ticket/workflow/request-change.ts";
+import { cmdApprove } from "./lib/commands/ticket/workflow/approve.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
 import { cmdRelay } from "./lib/commands/relay.ts";
 import { cmdApi } from "./lib/commands/api.ts";
@@ -140,9 +146,9 @@ function dispatch(
       // forge ticket new and forge ticket note <ticket> (gestures), forge ticket <id> revision <spec|split> <n>,
       // forge ticket <id> prs (lot 5), or one ticket whole.
       if (a === "new") {
-        return cmdGesture(ctx, "new", positionals.slice(2), { ...gestureOpts(laptop, relay), title: relay.title, repository: relay.repository, base: relay.base });
+        return cmdTicketNew(ctx, positionals.slice(2), { ...gestureOpts(laptop, relay), title: relay.title, repository: relay.repository, base: relay.base });
       }
-      if (a === "note") return cmdGesture(ctx, "note", positionals.slice(2), gestureOpts(laptop, relay));
+      if (a === "note") return cmdTicketNote(ctx, positionals.slice(2), gestureOpts(laptop, relay));
       if (b === "revision") {
         if (positionals.length !== 5) throw new UsageError("forge ticket <id> revision <spec|split> <n> [--json]");
         return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, revision: { file: positionals[3]!, n: positionals[4]! } });
@@ -158,13 +164,13 @@ function dispatch(
       host: laptop.host, json: relay.json, accept: laptop.accept, revision: laptop.revision, by: laptop.by,
       ...(relay.bodyFile === undefined ? {} : { bodyFile: relay.bodyFile }),
     });
-    case "prepare": return cmdGesture(ctx, "prepare", positionals.slice(1), gestureOpts(laptop, relay));
-    case "tell": return cmdGesture(ctx, "tell", positionals.slice(1), gestureOpts(laptop, relay));
-    case "request-change": return cmdGesture(ctx, "request-change", positionals.slice(1), gestureOpts(laptop, relay));
-    case "approve": return cmdGesture(ctx, "approve", positionals.slice(1), gestureOpts(laptop, relay));
+    case "prepare": return cmdPrepare(ctx, positionals.slice(1), gestureOpts(laptop, relay));
+    case "tell": return cmdTell(ctx, positionals.slice(1), gestureOpts(laptop, relay));
+    case "request-change": return cmdRequestChange(ctx, positionals.slice(1), gestureOpts(laptop, relay));
+    case "approve": return cmdApprove(ctx, positionals.slice(1), gestureOpts(laptop, relay));
     case "spec": {
       if (a !== "request") throw new UsageError(`forge spec takes request: forge spec request <ticket>\n${usage()}`);
-      return cmdGesture(ctx, "spec-request", positionals.slice(2), gestureOpts(laptop, relay));
+      return cmdSpecRequest(ctx, positionals.slice(2), gestureOpts(laptop, relay));
     }
     case "retry": return cmdRetry(ctx, a, { host: laptop.host, json: relay.json, by: laptop.by });
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });

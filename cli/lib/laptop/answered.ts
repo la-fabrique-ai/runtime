@@ -3,8 +3,10 @@
 // imprime comme `forge call`, et le code de sortie de `forge call`.
 import { ForgeError, type Context } from "../context.ts";
 import { PROTOCOL } from "../protocol/envelope.ts";
-import type { VerbName } from "../protocol/verbs.ts";
-import type { Called } from "./rpc-client.ts";
+import type { Params, Result, VerbName } from "../protocol/verbs.ts";
+import { printableText } from "../printable.ts";
+import { callHost, type Called } from "./rpc-client.ts";
+import { selectHost, type LaptopHost } from "./state.ts";
 
 // Les issues inconnues (§3) et celles du client : le geste a peut-être eu lieu, ou l'hôte n'a pas répondu.
 export const UNKNOWN_OUTCOMES: readonly string[] = ["unreachable", "outcome-unknown", "timeout", "connector", "control-unreachable",
@@ -54,4 +56,46 @@ export async function onProtocol(ctx: Context, json: boolean | undefined, run: (
     }
     throw e;
   }
+}
+
+// Une requête d'une commande de la machine de dev, et ce que sa réponse dit (déplacé de
+// commands/gestures.ts, plan des sous-projets, décision 10).
+// What the answer says, in one sentence.
+export function said(verb: VerbName, r: Record<string, unknown>): string {
+  const again = r.already === true;
+  if (verb === "ticket.new") return `${r.ticket}: ${again ? "already created by this gesture" : "created, todo"}.`;
+  if (verb === "ticket.cancel") return `${r.ticket}: ${again ? "already cancelled" : "cancelled"}.`;
+  if (verb === "ticket.retry") return `${r.ticket}: ${again ? "nothing was waiting" : "the orchestrator tries again at its next turn"}.`;
+  const pilot = r.pilot === "told" ? "; the Pilot was told" : r.pilot === "started" ? "; the Pilot's session was started and told" : "";
+  return `${r.ticket}: ${again ? "already done" : "done"}, phase ${typeof r.phase === "string" ? r.phase : "none"}${pilot}.`;
+}
+
+// One request: its data; with --json, null once its answer line is printed, as forge call (and its
+// exit code for a refusal or an unknown outcome). A refusal is the host's message (exit 1), an
+// unknown outcome too (exit 2).
+export async function request<V extends VerbName>(
+  ctx: Context, host: string | LaptopHost | undefined, verb: V, params: Params<V>, opts: { by?: string; json?: boolean } = {},
+): Promise<Result<V> | null> {
+  const h = typeof host === "object" ? host : await selectHost(ctx, host);
+  const a = await callHost(ctx, h, verb, params, opts.by === undefined ? {} : { by: opts.by });
+  if (opts.json === true) {
+    ctx.out(answerLine(a));
+    if (a.ok) return null;
+    throw new Answered(exitOf(a));
+  }
+  if (!a.ok) throw failure(a);
+  return a.data;
+}
+
+// One request whose answer is said in one sentence (`say`), each warning on stderr.
+export async function sendRequest<V extends VerbName>(
+  ctx: Context, host: string | LaptopHost | undefined, verb: V, params: Params<V>,
+  opts: { by?: string; json?: boolean }, say: (data: Result<V>) => string,
+): Promise<number> {
+  const data = await request(ctx, host, verb, params, opts);
+  if (data === null) return 0;
+  const warnings = (data as { warnings?: { message: string }[] }).warnings ?? [];
+  for (const w of warnings) ctx.err(`warning: ${printableText(w.message)}`);
+  ctx.out(printableText(say(data)));
+  return 0;
 }
