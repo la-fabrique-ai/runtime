@@ -79,7 +79,7 @@
   ansible.builtin.stat:
     path: "/opt/agent-forge/current/{{ item }}"
   register: verify_forge_legacy
-  loop: [cli/forge, host/forge-host]
+  loop: [cli/forge, cli/forge-host]
 
 # The projects of the release (plan des sous-projets, étape 5): those the host receives, never workstation/.
 # forge_users_projects as the run set it: the role's default, or contributor.yml's for the dev VM.
@@ -111,6 +111,7 @@
       - >-
         verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list
         == ['host', 'containers', 'shared', 'contributor'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
+    fail_msg: "{{ {'legacy': verify_forge_legacy.results | map(attribute='stat') | map(attribute='lnk_target', default=None) | list, 'projects': verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list, 'links': verify_forge_link.results | map(attribute='stat.lnk_target', default=None) | list} | to_json }}"
 
 - name: Run the container smoke test as the forge user
   ansible.builtin.shell:
