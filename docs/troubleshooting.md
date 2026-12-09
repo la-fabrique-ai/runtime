@@ -42,9 +42,9 @@ Markdown base for the new origin, then run `forge team up`.
 [Studio import settings](project.md#import-tasks-from-le-studio)
 
 - **A container was half provisioned** (provisioning stopped midway):
-  `forge team converge` reports it and leaves it alone. Delete it
+  `forge-host team converge` reports it and leaves it alone. Delete it
   (`incus --project agent-forge delete <container> --force`; the mirror and any
-  workspace stay) and run `forge team converge` again.
+  workspace stay) and run `forge-host team converge` again.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** after recreating a remote VM
   at the same address: a host forge installed keeps its key in forge's own
   file. Remove the old key, then record the new one yourself:
@@ -85,6 +85,6 @@ Markdown base for the new origin, then run `forge team up`.
 - **A repository whose default branch is not `main`:** give it as the base of
   the ticket's repository (`repositories: web:develop`): a ticket's first
   sub-task starts from `origin/<base>`.
-- **`forge setup` warns that forge runs directly on this machine:** you ran it
+- **`forge-host setup` warns that forge runs directly on this machine:** you ran it
   outside a VM. Use the Lima VM: nothing would stand between an escaped agent
   and your machine.

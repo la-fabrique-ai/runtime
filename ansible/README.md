@@ -8,14 +8,14 @@ watchdog for the containers. On a machine
 that already has Ubuntu's Node, it replaces it with NodeSource's Node 24,
 which removes Ubuntu's `npm` and the packages that depend on it (NodeSource's
 `nodejs` ships its own `npm`). Everything inside Incus (project, bridge,
-profiles, image) is `forge setup`'s job. Design:
+profiles, image) is `forge-host setup`'s job. Design:
 `docs/superpowers/specs/2026-10-15-v2-host-ansible-design.md`.
 
 The forge user also gets a systemd user service, `forge-api.service` (`forge api
 serve`, the API the team containers call, see
 [Executors and the host](../docs/executors.md#executors-and-the-host)), with lingering
 on so that it runs without a login and after a reboot. A new release restarts
-it, and so does `forge team converge`: the unit is the forge user's, not
+it, and so does `forge-host team converge`: the unit is the forge user's, not
 root's, for that reason.
 
 ## Running it
@@ -190,7 +190,7 @@ every run.
 ### Log in and build the image
 
 ```bash
-ssh forge-local                        # accept the host key once
+ssh forge-local                        # accept the host key once; on the host, forge leads to forge-host too
 # the Claude token: run `claude setup-token` on your machine, paste what it prints
 mkdir -p ~/.config/agent-forge
 (umask 077; cat > ~/.config/agent-forge/claude-token)   # paste, Enter, Ctrl-D
@@ -205,7 +205,7 @@ Then `herdr --remote forge-local --remote-keybindings server` (for a remote
 host, your alias: `herdr --remote forge-vm --remote-keybindings server`).
 
 Declare a team in `~/.config/agent-forge/config.json` on the host and run
-`forge team converge` there ([3. Set up a project](../docs/project.md#set-up-a-project)). To see its agents in Herdr App
+`forge-host team converge` there ([3. Set up a project](../docs/project.md#set-up-a-project)). To see its agents in Herdr App
 without `forge team up`, add each container yourself, on your machine, with
 your `hc` at the version forge pins:
 `hc machine add --name <alias>-<container without agent-> --via '<path to forge> hc-via <alias> <container>'`.
@@ -375,10 +375,10 @@ what it kills goes to the journal:
 journalctl -u forge-memory-watchdog
 ```
 
-After a kill it runs `forge notify`, which types one line written by forge
+After a kill it runs `forge-host notify`, which types one line written by forge
 (`[forge] memory: killed pid <n> (<name>, <size>): …`) in the agent's session,
 if that session is alive, and appends it to the API's journal. The process name
-comes from the container: `forge notify` cuts it and keeps it to the summary's
+comes from the container: `forge-host notify` cuts it and keeps it to the summary's
 characters. `notify` is a command of the host, not a verb of the API: agents
 cannot call it. Processes of an agent's Docker containers run under other
 uids and are out of the watchdog's reach.
@@ -394,7 +394,7 @@ The same role keeps the host's own memory (the host stays, the containers
 vary): `MemoryMin` on `system.slice` (sshd, Incus) and `user.slice` (the forge
 user's session, `forge`, `forge-api`), and a low `OOMScoreAdjust` on `ssh` and
 `incus`. `MemoryMin` is protection, not allocation: the unused part stays free
-for the containers. `forge team converge` warns when the members' memory limits
+for the containers. `forge-host team converge` warns when the members' memory limits
 (the role's, else the profile's, 75 % of the RAM by default) add up to more than
 the RAM minus what `MemoryMin` keeps.
 
