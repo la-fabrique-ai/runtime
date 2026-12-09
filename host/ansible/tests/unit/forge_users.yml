@@ -111,11 +111,11 @@
         suffix: -release
       register: unit_release
 
-    - name: Lay out cli/ as the archive does (forge and forge-host link to the launcher)
+    - name: Lay out the release as the archive does (a host's projects, no cli/)
       ansible.builtin.shell:
         cmd: >-
-          mkdir cli shared host workstation && printf '#!/bin/bash\n' > shared/launcher.sh && chmod 755 shared/launcher.sh &&
-          ln -s ../shared/launcher.sh host/forge-host && ln -s ../shared/launcher.sh workstation/forge && ln -s ../workstation/forge cli/forge
+          mkdir shared host && printf '#!/bin/bash\n' > shared/launcher.sh && chmod 755 shared/launcher.sh &&
+          ln -s ../shared/launcher.sh host/forge-host
         chdir: "{{ unit_release.path }}"
       changed_when: true
 

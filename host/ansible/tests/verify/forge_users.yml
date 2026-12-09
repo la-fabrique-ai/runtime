@@ -80,6 +80,14 @@
     path: /opt/agent-forge/current/cli/forge
   register: verify_forge_legacy
 
+# The projects of the release (plan des sous-projets, étape 5): those the host receives, never workstation/.
+# forge_users_projects as the run set it: the role's default, or contributor.yml's for the dev VM.
+- name: Read the release's projects
+  ansible.builtin.stat:
+    path: "/opt/agent-forge/current/{{ item }}"
+  register: verify_projects
+  loop: [host, containers, shared, contributor, workstation]
+
 - name: Check the forge user's account, tools and forge release
   ansible.builtin.assert:
     that:
@@ -98,6 +106,9 @@
       - verify_forge_target.results | map(attribute='stat.exists') | list == [true, true]
       - verify_forge_target.results | map(attribute='stat.executable') | list == [true, true]
       - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == '../host/forge-host'
+      - >-
+        verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list
+        == ['host', 'containers', 'shared', 'contributor'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
 
 - name: Run the container smoke test as the forge user
   ansible.builtin.shell:

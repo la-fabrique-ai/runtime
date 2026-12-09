@@ -13,6 +13,13 @@ forge_users_cli_entrypoint: host/forge-host
 forge_users_legacy_entrypoints:
   - cli/forge
   - cli/forge-host
+# The projects a release holds (plan des sous-projets, étape 5): a host runs forge-host (host/), pushes
+# the containers' files (containers/) and runs shared/. contributor.yml adds contributor/ for the dev VM.
+# workstation/ never reaches a host.
+forge_users_projects:
+  - host
+  - containers
+  - shared
 # The repository root on the controller (site.yml lives in ansible/).
 forge_users_repo_root: "{{ playbook_dir | dirname | dirname }}"
 forge_users_nodesource_key_url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key

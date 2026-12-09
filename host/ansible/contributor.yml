@@ -17,6 +17,9 @@
 #                                            forge_relay_client_key_file
 - name: Provision the host
   ansible.builtin.import_playbook: site.yml
+  vars:
+    # The dev VM's release also holds the relay's client (forge relay).
+    forge_users_projects: [host, containers, shared, contributor]
 
 - name: Provision the contributor
   hosts: all

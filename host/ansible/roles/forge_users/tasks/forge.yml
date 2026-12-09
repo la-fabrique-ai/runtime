@@ -61,12 +61,14 @@
 
     # The git module has no archive action that writes a tarball of HEAD.
     # tar.umask=0022: git's default (0002) would leave the root-owned release
-    # group-writable (files 0664, directories 0775).
+    # group-writable (files 0664, directories 0775). Only the projects the host
+    # receives (forge_users_projects) and the workspace's root files.
     - name: Archive HEAD on the controller  # noqa: command-instead-of-module
       ansible.builtin.command:
-        cmd: >-
-          git -C "{{ forge_users_repo_root }}" -c tar.umask=0022 archive
-          --format=tar.gz -o "{{ forge_users_scratch.path }}/head.tar.gz" HEAD
+        argv: >-
+          {{ ['git', '-C', forge_users_repo_root, '-c', 'tar.umask=0022', 'archive',
+              '--format=tar.gz', '-o', forge_users_scratch.path ~ '/head.tar.gz', 'HEAD', '--',
+              'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'] + forge_users_projects }}
       delegate_to: localhost
       become: false
       run_once: true
@@ -96,7 +98,9 @@
     # settings (pnpm-workspace.yaml) already run, adds the runtime
     # dependencies here. `hoisted` gives plain directories, no symlink into
     # the controller's store; the dependencies are pure JavaScript (allowBuilds
-    # is empty, no install script runs).
+    # is empty, no install script runs). The workspace holds only the projects
+    # the host receives: pnpm installs theirs (measured: --frozen-lockfile
+    # accepts the absent ones).
     - name: Add the runtime dependencies on the controller
       ansible.builtin.command:
         argv: [pnpm, install, --prod, --frozen-lockfile, --config.node-linker=hoisted]

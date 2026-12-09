@@ -4,6 +4,14 @@
 # its tag (the memory watchdog's), a link or a running process may still call an old path, which must
 # never run the workstation's program on the host. Removing these links is a later decision, like the
 # forge link (design §7.1). `forge_users_legacy_root`: the release being installed.
+# A release holds only the projects the host receives: cli/ is not one of them.
+- name: Create the legacy entry points' folders
+  ansible.builtin.file:
+    path: "{{ forge_users_legacy_root }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ forge_users_legacy_entrypoints | map('dirname') | unique }}"
+
 - name: Point the legacy entry points at the host program
   ansible.builtin.file:
     src: "{{ forge_users_cli_entrypoint | relpath(item | dirname) }}"
