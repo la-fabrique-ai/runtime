@@ -1,0 +1,102 @@
+// Une action de ticket.read, dans la boucle de forge : ce qui lui manque est demandé, elle est envoyée,
+// et la réponse tient en une ligne (design de la petite CLI, §6). Rien n'est envoyé sur un Ctrl-C, un
+// texte vide ou un non. Le ticket est relu ensuite par son menu, quoi que l'hôte ait répondu.
+import { randomUUID } from "node:crypto";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { describeParams } from "../../../../shared/src/workstation-api/describe.ts";
+import type { Params, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
+import { labelOf, planAction, type HostAction, type Question } from "../../services/host/action.ts";
+import { UNKNOWN_OUTCOMES } from "../../services/host/answered.ts";
+import type { TicketWhole } from "../../services/host/reading.ts";
+import { callHost } from "../../services/host/rpc-client.ts";
+import type { LaptopHost } from "../../services/host/state.ts";
+
+const p = (s: string) => printableText(s);
+
+// A text typed, or null for nothing (Ctrl-C, an empty text, no terminal).
+async function typed(ctx: Context, label: string): Promise<string | null> {
+  const t = await ctx.prompt.ask(label);
+  return t === null || t.trim() === "" ? null : t;
+}
+
+// The answer to one question, or undefined when nothing was answered.
+async function answer(ctx: Context, q: Question): Promise<unknown> {
+  if (q.kind === "text") return (await typed(ctx, q.key)) ?? undefined;
+  if (q.kind === "boolean") return (await ctx.prompt.confirm(q.key)) ?? undefined;
+  const choices = q.choices ?? [];
+  const n = await ctx.prompt.pick(q.key, choices);
+  return n === null ? undefined : choices[n - 1];
+}
+
+/** Asks what the action lacks, sends it, and says the answer in one line. */
+export async function runAction(ctx: Context, host: LaptopHost, id: string, a: HostAction, whole: TicketWhole): Promise<void> {
+  const label = labelOf(a);
+  const plan = planAction(a);
+  if (plan.kind === "unknown-verb") {
+    ctx.out(`${label}: this forge is older than ${host.name} and cannot send it: forge update`);
+    return;
+  }
+  if (plan.kind === "unavailable") {
+    ctx.out(`${label}: not available here (it needs ${plan.key}): forge call ${a.verb}`);
+    return;
+  }
+  const params: Record<string, unknown> = { ...a.params };
+  if (plan.kind === "answer") {
+    const asked = await answerParams(ctx, plan.request, plan.revision, whole);
+    if (asked === null) return nothing(ctx);
+    Object.assign(params, asked);
+  } else {
+    for (const q of plan.questions) {
+      const v = await answer(ctx, q);
+      if (v === undefined) return nothing(ctx);
+      params[q.key] = v;
+    }
+    if (plan.confirm && (await ctx.prompt.confirm(`${label}?`)) !== true) return nothing(ctx);
+  }
+  const keys = new Set((describeParams(a.verb) ?? []).map((k) => k.key));
+  if (keys.has("id")) params.id = id;
+  if (keys.has("gesture")) params.gesture = randomUUID();
+  await send(ctx, host, a.verb, params, label);
+}
+
+function nothing(ctx: Context): void {
+  ctx.out("Nothing sent.");
+}
+
+// request.answer, written by hand: the request's or the question's text and its recommended answer;
+// a question of the Pilot (a revision) may be accepted as recommended, a developer's request takes a text.
+async function answerParams(ctx: Context, request: number, revision: number | null, whole: TicketWhole): Promise<Record<string, unknown> | null> {
+  const asked = whole.requests.find((r) => r.id === String(request)) ?? whole.preparation?.questions.find((q) => q.id === String(request));
+  if (asked !== undefined) {
+    for (const l of p(asked.text).replace(/\n$/, "").split("\n")) ctx.out(l);
+    if (asked.recommended !== null) ctx.out(`recommended: ${p(asked.recommended)}`);
+  }
+  const answerLabel = revision === null ? `Your answer to request ${request}` : `Your answer to question ${request}`;
+  if (revision !== null) {
+    const n = await ctx.prompt.pick(`Question ${request}`, ["Accept the recommended answer", "Type another answer"]);
+    if (n === null) return null;
+    if (n === 1) return { request, accept: true, revision };
+  }
+  const text = await typed(ctx, answerLabel);
+  if (text === null) return null;
+  return revision === null ? { request, text } : { request, text, revision };
+}
+
+async function send(ctx: Context, host: LaptopHost, verb: string, params: Record<string, unknown>, label: string): Promise<void> {
+  const a = await callHost(ctx, host, verb as VerbName, params as Params<VerbName>);
+  if (a.ok) {
+    const d = a.data as { already?: unknown; pilot?: unknown; warnings?: { message?: unknown }[] };
+    const already = d.already === true ? " (it was already done)" : "";
+    const pilot = d.pilot === "told" ? ", the Pilot was told" : d.pilot === "started" ? ", the Pilot was started"
+      : d.pilot === "not told" ? ", the Pilot was not told" : "";
+    ctx.out(`${label}: done${already}${pilot}.`);
+    for (const w of d.warnings ?? []) ctx.out(`  warning: ${p(String(w.message ?? ""))}`);
+    return;
+  }
+  if (UNKNOWN_OUTCOMES.includes(a.error.code)) {
+    ctx.err(`${label}: ${host.name} did not say whether it was done (${p(a.error.message)}); the ticket is read again.`);
+    return;
+  }
+  ctx.err(`${a.error.code}: ${p(a.error.message)}`);
+}

@@ -2,6 +2,7 @@
 // (docs/superpowers/specs/2026-12-06-host-rpc-design.md, docs/reading.md): read by
 // `forge tickets`, `forge ticket` and `forge briefs show`. Each answer is checked field
 // by field before anything is shown.
+import type { HostAction } from "./action.ts";
 import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../../../../shared/src/ticket/model.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import type { Params, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
@@ -80,6 +81,9 @@ export type TicketWhole = {
   qa?: QaPass[];
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
+  // The gestures the ticket accepts now, the known parameters filled in (host/src/workstation-api/actions.ts);
+  // the protocol's schema checks their shape (results.ts).
+  actions?: HostAction[];
 };
 export type RunLine = {
   id: string; executor: string; kind: "dev" | "rebase" | "qa"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
