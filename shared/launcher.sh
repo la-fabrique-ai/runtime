@@ -15,7 +15,7 @@ set -e
 link="${BASH_SOURCE[0]}"
 while :; do
   if [ ! -L "$link" ]; then
-    echo "$(basename "$link"): run forge or forge-host, links to this launcher" >&2
+    echo "$(basename "$link"): run forge, forge-host or forge-relay, links to this launcher" >&2
     exit 1
   fi
   target="$(readlink "$link")"

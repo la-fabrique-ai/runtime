@@ -104,3 +104,55 @@
       ansible.builtin.file:
         path: "{{ unit_tmp.path }}"
         state: absent
+
+# Plan des sous-projets, étape 5 : forge-relay is a link to the launcher. In a release laid out as the
+# archive (the launcher beside contributor/, no node_modules), the path the dev VM's key runs leads to
+# the launcher, which runs contributor/src/forge-relay.ts without a dependency check.
+- name: The relay's entry point in a release
+  hosts: render
+  gather_facts: false
+  vars_files:
+    - ../../roles/forge_relay/defaults/main.yml
+  vars:
+    unit_repo_root: "{{ (playbook_dir ~ '/../../../..') | realpath }}"
+  tasks:
+    - name: Make a release tree like the archive's
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -relay-release
+      register: unit_relay_release
+
+    - name: Lay out the launcher and the entry point from this checkout, and a program that prints its name
+      ansible.builtin.shell:
+        cmd: >-
+          mkdir -p shared contributor/src bin &&
+          cp "{{ unit_repo_root }}/shared/launcher.sh" shared/launcher.sh &&
+          cp -P "{{ unit_repo_root }}/{{ forge_relay_cli_entrypoint }}" "{{ forge_relay_cli_entrypoint }}" &&
+          printf 'console.log("forge-relay", process.argv.slice(2).join(" "));\n' > contributor/src/forge-relay.ts &&
+          ln -s "{{ unit_relay_release.path }}/{{ forge_relay_cli_entrypoint }}" bin/forge-relay
+        chdir: "{{ unit_relay_release.path }}"
+      changed_when: true
+
+    - name: Read the entry point
+      ansible.builtin.stat:
+        path: "{{ unit_relay_release.path }}/{{ forge_relay_cli_entrypoint }}"
+      register: unit_relay_entry
+
+    - name: Run forge-relay as the key's command does
+      ansible.builtin.command:
+        cmd: "{{ unit_relay_release.path }}/bin/forge-relay serve"
+      register: unit_relay_run
+      changed_when: false
+
+    - name: Check the link leads to the launcher, which runs forge-relay
+      ansible.builtin.assert:
+        that:
+          - unit_relay_entry.stat.islnk
+          - unit_relay_entry.stat.lnk_target == '../shared/launcher.sh'
+          - unit_relay_run.stdout == 'forge-relay serve'
+        fail_msg: "{{ unit_relay_entry.stat | to_json }} {{ unit_relay_run.stdout }} {{ unit_relay_run.stderr }}"
+
+    - name: Remove the release tree
+      ansible.builtin.file:
+        path: "{{ unit_relay_release.path }}"
+        state: absent

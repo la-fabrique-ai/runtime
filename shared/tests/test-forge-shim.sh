@@ -74,6 +74,15 @@ assert_eq "a release, zod at the root" "$("$tmp/usr/forge" list)" "forge-host li
 rm -r "$tmp/repo/node_modules"
 out="$("$tmp/repo/cli/forge" 2>&1 || true)"
 assert_eq "a checkout without zod" "$out" "forge needs its dependencies: run 'pnpm install' in $tmp/repo"
+# The relay's chain, as its release lays it out (no node_modules): /usr/local/bin/forge-relay →
+# contributor/forge-relay → launcher.sh runs contributor/src/forge-relay.ts. contributor declares no
+# dependency: nothing to check.
+mkdir -p "$tmp/repo/contributor/src"
+ln -s ../shared/launcher.sh "$tmp/repo/contributor/forge-relay"
+echo 'console.log("forge-relay", process.argv.slice(2).join(" "));' > "$tmp/repo/contributor/src/forge-relay.ts"
+ln -s "$tmp/repo/contributor/forge-relay" "$tmp/usr/forge-relay"
+assert_eq "the relay runs without zod" "$("$tmp/usr/forge-relay" serve)" "forge-relay serve"
+assert_eq "contributor/forge-relay is a link to the launcher" "$(readlink "$ROOT/contributor/forge-relay")" "../shared/launcher.sh"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
