@@ -16,6 +16,7 @@ import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts"
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { writeSyncNotes, type Elsewhere } from "../../services/git/sync-notes.ts";
 
 export type SyncOptions = { host?: string; json?: boolean; watch?: boolean };
 
@@ -112,6 +113,8 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     return { version: 1, at, repositories, tickets: null, ticketsError: gh };
   }
   const { reply } = await readTickets(ctx, host, ["pr-review"]);
+  // The sub-tasks merged into another branch than the base, kept for the console.
+  const notes: Record<string, Elsewhere[]> = {};
   for (const t of reply.tickets) {
     if (t.status !== "pr-review") continue;
     if (typeof t.repository !== "string") {
@@ -130,7 +133,10 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
         const pr = await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`);
         if (pr.open === undefined && pr.merged) {
           if (await reachedBase(ctx, homedir(), t.repository, pr, base)) merged.push(s.id);
-          else say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
+          else {
+            say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
+            (notes[t.id] ??= []).push({ subtask: s.id, branch: s.branch ?? `agent/${s.id}`, mergedInto: pr.mergedInto, base });
+          }
         }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
@@ -141,6 +147,11 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     if (merged.length > 0) done = await sendMerged(ctx, host, t.id, merged);
     tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
     say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
+  }
+  try {
+    writeSyncNotes(host.name, notes);
+  } catch (e) {
+    say(`the console will not show why a ticket waits: ${p((e as Error).message)}`);
   }
   return { version: 1, at, repositories, tickets, ticketsError: null };
 }

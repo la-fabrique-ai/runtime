@@ -7,6 +7,7 @@ import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import type { Development, IssueSummary, MissionDetail, Plan, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
+import type { Elsewhere } from "../../src/services/git/sync-notes.ts";
 
 const STATUS: Record<string, string> = {
   todo: "À faire", spec: "Préparation", dev: "Développement", qa: "Test",
@@ -45,6 +46,20 @@ export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "prob
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
     ...(waits ? { waits, ...(line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
+}
+
+/**
+ * A ticket in `pr-review` whose pull request forge sync saw merged into another branch than the base: GitHub says
+ * merged, forge waits, and only this machine knows why. Said as a problem of the ticket, after the runtime's own.
+ */
+export function withElsewhere<T extends { status: string; problems?: TicketLine["problems"] }>(t: T, notes: Elsewhere[] | undefined): T {
+  if (t.status !== "pr-review" || !notes?.length) return t;
+  const said = notes.map(({ subtask, branch, mergedInto, base }) => ({
+    text: `${subtask} : sa pull request a été fusionnée dans ${mergedInto.join(", ") || "une autre branche"}, pas dans ${base} : `
+      + `son travail n'est pas dans ${base}. Ouvrez une pull request de ${branch} vers ${base}, puis fusionnez-la.`,
+    retryAt: null,
+  }));
+  return { ...t, problems: [...(t.problems ?? []), ...said] };
 }
 
 function screenProblems(problems: TicketLine["problems"]) {

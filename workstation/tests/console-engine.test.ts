@@ -107,6 +107,24 @@ test("the issues are the runtime's tickets, each at the stage its status gives",
   assert.deepEqual(r.calls().find((c) => c.verb === "tickets.list"), { host: "forge-dev", verb: "tickets.list", params: {}, forward: false });
 });
 
+// forge sync saw a stacked pull request merged into the branch below it: the ticket stays in pr-review, and says why.
+test("a pull request merged into another branch than the base shows as a problem of its ticket in pr-review only", async (t) => {
+  const r = runtime(t);
+  r.put("tickets", { problems: [], tickets: [line("T-3", "dev"), line("T-5", "pr-review")] });
+  const note = (subtask: string) => ({ subtask, branch: `agent/${subtask}`, mergedInto: ["agent/T-5.1"], base: "main" });
+  mkdirSync(r.path("config/agent-forge/sync"), { recursive: true });
+  writeFileSync(r.path("config/agent-forge/sync/forge-dev.json"),
+    JSON.stringify({ version: 1, at: new Date().toISOString(), tickets: { "T-3": [note("T-3.2")], "T-5": [note("T-5.2")] } }));
+  const { data } = await r.action("issues.list", {});
+  assert.deepEqual(data.find((i: any) => i.key === "T-3").problems, []);
+  const [problem] = data.find((i: any) => i.key === "T-5").problems;
+  assert.match(problem.text, /^T-5\.2 : .*fusionnée dans agent\/T-5\.1, pas dans main.*agent\/T-5\.2 vers main/);
+  // A note no watch has rewritten for ten minutes is no longer shown.
+  writeFileSync(r.path("config/agent-forge/sync/forge-dev.json"),
+    JSON.stringify({ version: 1, at: new Date(Date.now() - 11 * 60_000).toISOString(), tickets: { "T-5": [note("T-5.2")] } }));
+  assert.deepEqual((await r.action("issues.list", {})).data.find((i: any) => i.key === "T-5").problems, []);
+});
+
 test("the spec, then the split, show as Pilot writes them", async (t) => {
   const r = runtime(t);
   r.put("ticket-T-3", whole("spec", { mission: { spec: "# Recherche\n\nIntention.\n\n## Choix\n\nSans accents.\n\nInsensible à la casse.", answers: "…", split: null } }));
