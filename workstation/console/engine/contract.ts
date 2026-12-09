@@ -63,7 +63,7 @@ export interface Question {
   proposals: string[];
   /** Reserved for conversation history. The runtime exposes one answer. */
   replies: string[];
-  /** The text recorded by forge answer, including a validated recommendation. */
+  /** The text recorded by request.answer, including a validated recommendation. */
   answer?: string;
 }
 
@@ -167,7 +167,7 @@ export interface TicketRun {
   pr?: { number: number; url: string };
 }
 
-/** A runtime request answered from the screen through forge answer. */
+/** A runtime request answered from the screen through request.answer. */
 export interface Request {
   id: string;
   from: "lead" | "dev" | "reviewer";
@@ -258,7 +258,7 @@ export interface Payloads {
   /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
   "agents.restartPilot": OnHost;
   "tickets.retry": OfMission;
-  /** Close the ticket: forge cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
+  /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
@@ -267,7 +267,7 @@ export interface Payloads {
   "missions.show": OfMission;
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string };
-  /** Record a free-text answer using forge answer. */
+  /** Record a free-text answer through request.answer. */
   "questions.reply": OfMission & { questionId: string; text: string };
   "requests.answer": OfMission & { requestId: string; text: string };
   /** Refresh development. The orchestrator starts executors. */

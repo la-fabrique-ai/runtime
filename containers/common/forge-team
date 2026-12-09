@@ -50,7 +50,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
        forge-team write-brief <set> <path>                  (the Markdown text on stdin)
        forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
-  on a ticket prepared on a screen (forge prepare):
+  on a ticket prepared on a screen (Prepare the ticket, in forge):
        forge-team inbox <id>                                (read it before you act; JSON)
        forge-team ask <id>                                  (a JSON array of {text, context, recommended} on stdin; [] for none)
        forge-team end-interview <id>

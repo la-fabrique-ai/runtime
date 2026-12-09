@@ -14,11 +14,11 @@ export const PROBLEM_CODES = [
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
-  "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis forge retry
+  "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis Retry what is stuck dans la boucle de forge
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire
   "studio-import", // le pont Studio signale un problème de configuration, de lecture ou de provenance
-  "mission-refused", // l'hôte a refusé une mission, retentée à retryAt : forge retry
+  "mission-refused", // l'hôte a refusé une mission, retentée à retryAt : Retry what is stuck dans la boucle de forge
   "host-error", // l'API de l'hôte a échoué : forge team status
   "internal", // un bug de forge : le signaler
   "notice", // rien à faire : un évènement ignoré, un exécuteur libéré

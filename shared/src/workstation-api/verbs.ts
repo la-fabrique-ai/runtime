@@ -75,7 +75,7 @@ export const VERBS = {
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
-  // `accept` ou `text`) : les deux formes de forge answer en un verbe.
+  // `accept` ou `text`) : les deux formes d'une réponse en un verbe.
   "request.answer": write(30_000, z.strictObject({
     id: ticketId, request: seq, text: text.optional(), accept: z.literal(true).optional(), revision: z.number().int().min(0).optional(),
   }), r.gestureResult, GESTURE),

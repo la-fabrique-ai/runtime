@@ -7798,7 +7798,7 @@ export default class Console extends View {
   }
 
   /**
-   * Close, at the right of a ticket's header: a first press asks, the second cancels the ticket through forge cancel
+   * Close, at the right of a ticket's header: a first press asks, the second cancels the ticket through ticket.cancel
    * (the human's gesture, never Pilot's). Not drawn before the ticket is read, nor for a ticket already done or cancelled.
    */
   closeControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
@@ -7826,7 +7826,7 @@ export default class Console extends View {
       }));
   }
 
-  /** The confirmed Close: forge cancel, then the ticket read again, whatever the answer. */
+  /** The confirmed Close: ticket.cancel, then the ticket read again, whatever the answer. */
   closeTicket(key: string, host: string | undefined, cx: Context) {
     if (this.page !== "request" || this.requested !== key || this.closing?.key !== key || this.closing.phase !== "confirm") return void cx.notify();
     // The ticket is cancelled where it was read: a page opened without an alias names the host its detail gave, so the

@@ -229,7 +229,7 @@ test("a reading's actions cross to the laptop only as kinds and plain relative p
 });
 
 // From #306, on the protocol (step 3 of forge rpc): the host's part through the pilot.messages handler, the text
-// form through forge pilot messages on the laptop, which receives what the handler gives.
+// form through the laptop's protocol client, which receives what the handler gives.
 // The laptop's host, for its protocol client.
 const LAPTOP_HOST: LaptopHost = {
   name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [],
