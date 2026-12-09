@@ -24,7 +24,7 @@ const squad = (paused: unknown) => json(200, { squad: { devAgents: 2, agents: 8,
 
 test("the squad's pause is read from the project's squad and kept across a restart", async (t) => {
   const f = fixture(t);
-  assert.equal(f.pause.paused(), false);
+  assert.equal(f.pause.paused(), true, "nothing starts before the first read");
   f.setReply(squad({ at: "2026-12-09T10:00:00.000Z", by: "Claire Martin" }));
   assert.deepEqual((await f.read()).problems, []);
   assert.equal(f.urls[0], "https://studio.example/api/v1/backlogs/PLAN/squad");

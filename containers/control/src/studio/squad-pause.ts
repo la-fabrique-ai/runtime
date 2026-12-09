@@ -3,8 +3,9 @@
 //
 // La boucle du Studio lit `paused` dans `GET /api/v1/backlogs/{backlog}/squad` et garde la
 // réponse dans l'état de l'orchestrateur : après un redémarrage, la dernière lecture vaut
-// jusqu'à la suivante. Une lecture qui échoue garde l'état connu ; un Studio sans squad
-// (plus ancien, 404) n'est jamais en pause.
+// jusqu'à la suivante. Sans aucune lecture encore (premier démarrage), la squad compte
+// comme en pause : aucun ticket ne démarre avant de savoir. Une lecture qui échoue garde
+// l'état connu ; un Studio sans squad (plus ancien, 404) n'est jamais en pause.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,26 +16,29 @@ import { object, readStudioCredential, StudioError, studioRequest } from "../../
 export class SquadPause {
   readonly file: string;
   private value: boolean;
+  private known = false;
   constructor(file: string) {
     this.file = file;
     try {
       this.value = object(JSON.parse(readFileSync(file, "utf8"))).paused === true;
+      this.known = true;
     } catch {
       this.value = false;
     }
   }
 
   paused(): boolean {
-    return this.value;
+    return this.value || !this.known;
   }
 
   set(paused: boolean): void {
-    if (paused === this.value) return;
+    if (this.known && paused === this.value) return;
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = join(dirname(this.file), `.squad-pause.tmp-${randomUUID()}`);
     writeFileSync(tmp, JSON.stringify({ paused }) + "\n", { flag: "wx", mode: 0o600 });
     renameSync(tmp, this.file);
     this.value = paused;
+    this.known = true;
   }
 }
 

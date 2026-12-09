@@ -272,7 +272,11 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
       if (!run) {
         try {
           const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
-          const bridges: ((signal?: AbortSignal) => Promise<ImportResult>)[] = [createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send)];
+          // La pause de la squad d'abord (squad-pause.ts) : l'orchestrateur attend sa lecture.
+          const bridges: ((signal?: AbortSignal) => Promise<ImportResult>)[] = [
+            ...(pause ? [createSquadPauseRead(settings, pause, send)] : []),
+            createStudioPublish(settings, db, send), createStudioImport(settings, db, base, send),
+          ];
           if (settings.briefs && briefs) {
             const sync = createBriefSync({
               settings: { ...settings, briefs: settings.briefs }, store: briefs.store, stateFile: briefs.stateFile, host: briefs.host, send,
@@ -286,8 +290,6 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
           if (agentRuns) bridges.push(createAgentRunReport(settings, db, agentRuns, send));
           // Le trajet de chaque tâche (journey.ts) : ses étapes et ses questions.
           if (journey) bridges.push(createJourneyReport(settings, db, journey, send));
-          // La pause de la squad (squad-pause.ts), que l'orchestrateur respecte.
-          if (pause) bridges.push(createSquadPauseRead(settings, pause, send));
           const due = bridges.map(() => 0), issues: string[][] = bridges.map(() => []);
           // Jusqu'à quand un quota retient chaque pont : une demande ne le force pas.
           const quotaUntil = bridges.map(() => 0);

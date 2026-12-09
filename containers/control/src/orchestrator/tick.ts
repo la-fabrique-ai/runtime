@@ -220,10 +220,10 @@ type TickDeps = {
   paused?: () => boolean;
 };
 
-// Un ticket commencé : une sous-tâche déjà confiée ou finie, ou un passage déjà ouvert.
-async function started(tickets: Connector, c: Candidate): Promise<boolean> {
-  const subtasks = await tickets.listSubtasks({ ticket: c.ticket.id });
-  if (subtasks.some((s) => s.status === "in-dev" || s.status === "done")) return true;
+// Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
+// reprise ne rende `ready` une sous-tâche orpheline), ou un passage déjà ouvert.
+async function started(tickets: Connector, c: Candidate, begun: Set<string>): Promise<boolean> {
+  if (begun.has(c.ticket.id)) return true;
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
 }
 
@@ -345,6 +345,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       unreadable.add(ticket.id);
     }
   }
+
+  // Les tickets commencés, vus avant la reprise (la pause de la squad, plus bas).
+  const begun = new Set(picture.filter((p) => p.subtasks.some((s) => s.status === "in-dev" || s.status === "done")).map((p) => p.ticket.id));
 
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
   // crash entre les deux écritures du marquage d'un rebase, plus bas).
@@ -537,7 +540,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const c of found.candidates) {
     const id = c.subtask.id;
     if (failed.has(id) || refusals.has(id)) continue;
-    if (paused && free.length > 0 && !(await started(tickets, c))) {
+    if (paused && free.length > 0 && !(await started(tickets, c, begun))) {
       say(report, "notice", `${c.ticket.id}: waits: the squad is paused in Le Studio`);
       continue;
     }
