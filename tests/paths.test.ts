@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { allowlistPath, apiDataDir, configPath, forgeCommand, forgeHome, mirrorPath, repoRoot, workspacesDir } from "../cli/lib/paths.ts";
 // Read-only, for the one test below: the workstation's copy of the formulas.
 import * as workstation from "../cli/lib/laptop/paths.ts";
+import { relayClientConfigPath } from "../cli/lib/relay/client.ts";
 
 const KEYS = ["FORGE_HOME", "FORGE_REPO_DIR", "FORGE_WORKSPACES", "FORGE_MIRRORS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_INVOKED_AS"];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -86,8 +87,9 @@ test("forgeCommand falls back to the shim of this checkout, never a bare forge",
 });
 
 // The two programs each own their paths (plan des sous-projets, tâche 1b.1): the formulas they share are
-// copied, and must stay in agreement.
-test("the workstation's and the host's path formulas agree", () => {
+// copied, and must stay in agreement. The relay's client has a third copy of the configuration folder
+// (relay/client.ts: the contributor imports neither program's paths).
+test("the workstation's, the host's and the relay client's path formulas agree", () => {
   const environments: Record<string, string | undefined>[] = [
     { FORGE_HOME: undefined, XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined },
     { FORGE_HOME: "/h", XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/d" },
@@ -101,6 +103,8 @@ test("the workstation's and the host's path formulas agree", () => {
     assert.equal(workstation.forgeHome(), forgeHome(), JSON.stringify(env));
     assert.equal(workstation.configPath(), configPath(), JSON.stringify(env));
     assert.equal(workstation.laptopDataDir(), dirname(apiDataDir()), JSON.stringify(env));
+    assert.equal(relayClientConfigPath(), join(dirname(configPath()), "relay.json"), JSON.stringify(env));
+    assert.equal(relayClientConfigPath(), join(dirname(workstation.configPath()), "relay.json"), JSON.stringify(env));
   }
 });
 
