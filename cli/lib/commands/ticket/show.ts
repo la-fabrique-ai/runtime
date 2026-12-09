@@ -1,93 +1,15 @@
-// `forge tickets` and `forge ticket <id>`, on the human's machine (briefs
-// spec, §6.6): read the tickets from the host, never from a session on it.
-// `--json` prints the host's line as it is (docs/reading.md); otherwise a
-// readable form, every text from the ticket base passed through printableText.
-import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import { ForgeError, type Context } from "../context.ts";
-import { printableText } from "../printable.ts";
-import { onProtocol } from "../laptop/answered.ts";
-import { readRevision, readTicketWhole, readTickets, Unreachable, type Stuck, type TicketLine } from "../laptop/reading.ts";
-import { selectHost } from "../laptop/state.ts";
-import { isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
-
-export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split"; revision?: { file: string; n: string } };
+// `forge ticket <id>` and `forge ticket <id> revision`, on the human's machine (briefs spec, §6.6):
+// read the ticket from the host, never from a session on it. `--json` prints the host's line as it
+// is (docs/reading.md); otherwise a readable form, every text from the ticket base passed through
+// printableText.
+import { pickTicketOr2 } from "../../laptop/pick-ticket.ts";
+import { ForgeError, type Context } from "../../context.ts";
+import { printableText } from "../../printable.ts";
+import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine } from "../../laptop/reading.ts";
+import { selectHost } from "../../laptop/state.ts";
+import { isTicketId } from "../../tickets/model.ts";
 
 const p = (s: string) => printableText(s);
-
-// What a prepared ticket waits for (lot 4), in words.
-const PREPARATION_WAITS: Record<string, string> = {
-  question: "waits for your answers to the Pilot's questions", "spec-request": "waits for you to ask for the spec",
-  "spec-approval": "waits for your approval of the spec", "split-approval": "waits for your approval of the split",
-};
-const KNOWN_AWAITS = ["answer", "review", "merge"];
-
-// What waits for the human, by order of precedence; null: nothing.
-export function waitsFor(t: TicketLine): string | null {
-  if (t.held) return "waits for you after two failed QAs";
-  if (typeof t.awaits === "string" && Object.hasOwn(PREPARATION_WAITS, t.awaits)) return PREPARATION_WAITS[t.awaits]!;
-  // A value of a newer host: shown as it is, never dropped.
-  if (typeof t.awaits === "string" && !KNOWN_AWAITS.includes(t.awaits)) return `waits for you (${p(t.awaits)})`;
-  if (t.waiting > 0) return `waits for ${t.waiting} ${t.waiting === 1 ? "answer" : "answers"}`;
-  if (t.status === "human-review") return "waits for your review";
-  if (t.status === "pr-review") return "waits for the merge";
-  return null;
-}
-
-// Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.
-export function baseNote(t: TicketLine): string | null {
-  const b = t.baseBranch ?? "its base";
-  if (t.base === "behind") return `behind ${p(b)}`;
-  if (t.base === "rebasing") return `rebasing on ${p(b)}`;
-  return null;
-}
-
-// What keeps a ticket from moving, one line each, indented under it: the
-// orchestrator's text and, when it waits, the minutes to its next try.
-export function stuckLines(problems: Stuck[] | undefined, now: number = Date.now()): string[] {
-  return (problems ?? []).map((x) => {
-    const at = x.retryAt === null ? NaN : Date.parse(x.retryAt);
-    const wait = Number.isFinite(at) && at > now ? ` (next try in ${Math.ceil((at - now) / 60_000)} min)` : "";
-    return `    stuck: ${p(x.text)}${wait}`;
-  });
-}
-
-// A host or a control container that does not answer: exit 2, nothing on stdout. With --json,
-// the host's answer line instead, as forge call prints it.
-async function guarded(ctx: Context, json: boolean | undefined, run: () => Promise<number>): Promise<number> {
-  try {
-    return await onProtocol(ctx, json, run);
-  } catch (e) {
-    if (!(e instanceof Unreachable)) throw e;
-    ctx.err(e.message);
-    return 2;
-  }
-}
-
-export async function cmdTickets(ctx: Context, statuses: string[], opts: ReadingOptions = {}): Promise<number> {
-  for (const s of statuses) {
-    if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${p(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
-  }
-  const host = await selectHost(ctx, opts.host);
-  return guarded(ctx, opts.json, async () => {
-    const { raw, reply } = await readTickets(ctx, host, statuses);
-    if (opts.json) {
-      ctx.out(raw);
-      return 0;
-    }
-    if (reply.tickets.length === 0) ctx.out("no ticket under way");
-    for (const t of reply.tickets) {
-      const w = waitsFor(t);
-      const b = baseNote(t);
-      ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}`);
-      for (const l of stuckLines(t.problems)) ctx.out(l);
-    }
-    const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));
-    const waiting = reply.tickets.filter((t) => waitsFor(t) !== null).length;
-    if (waiting > 0) ctx.out(`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} for you.`);
-    for (const pr of reply.problems) if (!shown.has(pr)) ctx.out(`problem: ${p(pr)}`);
-    return 0;
-  });
-}
 
 const TICKET_USAGE = "forge ticket takes a ticket id, such as T-3: forge ticket <id> [--json] [--spec|--answers|--split]";
 

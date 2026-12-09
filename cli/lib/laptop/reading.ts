@@ -5,7 +5,8 @@
 import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../tickets/model.ts";
 import type { Context } from "../context.ts";
 import type { Params, VerbName } from "../protocol/verbs.ts";
-import { answerLine, failure, HostAnswered } from "./answered.ts";
+import { answerLine, failure, HostAnswered, onProtocol } from "./answered.ts";
+import { printableText } from "../printable.ts";
 import { callHost } from "./rpc-client.ts";
 import type { LaptopHost } from "./state.ts";
 
@@ -234,4 +235,60 @@ export async function readBrief(ctx: Context, host: LaptopHost, target: string):
     throw bad();
   }
   return { raw, reply: v as unknown as BriefSetReply | BriefFileReply };
+}
+
+// ---------------------------------------------------------------- forge tickets, forge ticket
+// What both print (moved from commands/tickets.ts, plan des sous-projets, PR 2a).
+
+export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split"; revision?: { file: string; n: string } };
+
+const p = (s: string) => printableText(s);
+
+// What a prepared ticket waits for (lot 4), in words.
+const PREPARATION_WAITS: Record<string, string> = {
+  question: "waits for your answers to the Pilot's questions", "spec-request": "waits for you to ask for the spec",
+  "spec-approval": "waits for your approval of the spec", "split-approval": "waits for your approval of the split",
+};
+const KNOWN_AWAITS = ["answer", "review", "merge"];
+
+// What waits for the human, by order of precedence; null: nothing.
+export function waitsFor(t: TicketLine): string | null {
+  if (t.held) return "waits for you after two failed QAs";
+  if (typeof t.awaits === "string" && Object.hasOwn(PREPARATION_WAITS, t.awaits)) return PREPARATION_WAITS[t.awaits]!;
+  // A value of a newer host: shown as it is, never dropped.
+  if (typeof t.awaits === "string" && !KNOWN_AWAITS.includes(t.awaits)) return `waits for you (${p(t.awaits)})`;
+  if (t.waiting > 0) return `waits for ${t.waiting} ${t.waiting === 1 ? "answer" : "answers"}`;
+  if (t.status === "human-review") return "waits for your review";
+  if (t.status === "pr-review") return "waits for the merge";
+  return null;
+}
+
+// Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.
+export function baseNote(t: TicketLine): string | null {
+  const b = t.baseBranch ?? "its base";
+  if (t.base === "behind") return `behind ${p(b)}`;
+  if (t.base === "rebasing") return `rebasing on ${p(b)}`;
+  return null;
+}
+
+// What keeps a ticket from moving, one line each, indented under it: the
+// orchestrator's text and, when it waits, the minutes to its next try.
+export function stuckLines(problems: Stuck[] | undefined, now: number = Date.now()): string[] {
+  return (problems ?? []).map((x) => {
+    const at = x.retryAt === null ? NaN : Date.parse(x.retryAt);
+    const wait = Number.isFinite(at) && at > now ? ` (next try in ${Math.ceil((at - now) / 60_000)} min)` : "";
+    return `    stuck: ${p(x.text)}${wait}`;
+  });
+}
+
+// A host or a control container that does not answer: exit 2, nothing on stdout. With --json,
+// the host's answer line instead, as forge call prints it.
+export async function guarded(ctx: Context, json: boolean | undefined, run: () => Promise<number>): Promise<number> {
+  try {
+    return await onProtocol(ctx, json, run);
+  } catch (e) {
+    if (!(e instanceof Unreachable)) throw e;
+    ctx.err(e.message);
+    return 2;
+  }
 }
