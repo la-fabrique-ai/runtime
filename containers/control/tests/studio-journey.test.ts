@@ -24,21 +24,30 @@ test("events: a ticket leaving todo is picked, then each status is its step, wit
   state = journeyEvents(ticket({ status: "dev", updatedAt: "2026-12-08T16:12:00.000Z" }), [], state, TOKEN);
   state = journeyEvents(ticket({ status: "dev", updatedAt: "2026-12-08T16:30:00.000Z" }), [], state, TOKEN);
   assert.deepEqual(kinds(state), ["step:depile", "step:plan", "step:code"]);
-  assert.deepEqual(state.pending.map((b) => b.externalId), ["runtime/T-12/picked", "runtime/T-12/step-1", "runtime/T-12/step-2"]);
-  assert.deepEqual(state.pending[2], { externalId: "runtime/T-12/step-2", at: "2026-12-08T16:12:00.000Z", actor: { agent: "dev" }, type: "step", step: "code" });
+  const spec = Date.parse("2026-12-08T16:00:00.000Z"), dev = Date.parse("2026-12-08T16:12:00.000Z");
+  assert.deepEqual(state.pending.map((b) => b.externalId), ["runtime/T-12/picked", `runtime/T-12/step-spec-${spec}`, `runtime/T-12/step-dev-${dev}`]);
+  assert.deepEqual(state.pending[2], { externalId: `runtime/T-12/step-dev-${dev}`, at: "2026-12-08T16:12:00.000Z", actor: { agent: "dev" }, type: "step", step: "code" });
 });
 
 test("events: back from qa or review to dev is a way back; a question, then its answer, without an actor", () => {
   let state = journeyEvents(ticket({ status: "qa" }), [], emptyState(), TOKEN);
   state = journeyEvents(ticket({ status: "dev", updatedAt: "2026-12-08T17:00:00.000Z" }), [request()], state, TOKEN);
-  assert.deepEqual(kinds(state), ["step:depile", "step:tests", "question:runtime/T-12/request-1", "back:runtime/T-12/back-2", "step:code"]);
-  assert.deepEqual(state.pending[3], { externalId: "runtime/T-12/back-2", at: "2026-12-08T17:00:00.000Z", actor: { agent: "qa" }, type: "back", from: "tests", to: "code" });
+  const back = `runtime/T-12/back-qa-${Date.parse("2026-12-08T17:00:00.000Z")}`;
+  assert.deepEqual(kinds(state), ["step:depile", "step:tests", "question:runtime/T-12/request-1", `back:${back}`, "step:code"]);
+  assert.deepEqual(state.pending[3], { externalId: back, at: "2026-12-08T17:00:00.000Z", actor: { agent: "qa" }, type: "back", from: "tests", to: "code" });
   assert.deepEqual(state.pending[2]!.actor, { agent: "dev" });
   const answered = journeyEvents(ticket({ status: "dev", updatedAt: "2026-12-08T17:00:00.000Z" }),
     [request({ answer: "Oui", answeredAt: "2026-12-08T16:34:00.000Z", revision: 1 })], state, TOKEN);
   assert.deepEqual(answered.pending.at(-1), { externalId: "runtime/T-12/answer-1", at: "2026-12-08T16:34:00.000Z", type: "answer", questionId: "runtime/T-12/request-1" });
   // Nothing new on the next pass.
   assert.equal(journeyEvents(ticket({ status: "dev" }), [request({ answer: "Oui" })], answered, TOKEN).pending.length, answered.pending.length);
+});
+
+test("events: a lost state never reuses an id for another step", () => {
+  const before = journeyEvents(ticket({ status: "spec" }), [], emptyState(), TOKEN);
+  const after = journeyEvents(ticket({ status: "qa", updatedAt: "2026-12-08T18:00:00.000Z" }), [], emptyState(), TOKEN);
+  const ids = new Set(before.pending.filter((b) => b.type === "step" && b.step !== "depile").map((b) => b.externalId));
+  assert.ok(after.pending.filter((b) => b.type === "step" && b.step !== "depile").every((b) => !ids.has(b.externalId)));
 });
 
 test("events: a secret in a question is withheld; a ticket already done when first seen has no trip", () => {
@@ -81,7 +90,7 @@ test("report: the events go to the task's journey in order and leave the state o
   assert.deepEqual((await f.report()).problems, []);
   assert.deepEqual(f.requests.map((r) => [r.url, r.body.externalId]), [
     ["https://studio.example/api/v1/items/PLAN-7/journey", "runtime/T-12/picked"],
-    ["https://studio.example/api/v1/items/PLAN-7/journey", "runtime/T-12/step-1"],
+    ["https://studio.example/api/v1/items/PLAN-7/journey", `runtime/T-12/step-spec-${Date.parse("2026-12-08T16:00:00.000Z")}`],
   ]);
   assert.deepEqual(f.store.read("T-12").pending, []);
   await f.report();
@@ -95,6 +104,11 @@ test("report: a server error keeps the ticket's events in order; a refusal drops
   assert.match(pass.problems[0]!, /Studio journey: 1 waiting/);
   assert.equal(f.requests.length, 1, "the next event waits");
   assert.equal(f.store.read("T-12").pending.length, 2);
+  // While sending waits, the ticket's changes are still captured.
+  f.setTicket(ticket({ status: "dev", updatedAt: "2026-12-08T16:40:00.000Z" }));
+  await f.report();
+  assert.equal(f.requests.length, 1, "still waiting");
+  assert.equal(f.store.read("T-12").pending.length, 3);
 
   const g = fixture(t);
   g.setReply(json(409, { type: "conflict" }));
