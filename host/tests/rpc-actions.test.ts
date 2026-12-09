@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { actionsOf } from "../src/workstation-api/actions.ts";
+
+// Ce qu'un ticket accepte maintenant (le protocole d'un écran, §4), lu sur une
+// lecture minimale : `status` va dans le ticket, le reste à la racine.
+function reading(over: { status: string } & Record<string, unknown>) {
+  const { status, ...rest } = over;
+  return {
+    ticket: { id: "T-1", title: "t", status }, subtasks: [], requests: [], comments: [], preparation: null, problems: [], ...rest,
+  } as Parameters<typeof actionsOf>[0];
+}
+const verbs = (t: Parameters<typeof actionsOf>[0]) => actionsOf(t).map((a) => a.verb);
+const prep = (phase: string, more: Record<string, unknown> = {}) => ({
+  phase, interviewEnded: false, questions: [], spec: { revisions: [] }, split: { revisions: [] }, ...more,
+});
+
+test("a developer's request without an answer can be answered", () => {
+  const t = reading({ status: "dev", requests: [{ id: "2", answer: null }, { id: "1", answer: "done" }] });
+  assert.deepEqual(actionsOf(t)[0], { verb: "request.answer", params: { request: 2 } });
+  assert.equal(actionsOf(t).filter((a) => a.verb === "request.answer").length, 1);
+});
+test("in the interview, an open question is answered at its revision; once ended with none open, the spec is asked for", () => {
+  const open = reading({ status: "spec", preparation: prep("interview", { questions: [{ id: "3", answer: null, revision: 0 }] }) });
+  assert.deepEqual(actionsOf(open)[0], { verb: "request.answer", params: { request: 3, revision: 0 } });
+  assert.ok(!verbs(open).includes("ticket.spec-request"));
+  const ended = reading({ status: "spec", preparation: prep("interview", { interviewEnded: true, questions: [{ id: "3", answer: "x", revision: 1 }] }) });
+  assert.ok(verbs(ended).includes("ticket.spec-request"));
+});
+test("a spec in review can be approved or sent back, at its last revision", () => {
+  const t = reading({ status: "spec", preparation: prep("spec-review", { spec: { revisions: [{ revision: 1 }, { revision: 2 }] } }) });
+  assert.deepEqual(actionsOf(t).slice(0, 2), [
+    { verb: "ticket.approve", params: { file: "spec", revision: 2 } },
+    { verb: "ticket.request-change", params: { file: "spec", revision: 2 } },
+  ]);
+});
+test("a split in review can be approved or sent back, and the spec still changed (the channel accepts it)", () => {
+  const t = reading({ status: "spec", preparation: prep("split-review", { spec: { revisions: [{ revision: 3 }] }, split: { revisions: [{ revision: 1 }] } }) });
+  assert.deepEqual(actionsOf(t).slice(0, 3), [
+    { verb: "ticket.approve", params: { file: "split", revision: 1 } },
+    { verb: "ticket.request-change", params: { file: "split", revision: 1 } },
+    { verb: "ticket.request-change", params: { file: "spec", revision: 3 } },
+  ]);
+});
+test("a todo ticket not prepared can be prepared or given a note", () => {
+  assert.deepEqual(verbs(reading({ status: "todo" })), ["ticket.prepare", "ticket.note", "ticket.cancel"]);
+});
+test("a ticket in preparation takes a message and a note, once each", () => {
+  assert.deepEqual(verbs(reading({ status: "spec", preparation: prep("spec-writing") })), ["ticket.tell", "ticket.note", "ticket.cancel"]);
+});
+test("a ticket with a problem can be retried", () => {
+  assert.ok(verbs(reading({ status: "dev", problems: [{ code: "mission-refused", text: "x", retryAt: null }] })).includes("ticket.retry"));
+});
+test("a done ticket accepts nothing", () => assert.deepEqual(actionsOf(reading({ status: "done" })), []));

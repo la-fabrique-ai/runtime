@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
-import { shellQuote } from "../cli/lib/shell.ts";
-import { cmdCompletion, completionScript, FORGE_BIN } from "../cli/lib/commands/completion.ts";
+import { shellQuote } from "../shared/src/safe-text/shell.ts";
+import { cmdCompletion, completionScript, FORGE_BIN } from "../host/src/commands/completion.ts";
 
 const LIST = JSON.stringify([
   { name: "agent-alice-project", status: "Running" },
@@ -43,7 +43,7 @@ test("the emitted bash script reads the machine subcommands, not the table", asy
   const c = ctx();
   await cmdCompletion(c, "bash");
   const script = c.out_lines.join("\n");
-  assert.ok(script.includes("forge completion repos"));
+  assert.ok(script.includes("forge-host completion repos"));
   assert.ok(!script.includes("awk"));
   assert.ok(script.includes("complete -F _forge_completions forge"));
 });
@@ -57,7 +57,7 @@ test("the emitted script calls forge by absolute path, not by name", async () =>
   // doit donc pas dependre du nom. FORGE_BIN pointe le shim, pas forge.ts,
   // parce que c'est le shim qui est executable.
   assert.ok(FORGE_BIN.startsWith("/"), `FORGE_BIN must be absolute, got: ${FORGE_BIN}`);
-  assert.ok(FORGE_BIN.endsWith("/forge"), `FORGE_BIN must point at the shim, got: ${FORGE_BIN}`);
+  assert.ok(FORGE_BIN.endsWith("/forge-host"), `FORGE_BIN must point at the shim, got: ${FORGE_BIN}`);
   assert.ok(script.includes(`${FORGE_BIN} completion repos`),
     `script must call forge by absolute path, got: ${script}`);
   assert.ok(!/\$\(forge completion/.test(script),
@@ -101,4 +101,17 @@ test("egress completes repos and log, then the modes, and log's repos", () => {
   assert.deepEqual(complete(["forge", "egress", ""]), ["log", "o/r", "acme/w"]);
   assert.deepEqual(complete(["forge", "egress", "o/r", ""]), ["strict", "open"]);
   assert.deepEqual(complete(["forge", "egress", "log", ""]), ["o/r", "acme/w"]);
+});
+
+// The workstation's copy (decision 5): the same script, its own cli/forge; no container to list there.
+test("the workstation's completion is the host's script, and lists no repository", async () => {
+  const laptop = await import("../workstation/src/commands/completion.ts");
+  assert.match(laptop.FORGE_BIN, /\/cli\/forge$/);
+  // The same function; only the host's completes forge-host too (decision 14).
+  const body = (script: string) => script.split("\n").slice(0, -1).join("\n");
+  assert.equal(body(laptop.completionScript(laptop.FORGE_BIN)), body(completionScript(laptop.FORGE_BIN)));
+  assert.match(laptop.completionScript(laptop.FORGE_BIN), /^complete -F _forge_completions forge$/m);
+  const c = ctx();
+  assert.equal(await laptop.cmdCompletion(c, "repos"), 0);
+  await assert.rejects(() => laptop.cmdCompletion(ctx(), "zsh"), /Usage: forge completion/);
 });

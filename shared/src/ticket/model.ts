@@ -1,0 +1,359 @@
+// Le vocabulaire des tickets : types, gardes d'identifiants et parseurs.
+// Les parseurs valident à la main (aucune dépendance) ce qu'un connecteur
+// renvoie ; toute anomalie lève ConnectorError, message montré à l'humain.
+
+export class ConnectorError extends Error {}
+// Ce que la base n'a pas (un ticket, une demande, une version…) : le canal le dit `not-found`.
+export class ConnectorNotFound extends ConnectorError {}
+
+export const TICKET_STATUSES = ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"] as const;
+export type TicketStatus = (typeof TICKET_STATUSES)[number];
+
+// `cancelled` (spec des briefs, décision 46) : une sous-tâche jamais lancée, qui sort de sa pile.
+export const SUBTASK_STATUSES = ["ready", "in-dev", "done", "cancelled"] as const;
+export type SubtaskStatus = (typeof SUBTASK_STATUSES)[number];
+
+export type SubtaskKind = "implementation" | "fix";
+// `detail`, `message`, `change-request` : les textes de l'humain sur un écran (#240, lot 4, décision 86).
+export const COMMENT_KINDS = ["answer", "qa-report", "link", "note", "detail", "message", "change-request"] as const;
+export type CommentKind = (typeof COMMENT_KINDS)[number];
+export type MissionFile = "spec" | "answers" | "split";
+// Le passage d'une sous-tâche (#240, lot 3) : son genre, et comment il a fini.
+export const RUN_KINDS = ["dev", "rebase", "qa"] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+export const RUN_OUTCOMES = ["done", "released", "asked"] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+// La préparation d'un ticket sur un écran (#240, lot 4) : ses phases, et les fichiers versionnés.
+export const PREPARATION_PHASES = ["interview", "spec-writing", "spec-review", "splitting", "split-review", "launched"] as const;
+export type PreparationPhase = (typeof PREPARATION_PHASES)[number];
+export const REVISION_FILES = ["spec", "split"] as const;
+export type RevisionFile = (typeof REVISION_FILES)[number];
+
+// `base` : une branche, ou `stack:<id de ticket>`.
+export type Repo = { name: string; base: string };
+
+// Priorité : 1 la plus urgente, 4 la moins, 0 aucune.
+export type Ticket = {
+  id: string;
+  title: string;
+  description: string;
+  status: TicketStatus;
+  priority: 0 | 1 | 2 | 3 | 4;
+  repositories: Repo[];
+  // La date de son dernier changement, donnée par le gestionnaire (#240, lot 3).
+  updatedAt: string;
+  // Le geste d'un écran qui l'a créé et le nom donné (décision 96) ; null sinon.
+  gesture: string | null;
+  createdBy: string | null;
+  // Le sprint où son gestionnaire l'a mis, et son rang dans l'ordre du backlog
+  // (comparable entre tickets d'un même gestionnaire seulement) : facultatifs,
+  // un gestionnaire sans sprint ne les donne pas.
+  sprint?: Sprint | null;
+  rank?: string | null;
+};
+
+// `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
+export type Sprint = { name: string; state: string };
+
+export type Subtask = {
+  id: string;
+  ticket: string;
+  repository: string;
+  position: number;
+  rank: number;
+  status: SubtaskStatus;
+  kind: SubtaskKind;
+  fixes: string | null;
+  reason: "rebase" | null;
+  branch: string | null;
+  pr: string | null;
+  // Une ligne, écrite par le Pilote au découpage ; null pour une sous-tâche d'avant (#240, lot 3).
+  title: string | null;
+  text: string;
+};
+
+export type Request = {
+  id: string;
+  ticket: string;
+  // null : une question du Pilote sur le ticket entier (#240, lot 4).
+  subtask: string | null;
+  text: string;
+  recommended: string | null;
+  answer: string | null;
+  // Quand elle a été ouverte (#240, lot 3).
+  at: string;
+  // Pourquoi elle est posée, une ligne ; null pour la demande d'un développeur (#240, lot 4).
+  context: string | null;
+  // 0 sans réponse, un de plus à chaque réponse ; qui a répondu et quand, null sans réponse.
+  revision: number;
+  answeredAt: string | null;
+  answeredBy: string | null;
+};
+
+// `subtask` : la sous-tâche dont il parle, ou null (#240, lot 3).
+// `gesture` : l'identifiant que l'écran a donné ; `by` : le nom qu'il a donné, une étiquette (#240, lot 4).
+export type Comment = {
+  id: string; ticket: string; author: string; kind: CommentKind; subtask: string | null; at: string; text: string;
+  gesture: string | null; by: string | null;
+};
+// Le travail d'un exécuteur sur une sous-tâche, de l'assign à sa fin ; ouvert,
+// `endedAt` et `outcome` sont null (#240, lot 3).
+export type Run = {
+  id: string; ticket: string; subtask: string; executor: string; kind: RunKind;
+  startedAt: string; endedAt: string | null; outcome: RunOutcome | null;
+};
+// La préparation d'un ticket sur un écran (#240, lot 4) ; les heures sont celles du gestionnaire.
+export type Preparation = {
+  ticket: string; phase: PreparationPhase; at: string; openedBy: string | null;
+  interviewEndedAt: string | null; pilotReadAt: string | null; pilotWroteAt: string | null;
+};
+// Une sous-tâche d'un découpage : `covers`, les points de la spec qu'elle couvre.
+export type SplitItem = { repository: string; title: string; text: string; covers: string[] };
+// Une version de la spec (`text`) ou du découpage (`items`).
+export type Revision = {
+  ticket: string; file: RevisionFile; revision: number; text: string | null; items: SplitItem[] | null;
+  note: string; at: string; approvedAt: string | null; approvedBy: string | null;
+};
+export type Mission = { spec: string | null; answers: string | null; split: string | null };
+export type Problem = { id: string; message: string };
+
+const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
+const SEQ = /^[1-9][0-9]{0,8}$/;
+const COMMENT_ID = /^[0-9]{6}$/;
+// Le nom d'un dépôt, celui que l'hôte accepte dans la config du projet (#190) :
+// un ticket ne nomme jamais un dépôt que l'hôte refuserait toujours.
+// project-config.ts le reprend d'ici.
+export const REPO_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+// Le nom d'un exécuteur, tel que l'hôte le donne (agent-executor-<n>), borné.
+const EXECUTOR_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+// Une date et heure ISO 8601.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T/;
+// Même charset que validateGitRef (shared/src/safe-text/validate.ts), sans sa forme qui lève.
+const REF = /^[A-Za-z0-9._/-]+$/;
+
+export const isTicketId = (s: unknown): s is string => typeof s === "string" && TICKET_ID.test(s);
+export const isSeq = (s: unknown): s is string => typeof s === "string" && SEQ.test(s);
+export const isSubtaskId = (s: unknown): s is string => {
+  if (typeof s !== "string") return false;
+  const dot = s.indexOf(".");
+  return dot > 0 && isTicketId(s.slice(0, dot)) && isSeq(s.slice(dot + 1));
+};
+export const isCommentId = (s: unknown): s is string => typeof s === "string" && COMMENT_ID.test(s);
+export const isRepoName = (s: unknown): s is string => typeof s === "string" && REPO_NAME.test(s);
+// Une base contient au plus un « : », et seulement dans la forme `stack:`.
+export const isBranchBase = (s: unknown): s is string => {
+  if (typeof s !== "string") return false;
+  if (s.startsWith("stack:")) return isTicketId(s.slice("stack:".length));
+  return isGitRef(s);
+};
+// Un nom de branche que git accepte, sans la forme `stack:` ; ce qui ferait
+// passer la valeur pour un intervalle ou une réf invalide est refusé.
+export const isGitRef = (s: unknown): s is string =>
+  typeof s === "string" &&
+  REF.test(s) &&
+  !s.startsWith("-") &&
+  !s.includes("..") &&
+  !s.includes("//") &&
+  !s.startsWith("/") &&
+  !s.endsWith("/") &&
+  !s.endsWith(".") &&
+  !s.endsWith(".lock");
+
+// Lit `raw[name]` et vérifie qu'il passe `check` ; sinon « <type>: <champ> … ».
+function field<T>(raw: unknown, type: string, name: string, check: (v: unknown) => v is T): T {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new ConnectorError(`${type}: expected an object`);
+  }
+  const v = (raw as Record<string, unknown>)[name];
+  if (!check(v)) throw new ConnectorError(`${type}: ${name} is missing or invalid`);
+  return v;
+}
+
+const isString = (v: unknown): v is string => typeof v === "string";
+const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
+export const isIsoDate = (v: unknown): v is string => typeof v === "string" && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v));
+// Un titre : une ligne non vide.
+export const isTitle = (v: unknown): v is string => typeof v === "string" && v.trim() !== "" && !/[\r\n]/.test(v);
+export const isExecutorName = (v: unknown): v is string => typeof v === "string" && EXECUTOR_NAME.test(v) && !v.startsWith("-");
+// Une étiquette (décision 91) : une ligne sans caractère de contrôle, 64 octets au plus.
+export const isLabel = (v: unknown): v is string =>
+  typeof v === "string" && v.trim() !== "" && !/[\u0000-\u001f\u007f-\u009f]/.test(v) && Buffer.byteLength(v, "utf8") <= 64;
+// L'identifiant d'un geste d'un écran.
+export const isGesture = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(v);
+const nullOr = <T>(check: (v: unknown) => v is T) => (v: unknown): v is T | null => v === null || check(v);
+const isNumber1 = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
+const isPosInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const oneOf =
+  <T extends string>(list: readonly T[]) =>
+  (v: unknown): v is T =>
+    typeof v === "string" && (list as readonly string[]).includes(v);
+const isPriority = (v: unknown): v is 0 | 1 | 2 | 3 | 4 =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 4;
+
+function parseRepo(raw: unknown): Repo {
+  return {
+    name: field(raw, "repository", "name", isRepoName),
+    base: field(raw, "repository", "base", isBranchBase),
+  };
+}
+
+// Un nom de sprint : une ligne de 200 octets au plus ; un état : un mot.
+export const isSprint = (v: unknown): v is Sprint => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  isTitle((v as Sprint).name) && !/[\u0000-\u001f\u007f-\u009f]/.test((v as Sprint).name) && Buffer.byteLength((v as Sprint).name, "utf8") <= 200 &&
+  typeof (v as Sprint).state === "string" && /^[a-z][a-z_-]{0,31}$/.test((v as Sprint).state);
+// Un rang : des caractères ASCII visibles, 255 au plus (comparés octet par octet).
+export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,255}$/.test(v);
+
+export function parseTicket(raw: unknown): Ticket {
+  const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
+  const planning = raw as { sprint?: unknown; rank?: unknown };
+  return {
+    id: field(raw, "ticket", "id", isTicketId),
+    title: field(raw, "ticket", "title", isString),
+    description: field(raw, "ticket", "description", isString),
+    status: field(raw, "ticket", "status", oneOf(TICKET_STATUSES)),
+    priority: field(raw, "ticket", "priority", isPriority),
+    repositories: repos.map(parseRepo),
+    updatedAt: field(raw, "ticket", "updatedAt", isIsoDate),
+    gesture: field(raw, "ticket", "gesture", nullOr(isGesture)),
+    createdBy: field(raw, "ticket", "createdBy", nullOr(isLabel)),
+    ...(planning.sprint !== undefined && { sprint: field(raw, "ticket", "sprint", nullOr(isSprint)) }),
+    ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
+  };
+}
+
+export function parseSubtask(raw: unknown): Subtask {
+  return {
+    id: field(raw, "subtask", "id", isSubtaskId),
+    ticket: field(raw, "subtask", "ticket", isTicketId),
+    repository: field(raw, "subtask", "repository", isRepoName),
+    position: field(raw, "subtask", "position", isPosInt),
+    rank: field(raw, "subtask", "rank", isPosInt),
+    status: field(raw, "subtask", "status", oneOf(SUBTASK_STATUSES)),
+    kind: field(raw, "subtask", "kind", oneOf(["implementation", "fix"] as const)),
+    fixes: field(raw, "subtask", "fixes", (v): v is string | null => v === null || isSubtaskId(v)),
+    reason: field(raw, "subtask", "reason", (v): v is "rebase" | null => v === null || v === "rebase"),
+    branch: field(raw, "subtask", "branch", (v): v is string | null => v === null || isGitRef(v)),
+    pr: field(raw, "subtask", "pr", isNullableString),
+    title: field(raw, "subtask", "title", (v): v is string | null => v === null || isTitle(v)),
+    text: field(raw, "subtask", "text", isString),
+  };
+}
+
+export function parseRequest(raw: unknown): Request {
+  return {
+    id: field(raw, "request", "id", isSeq),
+    ticket: field(raw, "request", "ticket", isTicketId),
+    subtask: field(raw, "request", "subtask", nullOr(isSubtaskId)),
+    text: field(raw, "request", "text", isString),
+    recommended: field(raw, "request", "recommended", isNullableString),
+    answer: field(raw, "request", "answer", isNullableString),
+    at: field(raw, "request", "at", isIsoDate),
+    context: field(raw, "request", "context", nullOr(isTitle)),
+    revision: field(raw, "request", "revision", isPosInt),
+    answeredAt: field(raw, "request", "answeredAt", nullOr(isIsoDate)),
+    answeredBy: field(raw, "request", "answeredBy", nullOr(isLabel)),
+  };
+}
+
+export function parseComment(raw: unknown): Comment {
+  return {
+    id: field(raw, "comment", "id", isCommentId),
+    ticket: field(raw, "comment", "ticket", isTicketId),
+    author: field(raw, "comment", "author", isString),
+    kind: field(raw, "comment", "kind", oneOf(COMMENT_KINDS)),
+    subtask: field(raw, "comment", "subtask", (v): v is string | null => v === null || isSubtaskId(v)),
+    at: field(raw, "comment", "at", isString),
+    text: field(raw, "comment", "text", isString),
+    gesture: field(raw, "comment", "gesture", nullOr(isGesture)),
+    by: field(raw, "comment", "by", nullOr(isLabel)),
+  };
+}
+
+export function parsePreparation(raw: unknown): Preparation {
+  return {
+    ticket: field(raw, "preparation", "ticket", isTicketId),
+    phase: field(raw, "preparation", "phase", oneOf(PREPARATION_PHASES)),
+    at: field(raw, "preparation", "at", isIsoDate),
+    openedBy: field(raw, "preparation", "openedBy", nullOr(isLabel)),
+    interviewEndedAt: field(raw, "preparation", "interviewEndedAt", nullOr(isIsoDate)),
+    pilotReadAt: field(raw, "preparation", "pilotReadAt", nullOr(isIsoDate)),
+    pilotWroteAt: field(raw, "preparation", "pilotWroteAt", nullOr(isIsoDate)),
+  };
+}
+
+// Un point couvert : une ligne non vide.
+export const isCoverLine = isTitle;
+
+export function parseSplitItem(raw: unknown): SplitItem {
+  return {
+    repository: field(raw, "split item", "repository", isRepoName),
+    title: field(raw, "split item", "title", isTitle),
+    text: field(raw, "split item", "text", isString),
+    covers: field(raw, "split item", "covers", (v): v is string[] => Array.isArray(v) && v.every(isCoverLine)),
+  };
+}
+
+// Une spec a un texte et pas de sous-tâches ; un découpage, l'inverse (au moins une).
+export function parseRevision(raw: unknown): Revision {
+  const file = field(raw, "revision", "file", oneOf(REVISION_FILES));
+  const text = field(raw, "revision", "text", isNullableString);
+  const items = field(raw, "revision", "items", (v): v is unknown[] | null => v === null || Array.isArray(v));
+  if (file === "spec" ? text === null || items !== null : text !== null || items === null || items.length === 0) {
+    throw new ConnectorError(`revision: a ${file} has ${file === "spec" ? "a text and no items" : "items and no text"}`);
+  }
+  return {
+    ticket: field(raw, "revision", "ticket", isTicketId),
+    file,
+    revision: field(raw, "revision", "revision", isNumber1),
+    text,
+    items: items === null ? null : items.map(parseSplitItem),
+    note: field(raw, "revision", "note", isTitle),
+    at: field(raw, "revision", "at", isIsoDate),
+    approvedAt: field(raw, "revision", "approvedAt", nullOr(isIsoDate)),
+    approvedBy: field(raw, "revision", "approvedBy", nullOr(isLabel)),
+  };
+}
+
+export function parseRun(raw: unknown): Run {
+  return {
+    id: field(raw, "run", "id", isSeq),
+    ticket: field(raw, "run", "ticket", isTicketId),
+    subtask: field(raw, "run", "subtask", isSubtaskId),
+    executor: field(raw, "run", "executor", isExecutorName),
+    kind: field(raw, "run", "kind", oneOf(RUN_KINDS)),
+    startedAt: field(raw, "run", "startedAt", isIsoDate),
+    endedAt: field(raw, "run", "endedAt", (v): v is string | null => v === null || isIsoDate(v)),
+    outcome: field(raw, "run", "outcome", (v): v is RunOutcome | null => v === null || oneOf(RUN_OUTCOMES)(v)),
+  };
+}
+
+export function parseMission(raw: unknown): Mission {
+  return {
+    spec: field(raw, "mission", "spec", isNullableString),
+    answers: field(raw, "mission", "answers", isNullableString),
+    split: field(raw, "mission", "split", isNullableString),
+  };
+}
+
+export function parseProblem(raw: unknown): Problem {
+  return {
+    id: field(raw, "problem", "id", isString),
+    message: field(raw, "problem", "message", isString),
+  };
+}
+
+// Les sous-tâches vivantes : celles qui ne sont pas annulées. Une sous-tâche
+// annulée sort de tout : sa pile, la sous-tâche active, la QA (décision 46).
+export function live(subtasks: Subtask[]): Subtask[] {
+  return subtasks.filter((s) => s.status !== "cancelled");
+}
+
+// La pile d'un dépôt : ses sous-tâches d'implémentation vivantes, par
+// position. Un correctif partage la position de celle qu'il corrige : il n'y est pas.
+// `merged` : les sous-tâches dont la PR est fusionnée, qui en sortent (décision 50).
+export function stackOf(subtasks: Subtask[], repository: string, merged: Set<string> = new Set()): Subtask[] {
+  return live(subtasks)
+    .filter((s) => s.kind === "implementation" && s.repository === repository && !merged.has(s.id))
+    .sort((a, b) => a.position - b.position);
+}

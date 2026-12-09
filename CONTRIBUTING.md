@@ -1,7 +1,7 @@
 # Contributing to Runtime
 
 Thanks for helping. For setup and daily use, see [README.md](README.md); for
-the host playbook, see [ansible/README.md](ansible/README.md). Security
+the host playbook, see [host/ansible/README.md](host/ansible/README.md). Security
 issues go through [SECURITY.md](SECURITY.md), not public issues.
 
 ## Pull requests
@@ -40,9 +40,9 @@ pinned to an exact version. pnpm refuses a version younger than a week, a
 package whose publishing trust dropped, and every install script: see
 [pnpm-workspace.yaml](pnpm-workspace.yaml).
 
-`ansible-lint ansible/` is also run in CI. The integration tests
+`ansible-lint host/ansible/` is also run in CI. The integration tests
 (`FORGE_INTEGRATION=1 pnpm run test:integration`) and
-`ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
+`host/ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
 see "Contributing" in [README.en.md](README.en.md).
 
 ## Secret scanning hook
@@ -104,6 +104,70 @@ workflow, the ignore files and the Betterleaks configuration come from the
 pull request's own branch, and Betterleaks loads `betterleaks.toml` and
 `.gitleaksignore` from the scanned repository by default.
 
+## How the repository is laid out
+
+The repository is cut into projects, one folder per place the code runs
+(design: `docs/superpowers/specs/2026-12-08-sub-projects-design.md`, with its
+file map). Each project's `README.md` says what it does, where it runs, whom it
+trusts, what crosses its boundary and which of its files are critical; the
+code projects also have a short `CLAUDE.md` for agents.
+
+| Project | Runs |
+|---|---|
+| [`workstation/`](workstation/README.md) | on the human's machine: the `forge` CLI and the console |
+| [`host/`](host/README.md) | on the VM that holds Incus: Ansible, the `forge-host` CLI, the host's two APIs |
+| [`containers/common/`](containers/common/README.md) | in every container: scripts, instructions, skills, settings |
+| [`containers/control/`](containers/control/README.md) | in `agent-control`: the orchestrator, the ticket base, the Pilot |
+| [`containers/executor/`](containers/executor/README.md) | in each executor: its instruction |
+| [`shared/`](shared/README.md) | everywhere: the contracts, the ticket vocabulary, safe text, the launcher |
+| [`contributor/`](contributor/README.md) | on the relay VM and the dev VM: the relay and its client, OpenTofu |
+
+The rules for the project's life. Where a test holds a rule, it is named; the
+others are checked in review.
+
+1. **One folder per place the code runs.** Code that runs somewhere new is a new
+   project, with its own `package.json`, `README.md` and, for code, `CLAUDE.md`
+   and `AGENTS.md`; `pnpm-workspace.yaml` lists it. No test: checked in review.
+2. **TypeScript lives under `src/`** in its project; what is not TypeScript
+   (Ansible, scripts, prompts) sits beside `src/`. No test: checked in review;
+   `tsconfig.json`'s `include` names each project's `src/` and `tests/`, so a
+   TypeScript file elsewhere is not type-checked by `pnpm run check`.
+3. **A CLI has one entry, then `commands/`: one file per sub-command**, in a
+   sub-folder per subject, so that the path reads like the command: `forge
+   briefs push` is `workstation/src/commands/briefs/push.ts`. A new sub-command
+   is a new file. No test: checked in review.
+4. **What commands share goes in `services/`**, in the sub-folder of the thing
+   they talk to (the host, GitHub, Herdr App, Incus…). Never a catch-all. No
+   test: checked in review.
+5. **`shared/` keeps the technical apart from the domain**: the contracts on
+   the wire and safe text on one side; a ticket and a project's configuration
+   on the other. No test: checked in review.
+6. **A project imports only itself and `shared/`**, never another project.
+   `shared/` imports only `node:*` and zod, and zod only under
+   `workstation-api/`: the rest of `shared/` is copied into the control
+   container, which has no `node_modules`, and what the control receives
+   imports only what is copied. `containers/common/` imports nothing. One
+   exception: `forge-host` loads the relay's command from `contributor/`.
+   Held by `tests/import-rule.test.ts`.
+7. **A folder is named by what it is for, not by its technique**:
+   `container-api` and `workstation-api`, not `api` and `rpc`. The protocol
+   may change; the folder stays. No test: checked in review.
+8. **A launcher is not copied.** `forge`, `forge-host` and `forge-relay` are
+   links to one script, `shared/launcher.sh`, which checks Node 24 and the
+   dependencies, then runs `src/<its own name>.ts`; a new program is a new
+   link. Held by `shared/tests/test-forge-shim.sh` (the chains of the three
+   programs, with and without their dependencies) and by the Ansible unit
+   tests of the roles `forge_users` and `forge_relay` (a release's entry
+   points lead to the launcher).
+9. **Files stay digestible.** A file that grows several commands or several
+   subjects is cut. No line limit is enforced: checked in review.
+
+A change to a critical file (each project's README lists them) is said in the
+pull request and needs a human review. Tests follow their code into
+`<project>/tests/`; the root `tests/` holds what checks two sides together, the
+integration tests and the test kit (`tests/lib/`). `pnpm test`, `test:unit`,
+`test:contract` and `check` at the root run every project.
+
 ## Rules worth knowing
 
 These are summarized from [CLAUDE.md](CLAUDE.md), which is in French and has
@@ -128,8 +192,8 @@ An agent can also develop Runtime on its own AWS VM, as a contributor: see
 Its pull requests come from a bot's fork, through a relay that holds the bot's
 credentials. A pull request that changes the files below changes that
 boundary once merged and deployed, so they get extra scrutiny in review:
-`cli/lib/relay/`, `cli/forge-relay*`, `ansible/roles/forge_relay/`,
-`ansible/relay.yml`, `container/pre-bash.sh`, `CLAUDE.md` and
+`contributor/src/relay/`, `contributor/forge-relay`, `host/ansible/roles/forge_relay/`,
+`host/ansible/relay.yml`, `containers/common/pre-bash.sh`, `CLAUDE.md` and
 `.github/workflows/`. In the repository's settings, Actions, General, set
 "Require approval for all outside collaborators", so that every workflow run
 of such a pull request waits for the maintainer.

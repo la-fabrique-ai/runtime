@@ -1,0 +1,1257 @@
+// Les verbes de mission de l'API d'un projet (forge à tickets) : le container
+// de contrôle (l'orchestrateur) confie, libère et observe ; un exécuteur dit
+// qu'il a fini. Le contrat sur le fil est celui du client de l'orchestrateur,
+// containers/control/src/orchestrator/host-client.ts : mêmes clés, mêmes valeurs. `forge team assign`
+// et `release`, la main de l'humain, passent par les mêmes fonctions.
+//
+// L'appelant vient de la socket, jamais de la requête ; une requête est
+// validée à la main, champ par champ ; chaque appel laisse une
+// ligne au journal, sauf les lectures acceptées (status, events, et le status d'un exécuteur, que forge-team sonde).
+// `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
+// d'un `done` se prend en l'écrivant au journal, dans cette file : un
+// évènement d'id plus petit n'apparaît jamais après un plus grand.
+import { knownBase } from "../services/git/repo-base.ts";
+import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
+import { refreshKeyed } from "./refresh.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
+import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
+import { branchRecord, recordBranch, setBuiltOn, setClean } from "../services/git/branch-records.ts";
+import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../services/sessions/hc-session.ts";
+import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
+import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
+import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
+import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
+import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
+import type {
+  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
+} from "../../../shared/src/container-api/missions.ts";
+import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
+import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
+import { cloneDir } from "../../../shared/src/config/project-config.ts";
+import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
+import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
+import { tellPilot } from "../services/sessions/pilot.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
+import { ensureRunning } from "../services/incus/session.ts";
+import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
+import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/model.ts";
+import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
+import type { ForgeConfig } from "../services/config/config.ts";
+import type { Entry, Journal, NewEntry } from "./journal.ts";
+import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
+import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
+import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
+
+export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };
+export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
+
+// `assign`, `release` et `done` du service passent un à la fois, tous
+// appelants confondus (l'orchestrateur, un exécuteur) : deux demandes au même
+// instant ne voient pas le même exécuteur libre. `forge team assign|release`,
+// la main de l'humain, tourne dans son propre processus : chaque changement de
+// mission, du service comme de l'humain, prend aussi le verrou partagé
+// (mission-lock.ts).
+let exclusiveChain: Promise<unknown> = Promise.resolve();
+export function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = exclusiveChain.then(fn, fn);
+  exclusiveChain = run.catch(() => {});
+  return run;
+}
+
+// La mission tenue par un exécuteur : le JSON d'une HeldMission, absent quand il est libre.
+export const MISSION_KEY = "user.forge.mission";
+
+export type MissionRequest =
+  | { op: "status" }
+  | { op: "assign"; to: string; mission: MissionSpec }
+  | { op: "release"; to: string }
+  | { op: "events"; after: number }
+  // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
+  // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
+  | { op: "done"; report: string | null; qa: unknown }
+  | { op: "ask"; text: string; recommended: string | null }
+  | { op: "stack"; branches: StackBranch[] }
+  // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
+  | { op: "refresh" }
+  // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
+  // d'origine a cette branche, ou `branch` quand il est donné (première installation, §6.1).
+  | { op: "base"; repository: string; branch: string | null }
+  | { op: "seen"; branches: { repository: string; branch: string }[] }
+  // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
+  // brief du Pilote, et les liens d'un ticket.
+  | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
+  | { op: "brief-links"; ticket: unknown; briefs: unknown }
+  // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
+  | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown };
+
+type Kind = ProjectMember["kind"];
+export type MissionVerb = MissionRequest["op"];
+
+// Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
+const VERBS: Record<Kind, readonly MissionVerb[]> = {
+  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync"],
+  executor: ["done", "status", "ask"],
+};
+// Les champs exacts de chaque verbe ; `op` est lu à part.
+const FIELDS: Record<MissionVerb, readonly string[]> = {
+  status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
+  stack: ["branches"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  "brief-sync": ["set", "path", "text", "expect"],
+};
+const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
+const KINDS = ["dev", "rebase", "qa"] as const;
+const HELD_FIELDS = MISSION_FIELDS.filter((k) => k !== "instruction");
+
+const EXECUTOR = /^agent-executor-[1-9][0-9]*$/;
+const PUT_IN_A_FILE = "put it in a file of your branch and send its path";
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function unknownFields(where: string, o: Record<string, unknown>, allowed: readonly string[]): void {
+  const extra = Object.keys(o).filter((k) => !allowed.includes(k));
+  if (extra.length > 0) {
+    throw new ForgeError(`${where}: unknown field${extra.length > 1 ? "s" : ""}: ${extra.map((k) => JSON.stringify(k.slice(0, 40))).join(", ")}`);
+  }
+}
+
+// La base d'une mission : `origin/<branche>` (une branche de l'origine) ou
+// `agent/<sous-tâche>` (la branche d'une autre sous-tâche, dans le miroir d'équipe).
+function checkBase(base: string, subtask: string, verb = "assign"): void {
+  if (base.startsWith("origin/") && isGitRef(base.slice("origin/".length))) {
+    validateGitRef(base);
+    return;
+  }
+  if (base.startsWith("agent/") && isSubtaskId(base.slice("agent/".length))) {
+    if (base.slice("agent/".length) === subtask) throw new ForgeError(`${verb}: sub-task ${subtask} cannot start from itself`);
+    return;
+  }
+  throw new ForgeError(`${verb}: base must be origin/<branch> or agent/<sub-task>`);
+}
+
+// Les branches d'une pile : au plus STACK_MAX, chacune exactement
+// `repository`, `branch` (agent/<sous-tâche>) et `base`.
+const STACK_MAX = 50;
+function parseStack(v: unknown): StackBranch[] {
+  if (!Array.isArray(v) || v.length > STACK_MAX) throw new ForgeError(`stack: branches must be a list of at most ${STACK_MAX}`);
+  return v.map((b, i) => {
+    const where = `stack: branches[${i}]`;
+    if (!isObj(b)) throw new ForgeError(`${where} must be an object`);
+    unknownFields(where, b, ["repository", "branch", "base", "top"]);
+    const { repository, branch, base } = b;
+    const top = b.top ?? null;
+    if (top !== null && (typeof top !== "string" || !top.startsWith("agent/") || !isSubtaskId(top.slice("agent/".length)))) {
+      throw new ForgeError(`${where}.top must be agent/<sub-task> or null`);
+    }
+    if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError(`${where}.repository is not a repository name`);
+    if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
+      throw new ForgeError(`${where}.branch must be agent/<sub-task>`);
+    }
+    if (typeof base !== "string") throw new ForgeError(`${where}.base must be a string`);
+    checkBase(base, branch.slice("agent/".length), "stack");
+    return { repository, branch, base, top: top as string | null };
+  });
+}
+
+// Les branches d'un `seen` : au plus STACK_MAX, chacune exactement
+// `repository` et `branch` (agent/<sous-tâche>).
+function parseSeenBranches(v: unknown): { repository: string; branch: string }[] {
+  if (!Array.isArray(v) || v.length > STACK_MAX) throw new ForgeError(`seen: branches must be a list of at most ${STACK_MAX}`);
+  return v.map((b, i) => {
+    const where = `seen: branches[${i}]`;
+    if (!isObj(b)) throw new ForgeError(`${where} must be an object`);
+    unknownFields(where, b, ["repository", "branch"]);
+    const { repository, branch } = b;
+    if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError(`${where}.repository is not a repository name`);
+    if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
+      throw new ForgeError(`${where}.branch must be agent/<sub-task>`);
+    }
+    return { repository, branch };
+  });
+}
+
+function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
+  if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
+  // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs"]);
+  for (const k of MISSION_FIELDS) {
+    if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
+  }
+  const m = v as Record<(typeof MISSION_FIELDS)[number], string>;
+  // Un secret n'a rien à faire dans un nom de branche ni dans une consigne.
+  if (HELD_FIELDS.some((k) => hasSecret(m[k], secrets))) throw new ForgeError("assign: the mission holds a secret forge handed out: remove it");
+  if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase" or "qa"');
+  if (!isTicketId(m.ticket)) throw new ForgeError("assign: mission.ticket is not a ticket id");
+  if (!isSubtaskId(m.subtask)) throw new ForgeError("assign: mission.subtask is not a sub-task id");
+  if (m.subtask.slice(0, m.subtask.indexOf(".")) !== m.ticket) {
+    throw new ForgeError(`assign: subtask ${m.subtask} is not a sub-task of ${m.ticket}`);
+  }
+  if (!REPO_NAME.test(m.repository)) throw new ForgeError("assign: mission.repository is not a repository name");
+  // Un correctif (dev) travaille sur la branche de la sous-tâche qu'il corrige :
+  // une branche d'une sous-tâche du même ticket. Un rebase ou une QA, sur celle
+  // de leur sous-tâche.
+  const named = m.branch.startsWith("agent/") ? m.branch.slice("agent/".length) : "";
+  if (!isSubtaskId(named) || named.slice(0, named.indexOf(".")) !== m.ticket) {
+    throw new ForgeError(`assign: mission.branch must be agent/<a sub-task of ${m.ticket}>`);
+  }
+  if (m.kind !== "dev" && m.branch !== `agent/${m.subtask}`) throw new ForgeError(`assign: branch must be agent/${m.subtask}`);
+  checkBase(m.base, named);
+  checkText(m.instruction, INSTRUCTION_MAX, "instruction", secrets);
+  return {
+    kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
+    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs),
+  };
+}
+
+// Les chemins des briefs d'une mission : 0 à 50, chacun `<jeu>/<chemin>`.
+// L'hôte les cherche dans son propre dossier : rien d'un brief ne passe par la requête.
+const MISSION_BRIEFS_MAX = 50;
+function parseBriefs(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > MISSION_BRIEFS_MAX) {
+    throw new ForgeError(`assign: mission.briefs must be a list of at most ${MISSION_BRIEFS_MAX} brief paths`);
+  }
+  for (const p of v) {
+    if (typeof p !== "string" || Buffer.byteLength(p, "utf8") > 500) throw new ForgeError("assign: mission.briefs holds something that is not a brief path");
+  }
+  return v as string[];
+}
+
+// Les fichiers des briefs d'une mission dans le dossier des briefs de l'hôte,
+// vérifiés avant que rien ne soit fait : chacun un fichier ordinaire (aucun
+// lien suivi), 50 Mio au plus en tout.
+export const MISSION_BRIEFS_BYTES = 52_428_800;
+function missionBriefs(p: ProjectConfig, m: MissionSpec): { path: string; file: string; store: string }[] {
+  if (m.briefs.length === 0) return [];
+  const store = briefsDir(p);
+  let total = 0;
+  const out = m.briefs.map((path) => {
+    const f = briefFile(store, path);
+    if (f === null) throw new ForgeError(`assign: brief ${printable(path)} is not in the store`);
+    total += f.bytes;
+    return { path, file: f.file, store };
+  });
+  if (total > MISSION_BRIEFS_BYTES) throw new ForgeError(`assign: the briefs of ${m.ticket} are over ${MISSION_BRIEFS_BYTES / 1_048_576} MiB`);
+  return out;
+}
+
+// Après les fichiers de mission : les dossiers à root (755), puis chaque fichier
+// à root (444), sous MISSION_FILES_DIR/briefs/<jeu>/<chemin>. Chaque fichier est
+// relu sans suivre de lien (readStoreFile), dans une copie privée de l'hôte qui
+// seule est poussée : un lien planté dans le dossier des briefs entre la
+// vérification et la copie ne fait pas pousser un fichier de l'hôte.
+async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file: string; store: string }[]): Promise<void> {
+  if (briefs.length === 0) return;
+  const root = `${MISSION_FILES_DIR}/briefs`;
+  const dirs = [...new Set(briefs.map((b) => `${root}/${dirname(b.path)}`))].sort();
+  await mustSucceed("create the briefs folders", inTime(`create the briefs folders in ${to}`, INCUS_MS,
+    ctx.exec(incus("exec", to, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", ...dirs), { timeoutMs: INCUS_MS })));
+  const copies = mkdtempSync(join(tmpdir(), "forge-briefs-"));
+  try {
+    for (const [n, b] of briefs.entries()) {
+      const copy = join(copies, String(n));
+      writeFileSync(copy, readStoreFile(b.store, b.path), { mode: 0o600 });
+      await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
+        ctx.exec(incus("file", "push", copy, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"), { timeoutMs: INCUS_MS })));
+      rmSync(copy, { force: true });
+    }
+  } finally {
+    rmSync(copies, { recursive: true, force: true });
+  }
+}
+
+// Les fichiers de mission : exactement `spec`, `answers` et `split`, chacun
+// null ou un texte d'au plus MISSION_FILE_MAX octets, sans secret.
+const FILE_NAMES = ["spec", "answers", "split"] as const;
+export const MISSION_FILE_MAX = 262_144;
+
+function parseFiles(v: unknown, secrets: readonly string[]): MissionFiles {
+  if (!isObj(v)) throw new ForgeError("assign: mission.files must be an object");
+  unknownFields("assign: mission.files", v, FILE_NAMES);
+  const out: MissionFiles = { spec: null, answers: null, split: null };
+  for (const k of FILE_NAMES) {
+    const f = v[k];
+    if (f === null) continue;
+    if (typeof f !== "string") throw new ForgeError(`assign: mission.files.${k} must be a string or null`);
+    if (Buffer.byteLength(f, "utf8") > MISSION_FILE_MAX) {
+      throw new ForgeError(`assign: mission.files.${k} is longer than ${MISSION_FILE_MAX} bytes`);
+    }
+    if (hasSecret(f, secrets)) throw new ForgeError(`assign: mission.files.${k} holds a secret forge handed out: remove it`);
+    out[k] = f;
+  }
+  return out;
+}
+
+// La copie en lecture seule des fichiers de mission, dans l'exécuteur : un
+// dossier à root (755), chaque fichier à root (444) ; l'agent les lit et ne
+// peut pas les changer (décision 29 : la base reste la vérité). Hors du home
+// d'aiuser, sous un parent à root (/etc/forge) : root n'écrit jamais dans un
+// dossier qu'aiuser possède, où un lien symbolique planté détournerait
+// l'écriture. Le même chemin que MISSION_DIR de
+// containers/control/src/orchestrator/instruction.ts (un test le vérifie).
+export const MISSION_FILES_DIR = "/etc/forge/mission";
+
+// En root, dans le container : /etc/forge (sous /etc, à root), puis le dossier
+// retiré et recréé neuf.
+async function resetMissionFiles(ctx: Context, to: string): Promise<void> {
+  const asRoot = (step: string, argv: string[]) =>
+    mustSucceed(step, inTime(`${step} in ${to}`, INCUS_MS, ctx.exec(incus("exec", to, "--", ...argv), { timeoutMs: INCUS_MS })));
+  await asRoot("create /etc/forge", ["install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", dirname(MISSION_FILES_DIR)]);
+  await asRoot("remove the mission files", ["rm", "-rf", "--", MISSION_FILES_DIR]);
+  await asRoot("create the mission files folder", ["mkdir", "-m", "755", "--", MISSION_FILES_DIR]);
+}
+
+async function pushMissionFiles(ctx: Context, to: string, files: MissionFiles): Promise<void> {
+  await resetMissionFiles(ctx, to);
+  for (const k of FILE_NAMES) {
+    const text = files[k];
+    if (text === null) continue;
+    await mustSucceed(`push ${k}.md`, inTime(`push ${k}.md to ${to}`, INCUS_MS,
+      pushText(ctx, to, `${MISSION_FILES_DIR}/${k}.md`, text, { uid: 0, gid: 0, mode: "444" }, { timeoutMs: INCUS_MS })));
+  }
+}
+
+export function parseMissionRequest(line: string, from: Kind, secrets: readonly string[]): MissionRequest {
+  if (Buffer.byteLength(line, "utf8") > REQUEST_MAX) {
+    throw new ForgeError(`the request is longer than ${REQUEST_MAX} bytes: ${PUT_IN_A_FILE}`);
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(line);
+  } catch {
+    throw new ForgeError("the request is not valid JSON");
+  }
+  if (!isObj(json)) throw new ForgeError("the request must be a JSON object");
+  const op = json.op;
+  if (typeof op !== "string") throw new ForgeError("op must be a string");
+  if (!(VERBS[from] as readonly string[]).includes(op)) {
+    // Le nom n'est répété que s'il a la forme d'un verbe et ne cache pas un secret.
+    const named = /^[a-z][a-z-]{0,30}$/.test(op) && !hasSecret(op, secrets) ? op : "this op";
+    throw new ForgeError(`${named} is not a verb of the ${from} container`);
+  }
+  const verb = op as MissionVerb;
+  unknownFields(verb, json, ["op", ...FIELDS[verb]]);
+  const to = (): string => {
+    const v = json.to;
+    if (typeof v !== "string" || !EXECUTOR.test(v)) throw new ForgeError(`${verb}: to must be an executor name (agent-executor-<n>)`);
+    return v;
+  };
+  switch (verb) {
+    case "assign":
+      return { op: "assign", to: to(), mission: parseMission(json.mission, secrets) };
+    case "release":
+      return { op: "release", to: to() };
+    case "stack":
+      return { op: "stack", branches: parseStack(json.branches) };
+    case "refresh":
+      return { op: "refresh" };
+    case "base": {
+      if (typeof json.repository !== "string" || !REPO_NAME.test(json.repository)) throw new ForgeError("base: repository must be a repository name");
+      const branch = json.branch ?? null;
+      if (branch !== null && !isGitRef(branch)) throw new ForgeError("base: branch must be a branch name");
+      return { op: "base", repository: json.repository, branch: branch as string | null };
+    }
+    case "seen":
+      return { op: "seen", branches: parseSeenBranches(json.branches) };
+    // Vérifiés par l'hôte quand il écrit (briefs-host.ts).
+    case "brief-write":
+      return { op: "brief-write", set: json.set, path: json.path, text: json.text };
+    case "brief-links":
+      return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
+    case "brief-sync":
+      return { op: "brief-sync", set: json.set, path: json.path, text: json.text, expect: json.expect };
+    case "events": {
+      const after = json.after;
+      if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
+        throw new ForgeError("events: after must be a non-negative integer");
+      }
+      return { op: "events", after };
+    }
+    case "done": {
+      // Le champ est facultatif : le forge-team de la partie 1 envoie `{"op":"done"}`.
+      const raw = json.report ?? null;
+      if (raw !== null && typeof raw !== "string") throw new ForgeError("done: report must be a string or null");
+      const report = raw === null || raw.trim() === "" ? null : raw;
+      if (report !== null) checkText(report, INSTRUCTION_MAX, "report", secrets);
+      return { op: "done", report, qa: json.qa ?? null };
+    }
+    case "ask": {
+      const text = json.text;
+      if (typeof text !== "string") throw new ForgeError("ask: text must be a string");
+      checkText(text, INSTRUCTION_MAX, "question", secrets);
+      const raw = json.recommended ?? null;
+      if (raw !== null && typeof raw !== "string") throw new ForgeError("ask: recommended must be a string or null");
+      const recommended = raw === null || raw.trim() === "" ? null : raw;
+      if (recommended !== null) checkText(recommended, INSTRUCTION_MAX, "recommended answer", secrets);
+      return { op: "ask", text, recommended };
+    }
+    default:
+      return { op: "status" };
+  }
+}
+
+// Le compte rendu structuré d'une QA, écrit par un agent : exactement
+// `verdict` et `defects` ; `ok` sans défaut, `ko` avec 1 à 50 ; un défaut est
+// exactement `subtask` (null : transverse, ou une sous-tâche de `ticket`) et
+// `text` (non vide, au plus QA_DEFECT_MAX octets, sans secret).
+const QA_DEFECTS_MAX = 50;
+const QA_DEFECT_MAX = 8_192;
+// `ran` : ce que la QA a lancé et exercé comme un utilisateur ; un ok en tient
+// au moins une ligne (décision du mainteneur), un ko peut n'en tenir aucune.
+const QA_RAN_MAX = 20;
+const QA_RAN_LINE_MAX = 500;
+export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
+  if (!isObj(v)) throw new ForgeError("done: qa must be an object");
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran"]);
+  // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
+  // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
+  if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
+  if (v.ticket !== ticket) {
+    const named = typeof v.ticket === "string" && /^[A-Za-z0-9.-]{1,40}$/.test(v.ticket) ? v.ticket : "another ticket";
+    throw new ForgeError(`done: qa.ticket is ${named}: this mission is the QA of ${ticket}`);
+  }
+  if (v.verdict !== "ok" && v.verdict !== "ko") throw new ForgeError('done: qa.verdict must be "ok" or "ko"');
+  if (!Array.isArray(v.defects)) throw new ForgeError("done: qa.defects must be a list");
+  const list = v.defects as unknown[];
+  if (v.verdict === "ok" && list.length > 0) throw new ForgeError("done: qa.defects: an ok report has no defect");
+  if (v.verdict === "ko" && (list.length === 0 || list.length > QA_DEFECTS_MAX)) {
+    throw new ForgeError(`done: qa.defects: a ko report has 1 to ${QA_DEFECTS_MAX} defects`);
+  }
+  const defects = list.map((d, i) => {
+    const where = `qa.defects[${i}]`;
+    if (!isObj(d)) throw new ForgeError(`done: ${where} must be an object`);
+    unknownFields(`done: ${where}`, d, ["subtask", "text"]);
+    const sub = d.subtask;
+    if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) {
+      throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
+    }
+    if (typeof d.text !== "string") throw new ForgeError(`done: ${where}.text must be a string`);
+    checkText(d.text, QA_DEFECT_MAX, `${where}.text`, secrets);
+    return { subtask: sub as string | null, text: d.text };
+  });
+  const rawRan = v.ran ?? [];
+  if (!Array.isArray(rawRan)) throw new ForgeError("done: qa.ran must be a list of one-line entries");
+  if (rawRan.length > QA_RAN_MAX) throw new ForgeError(`done: qa.ran holds at most ${QA_RAN_MAX} entries`);
+  const ran = rawRan.map((line, i) => {
+    if (typeof line !== "string" || line.trim() === "" || /[\r\n]/.test(line)) throw new ForgeError(`done: qa.ran[${i}] must be one line of text`);
+    checkText(line, QA_RAN_LINE_MAX, `qa.ran[${i}]`, secrets);
+    return line;
+  });
+  if (v.verdict === "ok" && ran.length === 0) {
+    throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
+      "if nothing could be run, it is a question for the human (forge-team ask)");
+  }
+  return { verdict: v.verdict, defects, ran };
+}
+
+// ---------------------------------------------------------------- l'état tenu
+
+const heldOf = (m: MissionSpec): HeldMission => ({
+  kind: m.kind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base,
+});
+
+// La valeur de MISSION_KEY : null quand l'exécuteur est libre, "unreadable"
+// pour une valeur abîmée (éditée à la main) : il n'est alors pas libre.
+export function readHeld(value: string | undefined): HeldMission | null | "unreadable" {
+  if (value === undefined || value.trim() === "") return null;
+  try {
+    const v: unknown = JSON.parse(value);
+    if (!isObj(v) || Object.keys(v).length !== HELD_FIELDS.length || !HELD_FIELDS.every((k) => typeof v[k] === "string") ||
+      !(KINDS as readonly unknown[]).includes(v.kind)) {
+      return "unreadable";
+    }
+    return { kind: v.kind as MissionKind, ticket: v.ticket as string, subtask: v.subtask as string, repository: v.repository as string, branch: v.branch as string, base: v.base as string };
+  } catch {
+    return "unreadable";
+  }
+}
+
+function requireProject(d: ApiDeps): ProjectConfig {
+  if (d.cfg.project === null) throw new ForgeError("no project in the configuration");
+  return d.cfg.project;
+}
+
+const executors = (p: ProjectConfig) => projectMembers(p).filter((m) => m.kind === "executor");
+
+// ---------------------------------------------------------------- les verbes
+
+export async function handleMission(d: ApiDeps, caller: ProjectMember, line: string): Promise<ApiReply> {
+  let req: MissionRequest;
+  try {
+    req = parseMissionRequest(line, caller.kind, d.secrets);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    d.journal.append(entryFields(caller, null, "refused", e.message), d.now());
+    return { ok: false, error: e.message };
+  }
+  try {
+    const out = await run(d, caller, req);
+    if (out.quiet) return out.reply(0);
+    // `done` a écrit sa ligne lui-même, dans la file d'`exclusive()`.
+    const id = out.entry?.id ?? d.journal.append(entryFields(caller, req, "ok", null), d.now()).id;
+    return out.reply(id);
+  } catch (e) {
+    const why = e instanceof ForgeError ? e.message : "internal error";
+    d.journal.append(entryFields(caller, req, "refused", why), d.now());
+    if (e instanceof ForgeError) return { ok: false, error: why };
+    throw e;
+  }
+}
+
+const briefSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
+  typeof r.set === "string" && typeof r.path === "string" && typeof r.text === "string"
+    ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${Buffer.byteLength(r.text, "utf8")} bytes` : null;
+const syncSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
+  typeof r.set === "string" && typeof r.path === "string"
+    ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${typeof r.text === "string" ? `${Buffer.byteLength(r.text, "utf8")} bytes from the Studio` : "removed by the Studio"}` : null;
+const linksSummary = (r: { ticket: unknown; briefs: unknown }): string | null =>
+  typeof r.ticket === "string" && Array.isArray(r.briefs) ? `${r.ticket.slice(0, 40)}: ${r.briefs.length} brief files` : null;
+
+function entryFields(
+  caller: ProjectMember, req: MissionRequest | null, outcome: Entry["outcome"], error: string | null, held?: HeldMission, qa?: QaReport,
+): NewEntry {
+  const mission = req?.op === "assign" ? heldOf(req.mission) : held;
+  return {
+    caller: caller.name, op: req?.op ?? null,
+    to: req !== null && "to" in req ? req.to : null,
+    task: mission?.subtask ?? null,
+    // Un brief écrit : son chemin et sa taille, jamais son texte.
+    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
+    text: req === null ? null
+      : req.op === "assign" ? req.mission.instruction
+        : req.op === "done" ? req.report
+          : req.op === "ask" ? req.text : null,
+    ...(mission === undefined ? {} : { mission }),
+    ...(req?.op === "ask" && req.recommended !== null ? { recommended: req.recommended } : {}),
+    ...(qa === undefined ? {} : { qa }),
+  };
+}
+
+// Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
+// tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
+let pilotNotices: Promise<unknown> = Promise.resolve();
+function notifyPilot(ctx: Context, line: string): void {
+  pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
+}
+
+// `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
+// quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
+type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean };
+
+async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Promise<Outcome> {
+  const p = requireProject(d);
+  const requireExecutor = (to: string) => {
+    if (!executors(p).some((m) => m.name === to)) throw new ForgeError(`${to} is not an executor of this project`);
+  };
+  switch (req.op) {
+    case "assign": {
+      requireExecutor(req.to);
+      if (!Object.hasOwn(p.repositories, req.mission.repository)) {
+        throw new ForgeError(`repository ${req.mission.repository} is not declared in the project`);
+      }
+      const { to, mission } = req;
+      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), p, to, mission), { target: to }));
+      return { reply: () => ({ ok: true }) };
+    }
+    case "release": {
+      requireExecutor(req.to);
+      const { to } = req;
+      await exclusive(() => withMissionLock(() => release(bounded(d.ctx), to), { target: to }));
+      return { reply: () => ({ ok: true }) };
+    }
+    case "status":
+      if (caller.kind === "executor") {
+        const mine = readHeld(await configRead(d.ctx, caller.name, MISSION_KEY, { timeoutMs: STATUS_MS }));
+        if (mine === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
+        return { reply: () => ({ ok: true, mission: mine }), quiet: true };
+      }
+      {
+        const rows = await status(d.ctx, p);
+        return { reply: () => ({ ok: true, executors: rows }), quiet: true };
+      }
+    case "events":
+      return events(d, req.after);
+    case "stack": {
+      for (const b of req.branches) {
+        if (!Object.hasOwn(p.repositories, b.repository)) throw new ForgeError(`repository ${b.repository} is not declared in the project`);
+      }
+      const states = await stackStates(d.ctx, req.branches);
+      return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "base": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      const origin = repoOriginMirror(req.repository);
+      const base = await knownBase(d.ctx, p, req.repository, origin);
+      const wanted = req.branch ?? base;
+      const present = wanted !== null && (await mirrorTip(d.ctx, origin, `refs/heads/${wanted}`)) !== null;
+      return { reply: () => ({ ok: true, base, present }), quiet: true };
+    }
+    case "refresh": {
+      const r = await refreshKeyed(d.ctx, p, d.now());
+      return { reply: () => ({ ok: true, refreshed: r.refreshed, failed: r.failed }), quiet: true };
+    }
+    case "brief-write": {
+      const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
+      return { reply: () => ({ ok: true, tickets: r.tickets, bytes: r.bytes }) };
+    }
+    case "brief-sync": {
+      const r = syncBriefOnHost(briefsDir(p), req.set, req.path, req.text, req.expect);
+      // Le Pilote apprend qu'un brief est arrivé du Studio, après la réponse :
+      // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
+      if (r.outcome === "written") {
+        const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
+        notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+      }
+      return { reply: () => ({ ok: true, ...r }) };
+    }
+    case "brief-links": {
+      const links = setLinksOnHost(briefsDir(p), req.ticket, req.briefs);
+      return { reply: () => ({ ok: true, links }) };
+    }
+    case "seen": {
+      for (const b of req.branches) {
+        if (!Object.hasOwn(p.repositories, b.repository)) throw new ForgeError(`repository ${b.repository} is not declared in the project`);
+      }
+      const out: { branch: string; seen: boolean }[] = [];
+      for (const b of req.branches) {
+        const inMirror = (await mirrorTip(d.ctx, repoTeamMirror(b.repository), `refs/heads/${b.branch}`)) !== null;
+        out.push({ branch: b.branch, seen: inMirror || branchRecord(b.repository, b.branch) !== null });
+      }
+      return { reply: () => ({ ok: true, branches: out }), quiet: true };
+    }
+    case "done":
+    case "ask": {
+      const r = req;
+      return exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- la main de l'humain
+
+// `forge team assign` et `forge team release` (spec §6.10) : les fonctions des
+// verbes, appelées de l'hôte par l'humain, sans l'orchestrateur, sous le verrou
+// partagé avec le service. La mission est lue comme celle de l'API (mêmes
+// refus) ; chaque appel est journalisé, accepté ou refusé (ses arguments
+// compris), sous l'appelant `human` et l'id 0, hors de la suite que le service
+// numérote en mémoire (comme `forge notify`) : ce n'est jamais un évènement.
+type HumanEntry = Omit<NewEntry, "caller" | "outcome" | "error">;
+
+async function asHuman(journal: Journal, entry: HumanEntry, fn: () => Promise<void>): Promise<void> {
+  const write = (outcome: Entry["outcome"], error: string | null) =>
+    journal.append({ caller: "human", ...entry, outcome, error }, new Date(), 0);
+  try {
+    await fn();
+  } catch (e) {
+    write("refused", e instanceof ForgeError ? e.message : "internal error");
+    throw e;
+  }
+  write("ok", null);
+}
+
+function requireHumanTarget(p: ProjectConfig, to: string): void {
+  if (!EXECUTOR.test(to) || !executors(p).some((m) => m.name === to)) throw new ForgeError(`${to} is not an executor of this project`);
+}
+
+export async function humanAssign(
+  ctx: Context, p: ProjectConfig, journal: Journal, secrets: readonly string[], to: string, spec: unknown,
+): Promise<void> {
+  // Complétée une fois la mission lue ; un refus des arguments garde ce qui est connu.
+  const entry: HumanEntry = { op: "assign", to, task: null, summary: null, text: null };
+  await asHuman(journal, entry, async () => {
+    requireHumanTarget(p, to);
+    const mission = parseMission(spec, secrets);
+    Object.assign(entry, { task: mission.subtask, text: mission.instruction, mission: heldOf(mission) });
+    if (!Object.hasOwn(p.repositories, mission.repository)) {
+      throw new ForgeError(`repository ${mission.repository} is not declared in the project`);
+    }
+    await withMissionLock(() => assign(bounded(ctx), p, to, mission), { target: to });
+  });
+}
+
+export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Journal, to: string): Promise<void> {
+  await asHuman(journal, { op: "release", to, task: null, summary: null, text: null }, async () => {
+    requireHumanTarget(p, to);
+    await withMissionLock(() => release(bounded(ctx), to), { target: to });
+  });
+}
+
+// Libre, ou tenant déjà cette sous-tâche (la reprise de l'orchestrateur : sa
+// session repart) ; la sous-tâche n'est tenue par aucun autre exécuteur. Puis,
+// dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
+// et une session neuve dans le clone.
+async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec): Promise<void> {
+  const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
+  const target = instances.find((i) => i.name === to);
+  if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
+  const mine = readHeld(target.config[MISSION_KEY]);
+  if (mine === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
+  if (mine !== null && mine.subtask !== m.subtask) throw new ForgeError(`${to} holds ${mine.subtask}: release it first`);
+  // Une reprise reprend la même mission : un autre genre, un autre dépôt ou
+  // une autre base demande de libérer d'abord.
+  if (mine !== null && mine.kind !== m.kind) throw new ForgeError(`${to} holds a ${mine.kind} mission on ${mine.subtask}: release it first`);
+  if (mine !== null && (mine.repository !== m.repository || mine.base !== m.base)) {
+    throw new ForgeError(`${m.subtask} is held with another repository or base`);
+  }
+  for (const other of executors(p)) {
+    if (other.name === to) continue;
+    const theirs = readHeld(instances.find((i) => i.name === other.name)?.config[MISSION_KEY]);
+    // Une clé abîmée (éditée à la main) cache la sous-tâche qu'il tient : la
+    // donner à un autre ferait écrire la même branche depuis deux clones (#190).
+    if (theirs === "unreadable") throw new ForgeError(`${other.name} has an unreadable mission key: release it before any assign`);
+    if (theirs !== null && theirs.subtask === m.subtask) {
+      throw new ForgeError(`${m.subtask} is held by ${other.name}`);
+    }
+  }
+
+  // Avant toute chose : un brief absent ou trop lourd, des réglages d'agents
+  // illisibles ou la connexion de l'outil choisi absente ne laissent rien de fait.
+  const briefs = missionBriefs(p, m);
+  const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
+  requireAgentCredential(profile.agent);
+  if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
+  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
+  await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
+  if (m.kind === "qa") {
+    // Une QA ne commite rien : aucune fiche de branche.
+    await prepareQa(ctx, to, m);
+  } else {
+    await prepareBranch(ctx, to, m);
+    // La fiche porte la sous-tâche dont la branche a le nom (pas l'id d'un correctif).
+    recordBranch({
+      branch: m.branch, repository: m.repository, ticket: m.ticket, subtask: m.branch.slice("agent/".length), base: m.base, executor: to,
+    });
+  }
+  await mustSucceed("record the mission",
+    inTime(`recording the mission of ${to}`, INCUS_MS, configSet(ctx, to, MISSION_KEY, JSON.stringify(heldOf(m)), { timeoutMs: INCUS_MS })));
+  try {
+    // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
+    await pushMissionFiles(ctx, to, m.files);
+    await pushBriefs(ctx, to, briefs);
+    await startSession(ctx, { name: to }, m.subtask, m.instruction, { cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile });
+  } catch (e) {
+    // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
+    // ni des briefs copiés à moitié.
+    await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
+    await resetMissionFiles(ctx, to).catch(() => {});
+    throw e;
+  }
+}
+
+// Tout git passe par un argv, dans le container, en aiuser : l'hôte ne lance
+// jamais git dans le clone d'un agent. Le clone est à l'agent, sa config aussi :
+// git ne doit ni y lancer un programme qu'elle nomme (fsmonitor, hooks,
+// uploadpack des remotes) ni sortir des chemins locaux ; et chaque appel a un
+// délai, pour qu'un git qui attend ne bloque pas la file d'`exclusive()`, donc
+// tout le projet. Un délai dépassé est un refus qui nomme l'étape. Les appels
+// incus et hc de la file (démarrer le container, la clé, la session) ont le
+// leur, INCUS_MS ; ceux de `status`, que l'orchestrateur lit toutes les
+// quelques secondes, un plus court, STATUS_MS.
+// Tout appel de la file lancé sans délai à lui en reçoit un, INCUS_MS (#190) :
+// la lecture des instances et de la clé, les étapes d'egress, le démarrage du
+// proxy. Un seul appel muet ne bloque plus toutes les attributions, ni les
+// commandes de l'humain qui attendent le verrou.
+function bounded(ctx: Context): Context {
+  return { ...ctx, exec: (argv, opts) => ctx.exec(argv, opts?.timeoutMs === undefined ? { ...opts, timeoutMs: INCUS_MS } : opts) };
+}
+const FETCH_MS = 60_000;
+const SWITCH_MS = 60_000;
+const GIT_MS = 20_000;
+const MIRROR_MS = 120_000;
+const INCUS_MS = 30_000;
+const STATUS_MS = 8_000;
+// La liste des instances de `status` : un hôte chargé la sert lentement, et le
+// reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.
+const LIST_MS = 20_000;
+// Ce qu'un clone a rendu de chaque branche, au dernier rendu qui l'a copiée.
+const PUBLISHED = "refs/forge/published";
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const SAFE_GIT = [
+  "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+  "-c", "remote.origin.uploadpack=git-upload-pack", "-c", "remote.team.uploadpack=git-upload-pack",
+  "-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
+];
+
+const gitIn = (ctx: Context, container: string, repository: string) =>
+  async (timeoutMs: number, ...args: string[]): Promise<ExecResult> => {
+    const r = await execAsAgentArgv(ctx, container, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...args], { timeoutMs });
+    if (r.timedOut) throw new ForgeError(`git ${args[0]} in ${container}:${cloneDir(repository)} timed out after ${timeoutMs / 1000} s`);
+    return r;
+  };
+
+// Les changements suivis du clone (`--untracked-files=no`) : un fichier non
+// suivi reste où il est (un switch qui l'écraserait échoue, et le refus nomme
+// l'étape). Un clone illisible ou muet est `unreadable`.
+type CloneState = "clean" | "dirty" | "unreadable";
+const TRACKED_STATUS = ["status", "--porcelain", "--untracked-files=no"];
+const changeCount = (stdout: string) => stdout.split("\n").filter((l) => l.trim() !== "").length;
+
+// L'état de chaque clone d'un exécuteur, un `git status` par clone, en
+// parallèle, chacun avec son délai : ce que `status` (l'API) et `forge team
+// status` lisent d'un exécuteur libre.
+export async function cloneStates(
+  ctx: Context, container: string, p: ProjectConfig, timeoutMs = STATUS_MS,
+): Promise<{ repository: string; state: CloneState }[]> {
+  return Promise.all(Object.keys(p.repositories).map(async (repository) => {
+    const r = await execAsAgentArgv(ctx, container, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS], { timeoutMs });
+    if (r.timedOut || r.code !== 0) return { repository, state: "unreadable" };
+    return { repository, state: changeCount(r.stdout) > 0 ? "dirty" : "clean" };
+  }));
+}
+
+// La reprise se lit dans le clone : sur `agent/<sous-tâche>`, la branche de
+// cette sous-tâche, son travail (même non commité) est le sien. C'est le cas
+// d'une session perdue que l'orchestrateur reprend par `release` puis
+// `assign` : à l'assign, la clé est déjà vide. Mais le clone ne fait foi que
+// s'il contient `team/<branche>` : une sous-tâche rendue puis reprise ailleurs
+// a pu avancer dans le miroir d'équipe. Un clone en retard, propre, avance en
+// fast-forward ; sale ou divergent, il est refusé : le garder ferait travailler
+// l'agent sur une branche périmée, et la copie forcée de `done` écraserait
+// ensuite le travail plus récent dans le miroir des agents. Jamais de switch
+// sur un arbre aux changements suivis, jamais de `switch -C` par-dessus des
+// commits que `team/<branche>` n'a pas.
+async function prepareBranch(ctx: Context, to: string, m: MissionSpec): Promise<void> {
+  const dir = cloneDir(m.repository);
+  const git = gitIn(ctx, to, m.repository);
+  await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
+  await mustSucceed("git fetch origin", git(FETCH_MS, "fetch", "origin"));
+  const has = async (ref: string) => (await git(GIT_MS, "rev-parse", "--verify", "--quiet", ref)).code === 0;
+  // `--is-ancestor` : 0 oui, 1 non, autre chose une erreur, lue comme un non
+  // (qui mène au plus à un refus, jamais à un écrasement).
+  const anc = async (x: string, y: string) => (await git(GIT_MS, "merge-base", "--is-ancestor", x, y)).code === 0;
+  const team = `team/${m.branch}`;
+  const inTeam = await has(`refs/remotes/${team}`);
+  const diverged = () => new ForgeError(
+    `${m.branch} in ${to} has commits that ${team} does not have, and the reverse: resolve by hand (release, inspect the clone)`);
+  // Divergé, mais le clone a rendu tout ce qu'il a (sa branche est la réf qu'il
+  // a publiée) : une mission de rebase l'a réécrite ailleurs, elle repart du
+  // miroir d'équipe. Appelé sur un clone sans changement suivi.
+  const handedBack = async (): Promise<boolean> => {
+    const r = await git(GIT_MS, "rev-parse", `refs/heads/${m.branch}`, `${PUBLISHED}/${m.branch}`);
+    const [mine, sent] = r.stdout.trim().split("\n");
+    return r.code === 0 && mine !== undefined && mine !== "" && mine === sent;
+  };
+  const fromTeam = () => mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", "-C", m.branch, team));
+
+  const head = await git(GIT_MS, "symbolic-ref", "--short", "HEAD");
+  if (head.code === 0 && head.stdout.trim() === m.branch) {
+    // Le clone contient le miroir (ou le miroir ne l'a jamais reçue) : la
+    // reprise, l'arbre reste tel quel, sale ou non.
+    if (!inTeam || await anc(team, "HEAD")) return;
+    const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+    if (dirty > 0) {
+      throw new ForgeError(`${to}: ${dir} is on ${m.branch} with uncommitted changes, and ${team} has moved beyond it: ` +
+        "commit or discard them, then assign again");
+    }
+    if (!(await anc("HEAD", team))) {
+      if (!(await handedBack())) throw diverged();
+      await fromTeam();
+      return;
+    }
+    await mustSucceed(`fast-forward ${m.branch}`, git(SWITCH_MS, "merge", "--ff-only", team));
+    return;
+  }
+  const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+  if (dirty > 0) {
+    throw new ForgeError(`${to}: ${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"} and is not on ${m.branch}: ` +
+      "commit or discard them before assigning a mission");
+  }
+  const local = await has(`refs/heads/${m.branch}`);
+
+  // La branche est dans le miroir d'équipe (une sous-tâche reprise, ici ou
+  // ailleurs) : son travail repart de là. Une branche locale en retard est
+  // recréée sur le miroir ; une branche locale qui le contient déjà (des
+  // commits pas encore rendus) est gardée telle quelle ; divergente, refusée.
+  if (inTeam) {
+    if (!local || await anc(m.branch, team)) {
+      await mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", "-C", m.branch, team));
+    } else if (await anc(team, m.branch)) {
+      await mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", m.branch));
+    } else if (await handedBack()) {
+      await fromTeam();
+    } else {
+      throw diverged();
+    }
+    return;
+  }
+  // Jamais rendue, mais déjà commencée dans ce clone : on la reprend.
+  if (local) {
+    await mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", m.branch));
+    return;
+  }
+  if (m.base.startsWith("origin/")) {
+    // Une base absente de l'origine (un dépôt vide, une branche jamais poussée) :
+    // la phrase qui dit quoi faire, pas le `invalid reference` de git.
+    if (!(await has(`refs/remotes/${m.base}`))) throw new ForgeError(noBranch(m.repository, m.base.slice("origin/".length)));
+    await mustSucceed(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, m.base));
+    return;
+  }
+  // `agent/<sous-tâche>` : la branche d'une sous-tâche rendue, dans le miroir d'équipe.
+  if (!(await has(`refs/remotes/team/${m.base}`))) throw new ForgeError(`base ${m.base} is not in the team mirror`);
+  await mustSucceed(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, `team/${m.base}`));
+}
+
+// Une QA : le clone, propre, détaché sur la branche du haut de la pile telle
+// que le miroir d'équipe la porte. Une QA suivante, ou une mission dev, repart
+// de là comme d'un clone hors de sa branche.
+async function prepareQa(ctx: Context, to: string, m: MissionSpec): Promise<void> {
+  const dir = cloneDir(m.repository);
+  const git = gitIn(ctx, to, m.repository);
+  await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
+  const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+  if (dirty > 0) {
+    // Une QA tourne détachée : le clone n'est jamais « sur » sa branche.
+    throw new ForgeError(`${to}: ${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}: ` +
+      "commit or discard them before assigning a QA mission");
+  }
+  const team = `team/${m.branch}`;
+  if ((await git(GIT_MS, "rev-parse", "--verify", "--quiet", `refs/remotes/${team}`)).code !== 0) {
+    throw new ForgeError(`${m.branch} is not in the team mirror of ${m.repository}`);
+  }
+  await mustSucceed(`detach on ${team}`, git(SWITCH_MS, "switch", "--detach", team));
+}
+
+// Libérer un exécuteur libre ne change rien et n'est pas un refus. Un échec de
+// l'arrêt de la session ne défait pas la libération.
+async function release(ctx: Context, to: string): Promise<void> {
+  if ((await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await mustSucceed("clear the mission",
+      inTime(`clearing the mission of ${to}`, INCUS_MS, configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })));
+  }
+  let stopped: boolean;
+  try {
+    stopped = await stopSession(ctx, to, { timeoutMs: INCUS_MS });
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    stopped = false;
+  }
+  if (!stopped) ctx.err(`WARNING: could not stop ${to}'s session: it stays as it is until the next assign.`);
+  await clearMessages(ctx, to, { timeoutMs: INCUS_MS });
+  try {
+    await resetMissionFiles(ctx, to);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    ctx.err(`WARNING: could not empty ${to}'s mission files: the next assign replaces them.`);
+  }
+}
+
+// Le contrat de `session` (orchestrator/host.ts) : `none` seulement pour un
+// container démarré dont hc répond, sans terminal ; arrêté, ou hc injoignable,
+// c'est `unknown`. après un not_found, `hc ls` confirme que le core
+// répond toujours avant de déclarer l’exécuteur libre ou perdu ; passé le
+// délai, `unknown`, jamais `lost` (une panne passagère ne déclenche pas de
+// reprise). Une mission tenue sans terminal est `lost`, que l'orchestrateur
+// reprend. Un exécuteur libre dont un clone a des changements suivis (ou ne
+// répond pas) est `unknown` : il refuserait toute mission, l'orchestrateur ne
+// lui en donne pas, et `forge team status` le dit à l'humain.
+// `hc ls` répond `{"hidden_finished": n, "terminals": [...]}` (vu sur hc, le
+// 5 décembre 2026) : vrai si le terminal de l'agent y est, par son nom ; null
+// pour une réponse d'une autre forme, qu'on ne tranche pas.
+function agentListed(stdout: string): boolean | null {
+  try {
+    const v = JSON.parse(stdout) as { terminals?: unknown };
+    if (!Array.isArray(v.terminals)) return null;
+    return v.terminals.some((t) => typeof t === "object" && t !== null &&
+      ((t as { name?: unknown }).name === SESSION || (t as { id?: unknown }).id === SESSION));
+  } catch {
+    return null;
+  }
+}
+
+async function executorSession(ctx: Context, p: ProjectConfig, name: string, running: boolean, holds: boolean): Promise<SessionState> {
+  if (!running) return "unknown";
+  let state = await sessionState(ctx, name, { timeoutMs: STATUS_MS });
+  if (state === "none") {
+    const ls = await ctx.exec(hcArgv(name, ["ls"]), { timeoutMs: STATUS_MS });
+    if (ls.timedOut || ls.code !== 0) return "unknown";
+    // Le terminal de l'agent encore listé : un `hc get` en échec passager,
+    // jamais une session perdue (#190, point 10).
+    if (agentListed(ls.stdout) !== false) return "unknown";
+    state = holds ? "lost" : "none";
+  }
+  if (holds || state === "unknown") return state;
+  const clones = await cloneStates(ctx, name, p);
+  return clones.every((c) => c.state === "clean") ? state : "unknown";
+}
+
+// Les exécuteurs en parallèle : le délai de l'orchestrateur (30 s) borne la
+// réponse entière, pas celle d'un seul.
+// Une liste en échec est un refus : jamais « tous libres » (#190, point 4).
+// L'exécuteur dont la mission change en ce moment (le verrou le nomme) est
+// `unknown` : sa session est en train d'être remplacée, rien ne doit la
+// reprendre (#190, point 11).
+async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]> {
+  const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
+  const changing = missionChangeTarget();
+  return Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
+    const inst = instances.find((i) => i.name === m.name);
+    const mission = readHeld(inst?.config[MISSION_KEY]);
+    if (mission === "unreadable") {
+      // Ni libre ni reprenable : `unknown`, et l'humain est prévenu.
+      ctx.err(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
+      return { name: m.name, mission: null, session: "unknown" };
+    }
+    if (m.name === changing) return { name: m.name, mission, session: "unknown" };
+    return { name: m.name, mission, session: await executorSession(ctx, p, m.name, inst?.status === "Running", mission !== null) };
+  }));
+}
+
+// Pour chaque branche, sur l'hôte et sans toucher un container : elle doit être
+// dans le miroir d'équipe ; la pointe de sa base se lit dans le miroir
+// d'origine (`origin/<b>`) ou d'équipe (`agent/<x>`) ; elle est à jour quand sa
+// fiche dit qu'elle était posée sur cette pointe. Lu à chaque tour, comme
+// `events` : aucune ligne au journal.
+// La pointe d'une réf dans un miroir de l'hôte, par le git de l'hôte : null si
+// elle n'y est pas.
+export async function mirrorTip(ctx: Context, mirror: string, ref: string): Promise<string | null> {
+  const r = await ctx.exec(["git", `--git-dir=${mirror}`, "rev-parse", "--verify", "--quiet", ref],
+    { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
+  if (r.timedOut) throw new ForgeError(`git rev-parse in ${mirror} timed out after ${GIT_MS / 1000} s`);
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+// La fusion d'essai du haut d'une pile avec la pointe de sa base (décision 48),
+// dans le miroir des agents, les objets du miroir d'origine en alternates, et
+// les objets qu'elle écrit dans un dossier temporaire : aucun miroir que lit un
+// container ne change. 0 : propre ; 1 : conflit ; autre chose : ni l'un ni l'autre.
+// `mergeBase` : ce que le rebase rejouerait (le `builtOn` de la branche), quand
+// c'est un ancêtre du haut. Sans lui, git prendrait la base commune : après le
+// squash (ou la re-signature) de la PR du bas, le haut garde les commits
+// d'origine de la branche fusionnée, que git rejouerait contre la base, en un
+// faux conflit (relecture finale de la PR 222).
+export async function trialMerge(
+  ctx: Context, repository: string, baseTip: string, topTip: string, label: string, mergeBase: string | null = null,
+): Promise<"clean" | "conflict"> {
+  const team = repoTeamMirror(repository);
+  const objects = mkdtempSync(join(tmpdir(), "forge-merge-"));
+  const env = {
+    GIT_TERMINAL_PROMPT: "0", GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: `${join(team, "objects")}:${join(repoOriginMirror(repository), "objects")}`,
+  };
+  try {
+    let from: string[] = [];
+    if (mergeBase !== null) {
+      const a = await ctx.exec(["git", `--git-dir=${team}`, "merge-base", "--is-ancestor", mergeBase, topTip], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
+      if (a.code === 0) from = [`--merge-base=${mergeBase}`];
+    }
+    const r = await ctx.exec(["git", `--git-dir=${team}`, "merge-tree", "--write-tree", "--no-messages", ...from, baseTip, topTip], {
+      cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env,
+    });
+    if (r.timedOut) throw new ForgeError(`cannot try the merge of ${label}: git merge-tree timed out after ${GIT_MS / 1000} s`);
+    if (r.code === 0) return "clean";
+    if (r.code === 1) return "conflict";
+    throw new ForgeError(`cannot try the merge of ${label}: ${r.stderr.trim() || `git merge-tree exited with code ${r.code}`}`);
+  } finally {
+    rmSync(objects, { recursive: true, force: true });
+  }
+}
+
+// L'état de chaque branche d'une pile. Sur une base de la pile (agent/…) :
+// `current` comme avant, la pointe de la base est celle sur laquelle la branche
+// est posée. Sur `origin/<b>` : `behind` si la base a bougé ; la branche ne doit
+// être rebasée que si le haut de sa pile entre en conflit avec la base.
+export async function stackStates(ctx: Context, branches: StackBranch[]): Promise<StackState[]> {
+  const tip = (mirror: string, ref: string) => mirrorTip(ctx, mirror, ref);
+  const out: StackState[] = [];
+  for (const b of branches) {
+    const team = repoTeamMirror(b.repository);
+    if ((await tip(team, `refs/heads/${b.branch}`)) === null) {
+      throw new ForgeError(`${b.branch} is not in the team mirror of ${b.repository}`);
+    }
+    const record = branchRecord(b.repository, b.branch);
+    const builtOn = record?.builtOn ?? null;
+    if (!b.base.startsWith("origin/")) {
+      const baseTip = await tip(team, `refs/heads/${b.base}`);
+      out.push({ branch: b.branch, current: builtOn !== null && baseTip !== null && baseTip === builtOn, builtOn, behind: false });
+      continue;
+    }
+    const label = `${b.branch} with ${b.base}`;
+    const baseTip = await tip(repoOriginMirror(b.repository), `refs/heads/${b.base.slice("origin/".length)}`);
+    if (baseTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${b.base} is not in the origin mirror`);
+    const behind = builtOn !== baseTip;
+    if (!behind) {
+      out.push({ branch: b.branch, current: true, builtOn, behind });
+      continue;
+    }
+    const topRef = b.top ?? b.branch;
+    const topTip = await tip(team, `refs/heads/${topRef}`);
+    if (topTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${topRef} is not in the team mirror`);
+    let clean = record?.clean?.base === baseTip && record.clean.top === topTip;
+    if (!clean) {
+      clean = (await trialMerge(ctx, b.repository, baseTip, topTip, label, builtOn)) === "clean";
+      if (clean) setClean(b.repository, b.branch, { base: baseTip, top: topTip });
+    }
+    out.push({ branch: b.branch, current: clean, builtOn, behind });
+  }
+  return out;
+}
+
+// Les `done` et les `ask` acceptés d'id > after, par id croissant ; `last` est
+// le plus grand id du journal (0 s'il est vide), lu dans le même instant.
+function events(d: ApiDeps, after: number): Outcome {
+  d.journal.refresh();
+  const entries = d.journal.entries();
+  const last = entries.reduce((max, e) => Math.max(max, e.id), 0);
+  const list: HostEvent[] = entries
+    .filter((e) => (e.op === "done" || e.op === "ask") && e.outcome === "ok" && e.id > after && e.mission !== undefined)
+    .sort((a, b) => a.id - b.id)
+    .map((e): HostEvent => {
+      const base = { id: e.id, executor: e.caller, ticket: e.mission!.ticket, subtask: e.mission!.subtask };
+      // Une ligne écrite par la partie 2 n'a pas d'autre genre que `dev`.
+      const mission: MissionKind = (e.mission!.kind as MissionKind | undefined) ?? "dev";
+      if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, mission };
+      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null };
+    });
+  return { reply: () => ({ ok: true, events: list, last }), quiet: true };
+}
+
+// `done` et `ask` rendent la mission : une mission tenue, des clones sans
+// changements suivis, la branche copiée dans le miroir d'équipe du dépôt ;
+// puis la ligne du journal, dont l'id est celui de l'évènement. `done` exige
+// au moins un commit au-delà de la base ; `ask` (décision 35 : une question
+// pour l'humain, avec le travail en cours) l'accepte sans commit, et ne copie
+// alors rien. L'hôte ne libère pas l'exécuteur : l'orchestrateur le fait. Les clones
+// sont lus comme `status` les lit (tous, pas seulement celui de la mission) :
+// un done accepté sur un clone sale libérerait un exécuteur que `status` dit
+// ensuite `unknown`, et qui ne recevrait plus de mission.
+async function handBack(
+  d: ApiDeps, caller: ProjectMember,
+  req: { op: "done"; report: string | null; qa: unknown } | { op: "ask"; text: string; recommended: string | null },
+): Promise<Outcome> {
+  const { ctx } = d;
+  const again = req.op === "done" ? "report done again" : "ask again";
+  const m = readHeld(await configRead(ctx, caller.name, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === null) {
+    throw new ForgeError(`${caller.name} holds no mission: there is nothing to ${req.op === "done" ? "report done" : "ask about"}`);
+  }
+  if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
+  // Le compte rendu d'une QA, validé contre la mission tenue avant tout git.
+  let qa: QaReport | undefined;
+  if (req.op === "done" && m.kind === "qa") {
+    if (req.qa === null) throw new ForgeError("a QA mission ends with forge-team done --qa-report-file <file>");
+    qa = parseQaReport(req.qa, m.ticket, d.secrets);
+  } else if (req.op === "done" && req.qa !== null) {
+    throw new ForgeError("this is not a QA mission");
+  }
+  for (const c of await cloneStates(ctx, caller.name, requireProject(d))) {
+    if (c.state === "dirty") {
+      // Une QA ne commite rien : elle ne peut que les défaire.
+      const fix = m.kind === "qa" ? "discard them" : "commit or discard them";
+      throw new ForgeError(`${caller.name}: ${cloneDir(c.repository)} has uncommitted changes: ${fix}, then ${again}`);
+    }
+    if (c.state === "unreadable") {
+      // Un dépôt ajouté à la config sans converge : son clone n'existe pas (#190).
+      const there = await execAsAgentArgv(ctx, caller.name, ["test", "-d", `${cloneDir(c.repository)}/.git`], { timeoutMs: STATUS_MS });
+      if (!there.timedOut && there.code === 1) {
+        throw new ForgeError(`${caller.name}: the project declares ${c.repository}, but ${cloneDir(c.repository)} does not exist: ` +
+          `it comes with forge team converge, on the host; ${again} once it is there`);
+      }
+      throw new ForgeError(`${caller.name}: git status in ${cloneDir(c.repository)} did not answer: try ${req.op} again`);
+    }
+  }
+  if (m.kind === "qa") {
+    // Une QA ne commite rien : ni son done ni son ask ne copient quoi que ce soit.
+    const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa), d.now());
+    return { entry, reply: (id) => ({ ok: true, id }) };
+  }
+  const git = gitIn(ctx, caller.name, m.repository);
+  // La base, à jour dans le clone : `origin/<b>` après `git fetch origin`,
+  // `agent/<x>` est `team/agent/<x>` après `git fetch team`.
+  const stacked = m.base.startsWith("agent/");
+  await mustSucceed(stacked ? "git fetch team" : "git fetch origin", git(FETCH_MS, "fetch", stacked ? "team" : "origin"));
+  const from = stacked ? `team/${m.base}` : m.base;
+  const count = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`));
+  let ahead = Number.parseInt(count.stdout.trim(), 10) > 0;
+  if (!ahead && req.op === "done") throw new ForgeError(`nothing committed on ${m.branch} beyond ${m.base}`);
+  if (m.kind === "rebase" && req.op === "done") {
+    // Un rebase garde au moins un commit au-delà de sa base (plus haut) ; il
+    // doit être posé sur la pointe de sa base, et la branche réécrite est
+    // toujours copiée. Un rebase arrêté par une question (abandonné, donc pas
+    // encore posé) rend sa branche comme tout `ask`.
+    if ((await git(GIT_MS, "merge-base", "--is-ancestor", from, m.branch)).code !== 0) {
+      throw new ForgeError(`${m.branch} does not stand on ${m.base}: rebase it, then ${again}`);
+    }
+    ahead = true;
+  } else if (m.kind === "dev" && req.op === "done" && m.branch !== `agent/${m.subtask}`) {
+    // Un correctif travaille sur la branche de la sous-tâche qu'il corrige, qui
+    // porte déjà ses commits : il doit en ajouter au-delà de ce que le miroir
+    // d'équipe en a.
+    const tip = await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.branch}`);
+    if (tip !== null && SHA.test(tip)) {
+      const beyond = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${tip}..${m.branch}`));
+      if (!(Number.parseInt(beyond.stdout.trim(), 10) > 0)) {
+        throw new ForgeError(`nothing committed on ${m.branch} beyond team/${m.branch}: a fix adds its own commits`);
+      }
+    }
+  }
+  if (ahead) {
+    await copyToTeamMirror(ctx, caller.name, m.repository, m.branch);
+    await recordPublished(git, m, from);
+  }
+  const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
+  return { entry, reply: (id) => ({ ok: true, id }) };
+}
+
+// Après la copie : la pointe de la base (déjà fetchée), si la branche la
+// contient, est ce sur quoi elle est posée ; et le clone retient ce qu'il a
+// rendu (prepareBranch s'en sert). La branche est nommée par sa réf, jamais
+// par HEAD : le clone peut être ailleurs.
+async function recordPublished(git: ReturnType<typeof gitIn>, m: HeldMission, from: string): Promise<void> {
+  const tip = (await git(GIT_MS, "rev-parse", "--verify", "--quiet", `refs/remotes/${from}`)).stdout.trim();
+  if (SHA.test(tip) && (await git(GIT_MS, "merge-base", "--is-ancestor", tip, m.branch)).code === 0) {
+    setBuiltOn(m.repository, m.branch, tip);
+  }
+  await mustSucceed("record what was published",
+    git(GIT_MS, "update-ref", `${PUBLISHED}/${m.branch}`, `refs/heads/${m.branch}`));
+}
+
+// Git de l'hôte n'ouvre que le miroir des agents du dépôt, hooks coupés, et ne
+// prend que la branche de la mission (forcée : une branche réécrite remplace
+// l'ancienne) ; le container répond par `forge upload-pack`, qui sert le clone
+// nommé par l'URL du remote, /workspace/<dépôt>.
+export async function copyToTeamMirror(ctx: Context, container: string, repository: string, branch: string): Promise<void> {
+  const mirror = repoTeamMirror(repository);
+  await ensureBareTeamMirror(ctx, mirror);
+  const uploadpack = `${shellQuote(forgeCommand())} upload-pack ${container}`;
+  const r = await ctx.exec([
+    "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null",
+    "-c", `remote.src.url=${cloneDir(repository)}`, "-c", `remote.src.uploadpack=${uploadpack}`,
+    "fetch", "--no-tags", "src", `+refs/heads/${branch}:refs/heads/${branch}`,
+  ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: MIRROR_MS });
+  if (r.timedOut) throw new ForgeError(`copying ${branch} to the team mirror timed out after ${MIRROR_MS / 1000} s`);
+  if (r.code !== 0) {
+    throw new ForgeError(`${branch} could not be copied to the team mirror: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+  }
+}
+
+// Un exécuteur strict ne sort que par la liste blanche : sans les hôtes de
+// Codex, sa session démarrerait sans pouvoir rien faire, l'exécuteur occupé.
+// La liste lue est celle du fichier ; forge setup l'applique au proxy.
+function requireCodexEgress(): void {
+  requireEgress("Codex", codexHosts(readLogin(requireCodexAuth())));
+}
+
+// De même pour OpenCode : les hôtes des fournisseurs de sa connexion que forge
+// connaît (allowlist.ts) ; un autre fournisseur n'est pas vérifié. Sans
+// connexion, ou avec un modèle opencode/… (les gratuits), opencode.ai.
+function requireOpencodeEgress(model: string | null): void {
+  const hosts = hostHasCredential("opencode") ? opencodeHosts(readLogin(requireOpencodeAuth())) : [];
+  if (!hostHasCredential("opencode") || model?.startsWith("opencode/")) hosts.push("opencode.ai");
+  requireEgress("OpenCode", [...new Set(hosts)]);
+}
+
+function readLogin(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+function requireEgress(tool: string, hosts: string[]): void {
+  const entries = readAllowlist(allowlistPath()) ?? parseAllowlist("default allowlist", DEFAULT_ALLOWLIST);
+  const missing = hosts.filter((h) => !allowlistReaches(entries, h));
+  if (missing.length > 0) {
+    throw new ForgeError(`the executors are strict and their allowlist does not reach ${tool} (${missing.join(", ")}): ` +
+      `add ${missing.length > 1 ? "them" : "it"} to ${allowlistPath()}, then run forge setup on the host, or set this role to claude (forge agents)`);
+  }
+}

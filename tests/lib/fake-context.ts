@@ -1,7 +1,7 @@
 // Contexte scripté pour les tests unitaires. `exec` répond selon une table de
 // règles ordonnée (première correspondance gagnante, comme un routeur), et
 // `prompt` sert une file de réponses préparées.
-import type { AttachOptions, Context, ExecOptions, ExecResult, Prompt } from "../../cli/lib/context.ts";
+import type { AttachOptions, Context, ExecOptions, ExecResult, Prompt } from "../../shared/src/system/context.ts";
 import type { FakeIncus } from "./fake-incus.ts";
 
 // Les tests unitaires n'héritent jamais de la session herdr du shell qui les lance.

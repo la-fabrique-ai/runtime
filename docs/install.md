@@ -121,7 +121,7 @@ pipx install ansible-core             # 2.20 or newer
 
 Install Herdr App and its `hc` from https://herdr.dev. `forge team up` needs
 an `hc` of the 0.x line, no older than the minimum forge names
-(`HC_MIN_VERSION` in `cli/lib/hc.ts`; `hc --version` shows yours): Herdr
+(`HC_MIN_VERSION` in `workstation/src/services/herdr/hc.ts`; `hc --version` shows yours): Herdr
 App's own updates within 0.x are fine. It refuses to add machines to Herdr
 App with an older `hc`, a 1.x or later one, or an `hc --version` it cannot
 read, and says what to do.
@@ -180,7 +180,7 @@ It asks little:
 In between it does, in order:
 
 1. checks the prerequisites;
-2. creates and starts the Lima VM from `ansible/lima/forge.yaml` (plain mode:
+2. creates and starts the Lima VM from `host/ansible/lima/forge.yaml` (plain mode:
    no shared folder, no port forwarding besides SSH on `127.0.0.1:60022`, or
    a free port if that one is taken; workspaces live inside the VM);
 3. writes the host's inventory, once, and runs the playbook from the checkout
@@ -355,7 +355,7 @@ The same install, on a VM that you create:
    before you answer. If that first connection never succeeds, the next
    `forge install --host forge-acme` offers to retry or to forget your
    answers. An admin account with a sudo password, or other playbook options:
-   see "Installing by hand" in `ansible/README.md`.
+   see "Installing by hand" in `host/ansible/README.md`.
 
    If you connect over Tailscale and preflight reports that the SSH address
    belongs to a different interface, add `forge_ssh_interface: tailscale0`

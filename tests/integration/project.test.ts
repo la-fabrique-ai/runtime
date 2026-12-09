@@ -17,8 +17,8 @@ import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hcArgv } from "../../cli/lib/hc-session.ts";
-import { CONTROL, executorName } from "../../cli/lib/project.ts";
+import { hcArgv } from "../../host/src/services/sessions/hc-session.ts";
+import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
 import { ENABLED, FORGE, SENTINEL, incus, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
@@ -108,7 +108,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   const groups = (/^Groups:\s*(.*)$/m.exec(proc)?.[1] ?? "").trim().split(/\s+/);
   assert.ok(groups.includes("1001"), `Groups: ${groups.join(" ")}`);
   assert.equal(must("the orchestrator's command line", inControl(["cat", `/proc/${pid}/cmdline`])).stdout.split("\0").slice(0, 2).join(" "),
-    "/usr/bin/node /opt/forge/orchestrator.ts");
+    "/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts");
   const statusJson = JSON.parse(must("team status --json", forge(["team", "status", "--json"])).stdout) as { members: { name: string; orchestrator?: string }[] };
   assert.equal(statusJson.members.find((m) => m.name === CONTROL)?.orchestrator, "active");
   // Un second converge sans changement ne le relance pas.
@@ -117,7 +117,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   assert.equal(mainPid(), pid, "the second converge restarted the orchestrator");
   // Le canal réservé (plan 3d) : forge-orch l'atteint (le refus d'un ticket
   // inconnu vient du canal lui-même), aiuser non (le client sort en 2).
-  const CLIENT = "/opt/forge/lib/orchestrator/human-client.ts";
+  const CLIENT = "/opt/forge/containers/control/src/human-client.ts";
   const MERGED = JSON.stringify({ op: "merged", id: "T-404" });
   assert.match(must("the reserved socket's mode", inControl(["stat", "-c", "%a %U", "/run/forge-orch/human.sock"])).stdout, /^600 forge-orch$/m);
   const byOrch = await asOrch(["node", CLIENT], MERGED);
@@ -332,7 +332,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
 test("project-write: the control's and the executors' sizes reach the containers at converge; a refused write changes nothing", { skip: !ENABLED }, async (t: TestContext) => {
   if (!seeded) return t.skip("the project test above did not set up a project");
   const write = (project: unknown) => run(FORGE, ["team", "project-write"], {
-    input: JSON.stringify(project), env: { FORGE_INCUS_PROJECT: PROJECT, FORGE_SIDE: "host" },
+    input: JSON.stringify(project), env: { FORGE_INCUS_PROJECT: PROJECT },
   });
   const project = {
     repositories: { [REPO]: { repo: SENTINEL, deployKey: false, base: null } },

@@ -1,0 +1,36 @@
+// `forge tickets`, on the human's machine (briefs spec, §6.6): read the tickets from the host, never
+// from a session on it. `--json` prints the host's line as it is (docs/reading.md); otherwise a
+// readable form, every text from the ticket base passed through printableText.
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { baseNote, guarded, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
+
+const p = (s: string) => printableText(s);
+
+export async function cmdTickets(ctx: Context, statuses: string[], opts: ReadingOptions = {}): Promise<number> {
+  for (const s of statuses) {
+    if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${p(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
+  }
+  const host = await selectHost(ctx, opts.host);
+  return guarded(ctx, opts.json, async () => {
+    const { raw, reply } = await readTickets(ctx, host, statuses);
+    if (opts.json) {
+      ctx.out(raw);
+      return 0;
+    }
+    if (reply.tickets.length === 0) ctx.out("no ticket under way");
+    for (const t of reply.tickets) {
+      const w = waitsFor(t);
+      const b = baseNote(t);
+      ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}`);
+      for (const l of stuckLines(t.problems)) ctx.out(l);
+    }
+    const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));
+    const waiting = reply.tickets.filter((t) => waitsFor(t) !== null).length;
+    if (waiting > 0) ctx.out(`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} for you.`);
+    for (const pr of reply.problems) if (!shown.has(pr)) ctx.out(`problem: ${p(pr)}`);
+    return 0;
+  });
+}

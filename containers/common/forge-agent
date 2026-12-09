@@ -1,0 +1,205 @@
+#!/bin/bash
+# Lanceur de l'agent : lit le token Claude du container, l'exporte pour le seul
+# processus de claude, puis lance claude avec les arguments restants (DX 5,
+# décision 20). Le token n'est ni dans un profil, ni dans .bashrc, ni dans
+# l'environnement d'Incus ou du core hc : seul ce processus et son enfant le voient.
+# Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>]
+#   [--forge-agent claude|codex|opencode] [--forge-model <nom>] [--forge-effort <niveau>]
+#   [--forge-mission] [arguments de claude…]
+# `--instruction-file` : le contenu du fichier, s'il est non vide, est le premier
+# message de claude (dernier argument). Un texte d'agent ne passe jamais par un
+# argv de l'hôte : il arrive en fichier, et c'est ce lanceur qui le lit.
+# `--forge-task <nom>` est le marqueur de la tâche : claude ne le reçoit pas, mais
+# il reste dans la ligne de commande de ce script, que `forge list`, `stop` et
+# `finish` lisent dans `ps` (et que `forge stop` vise par `pkill -f`). D'où pas
+# de `exec` : claude tourne en enfant et ce script reste en vie tant que l'agent
+# tourne, en lui transmettant les signaux qu'il reçoit.
+# Le .env du rôle (`/home/aiuser/.config/forge/env`), s'il existe, est lu ligne à
+# ligne et ses variables exportées à ce seul processus, donc à claude : jamais au
+# core hc. Il n'est ni `source` ni `eval` : une valeur est du texte, `$(…)` compris.
+# L'outil, son modèle et son effort viennent de l'hôte, qui les lit dans ses
+# réglages (host/src/services/project/agents.ts) à chaque lancement :
+# `--forge-agent claude|codex|opencode`, `--forge-model <nom>`, `--forge-effort
+# <niveau>`, après --instruction-file. claude par défaut. Pour codex et
+# opencode, forge-agent traduit les arguments de claude que forge passe
+# (--permission-mode) ; codex lit sa connexion dans ~/.codex/auth.json, opencode
+# dans ~/.local/share/opencode/auth.json s'il y en a une (pas de token exporté).
+# `--forge-mission` : la session est une mission d'exécuteur, que l'outil fait
+# sans écran quand il le peut (opencode run) ; sans elle, c'est le Pilote, à
+# son écran. Les autres outils l'ignorent.
+set -e
+
+# FORGE_TOKEN_FILE et FORGE_ENV_FILE ne sont surchargés que par les tests.
+TOKEN_FILE="${FORGE_TOKEN_FILE:-/home/aiuser/.config/forge/claude-token}"
+ENV_FILE="${FORGE_ENV_FILE:-/home/aiuser/.config/forge/env}"
+
+if [ "${1:-}" = "--forge-task" ]; then
+  shift
+  if [ "$#" -gt 0 ]; then shift; fi
+fi
+
+INSTRUCTION=""
+if [ "${1:-}" = "--instruction-file" ]; then
+  if [ "$#" -lt 2 ]; then echo "forge-agent: --instruction-file demande un fichier." >&2; exit 1; fi
+  if [ -s "$2" ]; then INSTRUCTION="$(cat "$2")"; fi
+  shift 2
+fi
+# Un message qui commencerait par « - » serait lu par claude comme une option.
+case "$INSTRUCTION" in -*) INSTRUCTION=" $INSTRUCTION" ;; esac
+
+AGENT=claude
+MODEL=""
+EFFORT=""
+MISSION=""
+while :; do
+  case "${1:-}" in
+    --forge-agent) AGENT="${2:-}"; shift 2 || shift ;;
+    --forge-model) MODEL="${2:-}"; shift 2 || shift ;;
+    --forge-effort) EFFORT="${2:-}"; shift 2 || shift ;;
+    --forge-mission) MISSION=1; shift ;;
+    *) break ;;
+  esac
+done
+# Les mêmes motifs que l'hôte (agent-settings.ts) : une valeur ne devient
+# jamais une option de l'outil.
+case "$AGENT" in claude | codex | opencode) ;; *) echo "forge-agent: outil inconnu (claude, codex ou opencode)." >&2; exit 1 ;; esac
+# Dans une classe, « ] » vient en tête et « - » en dernier.
+MODEL_RE='^[A-Za-z0-9][]A-Za-z0-9._:@/[-]{0,99}$'
+if [ -n "$MODEL" ] && ! [[ "$MODEL" =~ $MODEL_RE ]]; then
+  echo "forge-agent: nom de modèle invalide." >&2; exit 1
+fi
+OPENCODE_MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9]'
+if [ "$AGENT" = opencode ] && [ -n "$MODEL" ] && ! [[ "$MODEL" =~ $OPENCODE_MODEL_RE ]]; then
+  echo "forge-agent: un modèle d'OpenCode s'écrit fournisseur/modèle (anthropic/claude-sonnet-5-5)." >&2; exit 1
+fi
+case "$EFFORT" in "" | low | medium | high | xhigh | max) ;; *) echo "forge-agent: effort invalide." >&2; exit 1 ;; esac
+# Le model_reasoning_effort de Codex s'arrête à xhigh : max lui ferait refuser sa config.
+if [ "$AGENT" = codex ] && [ "$EFFORT" = max ]; then
+  echo "forge-agent: Codex n'a pas d'effort max (low, medium, high, xhigh)." >&2; exit 1
+fi
+
+if [ "$AGENT" = claude ]; then
+  if [ ! -s "$TOKEN_FILE" ] || [ ! -r "$TOKEN_FILE" ]; then
+    echo "forge-agent: token Claude introuvable ($TOKEN_FILE). Lance forge add claude depuis ta machine." >&2
+    exit 1
+  fi
+  CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
+  export CLAUDE_CODE_OAUTH_TOKEN
+  extra=()
+  if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
+  if [ -n "$EFFORT" ]; then extra+=(--effort "$EFFORT"); fi
+  set -- "${extra[@]}" "$@"
+elif [ "$AGENT" = opencode ]; then
+  # Sans connexion (forge add opencode), OpenCode n'a que ses modèles gratuits
+  # (opencode/…) : rien à refuser ici, un autre modèle s'arrête en le disant.
+  # Une mission : `opencode run`, qui fait le travail sans écran puis s'arrête
+  # (l'exécuteur rend sa mission par forge-team done avant). Le Pilote : l'écran
+  # d'opencode, son instruction en --prompt (son argument est un dossier).
+  # L'effort est une variante du modèle : `run --variant`, ou, à l'écran, qui
+  # n'a pas cette option, celle de son agent build dans la config.
+  # --permission-mode bypassPermissions devient --auto : opencode accepte ce
+  # qu'aucune règle ne refuse. Le container est la frontière.
+  translated=()
+  if [ -n "$MISSION" ]; then translated+=(run); fi
+  if [ -n "$MODEL" ]; then translated+=(--model "$MODEL"); fi
+  if [ -n "$EFFORT" ] && [ -n "$MISSION" ]; then translated+=(--variant "$EFFORT"); fi
+  if [ -n "$EFFORT" ] && [ -z "$MISSION" ]; then
+    OPENCODE_CONFIG_CONTENT="{\"agent\":{\"build\":{\"variant\":\"$EFFORT\"}}}"
+    export OPENCODE_CONFIG_CONTENT
+  fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --permission-mode)
+        if [ "${2:-}" = bypassPermissions ]; then translated+=(--auto); fi
+        shift 2 || shift ;;
+      *) translated+=("$1"); shift ;;
+    esac
+  done
+  if [ -z "$MISSION" ] && [ -n "$INSTRUCTION" ]; then
+    translated+=(--prompt "$INSTRUCTION")
+    INSTRUCTION=""
+  fi
+  set -- "${translated[@]}"
+else
+  if [ ! -s "${CODEX_HOME:-/home/aiuser/.codex}/auth.json" ]; then
+    echo "forge-agent: connexion Codex introuvable (~/.codex/auth.json). Lance forge add codex depuis ta machine, puis forge team up." >&2
+    exit 1
+  fi
+  # Les arguments de claude que forge passe, traduits pour codex. Le container
+  # est la frontière : pas de bac à sable de codex (il demande des droits
+  # qu'un container non privilégié n'a pas). Un exécuteur ne demande rien ;
+  # le Pilote peut demander, à son écran, ce qu'il juge risqué.
+  translated=()
+  if [ -n "$MODEL" ]; then translated+=(--model "$MODEL"); fi
+  if [ -n "$EFFORT" ]; then translated+=(-c "model_reasoning_effort=\"$EFFORT\""); fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --permission-mode)
+        case "${2:-}" in
+          bypassPermissions) translated+=(--dangerously-bypass-approvals-and-sandbox) ;;
+          *) translated+=(--sandbox danger-full-access --ask-for-approval on-request) ;;
+        esac
+        shift 2 || shift ;;
+      *) translated+=("$1"); shift ;;
+    esac
+  done
+  set -- "${translated[@]}"
+fi
+
+# Mêmes règles que host/src/services/project/dotenv.ts : `[export ]CLE=VALEUR`, la valeur prise telle
+# quelle (une paire de guillemets autour est retirée), pas d'interpolation. Une
+# ligne mal formée arrête le lanceur avec son numéro, sans jamais la répéter :
+# elle peut porter un secret.
+load_env() {
+  local n=0 line key value
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+    case "${line#"${line%%[![:space:]]*}"}" in "#"*) continue ;; esac
+    case "$line" in *=*) ;; *) echo "forge-agent: $ENV_FILE ligne $n : attendu CLE=VALEUR." >&2; exit 1 ;; esac
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    case "$key" in export[[:space:]]*) key="${key#export}" ;; esac
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    if ! [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      echo "forge-agent: $ENV_FILE ligne $n : clé invalide." >&2; exit 1
+    fi
+    case "$key" in
+      CLAUDE_CODE_OAUTH_TOKEN | CODEX_HOME | OPENCODE_CONFIG_CONTENT | XDG_DATA_HOME | HOME | PATH | USER | FORGE_*)
+        echo "forge-agent: $ENV_FILE ligne $n : variable réservée à forge." >&2; exit 1 ;;
+    esac
+    if [ "${#value}" -ge 2 ]; then
+      case "$value" in
+        \'*\') value="${value:1:${#value}-2}" ;;
+        \"*\") value="${value:1:${#value}-2}" ;;
+      esac
+    fi
+    export "$key=$value"
+  done < "$ENV_FILE"
+}
+if [ -f "$ENV_FILE" ]; then load_env; fi
+
+# Un avant-plan ne verrait pas les signaux avant la fin de claude : bash diffère
+# ses trappes jusqu'à la fin de la commande, et sans trappe un TERM tuerait ce
+# script en laissant claude orphelin (forge stop croirait la tâche arrêtée).
+# claude tourne donc en arrière-plan, avec son stdin explicite (un travail
+# d'arrière-plan d'un shell non interactif lirait /dev/null sinon) ; bash ne
+# fait pas de contrôle de tâches ici, claude reste dans le groupe du terminal.
+# Le message de l'instruction, s'il y en a un, est le dernier argument.
+if [ -n "$INSTRUCTION" ]; then set -- "$@" "$INSTRUCTION"; fi
+"$AGENT" "$@" <&0 &
+child=$!
+for sig in TERM HUP INT; do
+  trap 'kill -s '"$sig"' "$child" 2> /dev/null || true' "$sig"
+done
+
+# wait rend la main à chaque signal reçu : on réattend jusqu'à la fin réelle de
+# claude, dont le statut est celui du lanceur.
+rc=0
+while kill -0 "$child" 2> /dev/null; do
+  wait "$child" || rc=$?
+done
+exit "$rc"

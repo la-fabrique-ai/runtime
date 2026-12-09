@@ -15,11 +15,11 @@ import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CONTROL, executorName } from "../../cli/lib/project.ts";
-import { openMarkdownBase } from "../../cli/lib/tickets/markdown-base.ts";
-import { hashBrief, writeLinks } from "../../cli/lib/orchestrator/links.ts";
-import { branchRecord } from "../../cli/lib/branch-records.ts";
-import type { ForgeConfig } from "../../cli/lib/config.ts";
+import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
+import { openMarkdownBase } from "../../containers/control/src/tickets/markdown-base.ts";
+import { hashBrief, writeLinks } from "../../shared/src/ticket/brief-links.ts";
+import { branchRecord } from "../../host/src/services/git/branch-records.ts";
+import type { ForgeConfig } from "../../host/src/services/config/config.ts";
 import { ENABLED, incus, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 

@@ -1,0 +1,94 @@
+import type {
+  Comment,
+  CommentKind,
+  Mission,
+  MissionFile,
+  Preparation,
+  PreparationPhase,
+  Problem,
+  Repo,
+  Request,
+  Revision,
+  RevisionFile,
+  Run,
+  RunKind,
+  RunOutcome,
+  Subtask,
+  SubtaskKind,
+  SplitItem,
+  SubtaskStatus,
+  Ticket,
+  TicketStatus,
+} from "../../../../shared/src/ticket/model.ts";
+
+// Le connecteur : tout ce que la forge lit ou écrit dans un gestionnaire de
+// tickets. Chaque méthode prend un objet et renvoie une promesse.
+export interface Connector {
+  // Triés par priorité (1 à 4, puis 0), puis par numéro d'identifiant.
+  listTickets(a: { status?: TicketStatus[] }): Promise<{ tickets: Ticket[]; problems: Problem[] }>;
+  getTicket(a: { id: string }): Promise<Ticket>;
+  // Triées par `rank`.
+  listSubtasks(a: { ticket: string }): Promise<Subtask[]>;
+  // `open: true` : seulement les demandes sans réponse.
+  listRequests(a: { ticket: string; open?: boolean }): Promise<Request[]>;
+  // Les commentaires d'id supérieur à `after`, du plus ancien au plus récent.
+  listComments(a: { ticket: string; after?: string }): Promise<{ comments: Comment[]; cursor: string | null }>;
+  readMission(a: { ticket: string }): Promise<Mission>;
+  // Les passages du ticket, par id (#240, lot 3).
+  listRuns(a: { ticket: string }): Promise<Run[]>;
+
+  createTicket(a: {
+    title: string;
+    description: string;
+    priority?: 0 | 1 | 2 | 3 | 4;
+    repositories: Repo[];
+    // L'identifiant du geste d'un écran et le nom donné (décision 96).
+    gesture?: string | null;
+    by?: string | null;
+  }): Promise<Ticket>;
+  setTicketStatus(a: { id: string; status: TicketStatus }): Promise<Ticket>;
+  createSubtask(a: {
+    ticket: string;
+    repository: string;
+    position: number;
+    rank: number;
+    kind: SubtaskKind;
+    fixes?: string;
+    // Une ligne (#240, lot 3).
+    title: string;
+    text: string;
+  }): Promise<Subtask>;
+  setSubtaskStatus(a: { id: string; status: SubtaskStatus; reason?: "rebase" }): Promise<Subtask>;
+  setSubtaskLinks(a: { id: string; branch?: string; pr?: string }): Promise<Subtask>;
+  // Sans `subtask`, une question du Pilote sur le ticket ; `context`, une ligne (#240, lot 4).
+  openRequest(a: { ticket: string; subtask?: string | null; text: string; recommended?: string; context?: string | null }): Promise<Request>;
+  // La demande d'un développeur se répond une fois ; une question du Pilote (sans
+  // sous-tâche) prend une nouvelle réponse qui remplace l'ancienne. `by` : une étiquette.
+  answerRequest(a: { ticket: string; id: string; text: string; by?: string | null }): Promise<Request>;
+  // `subtask` : une sous-tâche du ticket ; absente, le commentaire parle du ticket entier.
+  // `gesture` et `by` : l'identifiant et le nom qu'un écran a donnés (#240, lot 4).
+  addComment(a: {
+    ticket: string; author: string; kind: CommentKind; subtask?: string | null; text: string; gesture?: string | null; by?: string | null;
+  }): Promise<Comment>;
+  // Un passage s'ouvre à l'assign accepté et se ferme une fois, à sa fin (#240, lot 3).
+  openRun(a: { ticket: string; subtask: string; executor: string; kind: RunKind }): Promise<Run>;
+  closeRun(a: { ticket: string; id: string; outcome: RunOutcome }): Promise<Run>;
+  writeMission(a: { ticket: string; file: MissionFile; text: string }): Promise<Mission>;
+  // La préparation d'un ticket sur un écran (#240, lot 4) : null pour un ticket
+  // préparé dans le terminal. Le premier appel la crée, avec sa phase ; le
+  // gestionnaire date `at` quand la phase change, et chaque booléen vrai
+  // (`interviewEnded: false` efface sa date).
+  getPreparation(a: { ticket: string }): Promise<Preparation | null>;
+  setPreparation(a: {
+    ticket: string; phase?: PreparationPhase; openedBy?: string | null; interviewEnded?: boolean; pilotRead?: boolean; pilotWrote?: boolean;
+  }): Promise<Preparation>;
+  // Les versions de la spec (`text`) et du découpage (`items`), numérotées par
+  // fichier par le gestionnaire ; une version s'approuve une fois.
+  addRevision(a: { ticket: string; file: RevisionFile; text?: string; items?: SplitItem[]; note: string }): Promise<Revision>;
+  listRevisions(a: { ticket: string }): Promise<Revision[]>;
+  approveRevision(a: { ticket: string; file: RevisionFile; revision: number; by?: string | null }): Promise<Revision>;
+  // Facultative (spec des briefs, §6.4) : le Pilote a écrit un brief, son texte
+  // est donné au connecteur, qui en fait ce qu'il veut. La base Markdown ne la
+  // définit pas : le dossier des briefs tient déjà le fichier.
+  briefWritten?(a: { set: string; path: string; text: string }): Promise<void>;
+}

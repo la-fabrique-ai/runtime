@@ -1,0 +1,8 @@
+# OpenCode, at the pinned version (defaults/main.yml), for the sessions forge
+# agents sets to opencode (host/src/services/project/agents.ts). Like Claude Code and
+# Codex, a root-owned binary the agent cannot modify; the package's postinstall
+# picks the binary of the image's architecture among its optional dependencies.
+- name: Install OpenCode
+  ansible.builtin.command:
+    cmd: "npm install -g opencode-ai@{{ forge_image_opencode_version }}"
+    creates: /usr/bin/opencode

@@ -6,9 +6,9 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { strictModeSupported } from "../../cli/lib/host.ts";
-import { proxyInstance } from "../../cli/lib/objects.ts";
-import { configPath } from "../../cli/lib/paths.ts";
+import { strictModeSupported } from "../../host/src/services/incus/host-contract.ts";
+import { proxyInstance } from "../../host/src/services/incus/objects.ts";
+import { configPath } from "../../host/src/services/config/paths.ts";
 
 export const ENABLED = process.env.FORGE_INTEGRATION === "1";
 // Instances are deleted only when both their name prefix and their sentinel
@@ -17,7 +17,7 @@ export const ENABLED = process.env.FORGE_INTEGRATION === "1";
 export const PREFIX = "agent-forge-selftest-";
 export const SENTINEL = "forge-selftest/throwaway";
 export const SENTINEL_PEER = "forge-selftest/peer";
-export const FORGE = resolve("cli/forge");
+export const FORGE = resolve("host/forge-host");
 export const REPO_ROOT = resolve(".");
 
 export type Run = { status: number | null; stdout: string; stderr: string };
@@ -35,7 +35,7 @@ export const incus = (project: string, args: string[], input?: string) =>
   run("incus", ["--project", project, ...args], { input });
 // `env` adds variables on top of FORGE_INCUS_PROJECT (FORGE_PROXY_SLOT, XDG_CONFIG_HOME…).
 export const forge = (project: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
-  run(FORGE, args, { env: { ...env, FORGE_INCUS_PROJECT: project, FORGE_SIDE: "host" } });
+  run(FORGE, args, { env: { ...env, FORGE_INCUS_PROJECT: project } });
 // A throwaway XDG_CONFIG_HOME for forge (its config and allowlist), so the
 // user's own files are never touched. The invoking user's config.json, when
 // there is one, is copied in: forgebr0 and forge-egress are shared with the

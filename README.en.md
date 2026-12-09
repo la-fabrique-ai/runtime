@@ -99,7 +99,7 @@ and what waits for you, `forge answer` replies to an agent's question, and
 | [Reading tickets from your machine](docs/reading.md) | The protocol (`forge rpc`) and the `--json` output of `forge tickets`, `ticket`, `init` and the others |
 | [The console](docs/console.md) | Installing the Herdr App screen and following a ticket from the request to shipping |
 | [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
-| [ansible/README.md](ansible/README.md) | Provisioning a host by hand |
+| [host/ansible/README.md](host/ansible/README.md) | Provisioning a host by hand |
 
 ## Security
 
@@ -114,12 +114,12 @@ once with `pnpm run hooks:install`.
 
 ```bash
 pnpm test && pnpm run check                     # unit, contract and bash tests, then types
-pnpm run test:ansible && ansible-lint ansible/  # the playbook
+pnpm run test:ansible && ansible-lint host/ansible/  # the playbook
 FORGE_INTEGRATION=1 pnpm run test:integration   # against a real, throwaway Incus
 ```
 
-`ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
-[ansible/README.md](ansible/README.md)). An agent can also develop Runtime
+`host/ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
+[host/ansible/README.md](host/ansible/README.md)). An agent can also develop Runtime
 on its own VM, as a [contributor](docs/contributor-model.md). Designs and
 plans live in `docs/superpowers/`.
 

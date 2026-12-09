@@ -6,7 +6,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONTROL } from "../../cli/lib/project.ts";
+import { CONTROL } from "../../host/src/services/project/project.ts";
 import { ENABLED, must, raw } from "./lib.ts";
 import { projectHarness, type ProjectHarness } from "./project-lib.ts";
 

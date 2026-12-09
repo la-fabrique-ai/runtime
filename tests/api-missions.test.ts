@@ -1,5 +1,5 @@
-import { agentSettingsPath, applyChange, defaultSettings, writeAgentSettings } from "../cli/lib/agent-settings.ts";
-import { parseTarget } from "../cli/lib/agent.ts";
+import { agentSettingsPath, applyChange, defaultSettings, writeAgentSettings } from "../host/src/services/project/agents.ts";
+import { parseTarget } from "../shared/src/config/agent.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -9,20 +9,20 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
-import { parseConfig } from "../cli/lib/config.ts";
-import type { ApiDeps } from "../cli/lib/api/missions.ts";
-import { Journal } from "../cli/lib/api/journal.ts";
-import { hostSocketPath, serveApi } from "../cli/lib/api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, stackStates } from "../cli/lib/api/missions.ts";
-import { createContext } from "../cli/lib/context.ts";
-import { MISSION_DIR } from "../cli/lib/orchestrator/instruction.ts";
-import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
-import { recordBase } from "../cli/lib/repo-base.ts";
-import { socketHost } from "../cli/lib/orchestrator/host.ts";
-import type { HeldMission, MissionSpec } from "../cli/lib/orchestrator/missions.ts";
-import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../cli/lib/project.ts";
-import { TRUST_SCRIPT, trustedDirs } from "../cli/lib/project-provision.ts";
-import { withMissionLock } from "../cli/lib/api/mission-lock.ts";
+import { parseConfig } from "../host/src/services/config/config.ts";
+import type { ApiDeps } from "../host/src/container-api/missions.ts";
+import { Journal } from "../host/src/container-api/journal.ts";
+import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
+import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, stackStates } from "../host/src/container-api/missions.ts";
+import { createContext } from "../shared/src/system/context.ts";
+import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
+import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
+import { recordBase } from "../host/src/services/git/repo-base.ts";
+import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
+import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
+import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
+import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
+import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 
 const cfg = parseConfig("/c.json", {
   project: {
@@ -249,7 +249,7 @@ test("strict executors: a Codex mission is refused until the allowlist reaches C
 // Le défaut de la recette R1 : la session démarrait dans un dossier que le
 // ~/.claude.json de l'exécuteur n'acceptait pas, et restait à l'écran de
 // confiance de Claude Code. Le .claude.json qu'un exécuteur reçoit
-// (container/claude.json, puis le script de confiance de project-provision)
+// (containers/common/claude.json, puis le script de confiance de project-provision)
 // doit accepter chaque dossier où assign lance une session.
 test("the .claude.json an executor gets trusts every folder assign starts a session in", async () => {
   const cwds: string[] = [];
@@ -262,7 +262,7 @@ test("the .claude.json an executor gets trusts every folder assign starts a sess
   }
   assert.deepEqual(cwds, ["/workspace/web", "/workspace/api"]);
   const file = join(home, "claude.json");
-  copyFileSync(join(import.meta.dirname, "..", "container", "claude.json"), file);
+  copyFileSync(join(import.meta.dirname, "..", "containers", "common", "claude.json"), file);
   const trust = spawnSync(process.execPath, ["-e", TRUST_SCRIPT, file, ...trustedDirs(cfg.project!)], { encoding: "utf8" });
   assert.equal(trust.status, 0, trust.stderr);
   const projects = JSON.parse(readFileSync(file, "utf8")).projects;
@@ -574,7 +574,7 @@ test("done fetches the branch into repo-web.agents.git, and events(0) returns it
   const fetch = ctx.calls.find((c) => c[0] === "git" && c.includes("fetch"))!;
   assert.ok(fetch.includes(`--git-dir=${repoTeamMirror("web")}`), fetch.join(" "));
   assert.ok(fetch.includes("remote.src.url=/workspace/web"));
-  assert.ok(fetch.some((a) => a.startsWith("remote.src.uploadpack=FORGE_SIDE=host ") && a.endsWith(` upload-pack ${E1}`)));
+  assert.ok(fetch.some((a) => a.startsWith("remote.src.uploadpack=") && a.endsWith(` upload-pack ${E1}`)));
   assert.equal(fetch.at(-1), "+refs/heads/agent/T-1.1:refs/heads/agent/T-1.1");
   const ev = await call(CONTROL, { op: "events", after: 0 });
   assert.deepEqual(ev, { ok: true, events: [{ id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: null, mission: "dev", qa: null }], last: 1 });
@@ -1091,7 +1091,7 @@ const briefStore = () => join(home, ".local", "share", "agent-forge", "briefs");
 
 test("brief-write: the host writes the brief, marks it as the Pilot's, updates the links pointing to it; the journal keeps its path and size, never its text", async () => {
   brief("shop/story.md", "v1");
-  const { hashBrief, readLinks, readPilotMarks, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const { hashBrief, readLinks, readPilotMarks, writeLinks } = await import("../shared/src/ticket/brief-links.ts");
   writeLinks(briefStore(), "T-1", [{ path: "shop/story.md", hash: hashBrief(briefStore(), "shop/story.md") }]);
   setup();
   const r = await call(CONTROL, { op: "brief-write", set: "shop", path: "story.md", text: "v2, with the human\n" });
@@ -1112,7 +1112,7 @@ test("brief-write: the host writes the brief, marks it as the Pilot's, updates t
 test("brief-links: the host sets a ticket's links with the hashes of now; a path that is not a file of the store refuses the whole list", async () => {
   brief("shop/a.md", "a");
   brief("shop/b.md", "b");
-  const { hashBrief, readLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const { hashBrief, readLinks } = await import("../shared/src/ticket/brief-links.ts");
   setup();
   const r = await call(CONTROL, { op: "brief-links", ticket: "T-1", briefs: ["shop/a.md", "shop/b.md"] });
   assert.deepEqual(r, { ok: true, links: [{ path: "shop/a.md", hash: hashBrief(briefStore(), "shop/a.md") }, { path: "shop/b.md", hash: hashBrief(briefStore(), "shop/b.md") }] });

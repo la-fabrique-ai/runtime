@@ -1,0 +1,41 @@
+# shared
+
+- **What it does:** what several projects read — the contracts between the machines, a ticket's
+  vocabulary, safe text — and the launcher of the three programs.
+- **Where it runs:** everywhere: on the human's machine, on the host, on the relay, and in the
+  control, which gets a copy of `src/studio-http.ts`, `src/container-api/` and `src/ticket/`
+  without `node_modules`.
+- **What it may import:** `node:*` and itself; `zod` only under `src/workstation-api/`, since the
+  rest is copied into the control (`tests/import-rule.test.ts`).
+- **Critical files to review:**
+  - `src/safe-text/` — the whole folder: the text boundaries.
+  - `src/workstation-api/briefs-archive.ts` — the hardened reader of a briefs archive.
+  - `src/workstation-api/pilot-checks.ts` — `checkPilotMessage` decides what is typed in the
+    Pilot's terminal.
+
+A change to a critical file is said in the report and needs a human review.
+
+## What is here
+
+- `launcher.sh`: `forge`, `forge-host` and `forge-relay` are links to it. It checks Node 24, then
+  that the dependencies of the projects the program runs resolve (`zod`, which `shared` declares;
+  none for `forge-relay`), and runs `src/<its own name>.ts` beside the last link.
+- The technical side:
+  - `src/workstation-api/`: the contract between the human's machine and the host (the verbs, the
+    envelope, the results, the Pilot's checks).
+  - `src/container-api/`: the contract between the host and the containers (missions, the reserved
+    channel's address).
+  - `src/safe-text/`: text that crosses a boundary (`validate`, `printable`, `shell`).
+  - `src/system/`: `context`, `ipv4`, `table`, `prompt`.
+  - `src/studio-http.ts`: Le Studio's HTTP client (provisional).
+- The domain side:
+  - `src/ticket/`: a ticket — its fields, its format, its cycle.
+  - `src/config/`: a project's configuration.
+
+## Whom it trusts
+
+Its callers. The contracts are where each side checks what the other sends.
+
+## Tests
+
+`pnpm run test:unit` and `test:bash` here (`tests/`), or at the root for every project.

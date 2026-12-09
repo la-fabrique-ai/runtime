@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
-import { hcArgv } from "../cli/lib/hc-session.ts";
-import { cmdHcVia } from "../cli/lib/commands/hc-via.ts";
-import { cmdHcExec } from "../cli/lib/commands/hc-exec.ts";
+import { hcArgv } from "../host/src/services/sessions/hc-session.ts";
+import { cmdHcVia } from "../workstation/src/commands/team/hc-via.ts";
+import { cmdHcExec } from "../host/src/commands/internal/hc-exec.ts";
 
 let home: string;
 beforeEach(() => {
@@ -29,7 +29,7 @@ test("hc-via runs the host's hc-exec over ssh, the line as one quoted word, no a
   await cmdHcVia(ctx, "forge-local", "agent-web-dev-1", line);
   assert.deepEqual(ctx.attachCalls[0].argv, [
     "ssh", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no", "forge-local", "--",
-    `'forge' 'hc-exec' 'agent-web-dev-1' '${line.replaceAll("'", "'\\''")}'`,
+    `'forge-host' 'hc-exec' 'agent-web-dev-1' '${line.replaceAll("'", "'\\''")}'`,
   ]);
 });
 

@@ -32,7 +32,7 @@ import {
   ENABLED, PREFIX, REPO_ROOT, SENTINEL, SENTINEL_PEER, asAgent, copyImage, forge as forgeIn, incus, incusBelowGate, launch, must, raw, run,
   teardownProject, throwawayXdg, waitReady, type Run,
 } from "./lib.ts";
-import { proxyInstance } from "../../cli/lib/objects.ts";
+import { proxyInstance } from "../../host/src/services/incus/objects.ts";
 
 const PROJECT = "forge-selftest-egress";
 const PROXY = proxyInstance(PROJECT);
@@ -78,7 +78,7 @@ const allowlistFile = () => join(xdg, "agent-forge", "egress-allowlist");
 function nodeEval(code: string, extra: NodeJS.ProcessEnv = {}): Run {
   return run("node", ["--input-type=module", "-e", code], { env: { ...env(), FORGE_INCUS_PROJECT: PROJECT, ...extra } });
 }
-const lib = (name: string) => `'${REPO_ROOT}/cli/lib/${name}'`;
+const lib = (name: string) => `'${REPO_ROOT}/${name}'`;
 
 // Runs one command as aiuser both ways; `check` sees each result.
 function eachWay(name: string, cmd: string, check: (r: Run, way: string) => void) {
@@ -160,7 +160,7 @@ test("setup creates the proxy, then reports unchanged", { skip: !ENABLED }, () =
 
   // Addresses for the probes below, from forge's own plan.
   const plan = JSON.parse(must("plan", nodeEval(
-    `import { currentPlan } from ${lib("strict.ts")}; console.log(JSON.stringify(currentPlan()));`)).stdout);
+    `import { currentPlan } from ${lib("host/src/services/egress/strict.ts")}; console.log(JSON.stringify(currentPlan()));`)).stdout);
   proxyIp = plan.proxyAddress;
   bridgeIp = plan.bridgeAddress;
   assert.match(proxyIp, /^\d+\.\d+\.\d+\.\d+$/);
@@ -179,7 +179,7 @@ test("agent-base is available in the test project", { skip: !ENABLED }, () => {
 test("a strict container launches with forge's arguments and gets its settings", { skip: !ENABLED }, (t) => {
   if (!haveImage) return t.skip("no agent-base");
   const printed = must("strictLaunchArgs", nodeEval(
-    `import { currentPlan, strictLaunchArgs } from ${lib("strict.ts")}; import { egressNames } from ${lib("objects.ts")};` +
+    `import { currentPlan, strictLaunchArgs } from ${lib("host/src/services/egress/strict.ts")}; import { egressNames } from ${lib("host/src/services/incus/objects.ts")};` +
     ` console.log(JSON.stringify(strictLaunchArgs(currentPlan(), egressNames(process.env.FORGE_INCUS_PROJECT))));`));
   const args = JSON.parse(printed.stdout) as string[];
   assert.ok(args.includes("-d") && args.includes("-c"), raw("launch arguments", printed));
@@ -188,7 +188,7 @@ test("a strict container launches with forge's arguments and gets its settings",
     "-c", `user.forge.repo=${SENTINEL}`, ...args]));
   waitReady(PROJECT, S1);
   must("egressAfterStart strict", nodeEval(
-    `import { createContext } from ${lib("context.ts")}; import { egressAfterStart } from ${lib("strict.ts")};` +
+    `import { createContext } from ${lib("shared/src/system/context.ts")}; import { egressAfterStart } from ${lib("host/src/services/egress/strict.ts")};` +
     ` await egressAfterStart(createContext(), process.env.C, "strict"); process.exit(0);`, { C: S1 }));
   ready = true;
 
@@ -383,7 +383,7 @@ test("forge egress open, then strict, on a stopped container round-trips", { ski
     }
   };
   const afterStart = (mode: string) => must(`egressAfterStart ${mode}`, nodeEval(
-    `import { createContext } from ${lib("context.ts")}; import { egressAfterStart } from ${lib("strict.ts")};` +
+    `import { createContext } from ${lib("shared/src/system/context.ts")}; import { egressAfterStart } from ${lib("host/src/services/egress/strict.ts")};` +
     ` await egressAfterStart(createContext(), process.env.C, process.env.M); process.exit(0);`, { C: S1, M: mode }));
 
   assert.match(listRow(), /\bstrict\b/, `forge list: ${listRow()}`);

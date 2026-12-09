@@ -1,0 +1,238 @@
+// The engine of the screens, on the runtime: the same actions and replies as
+// contract.ts, each answered by requests of the protocol (forge.ts, rpc.ts). The runtime
+// holds the state; this process keeps the discovered aliases and what it has observed on each ticket.
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { CommandError, type Action, type MissionDetail, type Payloads, type Reply } from "./contract.ts";
+import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { webRun } from "../../src/services/git/preview.ts";
+import { loadHosts } from "../../src/services/host/state.ts";
+import { issueOf, missionOf, observe, stageOf, type Seen } from "./from-runtime.ts";
+
+type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
+interface Kept { opened?: true; seen?: Seen }
+
+const TERMINAL = "Ce geste se fait dans le terminal de Pilot : le runtime n’a pas encore de commande pour lui.";
+const AGENTS = "Cette action n’est pas autorisée pour cet agent.";
+
+// Older settings may name aliases such as ai-dev. They only label a project or guard implicit selection.
+const settingsAlias = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
+
+// Voir : le clone de ce dépôt sur cette machine (hosts.json) est-il un projet web ? Lu dans son dossier de travail,
+// sans rien lancer ; une erreur de lecture vaut non.
+function webClone(host: string, repository: string | null | undefined): boolean {
+  if (!repository) return false;
+  try {
+    const clone = loadHosts().find((h) => h.name === host)?.clones?.[repository];
+    if (clone === undefined) return false;
+    let pkg: string | null = null;
+    try { pkg = readFileSync(join(clone, "package.json"), "utf8"); } catch { /* none */ }
+    return webRun(pkg, readdirSync(clone)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function saveSnapshot(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = path + "." + process.pid + ".tmp";
+  writeFileSync(tmp, JSON.stringify(value) + "\n");
+  renameSync(tmp, path);
+}
+
+async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
+  try {
+    // What this machine keeps: the settings (which host, which forge) and what it has seen.
+    const home = process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
+    let settings: { runtimeHost?: string; forge?: string; hosts?: { host: string; name?: string }[] } = {};
+    const names = new Map<string, string>();
+    try {
+      settings = JSON.parse(readFileSync(join(home, "settings.json"), "utf8"));
+      if (settings.runtimeHost !== undefined && !settingsAlias(settings.runtimeHost)) throw new Error();
+      for (const entry of settings.hosts ?? []) {
+        if (!settingsAlias(entry.host)) throw new Error();
+        const name = entry.name?.trim();
+        if (name) names.set(entry.host, name);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new CommandError("Impossible de lire les réglages du projet.");
+    }
+    const configuredBin = settings.forge || join(import.meta.dirname, "..", "..", "..", "cli", "forge");
+    const inventoryFile = join(home, "hosts.json");
+    const discover = async () => {
+      const installed = await projects(names);
+      try { saveSnapshot(inventoryFile, installed.map(project => project.host)); } catch { /* The live inventory is still usable. */ }
+      return installed;
+    };
+    const terminal = (): never => { throw new CommandError(TERMINAL); };
+    const agents = (): never => { throw new CommandError(AGENTS); };
+    const local = {
+      "projects.list": async (): Promise<Reply<"projects.list">> => {
+        try { return { data: await discover() }; } catch (error) {
+          let aliases: unknown;
+          try { aliases = JSON.parse(readFileSync(inventoryFile, "utf8")); } catch { throw error; }
+          if (!Array.isArray(aliases) || aliases.length === 0 || !aliases.every(isHostAlias)) throw error;
+          return { data: aliases.map(host => ({ host, name: names.get(host) ?? host, reachable: true })), stale: true };
+        }
+      },
+      "pilot.tell": terminal, "spec.write": terminal, "spec.change": terminal, "spec.validate": terminal, "plan.team": terminal, "plan.launch": terminal,
+      "pilot.questions": agents, "pilot.propose": agents, "pilot.spec": agents, "pilot.ticket": agents, "pilot.plan": agents,
+      "lead.build": agents, "dev.done": agents, "review.verdict": agents, "request.ask": agents,
+    };
+    const payload: Payloads[A] = JSON.parse(json);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new CommandError("Demande illisible.");
+    const selectHost = async (): Promise<string> => {
+      const wanted = payload.host;
+      if (wanted !== undefined) {
+        if (!isHostAlias(wanted)) throw new CommandError("Hôte inconnu.");
+        return wanted;
+      }
+      const installed = await discover();
+      if (!installed.length) throw new CommandError("Aucun hôte installé.");
+      if (installed.length !== 1) throw new CommandError("Choisissez le projet de ce ticket.");
+      if (settings.runtimeHost && settings.runtimeHost !== installed[0]!.host) throw new CommandError("L’hôte configuré est introuvable.");
+      return installed[0]!.host;
+    };
+    const id = (key: unknown): string => {
+      if (typeof key !== "string" || !/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(key)) throw new CommandError("Ticket inconnu.");
+      return key;
+    };
+    const TICKET = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
+    // A key names a file here: one that is not a ticket id, from the screen or from the host, reads and writes nothing.
+    const kept = (key: string): Kept => {
+      if (!TICKET.test(key)) return {};
+      try { return JSON.parse(readFileSync(join(dir, key + ".json"), "utf8")); } catch { return {}; }
+    };
+    const keep = (key: string, value: Kept) => {
+      if (!TICKET.test(key)) return;
+      saveSnapshot(join(dir, key + ".json"), value);
+    };
+    const show = async (key: string): Promise<MissionDetail> => {
+      const whole = await ticket(forge, id(key));
+      const was = kept(key);
+      const stage = stageOf(whole.ticket.status, was.opened);
+      if (!stage) throw new CommandError("Mission introuvable.");
+      const seen = observe(was.seen ?? {}, whole.subtasks, new Date().toISOString());
+      if (JSON.stringify(seen) !== JSON.stringify(was.seen ?? {})) keep(key, { ...was, seen });
+      const team = await members(forge).catch(() => undefined);
+      const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
+      if (team === undefined) mission.team = "unavailable";
+      if (mission.delivery) {
+        mission.deliveryCommands = {
+          fetch: [bin, "fetch", key, "--host", host],
+          ship: [bin, "ship", key, "--host", host],
+          ...(webClone(host, whole.ticket.repositories[0]?.name ?? whole.subtasks[0]?.repository) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
+        };
+      }
+      return mission;
+    };
+    // Only what the protocol says decides: a refusal throws at once; an unknown outcome reads
+    // the ticket back once. A Pilot's question goes with the revision the screen saw.
+    const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string) => {
+      if (typeof n !== "string" || !/^[1-9][0-9]{0,8}$/.test(n)) throw new CommandError("Demande introuvable.");
+      const raw = await ticket(forge, id(key));
+      const before = await show(key);
+      const findTarget = (mission: MissionDetail) => mode === "request"
+        ? mission.development?.requests.find(r => r.id === n)
+        : mission.questions.find(q => q.id === n);
+      const target = findTarget(before);
+      if (!target) throw new CommandError("Demande introuvable.");
+      const text = mode === "validate" && "proposals" in target ? target.proposals.at(-1) : supplied;
+      if (typeof text !== "string" || !text.trim()) throw new CommandError("Réponse vide.");
+      if (target.answer !== undefined) throw new CommandError(REFUSED);
+      const revision = raw.requests.find((r) => r.id === n)?.revision;
+      const how = mode === "request" ? { text }
+        : mode === "validate" ? { accept: true as const, revision: revision ?? 0 }
+        : { text, revision: revision ?? 0 };
+      const { receipt, warnings } = await answerTicket(forge, key, n, how);
+      const after = await show(key).catch(() => undefined);
+      const extra = warnings.length > 0 ? { warnings } : {};
+      if (receipt === "accepted") {
+        if (after) return { data: after, ...extra };
+        target.answer = text;
+        return { data: { ...before, stale: true as const }, ...extra };
+      }
+      const current = after && findTarget(after);
+      if (after && current) {
+        if (current.answer === text.replace(/[\r\n]+$/, "")) return { data: after };
+        if (current.answer !== undefined) throw new CommandError("Une autre réponse est enregistrée pour cette demande.");
+      }
+      throw new CommandError("Forge n’a pas confirmé l’action. Vérifiez le ticket avant de réessayer.", "outcome_unknown");
+    };
+    const handlers: Handlers = {
+      ...local,
+      "pilot.messages": async () => ({ data: await pilotMessages(forge) }),
+      "pilot.send": async ({ text, conversation }) => {
+        const warnings = await sendPilot(forge, text, conversation);
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "briefs.push": async ({ folder, name }) => ({ data: await pushBriefs(forge, folder, name) }),
+      "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
+      "issues.list": async () => {
+        const list = await tickets(forge);
+        return { data: list.tickets.map((line) => ({ ...issueOf(line, kept(line.id).opened), host })), problems: list.problems };
+      },
+      "issues.show": async ({ key }) => {
+        const whole = await ticket(forge, id(key));
+        const { ticket: t, problems } = whole;
+        // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
+        const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
+      },
+      "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
+      "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
+      // The Pilot's session anew: it starts with its setting (forge pilot --fresh, no ticket).
+      "agents.restartPilot": async () => {
+        const warnings = await restartPilot(forge);
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "tickets.retry": async ({ issueKey }) => {
+        const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // Le geste de l'humain, confirmé sur l'écran.
+      "tickets.cancel": async ({ issueKey }) => {
+        const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "missions.list": async () => {
+        const list = await tickets(forge);
+        const data = list.tickets.flatMap((line) => {
+          const { key, title, missionStage } = issueOf(line, kept(line.id).opened);
+          return missionStage ? [{ issueKey: key, title, stage: missionStage, host }] : [];
+        });
+        return { data, problems: list.problems };
+      },
+      "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
+      "missions.create": async ({ issueKey, details = [], fresh = false }) => {
+        // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.
+        if (details.length) throw new CommandError("Le runtime ne sait pas encore ajouter une précision à un ticket : donnez-la à Pilot dans son terminal.");
+        if (typeof fresh !== "boolean") throw new CommandError("Option de nouvelle conversation invalide.");
+        const warnings = await openPilot(forge, id(issueKey), fresh);
+        // Pilot has the ticket: what follows only reads it back, and never turns that into a failure.
+        try { keep(issueKey, { ...kept(issueKey), opened: true }); } catch { /* the stage comes from the runtime at the next read */ }
+        const { title, stage } = await show(issueKey).catch(() => ({ title: issueKey, stage: "prepare" as const }));
+        return { data: { issueKey, title, stage, host }, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "questions.validate": ({ issueKey, questionId }) => answer(issueKey, questionId, "validate"),
+      "questions.reply": ({ issueKey, questionId, text }) => answer(issueKey, questionId, "reply", text),
+      "requests.answer": ({ issueKey, requestId, text }) => answer(issueKey, requestId, "request", text),
+      "develop.start": async ({ issueKey }) => ({ data: await show(issueKey) }),
+    };
+    if (!Object.hasOwn(handlers, action)) throw new CommandError("Action inconnue.");
+    if (Object.hasOwn(local, action)) return await handlers[action](payload);
+    const bin = forgePath(configuredBin);
+    const host = await selectHost();
+    const forge = { bin, host };
+    const dir = join(home, "runtime", host);
+    return await handlers[action](payload);
+  } catch (cause) {
+    const { code, message } = cause instanceof CommandError ? cause : new CommandError("Le moteur a rencontré une erreur.");
+    return { error: { code, message } };
+  }
+}
+
+const reply = await command(process.argv[2] as Action, process.argv[3]);
+console.log(JSON.stringify(reply));
+if ("error" in reply) process.exitCode = 1;

@@ -15,12 +15,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createContext } from "../../cli/lib/context.ts";
+import { createContext } from "../../shared/src/system/context.ts";
 import {
   checkNameCollision, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, provisioningMarker,
-} from "../../cli/lib/containers.ts";
-import { discardHalfProvisioned } from "../../cli/lib/commands/provision.ts";
-import { configUnset } from "../../cli/lib/incus.ts";
+} from "../../host/src/services/incus/containers.ts";
+import { discardHalfProvisioned } from "../../host/src/services/project/provision-parts.ts";
+import { configUnset } from "../../host/src/services/incus/incus.ts";
 import { ENABLED, PREFIX, incus, must, raw } from "./lib.ts";
 
 const PROJECT = "agent-forge";

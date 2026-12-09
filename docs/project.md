@@ -110,7 +110,7 @@ days of small tickets with QA in a browser: a peak of 1.54 GiB for the control
 container, 2.36 GiB for the executor that did the work (file cache included,
 which a limit reclaims), 0.79 GiB for an executor that never worked. Hence
 4 GiB offered and 2 GiB at least per executor, and 2 GiB for the control
-container (`cli/lib/sizing.ts`). A larger project needs its own measure.
+container (`workstation/src/services/install/sizing.ts`). A larger project needs its own measure.
 
 Create the containers from your machine:
 

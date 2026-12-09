@@ -1,0 +1,114 @@
+// Ce que rend chaque verbe, écrit d'après docs/reading.md et ce que les fonctions de
+// l'hôte écrivent aujourd'hui, sans `version`. Jamais strict : un client ignore un
+// champ qu'il ne connaît pas, et ces schémas le gardent (looseObject).
+import { z } from "zod";
+import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/agent.ts";
+import type { HeldMission, SessionState } from "../container-api/missions.ts";
+import type { ProjectMember } from "../config/project-config.ts";
+
+const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
+const str = z.string();
+const strOrNull = z.string().nullable();
+const loose = z.looseObject({});
+
+export const helloResult = z.looseObject({ protocol: z.literal(1), commit: strOrNull, verbs: z.array(str) });
+
+// Celui de `forge team status --json --quick` (ProjectStatus, plus bas).
+export const statusResult = z.looseObject({
+  members: z.array(loose),
+  problems: z.array(str).nullable(),
+  tickets: z.array(loose).nullable(),
+});
+
+export const ticketsListResult = z.looseObject({
+  tickets: z.array(z.looseObject({ id: str, title: str, status: str })),
+  problems: z.array(str),
+});
+
+export const ticketReadResult = z.looseObject({
+  ticket: z.looseObject({ id: str, title: str, status: str }),
+  subtasks: z.array(loose),
+  requests: z.array(loose),
+  comments: z.array(loose),
+  preparation: loose.nullable().optional(),
+  // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
+  actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
+});
+
+export const ticketRevisionResult = z.looseObject({
+  ticket: str,
+  file: z.enum(["spec", "split"]),
+  revision: z.number(),
+  text: strOrNull,
+});
+
+// Un jeu (ses fichiers), ou un fichier (son texte).
+export const briefReadResult = z.union([
+  z.looseObject({ set: str, files: z.array(z.looseObject({ path: str, bytes: z.number() })) }),
+  z.looseObject({ path: str, bytes: z.number(), text: strOrNull }),
+]);
+
+// Un geste : la ligne d'aujourd'hui, plus `warnings`. `comment`, `request`,
+// `revision`, `cleared`, `subtasks` selon le geste.
+export const gestureResult = z.looseObject({
+  ticket: str,
+  already: z.boolean(),
+  phase: strOrNull,
+  pilot: z.enum(["told", "started", "not told"]).nullable(),
+  warnings,
+});
+
+export const pilotMessagesResult = z.looseObject({
+  session: str,
+  conversation: str.optional(),
+  accepts: z.boolean(),
+  truncated: z.boolean(),
+  messages: z.array(z.looseObject({ who: str, at: str, text: str })),
+});
+
+// Les réglages des agents (agentsRead, workstation/src/commands/project/agents.ts).
+export const agentsResult = z.looseObject({
+  settings: z.looseObject({ roles: loose, tickets: loose }),
+  credentials: loose,
+  running: loose,
+  models: loose.optional(),
+});
+
+export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
+export const pilotSendResult = z.looseObject({ warnings });
+export const pilotOpenResult = z.looseObject({ warnings });
+
+// Ce que rend agents.read (forge agents l'affiche ; l'hôte le compose, agent-settings.ts).
+export type AgentsRead = {
+  version: 1;
+  settings: AgentSettings;
+  // Les connexions que l'hôte a : un outil sans la sienne ne peut pas tourner.
+  credentials: Record<AgentKind, boolean>;
+  // Le profil de la session de chaque container, quand il en a lancé une.
+  running: Record<string, AgentProfile>;
+  // Avec `models` : les modèles proposés (une saisie libre reste possible).
+  models?: Record<AgentKind, { name: string; efforts: Effort[] }[]>;
+};
+
+// `forge team status --json` (commands/team.ts l'écrit ; la machine de dev et la console le lisent).
+// L'état du service forge-orchestrator du contrôle.
+export type OrchestratorState = "active" | "failed" | "inactive" | "unknown";
+// Ce que `forge team status --json` dit d'un membre d'un projet.
+export type ProjectMemberStatus = {
+  name: string; kind: ProjectMember["kind"]; present: boolean;
+  mission: HeldMission | null; // celle d'un exécuteur ; toujours null pour le contrôle
+  session: SessionState; // "none" quand il est absent ou arrêté
+  // Le contrôle seul : l'état du service forge-orchestrator ; "inactive"
+  // quand le container est absent ou arrêté.
+  orchestrator?: OrchestratorState;
+};
+// `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
+// `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
+// être lus (ou avec --quick). StatusTicketLine : le nom de TicketLine de commands/team.ts, qui
+// n'en partage pas le nom avec celui de laptop/reading.ts (plan des sous-projets, tâche 1b.6).
+export type StatusTicketLine = {
+  id: string; title: string; status: string; priority: number; waiting: number; held?: boolean;
+  // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
+  base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
+};
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null };

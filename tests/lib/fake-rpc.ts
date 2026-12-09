@@ -2,7 +2,7 @@
 // request `forge rpc` reads on stdin (docs/superpowers/specs/2026-12-06-host-rpc-design.md, §3).
 import type { ExecRule, FakeContext } from "./fake-context.ts";
 
-export const RPC = "'forge' 'rpc'";
+export const RPC = "'forge-host' 'rpc'";
 const of = (verb: string) => `"verb":"${verb}"`;
 
 // The host answers `data`.

@@ -60,7 +60,7 @@ Each container is a machine of Herdr App, named by `forge team up`. An
 executor's terminal is its own `hc` session on the host: it keeps running when
 you close the app, and in remote mode while your laptop sleeps (in local mode,
 while the VM runs). Herdr App reaches a container through `forge hc-via`, which
-runs `forge hc-exec` on the host over your shared SSH connection: a byte pipe
+runs `forge-host hc-exec` on the host over your shared SSH connection: a byte pipe
 that carries no secret, and that serves only the project's containers.
 
 ### Commands
@@ -80,7 +80,7 @@ link):
 | `forge agents [models] [--json] [--host <name>]` | The tool (Claude Code, Codex or OpenCode), model and effort of the Pilot, development, QA and of tickets, what each container runs, and the models on offer |
 | `forge agents set <target> <claude\|codex\|opencode> [--model <name>] [--effort <level>]`, `forge agents unset <target>` | Change a setting; target: `pilot`, `dev`, `qa`, `T-3` (its development and QA), `T-3/dev`, `T-3/qa`; an OpenCode model is `provider/model`. The next mission takes it; `forge start --fresh` switches the Pilot now |
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
-| `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge setup`, then what `forge team up` does (see [Updating](updating.md)) |
+| `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge-host setup`, then what `forge team up` does (see [Updating](updating.md)) |
 | `forge hosts [--json]` | The forge hosts of this computer and their project, read on this machine without connecting (see [Reading from your machine](reading.md#forge-hosts---json)) |
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
@@ -162,37 +162,38 @@ a paste is still waiting for the terminal draft. Another conditional send or
 `--fresh` can then proceed while the earlier paste is pending. Check the
 Pilot terminal before sending again or replacing the session.
 
-Run on the host, over `ssh`:
+Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `forge-host` too: both names run the host's commands):
 
 | Command | What it does |
 |---|---|
-| `forge team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
-| `forge team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
-| `forge team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
-| `forge rpc` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine |
-| `forge list` | Every container: repository, mode, egress, state, image build |
-| `forge stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
-| `forge delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
-| `forge egress [<owner/repo>] [strict\|open]` | Show or switch a stopped container's egress |
-| `forge egress log [<owner/repo>]` | The egress proxy's recent requests |
-| `forge image build` | Rebuild `agent-base` |
-| `forge completion bash` | Bash completion (already installed on the host by Ansible) |
+| `forge-host team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
+| `forge-host team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
+| `forge-host team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
+| `forge-host rpc` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine |
+| `forge-host list` | Every container: repository, mode, egress, state, image build |
+| `forge-host stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
+| `forge-host delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
+| `forge-host egress [<owner/repo>] [strict\|open]` | Show or switch a stopped container's egress |
+| `forge-host egress log [<owner/repo>]` | The egress proxy's recent requests |
+| `forge-host image build` | Rebuild `agent-base` |
+| `forge-host completion bash` | Bash completion (already installed on the host by Ansible) |
 
 A bracketed argument left out is asked for, as a numbered menu.
 
-`forge --help` lists the commands of the machine it runs on: on your machine,
-yours, grouped by moment (start, work, ship, machines); on the host, the ones
-a human runs there. `forge help host` and `forge help internal` show the
-host's list and the commands forge calls itself (`api serve`, `notify`,
-`upload-pack`, `hc-exec`, `hc-via`, `call`, the `forge team` verbs the laptop's
-commands read). A host command typed on your machine says where it runs and
-what does it for you from here.
+`forge --help` lists your machine's commands, grouped by moment (start, work,
+ship, machines); `forge-host help`, on the host, the ones a human runs there.
+`forge help host` says where those are (`ssh <host> forge-host help`).
+`forge help internal` and `forge-host help internal` list the commands each
+program calls itself (on your machine `hc-via`, `call`, the screen's gestures;
+on the host `api serve`, `notify`, `upload-pack`, `hc-exec`, the `forge team`
+verbs your machine's commands read). A host command typed on your machine says
+where it runs and what does it for you from here.
 
 The single-agent `forge start`, `forge attach`, `forge resume` and
 `forge finish`, and the herdr tabs, popups and key bindings that went with
 them, are gone (`forge start` now brings an installed forge back), as is `forge open`
 (the herdr TUI), and so are the
 teams that replaced them (see [Release notes](updating.md#release-notes-the-ticket-driven-model)).
-A host set up before keeps its single-agent containers, which `forge list`,
-`stop`, `delete` and `egress` still manage; `forge setup` removes the old
+A host set up before keeps its single-agent containers, which `forge-host list`,
+`stop`, `delete` and `egress` still manage; `forge-host setup` removes the old
 key-bindings block once from the host's herdr config.

@@ -5,8 +5,8 @@
 //   FORGE_INTEGRATION=1 node --test --test-concurrency=1 tests/integration/channel.test.ts
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { CONTROL, executorName } from "../../cli/lib/project.ts";
-import { CHANNEL_SOCKET } from "../../cli/lib/project-provision.ts";
+import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
+import { CHANNEL_SOCKET } from "../../host/src/services/project/provision.ts";
 import { ENABLED, must, raw } from "./lib.ts";
 import { pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 

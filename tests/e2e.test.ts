@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 let bin: string;
-const ENTRY = resolve("cli/forge.ts");
+const ENTRY = resolve("host/src/forge-host.ts");
+const LAPTOP_ENTRY = resolve("workstation/src/forge.ts");
 
 before(() => {
   bin = mkdtempSync(join(tmpdir(), "forge-e2e-bin-"));
@@ -22,13 +23,13 @@ after(() => {
   rmSync(bin, { recursive: true, force: true });
 });
 
-function forge(args: string[], input = "", extraEnv: Record<string, string> = {}) {
+function forge(args: string[], input = "", extraEnv: Record<string, string> = {}, entry = ENTRY) {
   // Never inherit the herdr session of the shell running the tests.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_")));
-  return spawnSync("node", [ENTRY, ...args], {
+  return spawnSync("node", [entry, ...args], {
     encoding: "utf8",
     input,
-    env: { ...env, FORGE_SIDE: "host", PATH: `${bin}:${process.env.PATH}`, ...extraEnv },
+    env: { ...env, PATH: `${bin}:${process.env.PATH}`, ...extraEnv },
   });
 }
 
@@ -84,11 +85,11 @@ test("--remote and --host are refused outside the laptop commands that take them
     assert.equal(host.status, 1, `${cmd}: ${host.stderr}`);
     assert.match(host.stderr, /^Error: --host only goes with install, update, remove, init, project, fetch, preview, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: .*forge ship <ticket> --host <name>, forge cloud start --host <name>$/m, cmd);
   }
-  const open = forge(["fetch", "--remote", "203.0.113.10"], "", { FORGE_SIDE: "laptop" });
+  const open = forge(["fetch", "--remote", "203.0.113.10"], "", {}, LAPTOP_ENTRY);
   assert.equal(open.status, 1);
   assert.match(open.stderr, /^Error: --remote only goes with install/m);
   // forge open est retiré (décision 59) : une commande inconnue.
-  const gone = forge(["open"], "", { FORGE_SIDE: "laptop" });
+  const gone = forge(["open"], "", {}, LAPTOP_ENTRY);
   assert.equal(gone.status, 1);
   assert.match(gone.stderr, /^Error: unknown command 'open'/m);
 });
@@ -106,16 +107,16 @@ test("image without a subcommand fails with its usage", () => {
 });
 
 test("the bash shim runs the TypeScript entry", () => {
-  const r = spawnSync(resolve("cli/forge"), ["list"], {
+  const r = spawnSync(resolve("host/forge-host"), ["list"], {
     encoding: "utf8",
-    env: { ...process.env, FORGE_SIDE: "host", PATH: `${bin}:${process.env.PATH}` },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^REPO\s+MODE\s+EGRESS\s+STATE\s+BUILD$/m);
 });
 
 test("a host command on the laptop says where it runs", () => {
-  const r = forge(["list"], "", { FORGE_SIDE: "laptop" });
+  const r = forge(["list"], "", {}, LAPTOP_ENTRY);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /forge list runs on the host \(/);
 });

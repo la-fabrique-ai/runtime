@@ -5,7 +5,7 @@
 # .githooks/install.sh, never through core.hooksPath: a core.hooksPath pointing
 # into the repository would run whatever hook code is checked out, so an
 # agent's branch could run code on the maintainer's machine, next to their SSH
-# agent and signing key (see cli/lib/laptop/replay.ts and the open-source
+# agent and signing key (see workstation/src/services/git/replay.ts and the open-source
 # design spec, section 3).
 #
 # A missing or non-1.x Betterleaks skips the scan with a warning: CI runs the

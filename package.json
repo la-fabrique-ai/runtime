@@ -6,20 +6,17 @@
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "test": "pnpm run test:unit && pnpm run test:contract && pnpm run test:bash",
-    "test:unit": "node --test tests/*.test.ts",
-    "test:contract": "node --test tests/contract/*.test.ts",
-    "test:bash": "for t in tests/test-*.sh; do bash \"$t\" || exit 1; done",
+    "test:unit": "pnpm -r --workspace-concurrency=1 run test:unit && node --test tests/*.test.ts",
+    "test:contract": "pnpm -r --workspace-concurrency=1 run test:contract && node --test tests/contract/*.test.ts",
+    "test:bash": "pnpm -r --workspace-concurrency=1 run test:bash && for t in tests/test-*.sh containers/common/tests/test-*.sh; do bash \"$t\" || exit 1; done",
     "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.ts",
-    "test:ansible": "ansible-playbook -i ansible/tests/unit-inventory.yml ansible/tests/unit.yml",
-    "check": "tsc --noEmit && tsc --noEmit -p herdr/console",
+    "test:ansible": "ansible-playbook -i host/ansible/tests/unit-inventory.yml host/ansible/tests/unit.yml",
+    "check": "tsc --noEmit && tsc --noEmit -p workstation/console",
     "hooks:install": "bash .githooks/install.sh",
     "secrets:triage": "bash .github/scripts/triage-secrets.sh"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.7.0"
-  },
-  "dependencies": {
-    "zod": "4.6.7"
   }
 }

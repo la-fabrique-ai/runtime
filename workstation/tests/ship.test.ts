@@ -1,0 +1,413 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { cmdFetch, fetchAgents } from "../src/commands/git/fetch.ts";
+import { cmdShip } from "../src/commands/git/ship.ts";
+import { loadHosts, saveHost } from "../src/services/host/state.ts";
+import type { ExecRule, FakeContext } from "../../tests/lib/fake-context.ts";
+import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
+
+// The host answers `forge team for-repo` with the team the layout stands for.
+const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>
+  hybridContext({ ...opts, rules: [{ match: "'forge-host' 'team' 'for-repo'", stdout: "web\n" },
+    { match: "'forge-host' 'team' 'task-base'", stdout: "" }, ...(opts.rules ?? []), { match: "'forge-host' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
+import { hookScript } from "../../tests/lib/hostile-repo.ts";
+
+const T = "web";
+// The clone's remote for the team.
+const C = "forge-web";
+const OR = "acme/widgets";
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
+const saved: Record<string, string | undefined> = {};
+let tmp: string;
+let layout: Layout;
+
+beforeEach(() => {
+  for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "forge-ship-test-"));
+  process.env.FORGE_HOME = tmp;
+  saveHost({
+    name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "alice", admin: "ubuntu",
+    adminKey: "/keys/admin", exposure: "public", done: [],
+  });
+  layout = createLayout(T, OR);
+});
+afterEach(() => {
+  for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  layout.cleanup();
+});
+
+const url = (n: number) => `https://github.com/${OR}/pull/${n}`;
+const taskBase = (stdout: string): ExecRule => ({ match: `'forge-host' 'team' 'task-base' '${T}'`, stdout });
+// gh's answer for the PRs of `branch`; none by default (an unmatched gh call prints nothing).
+const prs = (branch: string, ...list: [string, string][]): ExecRule => ({
+  match: `gh pr list --repo ${OR} --head ${branch} --state`,
+  stdout: JSON.stringify(list.map(([u, state]) => ({ url: u, state }))),
+});
+// The PR gh creates for `branch` against `base`: any other base gets no URL, and ensurePr fails.
+const creates = (base: string, branch: string, u: string): ExecRule => ({
+  match: `gh pr create --repo ${OR} --base ${base} --head ${branch} --title`,
+  stdout: `Creating pull request for ${branch} into ${base} in ${OR}\n\n${u}\n`,
+});
+
+// The developer's forge fetch, before the review.
+const fetched = () => fetchAgents(teamContext(), { cwd: layout.clone });
+// forge ship <ticket> after the developer's forge fetch and review (the remote exists).
+const ship = async (ctx: FakeContext, id = "T-1") => { await fetched(); return shipNow(ctx, id); };
+// forge ship alone.
+const shipNow = (ctx: FakeContext, id = "T-1") => cmdShip(ctx, id, { cwd: layout.clone, sign: false });
+
+// The host's answer to `forge team ticket T-1`: T-1 in human-review, its stack in web.
+const sub = (n: number, text: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.${n}`, text, pr: null });
+const ticket = (over: Record<string, unknown> = {}): ExecRule => {
+  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, ...rest } = over;
+  return {
+    match: "'forge-host' 'team' 'ticket' 'T-1'",
+    stdout: JSON.stringify({
+      id: "T-1", title: "Paginate", status: "human-review",
+      stacks: [{ repository: T, base: "origin/main", specDir, subtasks }],
+      fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...rest,
+    }),
+  };
+};
+// The pull requests sent with `forge team shipped T-1`, on stdin; null when not sent.
+const shippedSent = (ctx: FakeContext): string | null => {
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("'forge-host' 'team' 'shipped' 'T-1'"));
+  return i < 0 ? null : (ctx.execOptions[i]?.input ?? null);
+};
+// What ship says, without the lines announcing a fetch or a push, nor the list
+// of the commits to sign (`agent/<t>:` and its indented lines).
+const said = (ctx: FakeContext) => ctx.out_lines.filter((l) => !l.endsWith("…") && !/^agent\/\S+:$/.test(l) && !l.startsWith("  "));
+const asked = (ctx: FakeContext, question: string) => ctx.err_lines.filter((l) => l.startsWith(`${question}>`)).length;
+// The signing question names how many commits it covers, so none can be hidden from it.
+const SIGN = (n: number) => `Sign and push ${n} commit${n === 1 ? "" : "s"}?`;
+const signQuestions = (ctx: FakeContext) => ctx.err_lines.filter((l) => l.startsWith("Sign and push "));
+// No control character (C0, DEL, C1): no escape sequence can rewrite what the terminal shows.
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+// The list ship prints before its question: per task, its commits to sign, oldest first.
+const listed = (ctx: FakeContext) => ctx.out_lines.filter((l) => /^agent\/\S+:$/.test(l) || l.startsWith("  "));
+const line = (ref: string) => `  ${git(layout.container, "log", "-1", "--format=%h %s", ref)}`;
+const onGithub = (branch: string): string | null => {
+  try { return git(layout.github, "rev-parse", "-q", "--verify", `refs/heads/${branch}`); } catch { return null; }
+};
+const pushes = (ctx: FakeContext) => ctx.calls.filter((c) => c[0] === "git" && c.includes("push")).map((c) => c.at(-1));
+const ran = (ctx: FakeContext, word: string) => ctx.calls.some((c) => c.includes(word));
+const snapshot = () => ({
+  head: git(layout.clone, "rev-parse", "HEAD"),
+  branch: git(layout.clone, "symbolic-ref", "-q", "HEAD"),
+  status: git(layout.clone, "status", "--porcelain"),
+  worktrees: git(layout.clone, "worktree", "list"),
+});
+
+// A on main, B on A, C on B, in the container.
+function chain(...tasks: [string, ...string[]][]) {
+  let below = "main";
+  for (const [task, ...files] of tasks) {
+    git(layout.container, "branch", `agent/${task}`, below);
+    layout.commit(layout.container, `agent/${task}`, ...files);
+    below = `agent/${task}`;
+  }
+}
+
+// Someone else commits `file` on GitHub's `branch`.
+function pushElsewhere(branch: string, file: string, text: string) {
+  const other = path.join(layout.root, "other");
+  if (!fs.existsSync(other)) {
+    execFileSync("git", ["clone", "-q", layout.github, other], { stdio: "ignore" });
+    git(other, "config", "user.name", "Other");
+    git(other, "config", "user.email", "other@example.com");
+  }
+  git(other, "fetch", "-q", "origin");
+  git(other, "checkout", "-q", "-B", branch, `origin/${branch}`);
+  fs.writeFileSync(path.join(other, file), text);
+  git(other, "add", file);
+  git(other, "commit", "-q", "-m", `other ${file}`);
+  git(other, "push", "-q", "origin", branch);
+}
+
+// The task's PR was squash-merged into main on GitHub, and its branch deleted.
+function squashMerged(task: string) {
+  git(layout.container, "merge", "-q", "--squash", `agent/${task}`);
+  git(layout.container, "commit", "-q", "-m", `squash ${task}`);
+  git(layout.container, "push", "-q", "origin", "main");
+}
+
+test("forge ship takes a ticket: a sub-task id is refused naming its ticket, anything else gets the usage", async () => {
+  await assert.rejects(shipNow(teamContext(), "T-1.2"), new ForgeError("forge ship takes a ticket: forge ship T-1"));
+  await assert.rejects(shipNow(teamContext(), "login"), new ForgeError("Usage: forge ship <ticket> [--host <name>]"));
+});
+
+test("gh missing stops before any fetch", async () => {
+  const ctx = teamContext({ rules: [{ match: "gh --version", code: 127 }] });
+  await assert.rejects(shipNow(ctx, "T-1"), (e: unknown) => e instanceof ForgeError && /install the GitHub CLI/.test(e.message));
+  assert.deepEqual(ctx.calls, [["gh", "--version"]]);
+});
+
+test("a ticket still in qa, or with a sub-task not done, is refused before anything is signed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  for (const over of [{ status: "qa" }, { unfinished: ["T-1.2"] }]) {
+    const ctx = teamContext({ rules: [ticket(over)], answers: [1] });
+    await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && / its stack still moves, nothing shipped$/.test(e.message));
+    assert.ok(!ran(ctx, "cherry-pick") && !ran(ctx, "create") && !shippedSent(ctx), JSON.stringify(ctx.calls));
+  }
+  assert.equal(onGithub("agent/T-1.1"), null);
+});
+
+test("a first ship of a stack of two pushes A then B, opens B's PR against agent/A, links them, and marks the ticket shipped", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b1.txt", "b2.txt"]);
+  const ctx = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  assert.deepEqual(said(ctx), [
+    `agent/T-1.1: pushed, created PR ${url(1)}`,
+    `agent/T-1.2: pushed, created PR ${url(2)}`,
+    "The 2 pull requests are linked as a stack on GitHub.",
+    "T-1: shipped, in pr-review. 2 pull requests.",
+  ]);
+  assert.deepEqual(signQuestions(ctx), [`${SIGN(3)}> [yes | no]`]);
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.1", "HEAD:refs/heads/agent/T-1.2"]);
+  const gh = (ref: string) => git(layout.github, "rev-parse", ref);
+  assert.equal(gh("agent/T-1.1~1"), gh("main"));
+  assert.equal(gh("agent/T-1.2~2"), gh("agent/T-1.1"));
+  // The stack linked by its pull requests' URLs, never by branch names (the extension would push them).
+  assert.ok(ctx.calls.some((c) => c.join(" ") === `gh stack link --base main ${url(1)} ${url(2)}`), JSON.stringify(ctx.calls));
+  assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+  // The pull request of a branch with several commits is titled by its sub-task, and says its place.
+  const create = ctx.calls.find((c) => c.includes("create") && c.includes("agent/T-1.2"))!;
+  assert.equal(create[create.indexOf("--title") + 1], "The list");
+  assert.match(create[create.indexOf("--body") + 1], /\n\nTicket T-1, sub-task 2 of 2\.$/);
+});
+
+test("run again with nothing new, it signs nothing, opens nothing, and marks the ticket shipped again", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  assert.equal(await ship(teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] })), 0);
+  const ctx = teamContext({ rules: [ticket({ status: "pr-review" }), prs("agent/T-1.1", [url(1), "OPEN"]), prs("agent/T-1.2", [url(2), "OPEN"])] });
+  assert.equal(await ship(ctx), 0);
+  assert.ok(ctx.out_lines.includes("Nothing new to sign."), ctx.out_lines.join("\n"));
+  assert.deepEqual(signQuestions(ctx), []);
+  assert.ok(!ran(ctx, "cherry-pick") && !ran(ctx, "create") && pushes(ctx).length === 0, JSON.stringify(ctx.calls));
+  assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+});
+
+test("a forge team shipped that fails leaves exit 1, the pull requests printed and the command to run", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1)),
+    { match: "'forge-host' 'team' 'shipped' 'T-1'", code: 1, stderr: "T-1 is dev: only a reviewed ticket is shipped\n" }], answers: [1] });
+  assert.equal(await ship(ctx), 1);
+  assert.ok(ctx.out_lines.includes(`  T-1.1  ${url(1)}`), ctx.out_lines.join("\n"));
+  assert.ok(ctx.err_lines.some((l) => l.startsWith("T-1 was not marked shipped: T-1 is dev") && l.endsWith("Run forge ship T-1 again: it signs nothing new and marks it.")),
+    ctx.err_lines.join("\n"));
+});
+
+test("without the gh-stack extension, the ship goes on and says the pull requests are not linked", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const ctx = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2)),
+    { match: "gh stack --help", code: 1 }], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  assert.ok(ctx.out_lines.includes("the pull requests are not linked as a stack: the gh-stack extension is not installed (gh extension install github/gh-stack)"),
+    ctx.out_lines.join("\n"));
+  assert.ok(!ran(ctx, "link"));
+  assert.ok(shippedSent(ctx));
+});
+
+test("a sub-task's text holding an escape sequence reaches gh without it", async () => {
+  chain(["T-1.1", "a.txt", "b.txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "Paginate\u001b]0;pwned\u0007 the list")] }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  const create = ctx.calls.find((c) => c.includes("create"))!;
+  assert.ok(create.every((a) => !CONTROL.test(a.replace(/\n/g, ""))), JSON.stringify(create));
+  assert.equal(create[create.indexOf("--title") + 1], "Paginate]0;pwned the list");
+});
+
+test("a conflict in the second branch leaves the first one shipped, marks nothing and cleans up", async () => {
+  layout.commit(layout.container, "agent/T-1.1", "a1.txt");
+  git(layout.container, "push", "-q", "origin", "agent/T-1.1");
+  // A shipped by this clone: it records what it pushed (the lease of a rewrite).
+  git(layout.clone, "fetch", "-q", "origin");
+  git(layout.clone, "update-ref", "refs/forge/shipped/agent/T-1.1", git(layout.github, "rev-parse", "agent/T-1.1"));
+  // On GitHub, someone adds the b.txt that the agent's B adds as well.
+  pushElsewhere("agent/T-1.1", "b.txt", "outside\n");
+  layout.commit(layout.container, "agent/T-1.1", "a2.txt");
+  git(layout.container, "branch", "agent/T-1.2", "agent/T-1.1");
+  layout.commit(layout.container, "agent/T-1.2", "b.txt");
+  const ctx = teamContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1] });
+  const before = snapshot();
+  await assert.rejects(ship(ctx), (e: unknown) =>
+    e instanceof ForgeError && /^agent\/T-1\.2: replaying [0-9a-f]{7,} add b\.txt onto origin\/agent\/T-1\.1 stopped/.test(e.message));
+  assert.deepEqual(said(ctx), [`agent/T-1.1: pushed, existing PR ${url(1)}`]);
+  assert.equal(git(layout.github, "log", "-1", "--format=%s", "agent/T-1.1"), "add a2.txt");
+  assert.equal(onGithub("agent/T-1.2"), null);
+  assert.ok(!shippedSent(ctx));
+  assert.deepEqual(snapshot(), before);
+});
+
+test("a stack whose bottom pull request is merged ships only the branch above, onto that pull request's base", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  squashMerged("T-1.1");
+  const ctx = teamContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "MERGED"]), creates("main", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  assert.deepEqual(said(ctx).slice(0, 2), ["agent/T-1.1: merged, skipped", `agent/T-1.2: pushed, created PR ${url(2)}`]);
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.2"]);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-1.2~1"), git(layout.github, "rev-parse", "main"));
+  // The merged one's pull request is in the ticket's links all the same; one open: no stack to link.
+  assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+  assert.ok(!ran(ctx, "link"));
+});
+
+test("ship lists every commit it will sign, oldest first, and signs only after a yes", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b1.txt", "b2.txt"]);
+  const ctx = teamContext({ rules: [ticket()], answers: [2] });
+  await assert.rejects(ship(ctx), new ForgeError("nothing shipped: signing was not confirmed"));
+  assert.deepEqual(listed(ctx), ["agent/T-1.1:", line("agent/T-1.1"), "agent/T-1.2:", line("agent/T-1.2~1"), line("agent/T-1.2")]);
+  assert.deepEqual(signQuestions(ctx), [`${SIGN(3)}> [yes | no]`]);
+  assert.equal(onGithub("agent/T-1.1"), null);
+});
+
+test("a commit subject cannot hide a commit in the signing list: no control character reaches it", async () => {
+  git(layout.container, "checkout", "-q", "-b", "agent/T-1.1", "main");
+  fs.writeFileSync(path.join(layout.container, "evil.txt"), "evil\n");
+  git(layout.container, "add", "evil.txt");
+  git(layout.container, "commit", "-q", "-m", "evil");
+  fs.writeFileSync(path.join(layout.container, "ok.txt"), "ok\n");
+  git(layout.container, "add", "ok.txt");
+  // Cursor up, erase the line, back to its start: on a terminal, "evil" would vanish.
+  git(layout.container, "commit", "-q", "-m", "\x1b[1A\x1b[2K\radd ok.txt");
+  git(layout.container, "checkout", "-q", "main");
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] })], answers: [2] });
+  await assert.rejects(ship(ctx), new ForgeError("nothing shipped: signing was not confirmed"));
+  const h = (ref: string) => git(layout.container, "rev-parse", "--short", ref);
+  assert.deepEqual(listed(ctx), ["agent/T-1.1:", `  ${h("agent/T-1.1~1")} evil`, `  ${h("agent/T-1.1")} [1A[2Kadd ok.txt`]);
+  assert.ok(ctx.out_lines.every((l) => !CONTROL.test(l)), JSON.stringify(ctx.out_lines));
+  assert.deepEqual(signQuestions(ctx), [`${SIGN(2)}> [yes | no]`]);
+});
+
+test("a rewrite without a lease shows the commits of GitHub it would replace, and asks first", async () => {
+  chain(["T-1.1", "a.txt"]);
+  // GitHub's agent/T-1.1 holds a commit this clone never pushed (another laptop shipped it).
+  git(layout.container, "checkout", "-q", "-b", "elsewhere", "main");
+  layout.commit(layout.container, "elsewhere", "z.txt");
+  git(layout.container, "push", "-q", layout.github, "elsewhere:refs/heads/agent/T-1.1");
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [2] });
+  const before = onGithub("agent/T-1.1");
+  await assert.rejects(ship(ctx), new ForgeError("nothing shipped: GitHub's agent/T-1.1 was not replaced"));
+  assert.ok(ctx.out_lines.includes("GitHub's agent/T-1.1 has commits this ship would replace:"), ctx.out_lines.join("\n"));
+  assert.ok(ctx.out_lines.some((l) => / add z\.txt$/.test(l)), ctx.out_lines.join("\n"));
+  assert.equal(onGithub("agent/T-1.1"), before);
+  // Yes: replaced, under the lease of what GitHub had.
+  const yes = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1, 1] });
+  assert.equal(await shipNow(yes), 0);
+  assert.equal(git(layout.github, "log", "-1", "--format=%s", "agent/T-1.1"), "add a.txt");
+});
+
+test("with a specDir, the ship adds one signed commit of the spec on top of the stack, counted and named in the question", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], specDir: "docs/specs", spec: "# Spec\n", answers: "Exit 3.\n" }),
+    creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  assert.ok(ctx.out_lines.includes("  the spec, as docs/specs/T-1.md"), ctx.out_lines.join("\n"));
+  assert.deepEqual(signQuestions(ctx), [`${SIGN(2)}> [yes | no]`]);
+  assert.equal(git(layout.github, "show", "agent/T-1.1:docs/specs/T-1.md"), "# Spec\n\n## Answers\n\nExit 3.");
+});
+
+// Two ways a hook can run code from the agent's tree: a relative core.hooksPath
+// (husky v9, .githooks), and the developer's own hook running a script of the
+// checked-out tree (lefthook, pre-commit). The marker is written outside the repository.
+const HOOKS = ["post-checkout", "prepare-commit-msg", "post-commit", "pre-push", "reference-transaction", "post-index-change"];
+
+// Ships T-1 twice: the second ship starts its worktree on GitHub's agent/T-1.1,
+// which holds the agent's tooling commit.
+async function shipTwice() {
+  layout.commit(layout.container, "agent/T-1.1", "a.txt");
+  const one = ticket({ subtasks: [sub(1, "The API")] });
+  assert.equal(await ship(teamContext({ rules: [one, creates("main", "agent/T-1.1", url(1))], answers: [1] })), 0);
+  layout.commit(layout.container, "agent/T-1.1", "b.txt");
+  assert.equal(await ship(teamContext({ rules: [one, prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1] })), 0);
+  assert.equal(git(layout.github, "rev-list", "--count", "main..agent/T-1.1"), "3");
+}
+
+test("no hook from the agent's tree runs on the laptop during ship", async () => {
+  const marker = path.join(layout.root, "hook-ran");
+  git(layout.clone, "config", "core.hooksPath", ".githooks");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-1.1", "main");
+  fs.mkdirSync(path.join(layout.container, ".githooks"));
+  for (const h of HOOKS) fs.writeFileSync(path.join(layout.container, ".githooks", h), hookScript(marker), { mode: 0o755 });
+  git(layout.container, "add", ".githooks");
+  git(layout.container, "commit", "-q", "-m", "tooling");
+  git(layout.container, "checkout", "-q", "main");
+  await shipTwice();
+  assert.equal(fs.existsSync(marker), false, "a hook from the agent's tree ran");
+});
+
+test("no script of the agent's tree runs through the clone's own hooks during ship", async () => {
+  const marker = path.join(layout.root, "hook-ran");
+  for (const h of HOOKS) {
+    fs.writeFileSync(path.join(layout.clone, ".git", "hooks", h), "#!/bin/sh\n[ -x ./tree-hook.sh ] && ./tree-hook.sh\nexit 0\n", { mode: 0o755 });
+  }
+  git(layout.container, "checkout", "-q", "-b", "agent/T-1.1", "main");
+  fs.writeFileSync(path.join(layout.container, "tree-hook.sh"), hookScript(marker), { mode: 0o755 });
+  git(layout.container, "add", "tree-hook.sh");
+  git(layout.container, "commit", "-q", "-m", "tooling");
+  git(layout.container, "checkout", "-q", "main");
+  await shipTwice();
+  assert.equal(fs.existsSync(marker), false, "a script from the agent's tree ran");
+});
+
+// The agent tags its first commit with each name, which shadows in git's
+// short-name lookup a ref that ship reads; ship must still replay both commits.
+for (const names of [["origin/main"], ["origin/agent/T-1.1", `${C}/agent/T-1.1`, "main"]]) {
+  test(`tags the agent creates in the container cannot change what ship signs and pushes: ${names.join(", ")}`, async () => {
+    git(layout.container, "config", "user.email", "agent@example.org");
+    const hidden = layout.commit(layout.container, "agent/T-1.1", "hidden.txt");
+    layout.commit(layout.container, "agent/T-1.1", "visible.txt");
+    for (const name of names) git(layout.container, "tag", name, hidden);
+    const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+    assert.equal(await ship(ctx), 0);
+    assert.deepEqual(git(layout.github, "log", "--format=%ce", "main..agent/T-1.1").split("\n"), ["test@example.com", "test@example.com"]);
+    assert.notEqual(git(layout.github, "rev-parse", "agent/T-1.1~1"), hidden);
+    assert.equal(git(layout.clone, "tag", "-l"), "");
+  });
+}
+
+// La borne de la boucle QA/correctifs : un ticket retenu après deux QA en
+// échec n'est livré que si l'humain le valide, par une question.
+test("a ticket whose last QA is ko ships only after the human validates it", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const held = ticket({ subtasks: [sub(1, "The API")], lastQa: "ko" });
+  const no = teamContext({ rules: [held], answers: [2] });
+  await assert.rejects(ship(no), new ForgeError("nothing shipped: T-1's last QA is ko, and shipping it was not confirmed"));
+  assert.ok(no.err_lines.some((l) => l.startsWith("T-1's last QA is ko (its defects are in the ticket): ship it anyway?")), no.err_lines.join("\n"));
+  assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
+  const yes = teamContext({ rules: [held, creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  assert.equal(await shipNow(yes), 0);
+  assert.ok(shippedSent(yes));
+});
+
+// Première installation, plan 1, tâche 5 : forge ship travaille dans le clone configuré, d'où qu'il soit lancé.
+test("forge ship T-1 run from the home directory ships from the configured clone, and says which", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  await fetched();
+  const h = loadHosts()[0]!;
+  saveHost({ ...h, clones: { web: layout.clone } });
+  const ctx = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), 0);
+  assert.ok(ctx.err_lines.includes(`working in ${layout.clone}`), ctx.err_lines.join("\n"));
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.1", "HEAD:refs/heads/agent/T-1.2"]);
+});
+
+test("forge ship with a configured path that is now a clone of another repository pushes nothing", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  await fetched();
+  const other = path.join(tmp, "other");
+  fs.mkdirSync(other);
+  git(other, "init", "-q");
+  git(other, "remote", "add", "origin", "git@github.com:acme/api.git");
+  saveHost({ ...loadHosts()[0]!, clones: { web: other } });
+  const ctx = teamContext({ rules: [ticket()], answers: [1] });
+  await assert.rejects(cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), { message: `${other} is no longer a clone of acme/widgets: run this from a clone of it, or set its path with forge project --host forge-local` });
+  assert.deepEqual(pushes(ctx), []);
+});
+

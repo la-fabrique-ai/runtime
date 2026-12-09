@@ -26,7 +26,7 @@ For example:
   orchestrator's user, or a ticket marked shipped or merged by the Pilot;
 - a forced push that overwrites a commit someone else pushed, or touches a
   branch outside the ticket being shipped;
-- weaknesses in the host playbook (`ansible/`).
+- weaknesses in the host playbook (`host/ansible/`).
 
 See the "Security model" section of [docs/executors.md](docs/executors.md#security-model) for what the
 design is meant to guarantee.
@@ -158,7 +158,7 @@ What the shipping of a ticket is meant to guarantee:
 
 - Vulnerabilities in Incus, Claude Code, herdr, Docker or Ubuntu themselves:
   report them upstream.
-- `container/pre-bash.sh` is a guardrail against an agent's mistakes, for the
+- `containers/common/pre-bash.sh` is a guardrail against an agent's mistakes, for the
   sessions of the development machine only (this repository's
   `.claude/settings.json`); containers do not run it. It is not a security
   boundary, so getting past it alone is not a vulnerability.

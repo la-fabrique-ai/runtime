@@ -103,7 +103,7 @@ La documentation détaillée est en anglais.
 | [Reading tickets from your machine](docs/reading.md) | Le protocole (`forge rpc`) et la sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
 | [The console](docs/console.md) | Installer l'écran Herdr App et suivre un ticket de la demande à la livraison |
 | [Ticket connectors](docs/connector.md) | Brancher un autre gestionnaire de tickets |
-| [ansible/README.md](ansible/README.md) | Provisionner un hôte à la main |
+| [host/ansible/README.md](host/ansible/README.md) | Provisionner un hôte à la main |
 
 ## Sécurité
 
@@ -118,12 +118,12 @@ détection de secrets avec `pnpm run hooks:install`.
 
 ```bash
 pnpm test && pnpm run check                     # tests unitaires, de contrat et bash, puis les types
-pnpm run test:ansible && ansible-lint ansible/  # le playbook
+pnpm run test:ansible && ansible-lint host/ansible/  # le playbook
 FORGE_INTEGRATION=1 pnpm run test:integration   # contre un vrai Incus jetable
 ```
 
-`ansible/tests/vm-test.sh` provisionne une machine neuve et la vérifie (voir
-[ansible/README.md](ansible/README.md)). Un agent peut aussi développer Runtime
+`host/ansible/tests/vm-test.sh` provisionne une machine neuve et la vérifie (voir
+[host/ansible/README.md](host/ansible/README.md)). Un agent peut aussi développer Runtime
 sur sa propre VM, comme [contributeur](docs/contributor-model.md). Les
 conceptions et les plans sont dans `docs/superpowers/`.
 

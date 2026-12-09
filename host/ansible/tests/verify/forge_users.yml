@@ -1,0 +1,171 @@
+---
+# Checks as the forge user go through non-interactive SSH, the way herdr and
+# forge reach the host.
+- name: Read the forge user's groups
+  ansible.builtin.command:
+    cmd: "{{ verify_ssh_forge }} id -nG"
+  delegate_to: localhost
+  become: false
+  register: verify_forge_groups
+  changed_when: false
+
+- name: Check the forge user has no sudo
+  ansible.builtin.command:
+    cmd: "{{ verify_ssh_forge }} sudo -n true"
+  delegate_to: localhost
+  become: false
+  register: verify_forge_sudo
+  changed_when: false
+  failed_when: verify_forge_sudo.rc == 0
+
+- name: Read the forge user's tools and PATH
+  ansible.builtin.command:
+    cmd: "{{ verify_ssh_forge }} '{{ item }}'"
+  delegate_to: localhost
+  become: false
+  loop:
+    - node --version
+    - claude --version
+    - ansible-doc -t connection community.general.incus
+    - forge --help
+    - incus info
+    - printenv PATH
+  register: verify_forge_tools
+  changed_when: false
+
+- name: Check agent forwarding reaches the forge user
+  ansible.builtin.command:
+    cmd: >-
+      {{ verify_ssh }} -A -i {{ verify_work }}/forge
+      {{ forge_users[0].name }}@{{ ansible_host }} ssh-add -l
+  delegate_to: localhost
+  become: false
+  register: verify_forge_agent
+  changed_when: false
+
+# A read-only git query: the git module only clones and updates.
+- name: Read the controller's HEAD  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: git -C "{{ playbook_dir | dirname | dirname }}" rev-parse HEAD
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: verify_head
+  changed_when: false
+
+- name: Read the deployed release's commit
+  ansible.builtin.slurp:
+    src: /opt/agent-forge/current/COMMIT
+  register: verify_commit
+
+- name: Read the entry points, forge-host and forge
+  ansible.builtin.stat:
+    path: "/usr/local/bin/{{ item }}"
+  register: verify_forge_link
+  loop: [forge-host, forge]
+
+# The link alone proves nothing: it is created even when its target is
+# missing (a stale entry point once left a dangling /usr/local/bin/forge).
+- name: Follow the entry points to their target
+  ansible.builtin.stat:
+    path: "/usr/local/bin/{{ item }}"
+    follow: true
+  register: verify_forge_target
+  loop: [forge-host, forge]
+
+# An older release's entry path (forge_users_legacy_entrypoints): a unit outside forge update's tag may
+# still call it, and it must run the host program (plan des sous-projets, tâche 3a.8).
+- name: Read the legacy entry points of the release
+  ansible.builtin.stat:
+    path: "/opt/agent-forge/current/{{ item }}"
+  register: verify_forge_legacy
+  loop: [cli/forge, cli/forge-host]
+
+# The projects of the release (plan des sous-projets, étape 5): those the host receives, never workstation/.
+# forge_users_projects as the run set it: the role's default, or contributor.yml's for the dev VM.
+- name: Read the release's projects
+  ansible.builtin.stat:
+    path: "/opt/agent-forge/current/{{ item }}"
+  register: verify_projects
+  loop: [host, containers, shared, contributor, workstation]
+
+- name: Check the forge user's account, tools and forge release
+  ansible.builtin.assert:
+    that:
+      - "'incus-admin' in verify_forge_groups.stdout.split()"
+      - "'sudo' not in verify_forge_groups.stdout.split()"
+      - verify_forge_tools.results[0].stdout is match('v24\\.')
+      - "('/home/' ~ forge_users[0].name ~ '/.local/bin') in verify_forge_tools.results[5].stdout.split(':')"
+      - "'vm-test-forge' in verify_forge_agent.stdout"
+      - (verify_commit.content | b64decode | trim) == verify_head.stdout
+      # Both names lead to the host's program (host/forge-host), a link to the launcher of the release.
+      - verify_forge_link.results | map(attribute='stat.islnk') | list == [true, true]
+      - verify_forge_link.results | map(attribute='stat.lnk_target') | list == ['/opt/agent-forge/current/host/forge-host'] * 2
+      - >-
+        verify_forge_link.results | map(attribute='stat.lnk_source')
+        | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/shared/launcher.sh$') | list | length == 2
+      - verify_forge_target.results | map(attribute='stat.exists') | list == [true, true]
+      - verify_forge_target.results | map(attribute='stat.executable') | list == [true, true]
+      - verify_forge_legacy.results | map(attribute='stat.islnk') | list == [true, true]
+      - verify_forge_legacy.results | map(attribute='stat.lnk_target') | list == ['../host/forge-host'] * 2
+      - >-
+        verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list
+        == ['host', 'containers', 'shared', 'contributor'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
+    # What the checks read, when one fails: the legacy entries' targets, the release's projects, the links'.
+    fail_msg: >-
+      {{ {'legacy': verify_forge_legacy.results | map(attribute='stat') | map(attribute='lnk_target', default=None) | list,
+          'projects': verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list,
+          'links': verify_forge_link.results | map(attribute='stat.lnk_target', default=None) | list} | to_json }}
+
+- name: Run the container smoke test as the forge user
+  ansible.builtin.shell:
+    cmd: "{{ verify_ssh_forge }} 'bash -s' < {{ playbook_dir }}/files/incus-smoke.sh"
+  delegate_to: localhost
+  become: false
+  register: verify_smoke
+  changed_when: false
+  failed_when: "'incus-smoke: OK' not in verify_smoke.stdout"
+
+# GitHub's host keys: every key type GitHub publishes is in the forge user's
+# known_hosts, and no other github.com entry is left. ssh-keygen -F finds an
+# entry whether or not it is hashed.
+- name: Fetch GitHub's SSH host keys
+  ansible.builtin.uri:
+    url: https://api.github.com/meta
+    return_content: true
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: verify_github_meta
+
+- name: Look up github.com in the forge user's known_hosts
+  ansible.builtin.command:
+    cmd: "{{ verify_ssh_forge }} 'ssh-keygen -F github.com -f ~/.ssh/known_hosts'"
+  delegate_to: localhost
+  become: false
+  register: verify_github_known
+  changed_when: false
+
+- name: Check the forge user trusts exactly GitHub's published host keys
+  ansible.builtin.assert:
+    that:
+      - verify_github_meta.json.ssh_keys | length > 0
+      - >-
+        verify_github_known.stdout_lines
+        | reject('match', '^#') | map('regex_replace', '^\S+ ', '')
+        | sort == verify_github_meta.json.ssh_keys | sort
+
+# The API between containers is a user service: it runs without a login
+# session (lingering) and after a reboot. It may still be starting just after a
+# boot.
+- name: Read the forge-api service's state
+  ansible.builtin.command:
+    cmd: "{{ verify_ssh_forge }} 'systemctl --user is-active forge-api.service'"
+  delegate_to: localhost
+  become: false
+  register: verify_forge_api
+  changed_when: false
+  until: verify_forge_api.stdout == 'active'
+  retries: 10
+  delay: 3
+  failed_when: verify_forge_api.stdout != 'active'

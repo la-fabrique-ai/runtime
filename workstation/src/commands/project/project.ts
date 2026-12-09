@@ -1,0 +1,576 @@
+// `forge project`, sur la machine de l'humain (spec first-install, §6.3, étape
+// 5, décision 57) : un guide qui déclare le projet du forge, ou le change. La
+// config du projet reste celle de l'hôte, écrite par forge team project-write
+// qui la valide entière ; ce qui est de cette machine (le clone de travail de
+// chaque dépôt, le dossier des briefs) va dans hosts.json. Le guide ne crée
+// aucun dépôt et ne pousse rien (décision 63) : il dit ce qui manque, montre les
+// commandes, attend, regarde de nouveau.
+import { existsSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
+import { SIZE } from "../../../../shared/src/config/config-fields.ts";
+import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import { cloneDir } from "../../../../shared/src/config/project-config.ts";
+import { EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
+import { isGitRef } from "../../../../shared/src/ticket/model.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { openClone } from "../../services/git/clone.ts";
+import { setClone } from "../../services/git/clones.ts";
+import { readTickets } from "../../services/host/reading.ts";
+import { HostUnreachable } from "../../services/host/remote.ts";
+import { hostLine } from "../../services/host/host-line.ts";
+import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
+import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
+
+export type ProjectOptions = {
+  host?: string; json?: boolean; cwd?: string; tty?: boolean;
+  // La taille déjà choisie par forge init : ni menu, seulement la confirmation.
+  size?: SizeLine;
+};
+
+type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
+type Project = { repositories: Record<string, Repo>; executors: { count: number; memory: string | null }; control: { memory: string | null } };
+type Read = {
+  project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number }; bases: Record<string, string | null>;
+  read: Record<string, boolean>; publicKeys: Record<string, string>;
+  studio: StudioLink | null;
+};
+// La moitié publique d'une clé ed25519, telle que ssh-keygen l'écrit.
+const PUBLIC_KEY = /^ssh-ed25519 [A-Za-z0-9+/=]+ [\x21-\x7e]+$/;
+
+const yes = async (ctx: Context, q: string) => (await ctx.prompt.pick(q, ["yes", "no"])) === 1;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const nonNegative = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+// ---------------------------------------------------------------- l'hôte
+
+// Tout nom lu chez l'hôte est vérifié avant d'être montré, écrit ou utilisé.
+function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
+  const bad = () => new ForgeError(`${host.name} described something that is not a forge project`);
+  const size = (x: unknown) => x === null || (typeof x === "string" && SIZE.test(x));
+  const branch = (x: unknown) => x === null || (typeof x === "string" && isGitRef(x));
+  if (!isObj(v.host) || !nonNegative(v.host.memoryBytes) || !nonNegative(v.host.cpus) || !nonNegative(v.host.reserveBytes)) throw bad();
+  if (!Array.isArray(v.kept) || !v.kept.every((k) => typeof k === "string")) throw bad();
+  if (!isObj(v.bases) || !Object.entries(v.bases).every(([k, b]) => REPO_NAME.test(k) && branch(b))) throw bad();
+  if (!isObj(v.read) || !Object.entries(v.read).every(([k, b]) => REPO_NAME.test(k) && typeof b === "boolean")) throw bad();
+  if (!isObj(v.publicKeys) || !Object.entries(v.publicKeys).every(([k, b]) => REPO_NAME.test(k) && typeof b === "string" && PUBLIC_KEY.test(b))) throw bad();
+  let project: Project | null = null;
+  if (v.project !== null) {
+    const p = v.project;
+    if (!isObj(p) || !isObj(p.repositories) || !isObj(p.executors) || !isObj(p.control)) throw bad();
+    const repositories: Record<string, Repo> = {};
+    for (const [name, r] of Object.entries(p.repositories)) {
+      if (!REPO_NAME.test(name) || !isObj(r) || typeof r.repo !== "string" || typeof r.deployKey !== "boolean" || !branch(r.base)) throw bad();
+      try { validateRepo(r.repo); } catch { throw bad(); }
+      repositories[name] = { repo: r.repo, deployKey: r.deployKey, base: r.base as string | null };
+    }
+    const count = p.executors.count;
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || !size(p.executors.memory) || !size(p.control.memory)) throw bad();
+    project = {
+      repositories,
+      executors: { count, memory: p.executors.memory as string | null },
+      control: { memory: p.control.memory as string | null },
+    };
+  }
+  const studio = project === null ? null : linkOf(host, v).studio;
+  return {
+    project, studio, kept: (v.kept as string[]).map((k) => printable(k)),
+    host: v.host as Read["host"], bases: v.bases as Record<string, string | null>,
+    read: v.read as Record<string, boolean>, publicKeys: v.publicKeys as Record<string, string>,
+  };
+}
+
+type Check = { readable: boolean; base: string | null; error: string | null };
+
+// La lecture de forge team repo-check, pour plusieurs dépôts en un appel : une
+// seule connexion à l'hôte, transmise quand l'hôte les lit avec l'agent (aucune
+// clé de déploiement). Seuls les noms demandés sont lus de la réponse.
+async function repoChecks(ctx: Context, host: LaptopHost, names: string[], deployKey: boolean): Promise<Record<string, Check>> {
+  if (names.length === 0) return {};
+  const { value: v } = await hostLine(ctx, host, ["repo-check", ...names], undefined, !deployKey && host.kind !== "cloud");
+  const bad = () => new ForgeError(`${host.name} answered something that is not forge team repo-check's line`);
+  if (!isObj(v.repositories)) throw bad();
+  const out: Record<string, Check> = {};
+  for (const name of names) {
+    const c = v.repositories[name];
+    if (!isObj(c) || typeof c.readable !== "boolean" || !(c.base === null || (typeof c.base === "string" && isGitRef(c.base))) ||
+      !(c.error === null || typeof c.error === "string")) throw bad();
+    out[name] = { readable: c.readable, base: c.base as string | null, error: c.error === null ? null : printableText(c.error as string) };
+  }
+  return out;
+}
+const repoCheck = async (ctx: Context, host: LaptopHost, name: string, deployKey: boolean): Promise<Check> =>
+  (await repoChecks(ctx, host, [name], deployKey))[name];
+
+// ---------------------------------------------------------------- les questions
+
+// Une réponse tapée, la valeur offerte quand elle est vide.
+async function askOr(ctx: Context, label: string, offered: string | null): Promise<string | null> {
+  const a = await ctx.prompt.ask(offered === null ? label : `${label} [${offered}]`);
+  return a ?? offered;
+}
+
+// Le nom court d'un dépôt, tiré du sien : web pour o/Web, api-2 pour o/api_2.
+export function shortName(ownerRepo: string): string {
+  const base = (ownerRepo.split("/")[1] ?? "").toLowerCase().replace(/\.git$/, "");
+  const name = base.replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "");
+  return REPO_NAME.test(name) ? name : "";
+}
+
+const githubUrl = (ownerRepo: string) => `git@github.com:${ownerRepo}.git`;
+
+// Le dépôt existe-t-il, a-t-il un commit ? gh seulement quand il est connecté
+// (ni clé SSH, ni connexion de plus : son jeton). null : rien à dire.
+async function ghState(ctx: Context, ownerRepo: string): Promise<"missing" | "empty" | null> {
+  if ((await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"])).code !== 0) return null;
+  const r = await ctx.exec(["gh", "repo", "view", ownerRepo, "--json", "isEmpty"]);
+  if (r.code !== 0) return "missing";
+  try { return (JSON.parse(r.stdout) as { isEmpty?: unknown }).isEmpty === true ? "empty" : null; } catch { return null; }
+}
+
+function sayMissing(ctx: Context, ownerRepo: string, state: "missing" | "empty"): void {
+  if (state === "missing") {
+    ctx.err(`${ownerRepo} does not exist on GitHub, or your account cannot see it. Create it (on github.com, or gh repo create ${ownerRepo} --private), push a first commit, then check again.`);
+  } else {
+    ctx.err(`${ownerRepo} has no commit yet: push a first commit to it, for example from a clone of it:`);
+  }
+  ctx.err("  git commit --allow-empty -m \"First commit\"");
+  ctx.err("  git push origin HEAD");
+}
+
+// The clone a path is in, for this repository; null otherwise.
+async function cloneOf(ctx: Context, path: string, ownerRepo: string): Promise<string | null> {
+  try {
+    const c = await openClone(ctx, path);
+    return c.ownerRepo.toLowerCase() === ownerRepo.toLowerCase() ? c.root : null;
+  } catch (e) {
+    if (e instanceof ForgeError) return null;
+    throw e;
+  }
+}
+
+// Le clone de travail d'un dépôt : celui du dossier courant, un chemin, ou un
+// git clone après un oui (une connexion vers GitHub, sa touche de clé).
+async function askClone(ctx: Context, name: string, ownerRepo: string, cwd: string): Promise<string | null> {
+  const here = await cloneOf(ctx, cwd, ownerRepo);
+  for (;;) {
+    const items = [...(here ? [`${here} (this clone)`] : []), "the path of a clone", "clone it into a folder"];
+    const i = await ctx.prompt.pick(`Working clone of ${name}`, items);
+    if (i === null) return null;
+    const choice = here ? i : i + 1;
+    if (choice === 1) return here;
+    if (choice === 2) {
+      const path = await ctx.prompt.ask(`Path of a clone of ${ownerRepo}`);
+      if (path === null) continue;
+      const root = await cloneOf(ctx, resolve(cwd, path), ownerRepo);
+      if (root === null) { ctx.err(`${printable(path)} is not a clone of ${ownerRepo}.`); continue; }
+      return root;
+    }
+    // À côté du clone où l'on est, jamais dedans (recette #236).
+    const top = await ctx.exec(["git", "rev-parse", "--show-toplevel"], { cwd });
+    const parent = top.code === 0 && top.stdout.trim() !== "" ? dirname(top.stdout.trim()) : cwd;
+    const into = await askOr(ctx, `Clone ${ownerRepo} into`, join(parent, name));
+    if (into === null) continue;
+    const target = resolve(cwd, into);
+    if (existsSync(target)) { ctx.err(`${target} already exists.`); continue; }
+    const command = ["git", "clone", githubUrl(ownerRepo), target];
+    if (!(await yes(ctx, `Run: ${command.join(" ")}?`))) continue;
+    const code = await ctx.attach(command);
+    if (code !== 0) { ctx.err(`git clone failed (exit code ${code}).`); continue; }
+    return target;
+  }
+}
+
+type Declared = { name: string; repo: Repo; clone: string };
+
+// Un dépôt de plus : son nom GitHub, son nom court, son état, son clone, son
+// rafraîchissement. null : aucun (passé, ou plus de réponse).
+async function askRepository(ctx: Context, cwd: string, taken: Set<string>, offered: string | null): Promise<Declared | "stop" | null> {
+  let ownerRepo: string;
+  for (;;) {
+    const a = await askOr(ctx, "GitHub repository (owner/repo)", offered);
+    if (a === null) return null;
+    try { validateRepo(a); ownerRepo = a; break; } catch { ctx.err(`${printable(a)} is not owner/repo.`); offered = null; }
+  }
+  let name: string;
+  for (;;) {
+    const a = await askOr(ctx, "Short name", shortName(ownerRepo) || null);
+    if (a === null) return null;
+    if (!REPO_NAME.test(a)) { ctx.err(`${printable(a)} is not a short name (lower-case words and dashes, such as web or api-2).`); continue; }
+    if (taken.has(a)) { ctx.err(`${a} is already a repository of the project.`); continue; }
+    name = a;
+    break;
+  }
+  for (;;) {
+    const state = await ghState(ctx, ownerRepo);
+    if (state === null) break;
+    sayMissing(ctx, ownerRepo, state);
+    const i = await ctx.prompt.pick("Done?", ["check again", "skip this repository", "stop"]);
+    if (i === 1) continue;
+    return i === 2 ? null : "stop";
+  }
+  const clone = await askClone(ctx, name, ownerRepo, cwd);
+  if (clone === null) return null;
+  const how = await ctx.prompt.pick(`How does the host refresh ${name}?`, [
+    "from this machine (forge sync, through your SSH agent)",
+    "a deploy key the host uses by itself (read-only, created on the host)",
+  ]);
+  if (how === null) return null;
+  return { name, clone, repo: { repo: ownerRepo, deployKey: how === 2 ? "create" : false, base: null } };
+}
+
+const sizeLabel = (l: SizeLine) =>
+  `${l.executors} executor${l.executors > 1 ? "s" : ""} of ${gib(l.executorBytes)}, the control container ${gib(l.controlBytes)}` +
+  (l.vmBytes === null ? "" : `: a VM of ${gib(l.vmBytes)}, ${l.vmCpus} CPUs`);
+
+// La taille : une ligne du menu, puis la taille de chaque exécuteur confirmée.
+// Une taille déjà choisie (par forge init) est prise telle quelle. `grow` :
+// ajouté à un refus, quand la machine peut grandir (une VM de cette machine).
+export async function askSize(ctx: Context, machine: Machine, reserve: number, chosen?: SizeLine, grow?: string): Promise<SizeLine | null> {
+  if (chosen !== undefined) return chosen;
+  const refuse = (text: string) => ctx.err(grow === undefined ? text : `${text}\n${grow}`);
+  let line: SizeLine;
+  {
+    const lines = sizeLines(machine, reserve);
+    if (lines.length === 0) {
+      refuse(`This machine cannot hold one executor at ${gib(EXECUTOR_MIN)}: it has ${gib(machine.memoryBytes)}, ` +
+        `${gib(reserve)} of it for the system.`);
+      return null;
+    }
+    const i = await ctx.prompt.pick("Size", [...lines.map(sizeLabel), "another number of executors"]);
+    if (i === null) return null;
+    if (i <= lines.length) line = lines[i - 1];
+    else {
+      for (;;) {
+        const n = await ctx.prompt.ask("Number of executors");
+        if (n === null) return null;
+        try { line = lineFor(machine, reserve, lines[0].executorBytes, Number(n)); break; } catch (e) {
+          if (!(e instanceof ForgeError)) throw e;
+          // Plus petits, ils tiennent peut-être : la taille qui les tient est proposée (recette #236).
+          const fit = fitFor(machine, reserve, Number(n));
+          if (fit !== null) {
+            ctx.err(`${e.message} At ${gib(fit.executorBytes)} each, they fit.`);
+            line = fit;
+            break;
+          }
+          refuse(e.message);
+        }
+      }
+    }
+  }
+  ctx.err(`A small project runs in less than ${gib(line.executorBytes)}; an executor too small for its project has its work killed mid-mission.`);
+  for (;;) {
+    const keep = await ctx.prompt.pick(`Each executor gets ${gib(line.executorBytes)}. Keep it?`, ["yes", "another size"]);
+    if (keep === null) return null;
+    if (keep === 1) return line;
+    for (;;) {
+      const g = await ctx.prompt.ask(`Memory per executor, in GiB (at least ${gib(EXECUTOR_MIN)})`);
+      if (g === null) break;
+      // Une taille tapée et acceptée est la réponse : rien à confirmer de plus.
+      try { return lineFor(machine, reserve, Number(g) * GIB, line.executors); } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        refuse(e.message);
+      }
+    }
+  }
+}
+
+const memoryOf = (bytes: number) => `${bytes / GIB}GiB`;
+
+// Le dossier des briefs : dans un clone, à part, ou plus tard.
+async function askBriefs(ctx: Context, clone: string | null, cwd: string): Promise<{ folder: string; set: string } | null> {
+  const items = [...(clone ? [`a folder of ${clone} (docs/briefs)`] : []), "a folder of its own", "later"];
+  const i = await ctx.prompt.pick("Where do the briefs live?", items);
+  if (i === null) return null;
+  const choice = clone ? i : i + 1;
+  if (choice === 3) return null;
+  let folder: string;
+  if (choice === 1) {
+    const rel = await askOr(ctx, `Folder in ${clone}`, "docs/briefs");
+    if (rel === null) return null;
+    folder = resolve(clone!, rel);
+  } else {
+    const path = await ctx.prompt.ask("Folder of the briefs");
+    if (path === null) return null;
+    folder = isAbsolute(path) ? path : resolve(cwd, path);
+  }
+  for (;;) {
+    const derived = basename(folder).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const set = await askOr(ctx, "Brief set name", isSetName(derived) ? derived : null);
+    if (set === null) return null;
+    if (isSetName(set)) return { folder, set };
+    ctx.err(`${printable(set)} is not a brief set name (lower-case words and dashes, such as product).`);
+  }
+}
+
+// ---------------------------------------------------------------- l'écriture
+
+function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<string, string>, briefs: LaptopHost["briefs"], read: Read): void {
+  ctx.out(`Project on ${host.name}:`);
+  for (const [name, r] of Object.entries(p.repositories)) {
+    const how = r.deployKey === false ? "refreshed from this machine"
+      : r.deployKey === "create" ? `a deploy key, created on ${host.name} by: ssh-keygen -t ed25519 -N "" -C forge-deploy-${name} -f <forge's configuration folder>/deploy-keys/${name}`
+      : "a deploy key";
+    const base = r.base ?? read.bases[name] ?? null;
+    ctx.out(`  ${name}: ${r.repo}, ${how}${base ? `, base ${base}` : ""}${clones[name] ? `, clone ${clones[name]}` : ", no clone on this machine"}`);
+  }
+  ctx.out(`  ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""} of ${p.executors.memory ?? "the profile's limit"}, ` +
+    `the control container ${p.control.memory ?? "the profile's limit"}`);
+  ctx.out(`  briefs: ${briefs ? `${briefs.folder}, as ${briefs.set}` : "no folder yet"}`);
+  if (read.studio !== null) ctx.out(`  Studio: the tasks of ${read.studio.epic}, ${read.studio.origin}, into ${read.studio.repository}`);
+  // Les clés gardées d'un dépôt retiré sont parties avec lui (#235).
+  for (const k of read.kept) {
+    if (k === "tickets.studio" && read.studio !== null) continue;
+    const repo = /^repositories\.([^.]+)\./.exec(k)?.[1];
+    if (repo === undefined || Object.hasOwn(p.repositories, repo)) ctx.out(`  ${k}: kept as it is`);
+  }
+}
+
+// L'écriture, puis chaque clé de déploiement créée ajoutée par l'humain.
+function showKey(ctx: Context, host: LaptopHost, name: string, repo: string, pub: string): void {
+  ctx.out(`The deploy key of ${name}, created on ${host.name}. Add it to ${repo}, read-only (do not allow write access):`);
+  ctx.out(`  ${pub}`);
+  ctx.out(`  https://github.com/${repo}/settings/keys/new`);
+}
+
+// `written` : ce qui est de cette machine (les clones, le dossier des briefs),
+// retenu dès que l'hôte a écrit, avant d'attendre une clé : un guide
+// interrompu là ne perd rien.
+// The project's repositories, kept on this machine for forge hosts (#240).
+function remember(host: LaptopHost, p: Project): void {
+  const fresh = loadHosts().find((h) => h.name === host.name);
+  if (fresh !== undefined) saveHost({ ...fresh, project: { repositories: Object.keys(p.repositories) } });
+}
+
+async function write(ctx: Context, host: LaptopHost, p: Project, written: () => void = () => {}): Promise<boolean> {
+  if (!(await yes(ctx, `Write this project on ${host.name}?`))) return false;
+  const { value } = await hostLine(ctx, host, ["project-write"], JSON.stringify(p));
+  remember(host, p);
+  written();
+  const keys = isObj(value.publicKeys) ? value.publicKeys : {};
+  for (const [name, r] of Object.entries(p.repositories)) {
+    if (r.deployKey !== "create") continue;
+    const pub = keys[name];
+    if (typeof pub !== "string" || !PUBLIC_KEY.test(pub.trim())) {
+      throw new ForgeError(`${host.name} did not give the public half of ${name}'s deploy key`);
+    }
+    showKey(ctx, host, name, r.repo, pub.trim());
+    for (;;) {
+      if ((await ctx.prompt.pick("Added?", ["check", "stop"])) !== 1) break;
+      const c = await repoCheck(ctx, host, name, true);
+      if (c.readable) { ctx.out(`${host.name} reads ${r.repo} with its deploy key.`); break; }
+      ctx.err(`${host.name} cannot read ${r.repo} with it yet: ${c.error ?? "no reason given"}`);
+    }
+  }
+  return true;
+}
+
+// Après l'écriture : l'hôte lit-il chaque dépôt ? Un dépôt qu'il ne lit pas
+// arrête le guide avant l'équipe, avec ce qu'il faut vérifier.
+// Un appel pour les dépôts lus avec l'agent, un pour ceux qui ont une clé.
+// Rend les dépôts que l'hôte ne lit pas.
+async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<Set<string>> {
+  const unread = new Set<string>();
+  const entries = Object.entries(p.repositories);
+  const checks = {
+    ...(await repoChecks(ctx, host, entries.filter(([, r]) => r.deployKey === false).map(([n]) => n), false)),
+    ...(await repoChecks(ctx, host, entries.filter(([, r]) => r.deployKey !== false).map(([n]) => n), true)),
+  };
+  for (const [name, r] of entries) {
+    const c = checks[name];
+    if (!c.readable) {
+      unread.add(name);
+      ctx.err(`${host.name} cannot read ${r.repo}: ${c.error ?? "no reason given"}`);
+      if (r.deployKey !== false && publicKeys[name] !== undefined) showKey(ctx, host, name, r.repo, publicKeys[name]);
+      ctx.err(r.deployKey === false
+        ? `Check the name, and that the key in your SSH agent can read it (ssh-add -l), then run forge project --host ${host.name} again.`
+        : `Check the name, and that the deploy key is added to ${r.repo}, then run forge project --host ${host.name} again.`);
+    } else if (c.base === null) {
+      ctx.err(`${name} (${r.repo}) has no commit yet: push a first commit to it, then run forge team sync ${name} --host ${host.name}`);
+    } else {
+      ctx.out(`${name}: ${host.name} reads ${r.repo}, base ${c.base}.`);
+    }
+  }
+  return unread;
+}
+
+// Un dépôt retiré refuse ensuite les missions de ses tickets : ceux qui ne sont
+// ni finis ni annulés retiennent le retrait. Des tickets illisibles (le
+// contrôle arrêté) : l'humain décide.
+async function mayRemove(ctx: Context, host: LaptopHost, name: string): Promise<boolean> {
+  let under: string[];
+  try {
+    under = (await readTickets(ctx, host, [])).reply.tickets.filter((t) => t.repositories?.includes(name)).map((t) => printableText(t.id));
+  } catch (e) {
+    if (!(e instanceof ForgeError) || e instanceof HostUnreachable) throw e;
+    ctx.err(`forge could not read the tickets of ${host.name} (${e.message}): a ticket of ${name} under way would have its missions refused.`);
+    return yes(ctx, `Remove ${name} anyway?`);
+  }
+  if (under.length === 0) return true;
+  ctx.err(`${name} has tickets under way: ${under.join(", ")}. Their missions would be refused without it: ` +
+    "let them finish, or cancel them (forge cancel <ticket>), then remove it.");
+  return false;
+}
+
+function record(host: LaptopHost, clones: Record<string, string>, briefs: LaptopHost["briefs"] | undefined): void {
+  for (const [name, path] of Object.entries(clones)) setClone(host.name, name, path);
+  if (briefs !== undefined) {
+    const fresh = loadHosts().find((h) => h.name === host.name)!;
+    saveHost({ ...fresh, briefs });
+  }
+}
+
+// ---------------------------------------------------------------- les deux parcours
+
+async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string, chosen?: SizeLine): Promise<number> {
+  const declared: Declared[] = [];
+  let offered = (await openClone(ctx, cwd).catch(() => null))?.ownerRepo ?? null;
+  for (;;) {
+    const d = await askRepository(ctx, cwd, new Set(declared.map((x) => x.name)), offered);
+    if (d === "stop") return 1;
+    if (d !== null) declared.push(d);
+    offered = null;
+    if (!(await yes(ctx, "Another repository?"))) break;
+  }
+  if (declared.length === 0) { ctx.err("No repository: nothing written."); return 1; }
+  const machine: Machine = { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false };
+  const line = await askSize(ctx, machine, read.host.reserveBytes, chosen);
+  if (line === null) return 1;
+  const briefs = await askBriefs(ctx, declared[0].clone, cwd);
+  const p: Project = {
+    repositories: Object.fromEntries(declared.map((d) => [d.name, d.repo])),
+    executors: { count: line.executors, memory: memoryOf(line.executorBytes) },
+    control: { memory: memoryOf(line.controlBytes) },
+  };
+  const clones = Object.fromEntries(declared.map((d) => [d.name, d.clone]));
+  summary(ctx, host, p, clones, briefs ?? undefined, read);
+  if (!(await write(ctx, host, p, () => record(host, clones, briefs ?? undefined)))) return 1;
+  if ((await checkAll(ctx, host, p)).size > 0) return 1;
+  if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
+    await connectStudio(ctx, host, null, Object.keys(p.repositories));
+  }
+  ctx.out(`Next: forge team up --host ${host.name}`);
+  return 0;
+}
+
+async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string): Promise<number> {
+  let p = read.project!;
+  // Les dépôts que l'hôte n'a jamais lus (une clé pas encore ajoutée, un accès
+  // qui manquait) : vérifiés d'abord, et ils retiennent le guide tant qu'ils ne
+  // se lisent pas (forge init ne passe pas à l'équipe).
+  const unread = new Set(Object.keys(p.repositories).filter((n) => read.read[n] !== true));
+  const recheck = async (names: string[]) => {
+    const some = { ...p, repositories: Object.fromEntries(names.map((n) => [n, p.repositories[n]])) };
+    const still = await checkAll(ctx, host, some, read.publicKeys);
+    for (const name of names) if (still.has(name)) unread.add(name); else unread.delete(name);
+  };
+  await recheck([...unread]);
+  // Ce que l'hôte retient après une écriture : une clé créée devient une clé gardée.
+  const settled = (q: Project): Project => ({
+    ...q, repositories: Object.fromEntries(Object.entries(q.repositories).map(([n, r]) => [n, { ...r, deployKey: r.deployKey !== false }])),
+  });
+  for (;;) {
+    const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
+    summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
+    for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
+    const i = await ctx.prompt.pick("What do you want to change?", [
+      "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder",
+      "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection", "nothing",
+    ]);
+    if (i === null || i === 8) break;
+    const names = Object.keys(p.repositories);
+    const pickRepo = async () => {
+      if (names.length === 1) return names[0];
+      const j = await ctx.prompt.pick("Repository", names);
+      return j === null ? null : names[j - 1];
+    };
+    if (i === 1) {
+      const d = await askRepository(ctx, cwd, new Set(names), null);
+      if (d === "stop" || d === null) continue;
+      const next = { ...p, repositories: { ...p.repositories, [d.name]: d.repo } };
+      if (await write(ctx, host, next, () => record(host, { [d.name]: d.clone }, undefined))) {
+        p = settled(next);
+        await recheck([d.name]);
+      }
+    } else if (i === 2) {
+      ctx.err("A limit lowered under what a container uses now can kill a mission under way (the kernel's OOM killer), at the next converge.");
+      const grow = host.kind === "lima"
+        ? `${host.name} is a VM on this machine: it can grow. limactl stop ${host.name}, limactl edit --memory <GiB> --cpus <n> ${host.name}, ` +
+          `limactl start ${host.name}, then change the size again.`
+        : undefined;
+      const line = await askSize(ctx, { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false }, read.host.reserveBytes, undefined, grow);
+      if (line === null) continue;
+      const next = { ...p, executors: { count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
+      if (await write(ctx, host, next)) p = next;
+    } else if (i === 3) {
+      const name = await pickRepo();
+      if (name === null) continue;
+      const how = await ctx.prompt.pick(`How does the host refresh ${name}?`, [
+        "from this machine (forge sync, through your SSH agent)",
+        "a deploy key the host uses by itself (read-only, created on the host)",
+      ]);
+      if (how === null) continue;
+      // Une clé déjà là est gardée ; une autre est créée.
+      const had = p.repositories[name].deployKey !== false;
+      const deployKey = how === 1 ? false : had ? true : "create" as const;
+      const next = { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], deployKey } } };
+      if (await write(ctx, host, next)) {
+        p = settled(next);
+        await recheck([name]);
+      }
+    } else if (i === 4) {
+      const name = await pickRepo();
+      if (name === null) continue;
+      const clone = await askClone(ctx, name, p.repositories[name].repo, cwd);
+      if (clone !== null) record(host, { [name]: clone }, undefined);
+    } else if (i === 5) {
+      const clone = fresh.clones?.[Object.keys(p.repositories)[0]] ?? null;
+      const briefs = await askBriefs(ctx, clone, cwd);
+      if (briefs !== null) record(host, {}, briefs);
+    } else if (i === 7) {
+      // Ni jeton ni réglage ne s'appliquent avant le forge team up qui suit le guide.
+      if ((await connectStudio(ctx, host, read.studio, names)) !== "unchanged") {
+        const again = checkRead(host, (await hostLine(ctx, host, ["project-read"])).value);
+        read = { ...read, studio: again.studio, kept: again.kept };
+      }
+    } else {
+      if (names.length === 1) { ctx.err("A project keeps at least one repository."); continue; }
+      const name = await pickRepo();
+      if (name === null) continue;
+      if (!(await mayRemove(ctx, host, name))) continue;
+      const rest = Object.fromEntries(Object.entries(p.repositories).filter(([n]) => n !== name));
+      const next = { ...p, repositories: rest };
+      if (await write(ctx, host, next)) {
+        p = next;
+        unread.delete(name);
+        // Ce qui reste sur l'hôte (#235) : le converge ne s'en sert plus et ne le retire pas.
+        ctx.out(`${name} leaves the project only: on ${host.name}, its two mirrors (the origin's and the agents') stay, and each container ` +
+          `keeps its clone ${cloneDir(name)} and both mounts. The next converge neither uses nor removes them; ` +
+          `a repository of that name added again finds them there.`);
+      }
+    }
+  }
+  if (unread.size > 0) {
+    ctx.err(`${[...unread].join(", ")}: ${host.name} cannot read ${unread.size > 1 ? "them" : "it"} yet. Fix it, then run forge project --host ${host.name} again.`);
+    return 1;
+  }
+  ctx.out(`Next: forge team up --host ${host.name}`);
+  return 0;
+}
+
+export async function cmdProject(ctx: Context, opts: ProjectOptions = {}): Promise<number> {
+  const host = await selectHost(ctx, opts.host);
+  const { raw, value } = await hostLine(ctx, host, ["project-read"]);
+  const read = checkRead(host, value);
+  if (read.project !== null) remember(host, read.project);
+  if (opts.json) { ctx.out(raw); return 0; }
+  const tty = opts.tty ?? process.stdin.isTTY === true;
+  if (!tty) {
+    ctx.err(`forge project asks its questions at a terminal: run it in one (forge project --json prints the project of ${host.name}).`);
+    return 1;
+  }
+  const cwd = opts.cwd ?? process.cwd();
+  return read.project === null ? firstRun(ctx, host, read, cwd, opts.size) : changeRun(ctx, host, read, cwd);
+}
