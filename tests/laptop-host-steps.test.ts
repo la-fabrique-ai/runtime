@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createContext, ForgeError } from "../cli/lib/context.ts";
 import type { Context } from "../cli/lib/context.ts";
 import {
@@ -230,6 +230,21 @@ test("imageDecision rebuilds a stale image", async () => {
   try {
     assert.equal(await imageDecision(withImageCommit(r.c[2]), host, r.dir), "build");
   } finally { r.clean(); }
+});
+
+// The image is built by image-build.ts and stamped by containers.ts (plan des sous-projets, 2b): a change
+// to either after the image's commit rebuilds it.
+test("imageDecision rebuilds after a change to image-build.ts or containers.ts", async () => {
+  for (const file of ["cli/lib/commands/image-build.ts", "cli/lib/containers.ts"]) {
+    const r = repo();
+    try {
+      mkdirSync(join(r.dir, dirname(file)), { recursive: true });
+      writeFileSync(join(r.dir, file), String(Math.random()));
+      git(r.dir, "add", "-A");
+      git(r.dir, "commit", "-q", "-m", file);
+      assert.equal(await imageDecision(withImageCommit(r.c[4]), host, r.dir), "build", file);
+    } finally { r.clean(); }
+  }
 });
 
 test("imageDecision asks when merge-base fails with an error", async () => {

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { fakeProc } from "./lib/fake-host.ts";
-import { ansibleArgv, buildCommit, cmdImage } from "../cli/lib/commands/image.ts";
+import { ansibleArgv, cmdImage } from "../cli/lib/commands/image-build.ts";
+import { buildCommit } from "../cli/lib/containers.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const dirs: string[] = [];

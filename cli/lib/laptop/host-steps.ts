@@ -279,7 +279,8 @@ export async function imageDecision(
   if (!image) return "build";
   const git = (...args: string[]) => ctx.exec(["git", "-C", checkout, ...args]);
   if ((await git("cat-file", "-e", `${image}^{commit}`)).code !== 0) return "ask";
-  const log = await git("log", "-1", "--format=%H", "--", "ansible/image.yml", "ansible/roles/forge_image", "cli/lib/commands/image.ts");
+  const log = await git("log", "-1", "--format=%H", "--", "ansible/image.yml", "ansible/roles/forge_image", "cli/lib/commands/image.ts",
+    "cli/lib/commands/image-build.ts", "cli/lib/containers.ts");
   const last = log.code === 0 ? log.stdout.trim() : "";
   if (!last) return "ask";
   // 0 = ancestor, 1 = not; anything else is a git error (shallow clone, ...).

@@ -4,6 +4,8 @@ import type { Context } from "./context.ts";
 import { ForgeError } from "./context.ts";
 import type { Instance } from "./incus.ts";
 import { configGet, imageProperty, instanceExists, instanceStatus, listInstances } from "./incus.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export type BuildStatus = "unknown" | "up-to-date" | "behind";
 
@@ -130,4 +132,21 @@ export function buildStatus(containerCommit: string, latest: string): BuildStatu
 
 export function latestImageCommit(ctx: Context): Promise<string> {
   return imageProperty(ctx, BASE_IMAGE, "user.forge.commit");
+}
+
+// The commit the image is built from (spec step 7): the release's COMMIT file,
+// written by the host playbook's installation (which has no .git), else the
+// checkout's HEAD (local mode, development).
+export async function buildCommit(ctx: Context, root: string): Promise<string> {
+  try {
+    const commit = readFileSync(join(root, "COMMIT"), "utf8").trim();
+    if (commit) return commit;
+  } catch {
+    // No COMMIT file: a checkout.
+  }
+  const r = await ctx.exec(["git", "-C", root, "rev-parse", "HEAD"]);
+  if (r.code === 0 && r.stdout.trim()) return r.stdout.trim();
+  throw new ForgeError(
+    `cannot tell which commit ${root} is: no COMMIT file, and not a git checkout ` +
+    `(${r.stderr.trim() || `exit code ${r.code}`}).`);
 }

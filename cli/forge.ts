@@ -9,7 +9,7 @@ import { cmdStop } from "./lib/commands/stop.ts";
 import { cmdDelete } from "./lib/commands/delete.ts";
 import { cmdList } from "./lib/commands/list.ts";
 import { cmdEgress } from "./lib/commands/egress.ts";
-import { cmdImage } from "./lib/commands/image.ts";
+import { cmdImage } from "./lib/commands/image-build.ts";
 import { cmdUploadPack } from "./lib/commands/upload-pack.ts";
 import { cmdCompletion } from "./lib/commands/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";

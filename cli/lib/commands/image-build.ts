@@ -2,18 +2,16 @@
 // lifecycle (launch, publish, stamp); ansible/image.yml only configures the
 // one instance it is given. Ansible's output streams live, as v1's
 // v1's image script did.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../context.ts";
 import { ForgeError, mustSucceed } from "../context.ts";
 import { loadConfig } from "../config.ts";
-import { BASE_IMAGE, latestImageCommit } from "../containers.ts";
+import { BASE_IMAGE, buildCommit } from "../containers.ts";
 import { checkHost, checkIpForward, checkStoragePool, type ProcPaths } from "../host.ts";
-import {
-  deleteInstance, forgeProject, imageExists, imageFingerprint, incus, instanceExists, listObjects, waitReady,
-} from "../incus.ts";
+import { deleteInstance, forgeProject, imageExists, imageFingerprint, incus, instanceExists, listObjects, waitReady } from "../incus.ts";
 import { PROFILE } from "../objects.ts";
 import { configPath, repoRoot } from "../paths.ts";
+import { imageCommit } from "./image-commit.ts";
 
 // Not "agent-…": `forge list` never shows it.
 // Appended to every failure after the launch: the instance stays for debugging.
@@ -33,13 +31,7 @@ export async function cmdImage(
   ctx: Context, sub: string | undefined, extra?: string, opts: ImageOptions = {},
 ): Promise<number> {
   if ((sub !== "build" && sub !== "commit") || extra !== undefined) throw new ForgeError(USAGE);
-  if (sub === "commit") {
-    // Read-only query, which the laptop's `forge install` runs over SSH: the
-    // commit agent-base was built from, nothing when there is no image.
-    const commit = await latestImageCommit(ctx);
-    if (commit) ctx.out(commit);
-    return 0;
-  }
+  if (sub === "commit") return imageCommit(ctx);
   const root = opts.root ?? repoRoot();
   const project = forgeProject();
 
@@ -127,19 +119,3 @@ export function ansibleArgv(project: string, root: string): string[] {
   ];
 }
 
-// The commit the image is built from (spec step 7): the release's COMMIT file,
-// written by the host playbook's installation (which has no .git), else the
-// checkout's HEAD (local mode, development).
-export async function buildCommit(ctx: Context, root: string): Promise<string> {
-  try {
-    const commit = readFileSync(join(root, "COMMIT"), "utf8").trim();
-    if (commit) return commit;
-  } catch {
-    // No COMMIT file: a checkout.
-  }
-  const r = await ctx.exec(["git", "-C", root, "rev-parse", "HEAD"]);
-  if (r.code === 0 && r.stdout.trim()) return r.stdout.trim();
-  throw new ForgeError(
-    `cannot tell which commit ${root} is: no COMMIT file, and not a git checkout ` +
-    `(${r.stderr.trim() || `exit code ${r.code}`}).`);
-}
