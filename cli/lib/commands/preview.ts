@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
 import { UsageError } from "../diagnostic.ts";
 import { localUrl, packageManager, webRun } from "../laptop/preview.ts";
-import { laptopDataDir, repoRoot } from "../paths.ts";
+import { laptopDataDir, repoRoot } from "../laptop/paths.ts";
 import { isTicketId } from "../tickets/model.ts";
 import { cmdFetch } from "./fetch.ts";
 

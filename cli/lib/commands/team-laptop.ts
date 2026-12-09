@@ -9,7 +9,7 @@ import { missingMachines, syncMachines } from "../laptop/machines.ts";
 import { answered, HostUnreachable, remoteAttachForwarding, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { printableText } from "../printable.ts";
-import type { ProjectStatus } from "./team.ts";
+import type { ProjectStatus } from "../protocol/results.ts";
 
 const USAGE = `Usage: forge team up [--host <name>]
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]   (the instruction is read from stdin)

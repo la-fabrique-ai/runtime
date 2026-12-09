@@ -6,15 +6,15 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { BRIEF_BOUNDS, hashFile, isBriefPath, isSetName, listSet } from "../briefs.ts";
-import { receiveSet, writeArchive, type SetDiff, type SentFile } from "../briefs-transfer.ts";
-import { noticeProblem } from "../pilot-notice.ts";
+import { isBriefPath, isSetName } from "../orchestrator/links.ts";
+import { BRIEF_BOUNDS, hashFile, listSet, unpackArchive, writeArchive, type SetDiff, type SentFile } from "../briefs-archive.ts";
+import { noticeProblem } from "../pilot-diagnostics.ts";
 import { printable, printableText } from "../printable.ts";
 import { onProtocol } from "../laptop/answered.ts";
 import { readBrief, Unreachable } from "../laptop/reading.ts";
 import { remoteExec, remoteExecFiles } from "../laptop/remote.ts";
 import { selectHost } from "../laptop/state.ts";
-import { laptopDataDir } from "../paths.ts";
+import { laptopDataDir } from "../laptop/paths.ts";
 
 const USAGE = `Usage: forge briefs [--host <name>]
        forge briefs push [<folder>] [--name <set>] [--host <name>]
@@ -181,10 +181,12 @@ async function pull(ctx: Context, dir: string, set: string, opts: BriefsOptions)
     const archive = join(work, "sent.tar");
     const r = await remoteExecFiles(ctx, host, ["forge", "team", "briefs-send", set], { stdoutFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
-    // Every entry checked as the host checks a deposit, into a scratch store.
+    // Every entry checked as the host checks a deposit, into a scratch store (the
+    // archive's reader is the host's: briefs-archive.ts).
     const store = join(work, "store");
     mkdirSync(store);
-    receiveSet(store, set, archive);
+    if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
+    unpackArchive(archive, join(store, set));
     const incoming = listSet(store, set);
     const record = readRecord(dir, host.name, set);
     const known = record?.set === set ? record.files : {};

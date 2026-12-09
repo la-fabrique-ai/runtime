@@ -7,6 +7,9 @@ import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioS
 import { validateRepo } from "./validate.ts";
 import { isGitRef, isTicketId, REPO_NAME } from "./tickets/model.ts";
 
+// Le clone d'un dépôt dans un container (le Pilote, un exécuteur) : la machine de dev le nomme aussi.
+export const cloneDir = (repo: string) => `/workspace/${repo}`;
+
 // Un membre du projet : le contrôle, ou l'exécuteur n (index 1 à N).
 export type ProjectMember = { name: string; kind: "control" | "executor"; index: number | null };
 

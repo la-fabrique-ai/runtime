@@ -4,7 +4,7 @@
 // `forge team up`. Le playbook entier reste à forge install, qui apporte aussi
 // les mises à jour du système.
 import { ForgeError, type Context } from "../context.ts";
-import { repoRoot } from "../paths.ts";
+import { repoRoot } from "../laptop/paths.ts";
 import { imageDecision, runSetup } from "../laptop/host-steps.ts";
 import { HostUnreachable } from "../laptop/remote.ts";
 import { saveHost, selectHost, type LaptopHost } from "../laptop/state.ts";

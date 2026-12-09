@@ -4,8 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  applyChange, defaultSettings, parseSettings, parseTarget, profileArgs, readAgentSettings, resolveProfile, roleOfMission, writeAgentSettings,
+  applyChange, defaultSettings, parseSettings, profileArgs, readAgentSettings, resolveProfile, roleOfMission, writeAgentSettings,
 } from "../cli/lib/agent-settings.ts";
+import { parseTarget } from "../cli/lib/agent.ts";
 
 const codex = { agent: "codex" as const, model: "gpt-6.2-sol", effort: "high" as const };
 

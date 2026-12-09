@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../context.ts";
-import { herdrAppDir } from "../paths.ts";
+import { herdrAppDir } from "./paths.ts";
 
 const MOD = "forge";
 const LAYOUT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

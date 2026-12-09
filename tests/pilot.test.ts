@@ -11,7 +11,8 @@ import { ensurePilot, PILOT_INSTRUCTION } from "../cli/lib/pilot.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdPilot, cmdPilotLaptop, cmdPilotSend } from "../cli/lib/commands/pilot.ts";
+import { cmdPilotLaptop, cmdPilotSend } from "../cli/lib/commands/pilot.ts";
+import { cmdPilot } from "../cli/lib/commands/pilot-host.ts";
 import { saveHost } from "../cli/lib/laptop/state.ts";
 import { pilotSend } from "../cli/lib/rpc/pilot.ts";
 import { hostPilotDeadline } from "../cli/lib/pilot-deadline.ts";
@@ -605,7 +606,7 @@ test("a fresh opening cannot replace a Pilot after a delayed launch or a reboot 
 }));
 
 test("a successful SSH probe can consume the remaining deadline and expiry refuses without submitting", async t => {
-  const { remotePilotEnv } = await import("../cli/lib/pilot-deadline.ts");
+  const { remotePilotEnv } = await import("../cli/lib/laptop/pilot-deadline.ts");
   const { PilotRefusal } = await import("../cli/lib/pilot.ts");
   const old = process.env.FORGE_PILOT_DEADLINE_MS;
   let now = 100_000;
@@ -733,6 +734,25 @@ test("a failed clock probe exits 2 before a second SSH command on fresh", withPr
     assert.match(commands[0], /'cat'.*'\/proc\/uptime'/);
   }
 }));
+
+// The host's forge pilot (plan des sous-projets, tâche 1b.2): a boot clock it cannot read exits 2, as an
+// unreachable host does, before anything starts. Written before pilot-deadline.ts is cut in two.
+test("on the host, forge pilot with an unreadable boot clock exits 2 before anything starts", () => {
+  const bin = mkdtempSync(join(tmpdir(), "forge-pilot-clock-"));
+  try {
+    writeFileSync(join(bin, "cat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge.ts"), "pilot", "T-3", "--bounded-pilot"], {
+      encoding: "utf8", input: "",
+      env: { ...process.env, FORGE_SIDE: "host", PATH: `${bin}:${process.env.PATH}`, FORGE_PILOT_DEADLINE_MS: "60000",
+        FORGE_PILOT_BOOT_ID: "0e8f7a64-2c1b-4d3e-9f5a-6b7c8d9e0f1a" },
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /^Error: pilot_host_unreachable: Cannot read the host clock\./);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
 
 test("an implicit restart reports the historical busy message if another command owns the lock", async () => {
   const lock = join(apiDataDir(), "pilot.lock");

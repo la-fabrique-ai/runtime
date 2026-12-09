@@ -580,7 +580,7 @@ test("ticket.new: no ticket id, the only repository filled by the host, several 
 // ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
 
 test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
-  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { writeArchive } = await import("../cli/lib/briefs-archive.ts");
   const src = join(home, "src");
   mkdirSync(src);
   writeFileSync(join(src, "a.md"), "a");
@@ -601,7 +601,7 @@ test("team briefs-receive takes an archive on stdin and prints what changed; bri
 
 // Plan c des briefs, tâche 3 : un dépôt qui change le brief d'un ticket le dit à l'orchestrateur, et au Pilote par une ligne.
 test("team briefs-receive tells the orchestrator of each touched ticket, then types the set and a count to the Pilot, no path", async () => {
-  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { writeArchive } = await import("../cli/lib/briefs-archive.ts");
   const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
   const src = join(home, "src");
   mkdirSync(src);
@@ -626,7 +626,7 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
 });
 
 for (const failedSend of [false, true]) test(`briefs-receive keeps the deposit after ${failedSend ? "a status mismatch" : "the Pilot exits"}`, async () => {
-  const { writeArchive } = await import("../cli/lib/briefs-transfer.ts");
+  const { writeArchive } = await import("../cli/lib/briefs-archive.ts");
   const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
   const src = join(home, "src");
   mkdirSync(src);

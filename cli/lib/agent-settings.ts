@@ -11,45 +11,19 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ForgeError } from "./context.ts";
-import { AGENT_KINDS, isAgentKind, type AgentKind } from "./agent.ts";
+import {
+  AGENT_KINDS, EFFORTS, EFFORTS_OF, isAgentKind, MODEL, modelFits, OPENCODE_MODEL, parseTarget, ROLES, TICKET_ROLES,
+  type AgentProfile, type AgentSettings, type Effort, type Role, type Target, type TicketRole,
+} from "./agent.ts";
 import { isTicketId } from "./tickets/model.ts";
 import { configPath } from "./paths.ts";
-
-export const ROLES = ["pilot", "dev", "qa"] as const;
-export type Role = (typeof ROLES)[number];
-export const TICKET_ROLES = ["dev", "qa"] as const;
-export type TicketRole = (typeof TICKET_ROLES)[number];
-
-// Les niveaux communs à `claude --effort`, au `model_reasoning_effort` de codex
-// et aux variantes d'opencode.
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export type Effort = (typeof EFFORTS)[number];
-// Ceux de chaque outil : le model_reasoning_effort de Codex s'arrête à xhigh.
-// L'effort d'OpenCode est une variante du modèle (`opencode run --variant`) :
-// ces cinq noms en sont, mais chaque modèle a les siennes (opencode models
-// --verbose), et OpenCode 1.19 ignore, sans le dire, celle que son modèle n'a pas.
-export const EFFORTS_OF: Record<AgentKind, readonly Effort[]> = { claude: EFFORTS, codex: ["low", "medium", "high", "xhigh"], opencode: EFFORTS };
-
-// `model` null : le modèle par défaut de l'outil ; `effort` null : le sien aussi.
-export type AgentProfile = { agent: AgentKind; model: string | null; effort: Effort | null };
-export type AgentSettings = {
-  version: 1;
-  roles: Record<Role, AgentProfile>;
-  tickets: Record<string, Partial<Record<TicketRole, AgentProfile>>>;
-};
-
-// Un nom de modèle tel que claude, codex ou opencode l'acceptent : un alias
-// (opus), un nom complet (claude-opus-5-5[1m], gpt-6.2-sol), ou, pour opencode,
-// fournisseur/modèle (anthropic/claude-sonnet-5-5, openrouter/openai/gpt-6.2,
-// google-vertex-anthropic/claude-opus-5-5@20261101). Passé en un seul élément d'argv.
-export const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,99}$/;
-// OpenCode lit son modèle comme fournisseur/modèle : sans fournisseur, il le refuse.
-export const OPENCODE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9]/;
-
-// Le modèle d'un outil : un nom valide, et pour opencode, préfixé de son fournisseur.
-export function modelFits(agent: AgentKind, model: string): boolean {
-  return MODEL.test(model) && (agent !== "opencode" || OPENCODE_MODEL.test(model));
-}
+import type { Context } from "./context.ts";
+import type { AgentsRead } from "./protocol/results.ts";
+import { AGENT_PROFILE_KEY } from "./hc-session.ts";
+import { execAsAgentArgv, listInstances } from "./incus.ts";
+import { CONTROL } from "./project.ts";
+import { MISSION_KEY } from "./api/missions.ts";
+import { hostHasCredential } from "./commands/provision.ts";
 
 export const DEFAULT_PROFILE: AgentProfile = { agent: "claude", model: null, effort: null };
 
@@ -139,19 +113,6 @@ export function resolveProfile(s: AgentSettings, role: Role, ticket: string | nu
 // Un rebase ou un correctif est du développement.
 export const roleOfMission = (kind: "dev" | "rebase" | "qa"): TicketRole => (kind === "qa" ? "qa" : "dev");
 
-// Une cible de `forge agents set|unset` : un rôle (pilot, dev, qa), un ticket
-// (T-3 : son développement et sa QA) ou un rôle d'un ticket (T-3/qa).
-export type Target = { role: Role } | { ticket: string; roles: TicketRole[] };
-
-export function parseTarget(t: string): Target {
-  if ((ROLES as readonly string[]).includes(t)) return { role: t as Role };
-  const [ticket, role, ...rest] = t.split("/");
-  if (!isTicketId(ticket) || rest.length > 0 || (role !== undefined && !(TICKET_ROLES as readonly string[]).includes(role))) {
-    throw new ForgeError(`${t}: a target is pilot, dev, qa, a ticket (T-3) or a ticket's role (T-3/dev, T-3/qa)`);
-  }
-  return { ticket, roles: role === undefined ? [...TICKET_ROLES] : [role as TicketRole] };
-}
-
 // `profile` null : retire la surcharge d'un ticket, ou rend un rôle à Claude Code.
 export function applyChange(s: AgentSettings, target: Target, profile: AgentProfile | null): AgentSettings {
   const next: AgentSettings = structuredClone(s);
@@ -169,9 +130,6 @@ export function applyChange(s: AgentSettings, target: Target, profile: AgentProf
   return next;
 }
 
-export const describeProfile = (p: AgentProfile): string =>
-  [p.agent, p.model ?? "default model", ...(p.effort ? [`effort ${p.effort}`] : [])].join(" · ");
-
 export const isDefaultProfile = (p: AgentProfile): boolean => p.agent === "claude" && p.model === null && p.effort === null;
 
 // Les arguments de forge-agent qui choisissent l'outil, avant ceux de l'agent.
@@ -184,4 +142,91 @@ export function profileArgs(p: AgentProfile, opts: { mission?: boolean } = {}): 
     "--forge-agent", p.agent, ...(p.model ? ["--forge-model", p.model] : []), ...(p.effort ? ["--forge-effort", p.effort] : []),
     ...(opts.mission && p.agent === "opencode" ? ["--forge-mission"] : []),
   ];
+}
+
+// ---------------------------------------------------------------- forge agents (agents.read, agents.write)
+
+// Les alias que Claude Code accepte pour son dernier modèle de chaque famille.
+const CLAUDE_MODELS = ["opus", "sonnet", "haiku"];
+
+// Ceux de Codex : `codex debug models`, dans le contrôle, en aiuser ; ceux qu'il
+// montre (visibility "list"). Un échec rend une liste vide.
+async function codexModels(ctx: Context): Promise<{ name: string; efforts: Effort[] }[]> {
+  const r = await execAsAgentArgv(ctx, CONTROL, ["codex", "debug", "models"], { timeoutMs: 20_000 });
+  if (r.code !== 0) return [];
+  try {
+    const models = (JSON.parse(r.stdout) as { models?: unknown }).models;
+    if (!Array.isArray(models)) return [];
+    return models.flatMap((m) => {
+      if (typeof m?.slug !== "string" || !MODEL.test(m.slug) || m.visibility !== "list") return [];
+      const efforts = Array.isArray(m.supported_reasoning_levels)
+        ? m.supported_reasoning_levels.map((l: { effort?: unknown }) => l?.effort).filter((e: unknown): e is Effort => (EFFORTS_OF.codex as readonly unknown[]).includes(e))
+        : [];
+      return [{ name: m.slug, efforts }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+// Ceux d'OpenCode : `opencode models --verbose`, dans le contrôle, en aiuser :
+// les modèles des fournisseurs de sa connexion (et les gratuits d'OpenCode
+// Zen), chacun en une ligne `fournisseur/modèle` suivie de sa fiche JSON, dont
+// les variantes sont ses efforts. Un échec rend une liste vide.
+async function opencodeModels(ctx: Context): Promise<{ name: string; efforts: Effort[] }[]> {
+  const r = await execAsAgentArgv(ctx, CONTROL, ["opencode", "models", "--verbose"], { timeoutMs: 20_000 });
+  return r.code === 0 ? parseOpencodeModels(r.stdout) : [];
+}
+
+export function parseOpencodeModels(out: string): { name: string; efforts: Effort[] }[] {
+  const entries: { name: string; json: string[] }[] = [];
+  for (const line of out.split("\n")) {
+    if (/^[^\s{}[\]"]/.test(line) && MODEL.test(line.trim()) && OPENCODE_MODEL.test(line.trim())) entries.push({ name: line.trim(), json: [] });
+    else entries.at(-1)?.json.push(line);
+  }
+  return entries.flatMap(({ name, json }) => {
+    let m: { status?: unknown; variants?: unknown };
+    try { m = JSON.parse(json.join("\n")); } catch { return []; }
+    if (m?.status === "deprecated") return [];
+    const variants = typeof m?.variants === "object" && m.variants !== null ? Object.keys(m.variants) : [];
+    return [{ name, efforts: (EFFORTS_OF.opencode as readonly string[]).filter((e) => variants.includes(e)) as Effort[] }];
+  });
+}
+
+export async function agentsRead(ctx: Context, withModels: boolean): Promise<AgentsRead> {
+  const settings = readAgentSettings();
+  const running: Record<string, AgentProfile> = {};
+  for (const i of await listInstances(ctx)) {
+    const raw = i.config[AGENT_PROFILE_KEY];
+    // La clé reste après la fin d'une session : un exécuteur ne tourne que
+    // tant qu'il tient une mission, le contrôle tant qu'il est démarré.
+    if (!raw || i.status !== "Running" || (i.name !== CONTROL && !i.config[MISSION_KEY])) continue;
+    try {
+      running[i.name] = parseProfile(JSON.parse(raw), i.name);
+    } catch {
+      // Une valeur illisible n'est pas montrée.
+    }
+  }
+  const out: AgentsRead = {
+    version: 1, settings, running,
+    credentials: { claude: hostHasCredential("claude"), codex: hostHasCredential("codex"), opencode: hostHasCredential("opencode") },
+  };
+  if (withModels) {
+    // Codex et OpenCode à la fois : chacun prend une à plusieurs secondes.
+    const [codex, opencode] = await Promise.all([
+      out.credentials.codex ? codexModels(ctx) : Promise.resolve([]),
+      // Sans connexion, ses modèles gratuits (opencode/…).
+      opencodeModels(ctx),
+    ]);
+    out.models = { claude: CLAUDE_MODELS.map((name) => ({ name, efforts: [...EFFORTS] })), codex, opencode };
+  }
+  return out;
+}
+
+// Le changement, déjà lu (le verbe agents.write du protocole).
+export function agentsChange(change: { target: string; profile: unknown }): AgentSettings {
+  const parsed = change.profile === null || change.profile === undefined ? null : parseProfile(change.profile, "profile");
+  const next = applyChange(readAgentSettings(), parseTarget(change.target), parsed);
+  writeAgentSettings(next);
+  return next;
 }

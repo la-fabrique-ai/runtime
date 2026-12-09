@@ -8,7 +8,7 @@ import { selectHost } from "../laptop/state.ts";
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
-import { noticeProblem, PEER_COMMENT_BATCH } from "../pilot-notice.ts";
+import { noticeProblem, PEER_COMMENT_BATCH } from "../pilot-diagnostics.ts";
 import { printable } from "../printable.ts";
 import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../laptop/github-comments.ts";
 import { mergedElsewhere, prState, reachedBase, requireGh } from "../laptop/pr.ts";

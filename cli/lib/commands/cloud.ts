@@ -4,7 +4,7 @@
 // with a new one, `rebuild-relay` the relay.
 import { existsSync } from "node:fs";
 import { ForgeError, type Context } from "../context.ts";
-import { repoRoot } from "../paths.ts";
+import { repoRoot } from "../laptop/paths.ts";
 import {
   applyInteractive, applyQuiet, currentPublicIp, destroyInteractive, DEV_INSTANCE, infraFor, loadCloudSettings, RELAY_INSTANCE,
   saveCloudSettings, tofuStatePath,

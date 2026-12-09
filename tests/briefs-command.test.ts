@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
-import { hashFile } from "../cli/lib/briefs.ts";
-import { receiveSet, writeArchive } from "../cli/lib/briefs-transfer.ts";
+import { hashFile, writeArchive } from "../cli/lib/briefs-archive.ts";
+import { receiveSet } from "../cli/lib/briefs-transfer.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
 import type { ExecOptions } from "../cli/lib/context.ts";
 import { git, hybridContext } from "./lib/git-layout.ts";

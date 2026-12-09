@@ -2,6 +2,9 @@
 // l'hôte écrivent aujourd'hui, sans `version`. Jamais strict : un client ignore un
 // champ qu'il ne connaît pas, et ces schémas le gardent (looseObject).
 import { z } from "zod";
+import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../agent.ts";
+import type { HeldMission, SessionState } from "../orchestrator/missions.ts";
+import type { ProjectMember } from "../project-config.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -10,7 +13,7 @@ const loose = z.looseObject({});
 
 export const helloResult = z.looseObject({ protocol: z.literal(1), commit: strOrNull, verbs: z.array(str) });
 
-// Celui de `forge team status --json --quick` (ProjectStatus, cli/lib/commands/team.ts).
+// Celui de `forge team status --json --quick` (ProjectStatus, plus bas).
 export const statusResult = z.looseObject({
   members: z.array(loose),
   problems: z.array(str).nullable(),
@@ -74,3 +77,38 @@ export const agentsResult = z.looseObject({
 export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
 export const pilotOpenResult = z.looseObject({ warnings });
+
+// Ce que rend agents.read (forge agents l'affiche ; l'hôte le compose, agent-settings.ts).
+export type AgentsRead = {
+  version: 1;
+  settings: AgentSettings;
+  // Les connexions que l'hôte a : un outil sans la sienne ne peut pas tourner.
+  credentials: Record<AgentKind, boolean>;
+  // Le profil de la session de chaque container, quand il en a lancé une.
+  running: Record<string, AgentProfile>;
+  // Avec `models` : les modèles proposés (une saisie libre reste possible).
+  models?: Record<AgentKind, { name: string; efforts: Effort[] }[]>;
+};
+
+// `forge team status --json` (commands/team.ts l'écrit ; la machine de dev et la console le lisent).
+// L'état du service forge-orchestrator du contrôle.
+export type OrchestratorState = "active" | "failed" | "inactive" | "unknown";
+// Ce que `forge team status --json` dit d'un membre d'un projet.
+export type ProjectMemberStatus = {
+  name: string; kind: ProjectMember["kind"]; present: boolean;
+  mission: HeldMission | null; // celle d'un exécuteur ; toujours null pour le contrôle
+  session: SessionState; // "none" quand il est absent ou arrêté
+  // Le contrôle seul : l'état du service forge-orchestrator ; "inactive"
+  // quand le container est absent ou arrêté.
+  orchestrator?: OrchestratorState;
+};
+// `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
+// `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
+// être lus (ou avec --quick). StatusTicketLine : le nom de TicketLine de commands/team.ts, qui
+// n'en partage pas le nom avec celui de laptop/reading.ts (plan des sous-projets, tâche 1b.6).
+export type StatusTicketLine = {
+  id: string; title: string; status: string; priority: number; waiting: number; held?: boolean;
+  // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
+  base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
+};
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null };

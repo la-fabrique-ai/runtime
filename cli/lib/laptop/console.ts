@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../context.ts";
-import { forgeHome, repoRoot } from "../paths.ts";
+import { forgeHome, repoRoot } from "./paths.ts";
 import { installScreens, isConsoleHome, MARKER } from "../../../herdr/console/install.ts";
 
 export const consoleDir = (): string => process.env.CONSOLE_INSTALL ?? join(forgeHome(), ".mc1");

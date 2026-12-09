@@ -273,7 +273,8 @@ test("a ticketless opening with an expired deadline stops before SSH from init a
   const prior = process.env.FORGE_PILOT_DEADLINE_MS;
   process.env.FORGE_PILOT_DEADLINE_MS = "0";
   try {
-    const { cmdPilot, cmdPilotLaptop } = await import("../cli/lib/commands/pilot.ts");
+    const { cmdPilotLaptop } = await import("../cli/lib/commands/pilot.ts");
+    const { cmdPilot } = await import("../cli/lib/commands/pilot-host.ts");
     const ctx = fakeContext();
     saveHost(LOCAL);
     await assert.rejects(startPilot(ctx, LOCAL, "product/a.md"), /deadline/i);

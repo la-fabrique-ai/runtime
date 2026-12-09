@@ -6,7 +6,7 @@
 import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ForgeError, type Context } from "../context.ts";
-import { configPath, forgeHome, herdrAppModsDir, laptopDataDir, laptopStateDir, mirrorsDir, repoRoot, sshDir } from "../paths.ts";
+import { configPath, forgeHome, herdrAppModsDir, laptopDataDir, laptopStateDir, mirrorsDir, repoRoot, sshDir } from "../laptop/paths.ts";
 import { forgeSshPaths, INCLUDE_LINE, removeInclude } from "../laptop/ssh-config.ts";
 import { loadHosts } from "../laptop/state.ts";
 import { removeHost } from "./remove.ts";

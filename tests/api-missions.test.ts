@@ -1,4 +1,5 @@
-import { agentSettingsPath, applyChange, defaultSettings, parseTarget, writeAgentSettings } from "../cli/lib/agent-settings.ts";
+import { agentSettingsPath, applyChange, defaultSettings, writeAgentSettings } from "../cli/lib/agent-settings.ts";
+import { parseTarget } from "../cli/lib/agent.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

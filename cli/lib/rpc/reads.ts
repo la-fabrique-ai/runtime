@@ -6,7 +6,8 @@ import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../api/missions.ts";
 import { branchRecord } from "../branch-records.ts";
-import { briefsDir, isSetFolder, isSetName, listSet, readStoreFile } from "../briefs.ts";
+import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../briefs.ts";
+import { listSet } from "../briefs-archive.ts";
 import { sessionState } from "../hc-session.ts";
 import { listInstances, type Instance } from "../incus.ts";
 import { briefFile, splitStorePath } from "../orchestrator/links.ts";
@@ -23,7 +24,7 @@ import { RpcError } from "../protocol/envelope.ts";
 import type { Params, Result } from "../protocol/verbs.ts";
 import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../tickets/model.ts";
 import type { HeldMission } from "../orchestrator/missions.ts";
-import type { ProjectMemberStatus } from "../commands/team.ts";
+import type { ProjectMemberStatus } from "../protocol/results.ts";
 import { readControl } from "./control.ts";
 
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);
