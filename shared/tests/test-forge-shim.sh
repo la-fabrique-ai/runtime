@@ -51,6 +51,14 @@ zod_at() {
   echo 'module.exports = {};' > "$1/node_modules/zod/index.js"
 }
 zod_at "$tmp/repo/shared"
+# workstation declares @clack/prompts (forge's questions): a stand-in under workstation/node_modules.
+echo '{"dependencies": {"@clack/prompts": "1.9.0"}}' > "$tmp/repo/workstation/package.json"
+clack_at() {
+  mkdir -p "$1/node_modules/@clack/prompts"
+  echo '{"name": "@clack/prompts", "main": "index.js"}' > "$1/node_modules/@clack/prompts/package.json"
+  echo 'module.exports = {};' > "$1/node_modules/@clack/prompts/index.js"
+}
+clack_at "$tmp/repo/workstation"
 cp "$LAUNCHER" "$tmp/repo/shared/launcher.sh"
 for pp in workstation/forge host/forge-host; do
   p="${pp#*/}"
@@ -70,6 +78,12 @@ assert_eq "the workstation's forge runs forge.ts" "$("$tmp/bin/forge" tickets)" 
 rm -r "$tmp/repo/shared/node_modules"
 zod_at "$tmp/repo"
 assert_eq "a release, zod at the root" "$("$tmp/usr/forge" list)" "forge-host list"
+# forge also needs the workstation's dependencies; forge-host does not (a host has no workstation/).
+rm -r "$tmp/repo/workstation/node_modules"
+out="$("$tmp/repo/cli/forge" 2>&1 || true)"
+assert_eq "a checkout without clack" "$out" "forge needs its dependencies: run 'pnpm install' in $tmp/repo"
+assert_eq "forge-host without clack" "$("$tmp/usr/forge" list)" "forge-host list"
+clack_at "$tmp/repo/workstation"
 # Without its dependencies, the launcher says what to run.
 rm -r "$tmp/repo/node_modules"
 out="$("$tmp/repo/cli/forge" 2>&1 || true)"

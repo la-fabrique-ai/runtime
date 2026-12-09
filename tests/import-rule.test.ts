@@ -88,6 +88,12 @@ test("shared n'importe que node:*, shared, et zod sous workstation-api", () => {
   assert.deepEqual(refused, []);
 });
 
+// Les questions de forge (plan de la petite CLI, tâche 1) : un seul fichier importe @clack/prompts.
+test("seul workstation/src/ui/clack-prompt.ts importe @clack/prompts", () => {
+  const importers = [...new Set(imports.filter((i) => i.spec === "@clack/prompts" || i.spec.startsWith("@clack/")).map((i) => i.from))];
+  assert.deepEqual(importers, ["workstation/src/ui/clack-prompt.ts"]);
+});
+
 test("ce que l'hôte copie dans le contrôle n'importe que node:* et ce qui est copié", () => {
   const copied = (f: string) => CONTROL_COPY.some((c) => (c.endsWith("/") ? f.startsWith(c) : f === c));
   const refused = imports

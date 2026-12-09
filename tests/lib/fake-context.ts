@@ -19,7 +19,7 @@ export type ExecRule = {
 
 export type FakeOptions = {
   rules?: ExecRule[];
-  answers?: (number | string | null)[];
+  answers?: (number | string | boolean | null)[];
   tty?: boolean;
   // Faux incus à état : reçoit tout appel `incus …` qu'aucune règle n'a pris,
   // par exec comme par attach.
@@ -94,6 +94,12 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       if (!tty) return null;
       const a = answers.shift();
       return typeof a === "string" ? a : null;
+    },
+    async confirm(label) {
+      err_lines.push(`${label} [y/N]> `);
+      if (!tty) return null;
+      const a = answers.shift();
+      return typeof a === "boolean" ? a : null;
     },
   };
 

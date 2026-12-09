@@ -3,6 +3,7 @@
 // forge-host (host/src/forge-host.ts, plan des sous-projets, étape B).
 import { parseArgs } from "node:util";
 import type { Context } from "../../shared/src/system/context.ts";
+import { createClackPrompt } from "./ui/clack-prompt.ts";
 import { createContext, ForgeError } from "../../shared/src/system/context.ts";
 import { runWithDiagnostic } from "./ui/diagnostic.ts";
 import { UsageError } from "../../shared/src/workstation-api/envelope.ts";
@@ -183,7 +184,8 @@ function onProtocol(words: string[]): boolean {
 }
 
 async function main(): Promise<number> {
-  const ctx = createContext();
+  // The workstation's questions are clack's (plan de la petite CLI, tâche 1).
+  const ctx = { ...createContext(), prompt: createClackPrompt() };
   // With --json, a failure ends stderr with one diagnostic line (diagnostic.ts),
   // a usage error included: read from the raw arguments, before they parse. A
   // command on the protocol prints a line of the protocol instead: decided from the

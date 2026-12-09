@@ -68,6 +68,10 @@ test("ask returns the typed value, and null on an empty line", async () => {
   assert.equal(await createPrompt(tty("\n"), () => {}).ask("New task name"), null);
 });
 
+test("confirm returns null with no TTY", async () => {
+  assert.equal(await createPrompt(notTty("y\n"), () => {}).confirm("Remove it?"), null);
+});
+
 test("ask returns null with no TTY", async () => {
   assert.equal(await createPrompt(notTty("x\n"), () => {}).ask("Ref"), null);
 });

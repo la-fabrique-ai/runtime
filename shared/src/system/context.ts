@@ -28,6 +28,8 @@ export type Prompt = {
   pick(label: string, items: string[]): Promise<number | null>;
   ask(label: string): Promise<string | null>;
   askSecret(label: string): Promise<string | null>;
+  // Oui ou non : null sans terminal, ou quand la question est abandonnée (Ctrl-C).
+  confirm(label: string): Promise<boolean | null>;
 };
 
 export type Context = {

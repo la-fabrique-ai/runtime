@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "test:unit": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0"
   }
 }

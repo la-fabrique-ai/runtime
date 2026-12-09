@@ -68,6 +68,18 @@ export function createPrompt(
       });
     },
 
+    // Oui ou non, une ligne `[y/N]` par le chemin d'ask : une réponse vide est non.
+    async confirm(label) {
+      if (!input.isTTY) return null;
+
+      return withReadLine(async (next) => {
+        err(`${label} [y/N]> `);
+        const answer = await next();
+        if (answer === null) return null;
+        return /^y(es)?$/i.test(answer.trim());
+      });
+    },
+
     // Le PAT ne doit pas s'afficher : node:readline échoue par défaut, il faut
     // passer stdin en raw et consommer les octets à la main.
     async askSecret(label) {

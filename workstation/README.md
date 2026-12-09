@@ -3,7 +3,8 @@
 - **What it does:** the `forge` CLI and Herdr App's console, the human's side of Runtime.
 - **Where it runs:** on the human's machine (macOS or Linux), in the repository's checkout, as the
   human.
-- **What it may import:** `shared/` and `node:*`, nothing else (`tests/import-rule.test.ts`).
+- **What it may import:** `shared/`, `node:*` and `@clack/prompts`, the only dependency it declares,
+  imported by `src/ui/clack-prompt.ts` alone (`tests/import-rule.test.ts`).
 - **Critical files to review:**
   - `src/services/git/` — the human's clone and GitHub.
   - `src/services/install/ssh-config.ts` — forge's block in `~/.ssh/config.d/`.
