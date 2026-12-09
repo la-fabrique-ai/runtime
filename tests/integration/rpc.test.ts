@@ -29,7 +29,7 @@ after(async () => {
 // `forge rpc` en hôte, la requête sur l'entrée. Asynchrone : l'API que le contrôle
 // interroge tourne dans le process de la suite, qu'un appel synchrone bloquerait.
 const rpc = async (req: object) => {
-  const r = await runAsync("env", ["FORGE_SIDE=host", `XDG_RUNTIME_DIR=${join(h!.root, "xdg-runtime")}`, FORGE, "rpc"], JSON.stringify(req));
+  const r = await runAsync("env", [`XDG_RUNTIME_DIR=${join(h!.root, "xdg-runtime")}`, FORGE, "rpc"], JSON.stringify(req));
   assert.equal(r.status, 0, raw("forge rpc", r));
   const a = parseAnswer(r.stdout.trimEnd());
   assert.ok(a !== null, raw("forge rpc answered no line", r));

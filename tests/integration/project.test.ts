@@ -332,7 +332,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
 test("project-write: the control's and the executors' sizes reach the containers at converge; a refused write changes nothing", { skip: !ENABLED }, async (t: TestContext) => {
   if (!seeded) return t.skip("the project test above did not set up a project");
   const write = (project: unknown) => run(FORGE, ["team", "project-write"], {
-    input: JSON.stringify(project), env: { FORGE_INCUS_PROJECT: PROJECT, FORGE_SIDE: "host" },
+    input: JSON.stringify(project), env: { FORGE_INCUS_PROJECT: PROJECT },
   });
   const project = {
     repositories: { [REPO]: { repo: SENTINEL, deployKey: false, base: null } },

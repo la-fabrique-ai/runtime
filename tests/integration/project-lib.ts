@@ -73,7 +73,7 @@ export function projectHarness(project: string, slot: string, executors: number)
   // try-restart forge-api` de converge n'atteint pas le service de l'utilisateur
   // (il avertit, et le service de la suite tourne dans son process).
   const forge = (args: string[]) => run(FORGE, args, {
-    env: { FORGE_SIDE: "host", XDG_RUNTIME_DIR: join(root, "xdg-runtime") }, timeout: 1_800_000,
+    env: { XDG_RUNTIME_DIR: join(root, "xdg-runtime") }, timeout: 1_800_000,
   });
   // `runuser` plutôt que `incus exec --user --group` : il garde les groupes
   // supplémentaires (forge-orch est du groupe 1001, qui lui ouvre la base des tickets).

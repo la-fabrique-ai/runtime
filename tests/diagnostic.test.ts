@@ -47,7 +47,7 @@ test("without --json, nothing changes: the Error: line, the same exit code", asy
 
 test("the real binary: a usage error with --json is a diagnostic, exit 1", () => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_")));
-  const r = spawnSync("node", [resolve("cli/forge.ts"), "hosts", "--json", "--yes"], { encoding: "utf8", input: "", env: { ...env, FORGE_SIDE: "laptop" } });
+  const r = spawnSync("node", [resolve("cli/forge.ts"), "hosts", "--json", "--yes"], { encoding: "utf8", input: "", env });
   assert.equal(r.status, 1);
   const line = JSON.parse(r.stderr.trim().split("\n").at(-1)!);
   assert.equal(line.error.code, "usage");
@@ -57,7 +57,7 @@ test("the real binary: a usage error with --json is a diagnostic, exit 1", () =>
 test("pilot messages rejects startup options as JSON usage errors", () => {
   for (const option of [["--brief", "product/a.md"], ["--fresh"]]) {
     const r = spawnSync("node", [resolve("cli/forge.ts"), "pilot", "messages", "--json", ...option], {
-      encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" }, input: "",
+      encoding: "utf8", env: process.env, input: "",
     });
     // On the protocol (step 3 of forge rpc): a line of the protocol on stdout, nothing on stderr.
     assert.equal(r.status, 1);
@@ -71,7 +71,7 @@ test("pilot messages rejects startup options as JSON usage errors", () => {
 
 test("with --json, whether a command is on the protocol is read from the parsed command line, an option's value aside", () => {
   const run = (...args: string[]) => spawnSync("node", [resolve("cli/forge.ts"), ...args, "--json", "--yes"], {
-    encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" }, input: "",
+    encoding: "utf8", env: process.env, input: "",
   });
   // forge tickets is on the protocol: the line of the protocol, on stdout.
   const tickets = run("--host", "h", "tickets");

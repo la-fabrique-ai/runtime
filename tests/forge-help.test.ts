@@ -1,15 +1,15 @@
 // L'aide montre les commandes de la machine où l'on est (décision 71) : le vrai
-// binaire, sur chaque côté.
+// programme de chaque côté, forge sur la machine de l'humain, forge-host sur l'hôte (décision 4).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-const ENTRY = resolve("cli/forge.ts");
+const ENTRY = { laptop: resolve("cli/forge.ts"), host: resolve("cli/forge-host.ts") };
 
 function forge(args: string[], side: "host" | "laptop") {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_")));
-  return spawnSync("node", [ENTRY, ...args], { encoding: "utf8", input: "", env: { ...env, FORGE_SIDE: side } });
+  return spawnSync("node", [ENTRY[side], ...args], { encoding: "utf8", input: "", env });
 }
 // A command line of the help: two spaces, the command.
 const lists = (text: string, cmd: string) => new RegExp(`^ {2}${cmd}\\b`, "m").test(text);
@@ -37,18 +37,57 @@ test("on the host the help lists what a human runs there, not what forge calls",
   assert.match(r.stdout, /^forge help internal: the commands forge itself calls$/m);
 });
 
-test("forge help internal and forge help host, on either side", () => {
+// Decision 4: each program lists its own commands; asked for the other machine's, one line that says
+// where they are.
+test("each program's help names the other machine's in one line", () => {
+  const laptop = forge(["help", "host"], "laptop");
+  assert.equal(laptop.status, 0);
+  assert.equal(laptop.stdout, "The host's commands: ssh <host> forge-host help\n");
+  const host = forge(["help", "laptop"], "host");
+  assert.equal(host.status, 0);
+  assert.equal(host.stdout, "The computer's commands: forge help, in the agent-forge checkout\n");
+  assert.equal(forge(["help", "laptop"], "laptop").stdout, forge([], "laptop").stdout);
+  assert.equal(forge(["help", "host"], "host").stdout, forge([], "host").stdout);
+});
+
+test("forge help internal lists the commands forge itself calls on that machine", () => {
+  const laptop = forge(["help", "internal"], "laptop");
+  assert.equal(laptop.status, 0);
+  // The commands written for a screen are here.
+  for (const cmd of ["hc-via", "call", "team summary", "prepare", "ticket new", "tell", "approve", "pilot send", "pilot messages"]) assert.ok(lists(laptop.stdout, cmd), `laptop: ${cmd}`);
+  for (const cmd of ["api serve", "hc-exec", "image commit", "setup"]) assert.ok(!lists(laptop.stdout, cmd), `laptop: ${cmd}`);
+  const host = forge(["help", "internal"], "host");
+  assert.equal(host.status, 0);
+  for (const cmd of ["api serve", "notify", "upload-pack", "hc-exec", "image commit", "completion repos", "team for-repo", "relay publish"]) assert.ok(lists(host.stdout, cmd), `host: ${cmd}`);
+  // The replaced forge team verbs are gone.
+  for (const cmd of ["team tickets-read", "prepare", "pilot send", "setup"]) assert.ok(!lists(host.stdout, cmd), `host: ${cmd}`);
+});
+
+// The sentences of the wrong machine (they were cli/lib/side.ts's): one test per program.
+test("forge, a host command: where it runs, and what does it from here", () => {
+  const list = forge(["list"], "laptop");
+  assert.equal(list.status, 1);
+  assert.match(list.stderr, /^Error: forge list runs on the host \(nothing does it from here: ssh <host> forge-host list\)$/m);
+  const pack = forge(["upload-pack"], "laptop");
+  assert.equal(pack.status, 1);
+  assert.match(pack.stderr, /^Error: forge upload-pack runs on the host \(forge fetch calls it from here\)$/m);
+});
+
+test("forge-host, a command of the human's machine: it runs on the laptop", () => {
+  const r = forge(["install"], "host");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^Error: forge install runs on your laptop, in the agent-forge checkout\.$/m);
+});
+
+// start, resume, finish et attach, du modèle d'avant les projets, n'ont plus de commande : aucun message
+// ne les nomme comme s'ils existaient sur l'hôte (`start` est revenu, sur la machine de l'humain).
+test("the commands of the pre-project model are unknown to both programs", () => {
   for (const side of ["laptop", "host"] as const) {
-    const internal = forge(["help", "internal"], side);
-    assert.equal(internal.status, 0);
-    assert.ok(lists(internal.stdout, "api serve"), side);
-    // The replaced forge team verbs are gone; the commands written for a screen are here.
-    assert.ok(!lists(internal.stdout, "team tickets-read"), side);
-    for (const cmd of ["prepare", "ticket new", "tell", "approve", "pilot send", "pilot messages"]) assert.ok(lists(internal.stdout, cmd), `${side}: ${cmd}`);
-    assert.ok(!lists(internal.stdout, "setup"), side);
-    const host = forge(["help", "host"], side);
-    assert.equal(host.status, 0);
-    assert.ok(lists(host.stdout, "setup"), side);
+    for (const cmd of ["resume", "finish", "attach"]) {
+      const r = forge([cmd], side);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, new RegExp(`^Error: unknown command '${cmd}'`, "m"), `${side}: ${cmd}`);
+    }
   }
 });
 

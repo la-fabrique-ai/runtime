@@ -440,7 +440,7 @@ test("forge accepts the conversation option only on pilot send and rejects a mal
     [["pilot", "messages", "--conversation", conversation], /only goes with pilot send/],
     [["pilot", "send", "--conversation", conversation], /pilot_message_empty:/],
   ] as const) {
-    const run = spawnSync(process.execPath, ["cli/forge.ts", ...args], { input: "", encoding: "utf8", env: { ...process.env, FORGE_SIDE: "laptop" } });
+    const run = spawnSync(process.execPath, ["cli/forge.ts", ...args], { input: "", encoding: "utf8", env: { ...process.env } });
     assert.equal(run.status, 1);
     assert.equal(run.stdout, "");
     assert.match(run.stderr, diagnostic);
@@ -724,7 +724,7 @@ test("a failed clock probe exits 2 before a second SSH command on fresh", withPr
   for (const [args, probeExit] of [[["T-3", "--fresh"], "1"]] as const) {
     writeFileSync(calls, "");
     const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge.ts"), "pilot", ...args, "--bounded-pilot", "--host", "forge-local"], {
-      encoding: "utf8", input: "Bonjour", env: { ...process.env, FORGE_SIDE: "laptop", PATH: dataHome + ":" + process.env.PATH,
+      encoding: "utf8", input: "Bonjour", env: { ...process.env, PATH: dataHome + ":" + process.env.PATH,
         CALLS: calls, PROBE_EXIT: probeExit, FORGE_PILOT_DEADLINE_MS: String(Number(process.hrtime.bigint() / 1_000_000n) + 60_000) },
     });
     assert.equal(result.status, 2, result.stderr);
@@ -742,9 +742,9 @@ test("on the host, forge pilot with an unreadable boot clock exits 2 before anyt
   const bin = mkdtempSync(join(tmpdir(), "forge-pilot-clock-"));
   try {
     writeFileSync(join(bin, "cat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge.ts"), "pilot", "T-3", "--bounded-pilot"], {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge-host.ts"), "pilot", "T-3", "--bounded-pilot"], {
       encoding: "utf8", input: "",
-      env: { ...process.env, FORGE_SIDE: "host", PATH: `${bin}:${process.env.PATH}`, FORGE_PILOT_DEADLINE_MS: "60000",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FORGE_PILOT_DEADLINE_MS: "60000",
         FORGE_PILOT_BOOT_ID: "0e8f7a64-2c1b-4d3e-9f5a-6b7c8d9e0f1a" },
     });
     assert.equal(result.status, 2, result.stderr);

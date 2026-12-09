@@ -12,9 +12,10 @@ const ROOT = resolve(import.meta.dirname, "..");
 
 // Le chemin futur de chaque fichier TypeScript d'aujourd'hui (la carte, annexe A du plan). Un chemin qui
 // finit par « / » est un fichier que l'étape 2 coupe en un fichier par sous-commande dans ce dossier ;
-// null, un fichier qui disparaît (side.ts, à l'étape 3).
+// null, un fichier qui disparaît.
 const FUTURE: Record<string, string | null> = {
   "ansible/roles/forge_memory_watchdog/files/memory-watchdog.ts": "host/ansible/roles/forge_memory_watchdog/files/memory-watchdog.ts",
+  "cli/forge-host.ts": "host/src/forge-host.ts",
   "cli/forge-relay.ts": "contributor/src/forge-relay.ts",
   "cli/forge.ts": "workstation/src/forge.ts",
   "cli/lib/agent-files.ts": "host/src/services/project/agent-files.ts",
@@ -147,6 +148,7 @@ const FUTURE: Record<string, string | null> = {
   "cli/lib/laptop/completion.ts": "workstation/src/commands/completion.ts",
   "cli/lib/laptop/console.ts": "workstation/src/services/herdr/console.ts",
   "cli/lib/laptop/github-comments.ts": "workstation/src/services/git/github-comments.ts",
+  "cli/lib/laptop/help.ts": "workstation/src/ui/help.ts",
   "cli/lib/laptop/herdr-bar.ts": "workstation/src/services/herdr/bar.ts",
   "cli/lib/laptop/host-line.ts": "workstation/src/services/host/host-line.ts",
   "cli/lib/laptop/host-steps.ts": "workstation/src/services/install/host-steps.ts",
@@ -237,7 +239,6 @@ const FUTURE: Record<string, string | null> = {
   "cli/lib/rpc/server.ts": "host/src/workstation-api/server.ts",
   "cli/lib/session.ts": "host/src/services/incus/session.ts",
   "cli/lib/shell.ts": "shared/src/safe-text/shell.ts",
-  "cli/lib/side.ts": null,
   "cli/lib/sizing.ts": "workstation/src/services/install/sizing.ts",
   "cli/lib/strict.ts": "host/src/services/egress/strict.ts",
   "cli/lib/studio-write.ts": "host/src/services/project/studio-write.ts",
@@ -268,31 +269,8 @@ const FUTURE: Record<string, string | null> = {
   "herdr/console/screen/main.ts": "workstation/console/screen/main.ts",
 };
 
-// Les passages pas encore coupés, [importeur, cible] : permis tant qu'ils sont listés. Un passage listé qui
-// n'est plus dans le code fait échouer le test : la liste ne fait que raccourcir (vide après l'étape 3).
-const PENDING: [string, string][] = [
-  ["cli/forge.ts", "cli/lib/commands/api.ts"],
-  ["cli/forge.ts", "cli/lib/commands/completion.ts"],
-  ["cli/forge.ts", "cli/lib/commands/delete.ts"],
-  ["cli/forge.ts", "cli/lib/commands/egress.ts"],
-  ["cli/forge.ts", "cli/lib/commands/hc-exec.ts"],
-  ["cli/forge.ts", "cli/lib/commands/image-build.ts"],
-  ["cli/forge.ts", "cli/lib/commands/list.ts"],
-  ["cli/forge.ts", "cli/lib/commands/notify.ts"],
-  ["cli/forge.ts", "cli/lib/commands/pilot-host.ts"],
-  ["cli/forge.ts", "cli/lib/commands/setup.ts"],
-  ["cli/forge.ts", "cli/lib/commands/stop.ts"],
-  ["cli/forge.ts", "cli/lib/commands/team/index.ts"],
-  ["cli/forge.ts", "cli/lib/commands/upload-pack.ts"],
-  ["cli/forge.ts", "cli/lib/help.ts"],
-  ["cli/forge.ts", "cli/lib/rpc/server.ts"],
-  ["cli/forge.ts", "cli/lib/side.ts"],
-  ["cli/lib/help.ts", "cli/lib/side.ts"],
-  ["cli/lib/side.ts", "cli/lib/context.ts"],
-];
-
 // L'exception de la règle 6 (design §7.4) : le programme de l'hôte garde la commande du relais.
-const EXCEPTIONS: [string, string][] = [["cli/forge.ts", "cli/lib/commands/relay.ts"]];
+const EXCEPTIONS: [string, string][] = [["cli/forge-host.ts", "cli/lib/commands/relay.ts"]];
 
 // Ce que l'hôte copie dans le contrôle, sans node_modules : ces fichiers n'importent que node:* et eux-mêmes.
 const CONTROL_COPY = ["cli/orchestrator.ts", "cli/lib/orchestrator/", "cli/lib/tickets/"];
@@ -331,7 +309,6 @@ export function projectOf(future: string): string {
 const files = SCANNED.flatMap(listTs).sort();
 const imports = files.flatMap(importsOf);
 const key = (a: string, b: string) => `${a} -> ${b}`;
-const pending = new Set(PENDING.map(([a, b]) => key(a, b)));
 const exceptions = new Set(EXCEPTIONS.map(([a, b]) => key(a, b)));
 const future = (f: string): string | null | undefined => FUTURE[f];
 
@@ -365,14 +342,8 @@ function crossings(): string[] {
 }
 
 test("un projet n'importe que lui-même et shared (règle 6)", () => {
-  const refused = crossings().filter((c) => !pending.has(c));
+  const refused = crossings();
   assert.deepEqual(refused, [], "des imports traversent une frontière future");
-});
-
-test("chaque passage en attente existe encore (la liste ne fait que raccourcir)", () => {
-  const now = new Set(crossings());
-  const stale = [...pending].filter((p) => !now.has(p));
-  assert.deepEqual(stale, [], "ces passages sont coupés : retirez-les de PENDING");
 });
 
 test("shared n'importe que node:*, shared, et zod sous workstation-api", () => {

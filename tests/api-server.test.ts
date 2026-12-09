@@ -117,8 +117,8 @@ test("aborting closes every listener and removes the socket files", async () => 
 test("forge api serve with no project keeps running, and stops cleanly on SIGTERM", async () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-api-idle-"));
   try {
-    const child = spawn(join(import.meta.dirname, "..", "cli", "forge"), ["api", "serve"], {
-      env: { ...process.env, FORGE_SIDE: "host", FORGE_HOME: dir, XDG_CONFIG_HOME: join(dir, "c"), XDG_DATA_HOME: join(dir, "d"), FORGE_API_RUNTIME: join(dir, "run") },
+    const child = spawn(join(import.meta.dirname, "..", "cli", "forge-host"), ["api", "serve"], {
+      env: { ...process.env, FORGE_HOME: dir, XDG_CONFIG_HOME: join(dir, "c"), XDG_DATA_HOME: join(dir, "d"), FORGE_API_RUNTIME: join(dir, "run") },
     });
     let exited: number | null | undefined;
     child.on("close", (code) => { exited = code; });

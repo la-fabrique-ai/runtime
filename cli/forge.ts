@@ -1,19 +1,12 @@
-// Point d'entrée : argv vers une commande, et une seule place où les erreurs
-// deviennent un message et un code de sortie.
+// Le programme de la machine de l'humain, forge : argv vers une commande, et une seule place où les
+// erreurs deviennent un message et un code de sortie. Les commandes de l'hôte sont celles de
+// forge-host (cli/forge-host.ts, plan des sous-projets, étape B).
 import { parseArgs } from "node:util";
 import type { Context } from "./lib/context.ts";
 import { createContext, ForgeError } from "./lib/context.ts";
 import { runWithDiagnostic } from "./lib/diagnostic.ts";
 import { UsageError } from "./lib/protocol/envelope.ts";
-import { cmdSetup } from "./lib/commands/setup.ts";
-import { cmdStop } from "./lib/commands/stop.ts";
-import { cmdDelete } from "./lib/commands/delete.ts";
-import { cmdList } from "./lib/commands/list.ts";
-import { cmdEgress } from "./lib/commands/egress.ts";
-import { cmdImage } from "./lib/commands/image-build.ts";
-import { cmdUploadPack } from "./lib/commands/upload-pack.ts";
-import { cmdCompletion } from "./lib/commands/completion.ts";
-import { cmdCompletion as cmdLaptopCompletion } from "./lib/laptop/completion.ts";
+import { cmdCompletion } from "./lib/laptop/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdUpdate } from "./lib/commands/update.ts";
@@ -45,29 +38,34 @@ import { cmdSpecRequest } from "./lib/commands/ticket/workflow/spec-request.ts";
 import { cmdRequestChange } from "./lib/commands/ticket/workflow/request-change.ts";
 import { cmdApprove } from "./lib/commands/ticket/workflow/approve.ts";
 import { cmdShip } from "./lib/commands/ship.ts";
-import { cmdRelay } from "./lib/commands/relay.ts";
-import { cmdApi } from "./lib/commands/api.ts";
-import { cmdNotify } from "./lib/commands/notify.ts";
-import { cmdTeam } from "./lib/commands/team/index.ts";
 import { cmdTeamLaptop } from "./lib/commands/team-laptop/index.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdCall } from "./lib/commands/call.ts";
 import { cmdPilotLaptop } from "./lib/commands/pilot.ts";
 import { cmdPilotSend } from "./lib/commands/pilot/send.ts";
-import { cmdPilot } from "./lib/commands/pilot-host.ts";
 import { laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
 
-// forge pilot send and messages run on the human's machine; on the host, a screen sends pilot.send and
-// pilot.messages to forge rpc.
-const ON_THE_LAPTOP = (sub: string) => `forge pilot ${sub} runs on your computer; on the host, forge rpc takes pilot.${sub} (forge help internal)`;
-import { cmdHcExec } from "./lib/commands/hc-exec.ts";
 import { cmdTicketPrs } from "./lib/commands/ticket-prs.ts";
-import { cmdRpc } from "./lib/rpc/server.ts";
-import { currentSide, requireSide } from "./lib/side.ts";
-import { help, helpFor } from "./lib/help.ts";
+import { help } from "./lib/laptop/help.ts";
 
-// L'aide de la machine où l'on est (décision 71) : cli/lib/help.ts.
-const usage = (): string => helpFor(currentSide());
+// L'aide de la machine de l'humain (décision 71) : cli/lib/laptop/help.ts.
+const usage = (): string => help("laptop");
+
+// The host's commands (forge-host, cli/forge-host.ts): typed here, each says where it runs, and what
+// does it from here when something does.
+const HOST_COMMANDS = [
+  "setup", "stop", "delete", "list", "egress", "upload-pack", "image", "relay", "hc-exec", "api", "notify", "rpc",
+] as const;
+const FROM_HERE: Record<string, string> = {
+  setup: "forge install and forge update run it from here",
+  image: "forge install builds the image from here",
+  "upload-pack": "forge fetch calls it from here",
+  relay: "the agent of the contributor's dev VM runs it there",
+  api: "the forge-api service runs it",
+  notify: "the memory watchdog runs it",
+  "hc-exec": "Herdr App's machines call it, through forge hc-via",
+  rpc: "forge call reaches it from here",
+};
 
 type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; conversation?: string; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
@@ -88,42 +86,22 @@ function dispatch(
 ): Promise<number> {
   const [cmd, a, b] = positionals;
   switch (cmd) {
-    case "setup": return cmdSetup(ctx);
-    case "stop": return cmdStop(ctx, a, force);
-    case "delete": return cmdDelete(ctx, a, force);
-    case "list": return cmdList(ctx);
-    case "egress": return cmdEgress(ctx, a, b);
-    case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
-    case "relay": return cmdRelay(ctx, a, positionals.slice(2), relay);
-    case "team": return currentSide() === "laptop"
-      ? cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base })
-      : cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
-    case "api": return cmdApi(ctx, a);
-    case "rpc":
-      if (a !== undefined) throw new UsageError("usage: forge rpc < request.json (one request of the protocol on stdin, one answer line)");
-      return cmdRpc(ctx);
+    case "team": return cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
     case "call":
       if (b !== undefined) throw new UsageError("usage: forge call <verb> [--params-file <file|->] [--by <name>] [--host <name>]");
       return cmdCall(ctx, a, { host: laptop.host, paramsFile: laptop.paramsFile, by: laptop.by });
-    case "notify": return cmdNotify(ctx, a, b, notice);
     case "hc-via": return cmdHcVia(ctx, a, b, positionals[3]);
-    case "hc-exec": return cmdHcExec(ctx, a, b);
     case "pilot":
       if (a === "send") {
         if (b !== undefined || laptop.fresh || laptop.bypassPermissions) throw new UsageError("usage: forge pilot send [--conversation <uuid>] [--host <name>] < message");
-        if (currentSide() !== "laptop") throw new UsageError(ON_THE_LAPTOP("send"));
         return cmdPilotSend(ctx, laptop.host, undefined, laptop.conversation);
       }
       if (a === "messages") {
         if (b !== undefined || laptop.fresh || laptop.bypassPermissions) throw new UsageError("usage: forge pilot messages [--json] [--host <name>]");
-        if (currentSide() !== "laptop") throw new UsageError(ON_THE_LAPTOP("messages"));
         return laptopPilotMessages(ctx, laptop.host, relay.json === true);
       }
-      return currentSide() === "laptop"
-        ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief })
-        : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
-    case "image": return cmdImage(ctx, a, b);
-    case "completion": return currentSide() === "laptop" ? cmdLaptopCompletion(ctx, a) : cmdCompletion(ctx, a);
+      return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
+    case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });
@@ -253,8 +231,10 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     return 0;
   }
   const cmd = positionals[0];
-  // Chaque commande a son côté : la mauvaise machine reçoit une ligne qui dit où aller.
-  requireSide(cmd, currentSide());
+  // Une commande de l'hôte, tapée ici : une ligne qui dit où elle tourne.
+  if ((HOST_COMMANDS as readonly string[]).includes(cmd)) {
+    throw new ForgeError(`forge ${cmd} runs on the host (${FROM_HERE[cmd] ?? `nothing does it from here: ssh <host> forge-host ${cmd}`})`);
+  }
   // De même pour les options des commandes du laptop.
   if (values.remote !== undefined && cmd !== "install") {
     throw new ForgeError("--remote only goes with install: forge install --remote <address>");
