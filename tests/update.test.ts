@@ -157,6 +157,26 @@ test("a release that changes a role outside forge-deploy ends on forge install; 
   assert.ok(!inside.out_lines.some((l) => l.includes("forge install")), inside.out_lines.join("\n"));
 });
 
+// Plan des sous-projets, tâche 3a.8 : the release that brings forge-host changes the memory watchdog's unit
+// and forge_users's defaults, outside the tag; forge update names both roles, goes on, and exits 0.
+test("the forge-host release: forge update names the watchdog's and forge_users's roles, then exits 0", async () => {
+  host();
+  const ctx = fakeContext({ rules: [diff([
+    "ansible/roles/forge_memory_watchdog/defaults/main.yml", "ansible/roles/forge_memory_watchdog/files/memory-watchdog.ts",
+    "ansible/roles/forge_users/defaults/main.yml", "ansible/roles/forge_users/handlers/main.yml",
+    "ansible/roles/forge_users/tasks/forge.yml", "ansible/roles/forge_users/tasks/legacy_entrypoints.yml",
+    "ansible/roles/forge_users/templates/forge-api.service.j2", "cli/forge-host.ts",
+  ]), ...rules()] });
+  assert.equal(await run(ctx), 0);
+  assert.equal(ctx.out_lines.at(-1), "this release also changes what forge update does not deploy (ansible/roles/forge_memory_watchdog, ansible/roles/forge_users): forge install --host forge-local deploys it");
+
+  // The legacy entry points are the tag's own (forge.yml imports them): alone, nothing to name.
+  host();
+  const legacy = fakeContext({ rules: [diff(["ansible/roles/forge_users/tasks/legacy_entrypoints.yml"]), ...rules()] });
+  assert.equal(await run(legacy), 0);
+  assert.ok(!legacy.out_lines.some((l) => l.includes("forge install")), legacy.out_lines.join("\n"));
+});
+
 test("the comparison starts at the whole playbook's last commit, not at the last update", async () => {
   const MID = "3333333333333333333333333333333333333333";
   host({ deployed: MID, playbookDeployed: OLD });

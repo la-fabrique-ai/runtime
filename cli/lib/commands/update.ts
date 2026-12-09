@@ -21,7 +21,8 @@ const short = (sha: string | undefined): string => (sha ? sha.slice(0, 7) : "unk
 // Ce que le tag forge-deploy déploie, ou qui ne touche pas l'hôte (tests,
 // docs, le template Lima d'une VM neuve). L'image a sa propre comparaison.
 const DEPLOYED = [
-  "ansible/roles/forge_users/tasks/forge.yml", "ansible/roles/forge_users/tasks/api.yml", "ansible/roles/forge_users/handlers/",
+  "ansible/roles/forge_users/tasks/forge.yml", "ansible/roles/forge_users/tasks/legacy_entrypoints.yml", "ansible/roles/forge_users/tasks/api.yml",
+  "ansible/roles/forge_users/handlers/",
   "ansible/roles/forge_users/templates/forge-api.service.j2", "ansible/preflight/", "ansible/tests/", "ansible/lima/",
   "ansible/README.md", "ansible/inventory.example.yml", "ansible/inventory.lima.example.yml", "ansible/image.yml", "ansible/roles/forge_image/",
 ];

@@ -164,6 +164,11 @@
         owner: root
         group: root
 
+    - name: Point the legacy entry points at the host program
+      ansible.builtin.import_tasks: legacy_entrypoints.yml
+      vars:
+        forge_users_legacy_root: "{{ forge_users_release }}.partial"
+
     - name: Move the release into place
       ansible.builtin.command:
         cmd: mv "{{ forge_users_release }}.partial" "{{ forge_users_release }}"

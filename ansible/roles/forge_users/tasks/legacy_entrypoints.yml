@@ -1,0 +1,13 @@
+---
+# Every entry path an older release wrote (forge_users_legacy_entrypoints) is, in this release, a link to
+# the host program (plan des sous-projets, tâche 3a.8). forge update deploys forge alone: a unit outside
+# its tag (the memory watchdog's), a link or a running process may still call an old path, which must
+# never run the workstation's program on the host. Removing these links is a later decision, like the
+# forge link (design §7.1). `forge_users_legacy_root`: the release being installed.
+- name: Point the legacy entry points at the host program
+  ansible.builtin.file:
+    src: "{{ forge_users_cli_entrypoint | relpath(item | dirname) }}"
+    dest: "{{ forge_users_legacy_root }}/{{ item }}"
+    state: link
+    force: true
+  loop: "{{ forge_users_legacy_entrypoints }}"

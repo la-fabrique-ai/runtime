@@ -95,3 +95,50 @@
       loop_control:
         loop_var: unit_case
         label: "{{ unit_case.name }}"
+
+# Plan des sous-projets, tâche 3a.8 : forge update ne déploie pas les unités hors du tag (le chien de
+# garde de la mémoire appelle encore current/cli/forge). Dans chaque release, un chemin d'entrée qu'une
+# release d'avant écrivait mène au programme de l'hôte, jamais à celui de la machine de l'humain.
+- name: The legacy entry points of a release
+  hosts: render
+  gather_facts: false
+  vars_files:
+    - ../../roles/forge_users/defaults/main.yml
+  tasks:
+    - name: Make a release tree like the archive's
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -release
+      register: unit_release
+
+    - name: Lay out cli/ as the archive does (forge and forge-host link to the launcher)
+      ansible.builtin.shell:
+        cmd: >-
+          mkdir cli && printf '#!/bin/bash\n' > cli/launcher.sh && chmod 755 cli/launcher.sh &&
+          ln -s launcher.sh cli/forge && ln -s launcher.sh cli/forge-host
+        chdir: "{{ unit_release.path }}"
+      changed_when: true
+
+    - name: Point the legacy entry points at the host program
+      ansible.builtin.import_tasks: ../../roles/forge_users/tasks/legacy_entrypoints.yml
+      vars:
+        forge_users_legacy_root: "{{ unit_release.path }}"
+
+    - name: Read each legacy entry point
+      ansible.builtin.stat:
+        path: "{{ unit_release.path }}/{{ item }}"
+      register: unit_legacy
+      loop: "{{ forge_users_legacy_entrypoints }}"
+
+    - name: Check each leads to the host program, and the host program to the launcher
+      ansible.builtin.assert:
+        that:
+          - forge_users_legacy_entrypoints | length > 0
+          - unit_legacy.results | map(attribute='stat.lnk_target') | list == [forge_users_cli_entrypoint | basename] * (forge_users_legacy_entrypoints | length)
+          - (unit_legacy.results | map(attribute='stat.lnk_source') | map('basename') | unique | list) == ['launcher.sh']
+        fail_msg: "{{ unit_legacy.results | map(attribute='stat') | list | to_json }}"
+
+    - name: Remove the release tree
+      ansible.builtin.file:
+        path: "{{ unit_release.path }}"
+        state: absent

@@ -73,6 +73,13 @@
   register: verify_forge_target
   loop: [forge-host, forge]
 
+# An older release's entry path (forge_users_legacy_entrypoints): a unit outside forge update's tag may
+# still call it, and it must run the host program (plan des sous-projets, tâche 3a.8).
+- name: Read the legacy entry point of the release
+  ansible.builtin.stat:
+    path: /opt/agent-forge/current/cli/forge
+  register: verify_forge_legacy
+
 - name: Check the forge user's account, tools and forge release
   ansible.builtin.assert:
     that:
@@ -90,6 +97,7 @@
         | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/cli/launcher.sh$') | list | length == 2
       - verify_forge_target.results | map(attribute='stat.exists') | list == [true, true]
       - verify_forge_target.results | map(attribute='stat.executable') | list == [true, true]
+      - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == 'forge-host'
 
 - name: Run the container smoke test as the forge user
   ansible.builtin.shell:
