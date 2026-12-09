@@ -4,6 +4,7 @@
 //   FORGE_INTEGRATION=1 node --test --test-concurrency=1 tests/integration/rpc.test.ts
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { parseAnswer } from "../../cli/lib/protocol/envelope.ts";
 import { ENABLED, FORGE, must, raw } from "./lib.ts";
@@ -60,4 +61,16 @@ test("forge rpc: hello, tickets.list, and a gesture on an unknown ticket is not-
 
   const approve = await rpc({ v: 1, verb: "ticket.approve", params: { id: "T-404", file: "spec", revision: 1 } });
   assert.equal(approve.ok === false && approve.error.code, "not-found", JSON.stringify(approve));
+
+  // An older workstation types `forge` on a newer host (plan des sous-projets, tâche 3a.5): there, forge is a
+  // link to forge-host, as /usr/local/bin/forge → current/cli/forge-host, and still answers.
+  const bin = mkdtempSync(join(h!.root, "bin-"));
+  symlinkSync(FORGE, join(bin, "forge"));
+  const env = `XDG_RUNTIME_DIR=${join(h!.root, "xdg-runtime")}`;
+  const old = await runAsync("env", [env, join(bin, "forge"), "rpc"], JSON.stringify({ v: 1, verb: "hello" }));
+  assert.equal(old.status, 0, raw("forge rpc through forge", old));
+  assert.equal(parseAnswer(old.stdout.trimEnd())?.ok, true, raw("forge rpc through forge", old));
+  const status = await runAsync("env", [env, join(bin, "forge"), "team", "status", "--json"], "");
+  assert.equal(status.status, 0, raw("forge team status through forge", status));
+  assert.ok(Array.isArray((JSON.parse(status.stdout) as { members?: unknown }).members), raw("forge team status through forge", status));
 });
