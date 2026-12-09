@@ -41,7 +41,7 @@ export function useHome(): void {
     // Un XDG_DATA_HOME de la machine l'emporterait sur FORGE_HOME.
     delete process.env.XDG_DATA_HOME;
     process.env.FORGE_HOME = home;
-    process.env.FORGE_REPO_DIR = process.cwd();
+    process.env.FORGE_REPO_DIR = join(import.meta.dirname, "..", "..");
     process.env.FORGE_WORKSPACES = join(home, "workspaces");
     process.env.FORGE_MIRRORS = join(home, "mirrors");
   });

@@ -1,3 +1,10 @@
+# The projects (plan des sous-projets, étape 5).
+packages:
+  - workstation
+  - host
+  - shared
+  - contributor
+  - containers/control
 # Supply-chain settings (docs/superpowers/specs/2026-12-06-host-rpc-design.md, §6b).
 # No version younger than a week (minutes).
 minimumReleaseAge: 10080

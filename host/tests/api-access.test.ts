@@ -1,12 +1,13 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ORCH_SOCKET, restartApiService } from "../src/container-api/access.ts";
 
 beforeEach(() => {
   process.env.FORGE_API_RUNTIME = "/run/user/1000/forge-api";
-  process.env.FORGE_REPO_DIR = process.cwd();
+  process.env.FORGE_REPO_DIR = join(import.meta.dirname, "..", "..");
 });
 afterEach(() => {
   delete process.env.FORGE_API_RUNTIME;

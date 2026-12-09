@@ -1331,7 +1331,7 @@ test("an install copies the forge mod on every run and leaves an existing keys.j
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.ok(ctx.out_lines.includes("  Herdr App forge bar: Herdr App is not running"), ctx.out_lines.join("\n"));
   for (const f of ["main.js", "logic.js", "mod.json"]) {
-    assert.equal(readFileSync(join(app, "mods/forge", f), "utf8"), readFileSync(join("workstation/console/forge-bar", f), "utf8"), f);
+    assert.equal(readFileSync(join(app, "mods/forge", f), "utf8"), readFileSync(join(import.meta.dirname, "..", "console", "forge-bar", f), "utf8"), f);
   }
   assert.equal(readFileSync(join(app, "keys.json"), "utf8"), '{ "my": "shortcuts" }\n');
 });

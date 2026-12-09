@@ -12,6 +12,9 @@ import {
   CLAUDE_JSON, convergeControl, convergeExecutor, provisionControl, provisionExecutor, ticketsBase, TICKETS_MOUNT, TRUST_SCRIPT,
 } from "../src/services/project/provision.ts";
 
+// The repository's root, whatever the folder the tests run from.
+const REPO = join(import.meta.dirname, "..", "..");
+
 let home: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "forge-project-prov-"));
@@ -21,7 +24,7 @@ beforeEach(() => {
   delete process.env.XDG_CONFIG_HOME;
   delete process.env.XDG_DATA_HOME;
   process.env.FORGE_HOME = home;
-  process.env.FORGE_REPO_DIR = process.cwd();
+  process.env.FORGE_REPO_DIR = REPO;
   process.env.FORGE_WORKSPACES = join(home, "workspaces");
   process.env.FORGE_MIRRORS = join(home, "mirrors");
   process.env.FORGE_API_RUNTIME = "/run/user/1000/forge-api";
@@ -309,7 +312,7 @@ const restarts = (ctx: ReturnType<typeof fakeContext>) =>
 const controlConfig = (prefix: string) => parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets", prefix } },
 });
-const sources = (dir: string) => readdirSync(join(process.cwd(), dir)).filter((f) => f.endsWith(".ts"));
+const sources = (dir: string) => readdirSync(join(REPO, dir)).filter((f) => f.endsWith(".ts"));
 const COPIED = () => ["/opt/forge/containers/control/src/orchestrator.ts", "/opt/forge/containers/control/src/human-client.ts", "/opt/forge/shared/src/studio-http.ts",
   ...["containers/control/src/orchestrator", "containers/control/src/studio", "containers/control/src/tickets", "shared/src/container-api", "shared/src/ticket"]
     .flatMap((dir) => sources(dir).map((f) => `/opt/forge/${dir}/${f}`))];
@@ -394,7 +397,7 @@ test("converging an unchanged control restarts nothing; a stopped service is onl
 test("a changed orchestrator source, or a changed prefix, restarts the service at the next converge", async () => {
   const repo = mkdtempSync(join(tmpdir(), "forge-repo-copy-"));
   try {
-    for (const d of ["containers", "shared"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
+    for (const d of ["containers", "shared"]) cpSync(join(REPO, d), join(repo, d), { recursive: true });
     process.env.FORGE_REPO_DIR = repo;
     const cfg = controlConfig("T");
     const { fake, ctx } = setup();
@@ -420,15 +423,15 @@ test("a changed orchestrator source, or a changed prefix, restarts the service a
 test("the instructions of project members are the mission text, with the executor's prompt for an executor only", async () => {
   const cfg = config();
   const { fake, ctx } = setup(NO_CLONE);
-  const mission = readFileSync(join(process.cwd(), "containers", "common", "agent-instructions.md"), "utf8");
-  const prompt = readFileSync(join(process.cwd(), "containers", "executor", "executor-prompt.md"), "utf8");
+  const mission = readFileSync(join(REPO, "containers", "common", "agent-instructions.md"), "utf8");
+  const prompt = readFileSync(join(REPO, "containers", "executor", "executor-prompt.md"), "utf8");
   const claudeMd = (name: string) => fake.files.get(`agent-forge/${name}/home/aiuser/.claude/CLAUDE.md`)?.content;
   await provisionExecutor(ctx, cfg, member(cfg, executorName(1)));
   assert.equal(claudeMd(executorName(1)), `${mission}\n${prompt}`);
   assert.ok(fake.files.get(`agent-forge/${executorName(1)}/home/aiuser/.claude/agents/scout.md`));
   assert.ok(fake.files.get(`agent-forge/${executorName(1)}/home/aiuser/.claude/skills/verify-before-report/SKILL.md`));
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
-  const control = readFileSync(join(process.cwd(), "containers", "control", "pilot-prompt.md"), "utf8");
+  const control = readFileSync(join(REPO, "containers", "control", "pilot-prompt.md"), "utf8");
   assert.equal(claudeMd(CONTROL), `${mission}\n${control}`);
 });
 
@@ -724,7 +727,7 @@ test("a size changed since reaches the running containers at the next converge; 
 test("a restart that fails leaves the old manifest: the next converge installs and restarts again (#190, point 6)", async () => {
   const repo = mkdtempSync(join(tmpdir(), "forge-repo-copy-"));
   try {
-    for (const d of ["containers", "shared"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
+    for (const d of ["containers", "shared"]) cpSync(join(REPO, d), join(repo, d), { recursive: true });
     process.env.FORGE_REPO_DIR = repo;
     const cfg = controlConfig("T");
     const { fake, ctx } = setup();

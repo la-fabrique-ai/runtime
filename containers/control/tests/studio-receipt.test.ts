@@ -13,7 +13,7 @@ const draft = { title: "Une tâche", description: "Première ligne.\n\nSuite.\n"
 test("parallel processes and normal creations share one allocation; losing a reply preserves the ticket", async t => {
   const dir = mkdtempSync(join(tmpdir(), "studio-race-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const code = `import { openMarkdownBase } from "./containers/control/src/tickets/markdown-base.ts";
+  const code = `import { openMarkdownBase } from ${JSON.stringify(new URL("../src/tickets/markdown-base.ts", import.meta.url).href)};
     const db = openMarkdownBase(process.argv[1]);
     if (process.argv[2] === "studio") db.importStudioTicket(${JSON.stringify(source)}, ${JSON.stringify(draft)});
     else await db.createTicket(${JSON.stringify(draft)});`;

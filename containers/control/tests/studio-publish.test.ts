@@ -183,8 +183,8 @@ test("a killed publisher releases its lock and simultaneous processes recover th
   const state = join(dir, "fake-studio.json");
   writeFileSync(state, JSON.stringify(items[0]));
   const worker = `
-    import { openMarkdownBase } from "./containers/control/src/tickets/markdown-base.ts";
-    import { createStudioPublish } from "./containers/control/src/studio/publish.ts";
+    import { openMarkdownBase } from ${JSON.stringify(new URL("../src/tickets/markdown-base.ts", import.meta.url).href)};
+    import { createStudioPublish } from ${JSON.stringify(new URL("../src/studio/publish.ts", import.meta.url).href)};
     import { readFileSync, writeFileSync } from "node:fs";
     import { randomUUID } from "node:crypto";
     import { setTimeout } from "node:timers/promises";
