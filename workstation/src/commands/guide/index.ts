@@ -24,6 +24,8 @@ type Entry = { label: string; run?: () => Promise<Leave | void> };
 
 async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
   let tickets: TicketLine[] = [];
+  // Une lecture refusée ne dit pas que rien n'attend : l'erreur seule est dite.
+  let read = true;
   try {
     const { reply } = await readTickets(ctx, host, []);
     tickets = reply.tickets;
@@ -31,9 +33,10 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(e.message);
+    read = false;
   }
   const waiting = waitingTickets(tickets);
-  if (waiting.length === 0) ctx.out("Nothing waits for you.");
+  if (read && waiting.length === 0) ctx.out("Nothing waits for you.");
   const entries: Entry[] = [
     ...waiting.map((w) => ({ label: `${w.id}  ${w.title}  ${w.why}`, run: () => ticketMenu(ctx, host, w.id) })),
     { label: `All tickets (${tickets.length})`, run: () => allTickets(ctx, host, tickets) },

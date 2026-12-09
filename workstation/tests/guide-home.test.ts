@@ -10,7 +10,7 @@ import { cmdGuide } from "../src/commands/guide/index.ts";
 import type { TicketLine } from "../src/services/host/reading.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
-import { requests, rpcAnswers } from "../../tests/lib/fake-rpc.ts";
+import { requests, rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -92,4 +92,15 @@ test("the Pilot: a send is bound to the conversation just read", async () => {
   assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "pilot.messages", "pilot.send", "pilot.messages", "tickets.list"]);
   assert.deepEqual(requests(ctx)[2]!.params, { text: "What next?", conversation });
   assert.match(ctx.out_lines.join("\n"), /Nothing waits for you\./);
+});
+
+test("a failed reading of the tickets is said, and not followed by nothing waits", async () => {
+  const ctx = fakeContext({
+    rules: [rpcFails("tickets.list", 255, "ssh: connect to host 203.0.113.10: Connection refused")],
+    // Quit.
+    answers: [5],
+  });
+  assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
+  assert.match(ctx.err_lines.join("\n"), /Connection refused/);
+  assert.doesNotMatch(ctx.out_lines.join("\n"), /Nothing waits for you/);
 });
