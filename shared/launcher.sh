@@ -40,11 +40,13 @@ fi
 # module introuvable. Une release les porte (le contrôleur les ajoute). Node résout chaque dépendance
 # que déclare un projet dont le programme exécute le code, depuis ce projet : sous
 # shared/node_modules dans un checkout (pnpm isolé), sous node_modules à la racine dans une release
-# (node-linker=hoisted). forge et forge-host exécutent shared, qui déclare zod ; forge-relay
-# n'exécute que contributor, qui ne déclare rien (plan des sous-projets, étape 5).
+# (node-linker=hoisted). forge-host exécute shared, qui déclare zod ; forge exécute aussi
+# workstation, qui déclare @clack/prompts (ses questions) ; forge-relay n'exécute que contributor,
+# qui ne déclare rien (plan des sous-projets, étape 5 ; plan de la petite CLI, tâche 1).
 root="$(cd "$(dirname "$next")/.." && pwd)"
 case "$name" in
   forge-relay) projects="" ;;
+  forge) projects="shared workstation" ;;
   *) projects="shared" ;;
 esac
 # shellcheck disable=SC2086 # la liste des projets, un mot chacun

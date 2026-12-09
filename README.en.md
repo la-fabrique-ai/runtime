@@ -80,9 +80,9 @@ brief ──▶ tickets ──▶ spec + split ──▶ dev ──▶ QA ──
 | **Ship** | Your machine signs the stack, pushes it and opens the pull requests | `forge ship <ticket>` |
 | **Merge** | You merge on GitHub, and the ticket is marked done | `forge comments <ticket>` |
 
-You follow it all from your machine. `forge tickets` shows what is under way
-and what waits for you, `forge answer` replies to an agent's question, and
-`forge retry` sends a stuck ticket around again.
+You follow it all from your machine. `forge`, typed alone, opens on what
+waits for you: answer an agent's question there, send a stuck ticket around
+again, review, approve; `forge tickets` shows what is under way.
 
 ## Documentation
 

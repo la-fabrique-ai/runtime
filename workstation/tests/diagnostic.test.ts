@@ -51,22 +51,7 @@ test("the real binary: a usage error with --json is a diagnostic, exit 1", () =>
   assert.equal(r.status, 1);
   const line = JSON.parse(r.stderr.trim().split("\n").at(-1)!);
   assert.equal(line.error.code, "usage");
-  assert.match(line.error.message, /--yes only goes with cancel/);
-});
-
-test("pilot messages rejects startup options as JSON usage errors", () => {
-  for (const option of [["--brief", "product/a.md"], ["--fresh"]]) {
-    const r = spawnSync("node", [resolve(import.meta.dirname, "..", "src", "forge.ts"), "pilot", "messages", "--json", ...option], {
-      encoding: "utf8", env: process.env, input: "",
-    });
-    // On the protocol (step 3 of forge rpc): a line of the protocol on stdout, nothing on stderr.
-    assert.equal(r.status, 1);
-    assert.equal(r.stderr, "");
-    const answer = JSON.parse(r.stdout.trim());
-    assert.equal(answer.ok, false);
-    assert.equal(answer.error.code, "usage");
-    assert.match(answer.error.message, /pilot messages/);
-  }
+  assert.match(line.error.message, /--yes only goes with preview/);
 });
 
 test("with --json, whether a command is on the protocol is read from the parsed command line, an option's value aside", () => {

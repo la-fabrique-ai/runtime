@@ -82,9 +82,9 @@ brief ──▶ tickets ──▶ spec + découpage ──▶ dev ──▶ QA �
 | **Livraison** | Votre machine signe la pile, la pousse et ouvre les pull requests | `forge ship <ticket>` |
 | **Merge** | Vous mergez sur GitHub, et le ticket passe terminé | `forge comments <ticket>` |
 
-Vous suivez tout depuis votre machine. `forge tickets` montre ce qui avance et
-ce qui vous attend, `forge answer` répond à la question d'un agent, et
-`forge retry` relance un ticket bloqué.
+Vous suivez tout depuis votre machine. `forge`, tapé seul, s'ouvre sur ce qui
+vous attend : y répondre à la question d'un agent, relancer un ticket bloqué,
+relire, approuver ; `forge tickets` montre ce qui avance.
 
 ## Documentation
 

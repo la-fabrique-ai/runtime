@@ -167,7 +167,7 @@ async function releaseRun(tickets: Connector, host: HostApi, report: TickReport,
   await closeRuns(tickets, report, ticket, { executor }, "released");
 }
 
-// `forge retry <ticket>` : oublie les attentes du ticket (ses sous-tâches et sa
+// « Retry what is stuck » (ticket.retry, dans la boucle de forge) : oublie les attentes du ticket (ses sous-tâches et sa
 // QA) et ses reprises comptées ; le tour suivant les retente. Rend le nombre
 // d'attentes oubliées.
 export function clearWaits(
@@ -203,7 +203,7 @@ export const SILENT_SESSION_MS = 2 * 60_000;
 // perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
 // reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
 // tour. `restarts` compte, d'un tour à l'autre, les reprises de chaque
-// sous-tâche tant qu'un exécuteur la tient ; `forge retry` remet le compte à
+// sous-tâche tant qu'un exécuteur la tient ; « Retry what is stuck » remet le compte à
 // zéro. En mémoire, comme `refusals` : un redémarrage l'oublie.
 export const MAX_RESTARTS = 3;
 
@@ -592,7 +592,7 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
 async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
-  // Le ticket annulé (forge cancel) : l'évènement est consommé, sans effet.
+  // Le ticket annulé (ticket.cancel) : l'évènement est consommé, sans effet.
   if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
@@ -778,7 +778,7 @@ async function recover(
   if (count >= MAX_RESTARTS) {
     report.problems.push({
       ticket: held.ticket, subtask: s.id, code: "agent-crashing", retryAt: null,
-      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count + 1} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then forge retry ${held.ticket}`,
+      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count + 1} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then open ${held.ticket} in forge and choose Retry what is stuck`,
     });
     return;
   }

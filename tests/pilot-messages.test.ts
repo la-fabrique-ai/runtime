@@ -8,8 +8,8 @@ import { test } from "node:test";
 import { readPilotTranscript, isConversationId as transcriptId, isConversationText as transcriptText } from "../containers/control/src/pilot-transcript.ts";
 import { isConversationId, isConversationText } from "../shared/src/workstation-api/pilot-conversation.ts";
 import { pilotMessages } from "../host/src/workstation-api/pilot.ts";
-import { laptopPilotMessages } from "../workstation/src/commands/pilot/messages.ts";
-import { saveHost } from "../workstation/src/services/host/state.ts";
+import { callHost } from "../workstation/src/services/host/rpc-client.ts";
+import { saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
 import { rpcAnswers } from "./lib/fake-rpc.ts";
 import { RpcError } from "../shared/src/workstation-api/envelope.ts";
 
@@ -229,7 +229,12 @@ test("a reading's actions cross to the laptop only as kinds and plain relative p
 });
 
 // From #306, on the protocol (step 3 of forge rpc): the host's part through the pilot.messages handler, the text
-// form through forge pilot messages on the laptop, which receives what the handler gives.
+// form through the laptop's protocol client, which receives what the handler gives.
+// The laptop's host, for its protocol client.
+const LAPTOP_HOST: LaptopHost = {
+  name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [],
+};
+
 test("the host passes the reader's actions on, projected again, and drops them whole when they do not fit", async (t) => {
   const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
   const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
@@ -264,9 +269,12 @@ test("the host passes the reader's actions on, projected again, and drops them w
     ] });
     const plain = text.exec;
     text.exec = (argv, options) => argv.includes("hc") ? Promise.resolve({ code: 0, stdout: JSON.stringify(live), stderr: "", ...live }) : plain(argv, options);
+    // The laptop's client keeps the conversation and its messages as the host gave them.
     const laptop = fakeContext({ rules: [rpcAnswers("pilot.messages", await pilotMessages(text))] });
-    assert.equal(await laptopPilotMessages(laptop, "forge-local", false), 0);
-    assert.deepEqual(laptop.out_lines, ["Pilot: working", "2026-01-02T03:04:05.000Z  human: Bonjour"]);
+    const read = await callHost(laptop, LAPTOP_HOST, "pilot.messages", {});
+    assert.ok(read.ok, JSON.stringify(read));
+    assert.equal(read.data.session, "working");
+    assert.deepEqual(read.data.messages.map((m) => `${m.at}  ${m.who}: ${m.text}`), ["2026-01-02T03:04:05.000Z  human: Bonjour"]);
   }
 });
 

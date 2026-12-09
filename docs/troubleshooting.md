@@ -14,13 +14,10 @@ forge ticket T-3       # the same, for one ticket
 Each `stuck:` line is what the orchestrator could not do at its last turn,
 such as an assign the host refused. A mission the host refused waits five
 minutes before the next try (`next try in <n> min`). Fix what the line says
-(it names the command to run), then try again at once:
-
-```bash
-forge retry T-3        # the orchestrator forgets its waits for T-3 and tries at its next turn
-```
-
-`forge retry` changes no status. Two lines you may meet:
+(it names the command to run), then try again at once: open the ticket in
+`forge` and choose **Retry what is stuck** (the orchestrator forgets its
+waits for it and tries at its next turn; `forge call ticket.retry` from a
+script). It changes no status. Two lines you may meet:
 
 - `web has no commit yet: push a first commit to it, then run forge sync from your machine`:
   the repository is empty. forge creates no repository and pushes nothing:

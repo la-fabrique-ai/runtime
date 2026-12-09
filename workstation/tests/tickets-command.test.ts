@@ -9,7 +9,7 @@ import { cmdTickets } from "../src/commands/ticket/list.ts";
 import { cmdTicket } from "../src/commands/ticket/show.ts";
 import { cmdBriefs } from "../src/commands/briefs/index.ts";
 import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
-import { laptopPilotMessages } from "../src/commands/pilot/messages.ts";
+import { callHost } from "../src/services/host/rpc-client.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { RPC, requests, rpcAnswers, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
@@ -32,23 +32,14 @@ const host: LaptopHost = {
   adminKey: "/keys/admin", exposure: "public", done: [],
 };
 const counts = { ready: 0, inDev: 0, done: 1, cancelled: 0 };
-// Step 3 of forge rpc: pilot.messages; --json prints the answer line, as forge call.
-test("Pilot messages read pilot.messages without forwarding the agent; --json is the answer line, a refusal its code", async () => {
+// Step 3 of forge rpc: pilot.messages, read by the protocol's client without forwarding the agent.
+test("Pilot messages read pilot.messages without forwarding the agent", async () => {
   const data = { session: "blocked", accepts: false, truncated: false, messages: [{ who: "pilot", at: "2026-01-02T03:04:05Z", text: "A question" }] };
   const live = fakeContext({ rules: [rpcAnswers("pilot.messages", data)] });
-  assert.equal(await laptopPilotMessages(live, host.name, true), 0);
-  assert.deepEqual(live.out_lines.map((l) => JSON.parse(l)), [{ v: 1, ok: true, data }]);
+  const read = await callHost(live, host, "pilot.messages", {});
+  assert.ok(read.ok && read.data.messages.length === 1, JSON.stringify(read));
   assert.ok(live.calls[0]?.includes("ForwardAgent=no"));
   assert.deepEqual(requests(live)[0], { v: 1, verb: "pilot.messages", params: {} });
-  const shown = fakeContext({ rules: [rpcAnswers("pilot.messages", data)] });
-  assert.equal(await laptopPilotMessages(shown, host.name, false), 0);
-  assert.deepEqual(shown.out_lines, ["Pilot: blocked", "2026-01-02T03:04:05Z  pilot: A question"]);
-  const unverified = fakeContext({ rules: [rpcRefuses("pilot.messages", "pilot-session-unverified", "the Pilot session could not be verified")] });
-  assert.equal(await runWithDiagnostic(unverified, true, (c) => laptopPilotMessages(c, host.name, true)), 1);
-  assert.equal(JSON.parse(unverified.out_lines[0]!).error.code, "pilot-session-unverified");
-  const down = fakeContext({ rules: [rpcFails("pilot.messages", 255, "Connection refused")] });
-  assert.equal(await runWithDiagnostic(down, false, (c) => laptopPilotMessages(c, host.name, false)), 2);
-  assert.deepEqual(down.out_lines, []);
 });
 // What the host's handler gives (the data of the protocol's answer).
 const line = (o: object) => `${JSON.stringify(o)}\n`;
@@ -98,13 +89,13 @@ const WHOLE = line({
   mission: { spec: "# Spec\n", answers: null, split: null }, actions: [],
 });
 
-test("forge ticket shows an open request with the command that answers it, a title without its escape sequence, a missing brief", async () => {
+test("forge ticket shows an open request with where to answer it, a title without its escape sequence, a missing brief", async () => {
   const ctx = fakeContext({ rules: [hostSays("ticket-read", WHOLE)] });
   assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
   const out = ctx.out_lines.join("\n");
   assert.ok(!out.includes("\u001b"), out);
   assert.ok(ctx.out_lines[0]!.startsWith("T-3 [dev] P2 Cart "), ctx.out_lines[0]);
-  assert.ok(out.includes("Which limit?") && out.includes("recommended: 100") && out.includes("forge answer T-3 2"), out);
+  assert.ok(out.includes("Which limit?") && out.includes("recommended: 100") && out.includes("answer it: open the ticket in forge"), out);
   assert.ok(out.includes("shop/gone.md  (gone from the store)"), out);
   assert.ok(out.includes("mission files: spec (forge ticket T-3 --spec)"), out);
   const spec = fakeContext({ rules: [hostSays("ticket-read", WHOLE)] });
@@ -239,7 +230,7 @@ test("an awaits this forge does not know is shown, never refused; the four of a 
   assert.match(out, /T-9 .*waits for you \(tea-time\)/);
 });
 
-test("forge ticket --json checks a preparation; forge ticket <id> revision spec 1 reads one version", async () => {
+test("forge ticket --json checks a preparation", async () => {
   const prep = { phase: "spec-review", since: "2026-12-04T09:12:00.000Z", openedBy: null, interviewEnded: true,
     pilot: { state: "waiting", on: null, since: "2026-12-04T09:12:00.000Z" },
     questions: [{ id: "1", text: "Rows?", context: "c", recommended: "20", answer: "20", revision: 1, at: "2026-12-04T08:00:00.000Z", answeredAt: "2026-12-04T08:30:00.000Z", answeredBy: null }],
@@ -256,15 +247,6 @@ test("forge ticket --json checks a preparation; forge ticket <id> revision spec 
   const odd = fakeContext({ rules: [hostSays("ticket-read", whole({ ...prep, questions: [{ ...prep.questions[0], id: "1\u001b[2J", answer: null, answeredAt: null }] }))] });
   assert.equal(await cmdTicket(odd, "T-3", { host: "forge-local" }), 0);
   assert.ok(!odd.out_lines.join("\n").includes("\u001b"), odd.out_lines.join("\n"));
-  const v = { ticket: "T-3", file: "split", revision: 1, text: null, items: [{ repository: "web", title: "The pager", text: "Add it.", covers: ["20 rows"] }],
-    note: "Two steps.", at: "2026-12-04T09:12:00.000Z", approvedAt: null, approvedBy: null };
-  const r = fakeContext({ rules: [hostSays("revision-read", line(v))] });
-  assert.equal(await cmdTicket(r, "T-3", { host: "forge-local", json: true, revision: { file: "split", n: "1" } }), 0);
-  assert.deepEqual(JSON.parse(r.out_lines.at(-1)!), { v: 1, ok: true, data: v });
-  assert.deepEqual(requests(r)[0]!.params, { id: "T-3", file: "split", revision: 1 });
-  const text = fakeContext({ rules: [hostSays("revision-read", line(v))] });
-  assert.equal(await cmdTicket(text, "T-3", { host: "forge-local", revision: { file: "split", n: "1" } }), 0);
-  assert.match(text.out_lines.join("\n"), /The pager[\s\S]*covers: 20 rows/);
 });
 
 // #240, lot 2 : base, baseBranch et repository dans le détail, vérifiés comme dans la liste.

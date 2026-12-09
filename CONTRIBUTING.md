@@ -146,16 +146,19 @@ others are checked in review.
    `shared/` imports only `node:*` and zod, and zod only under
    `workstation-api/`: the rest of `shared/` is copied into the control
    container, which has no `node_modules`, and what the control receives
-   imports only what is copied. `containers/common/` imports nothing. One
-   exception: `forge-host` loads the relay's command from `contributor/`.
-   Held by `tests/import-rule.test.ts`.
+   imports only what is copied. `containers/common/` imports nothing. The
+   workstation's questions use `@clack/prompts`, which `workstation/` declares
+   and only `workstation/src/ui/clack-prompt.ts` imports. One exception:
+   `forge-host` loads the relay's command from `contributor/`. Held by
+   `tests/import-rule.test.ts`.
 7. **A folder is named by what it is for, not by its technique**:
    `container-api` and `workstation-api`, not `api` and `rpc`. The protocol
    may change; the folder stays. No test: checked in review.
 8. **A launcher is not copied.** `forge`, `forge-host` and `forge-relay` are
    links to one script, `shared/launcher.sh`, which checks Node 24 and the
-   dependencies, then runs `src/<its own name>.ts`; a new program is a new
-   link. Held by `shared/tests/test-forge-shim.sh` (the chains of the three
+   dependencies of the projects the program runs (`shared` for `forge-host`,
+   `shared` and `workstation` for `forge`, none for `forge-relay`), then runs
+   `src/<its own name>.ts`; a new program is a new link. Held by `shared/tests/test-forge-shim.sh` (the chains of the three
    programs, with and without their dependencies) and by the Ansible unit
    tests of the roles `forge_users` and `forge_relay` (a release's entry
    points lead to the launcher).

@@ -64,17 +64,17 @@ const MACHINES = (alias: string): ExecRule => ({
   ] }),
 });
 const called = (ctx: FakeContext) => ctx.calls.map((c) => c.join(" "));
-const asked = (ctx: FakeContext) => ctx.err_lines.filter((l) => /> \[.*\]$/.test(l)).map((l) => l.replace(/> \[.*\]$/, ""));
+const asked = (ctx: FakeContext) => ctx.err_lines.filter((l) => / \[y\/N\]> $/.test(l)).map((l) => l.replace(/ \[y\/N\]> $/, ""));
 
 test("a local host with no work left is removed after yes, and kept after no", async () => {
   installed(LOCAL, ACME);
-  const no = fakeContext({ rules: [NOTHING, LIMA_VM, MACHINES("forge-local")], answers: [2] });
+  const no = fakeContext({ rules: [NOTHING, LIMA_VM, MACHINES("forge-local")], answers: [false] });
   assert.equal(await cmdRemove(no, { host: "forge-local" }), 1);
   assert.ok(!called(no).some((c) => c.startsWith("limactl delete") || c.startsWith("hc machine rm")), called(no).join("\n"));
   assert.ok(existsSync(hostDir("forge-local")));
   assert.deepEqual(loadHosts().map((h) => h.name), ["forge-local", "forge-acme"]);
 
-  const yes = fakeContext({ rules: [NOTHING, LIMA_VM, MACHINES("forge-local")], answers: [1] });
+  const yes = fakeContext({ rules: [NOTHING, LIMA_VM, MACHINES("forge-local")], answers: [true] });
   assert.equal(await cmdRemove(yes, { host: "forge-local" }), 0);
   assert.deepEqual(asked(yes), ["Remove forge-local from this machine?"]);
   // What will be deleted is shown before the question.
@@ -97,13 +97,13 @@ test("a local host with no work left is removed after yes, and kept after no", a
 test("a host with work not fetched is refused, naming the ticket; --force asks once more", async () => {
   installed(ACME);
   const work = tickets([ticket("T-7", "human-review", { done: 1 }), ticket("T-8", "done", { done: 3 }), ticket("T-9", "dev", { inDev: 1 })]);
-  const refused = fakeContext({ rules: [work, MACHINES("forge-acme")], answers: [1] });
+  const refused = fakeContext({ rules: [work, MACHINES("forge-acme")], answers: [true] });
   await assert.rejects(cmdRemove(refused, { host: "forge-acme" }), (e: Error) =>
     /T-7/.test(e.message) && /T-9/.test(e.message) && !/T-8/.test(e.message) && /forge fetch T-7/.test(e.message) && /--force/.test(e.message));
   assert.deepEqual(asked(refused), []);
   assert.ok(loadHosts().some((h) => h.name === "forge-acme"));
 
-  const forced = fakeContext({ rules: [work, MACHINES("forge-acme")], answers: [1, 1] });
+  const forced = fakeContext({ rules: [work, MACHINES("forge-acme")], answers: [true, true] });
   assert.equal(await cmdRemove(forced, { host: "forge-acme", force: true }), 0);
   const q = asked(forced);
   assert.equal(q.length, 2, q.join("\n"));
@@ -114,7 +114,7 @@ test("a host with work not fetched is refused, naming the ticket; --force asks o
 
 test("a host that does not answer is refused without --force, exit 2", async () => {
   installed(ACME);
-  const ctx = fakeContext({ rules: [rpcFails("tickets.list", 255, "ssh: connect to host 203.0.113.10: Connection refused")], answers: [1] });
+  const ctx = fakeContext({ rules: [rpcFails("tickets.list", 255, "ssh: connect to host 203.0.113.10: Connection refused")], answers: [true] });
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 2);
   assert.match(ctx.err_lines.join("\n"), /cannot tell/);
   assert.ok(loadHosts().some((h) => h.name === "forge-acme"));
@@ -122,7 +122,7 @@ test("a host that does not answer is refused without --force, exit 2", async () 
 
 test("a remote host's removal runs nothing on it, and lists what forge installed there", async () => {
   installed(ACME);
-  const ctx = fakeContext({ rules: [NOTHING, MACHINES("forge-acme")], answers: [1] });
+  const ctx = fakeContext({ rules: [NOTHING, MACHINES("forge-acme")], answers: [true] });
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
   // ssh-keygen -R edits forge's known_hosts here; only ssh reaches the host.
   const onHost = called(ctx).filter((c) => c.startsWith("ssh ") && (c.includes(" forge-acme ") || c.includes("203.0.113.10")));
@@ -135,7 +135,7 @@ test("a remote host's removal runs nothing on it, and lists what forge installed
 // A host installed before forge project: forge rpc refuses its tickets, and it has none.
 test("a host without a project has no work left: removed after yes", async () => {
   installed(ACME);
-  const ctx = fakeContext({ rules: [rpcRefuses("tickets.list", "refused", "no project on this host: forge project"), MACHINES("forge-acme")], answers: [1] });
+  const ctx = fakeContext({ rules: [rpcRefuses("tickets.list", "refused", "no project on this host: forge project"), MACHINES("forge-acme")], answers: [true] });
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
   assert.doesNotMatch(ctx.err_lines.join("\n"), /cannot tell/);
 });
@@ -143,7 +143,8 @@ test("a host without a project has no work left: removed after yes", async () =>
 test("without a terminal nothing is removed", async () => {
   installed(LOCAL);
   const ctx = fakeContext({ rules: [NOTHING, LIMA_VM, MACHINES("forge-local")], tty: false });
-  await assert.rejects(cmdRemove(ctx, { host: "forge-local" }), /Usage: forge remove/);
+  await assert.rejects(cmdRemove(ctx, { host: "forge-local" }), (e: Error) =>
+    /nothing was removed: forge asks before deleting, and got no answer/.test(e.message) && /Usage: forge remove/.test(e.message));
   assert.ok(!called(ctx).some((c) => c.startsWith("limactl delete") || c.startsWith("hc machine rm") || c.startsWith("ssh-keygen -R")));
   assert.ok(existsSync(hostDir("forge-local")));
 });
@@ -151,7 +152,7 @@ test("without a terminal nothing is removed", async () => {
 // Recette #236 : un hôte dont le playbook n'a jamais tourné n'a rien de forge.
 test("a host whose playbook never ran is not said to hold what forge installs", async () => {
   installed({ ...ACME, done: [] });
-  const ctx = fakeContext({ rules: [MACHINES("forge-acme")], answers: [1] });
+  const ctx = fakeContext({ rules: [MACHINES("forge-acme")], answers: [true] });
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
   const out = ctx.out_lines.join("\n");
   assert.match(out, /forge-acme itself was not changed: forge's playbook never ran there\./);
@@ -168,13 +169,13 @@ test("a cloud host with AWS resources is refused with forge cloud destroy; once 
   installed(CLOUD);
   const state = join(hostDir("forge-dev"), "terraform.tfstate");
   writeFileSync(state, JSON.stringify({ version: 4, resources: [{ type: "aws_instance", name: "dev" }] }));
-  const refused = fakeContext({ rules: [MACHINES("forge-dev")], answers: [1] });
+  const refused = fakeContext({ rules: [MACHINES("forge-dev")], answers: [true] });
   assert.equal(await cmdRemove(refused, { host: "forge-dev" }), 1);
   assert.match(refused.err_lines.join("\n"), /forge cloud destroy --host forge-dev/);
   assert.ok(loadHosts().some((h) => h.name === "forge-dev"));
 
   writeFileSync(state, JSON.stringify({ version: 4, resources: [] }));
-  const ctx = fakeContext({ rules: [MACHINES("forge-dev")], answers: [1] });
+  const ctx = fakeContext({ rules: [MACHINES("forge-dev")], answers: [true] });
   assert.equal(await cmdRemove(ctx, { host: "forge-dev" }), 0);
   assert.deepEqual(loadHosts(), []);
 });
@@ -191,7 +192,7 @@ test("the refusal says fetch, then --force, since fetching does not lift it", as
 
 test("the shared SSH connection is closed before the alias is forgotten", async () => {
   installed(ACME);
-  const ctx = fakeContext({ rules: [NOTHING, MACHINES("forge-acme")], answers: [1] });
+  const ctx = fakeContext({ rules: [NOTHING, MACHINES("forge-acme")], answers: [true] });
   assert.equal(await cmdRemove(ctx, { host: "forge-acme" }), 0);
   const c = called(ctx);
   const exit = c.findIndex((x) => x.startsWith("ssh -F ") && x.endsWith(" -O exit forge-acme"));

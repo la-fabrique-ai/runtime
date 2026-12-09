@@ -389,8 +389,8 @@ update. A human closure in that remaining interval can be overwritten.
 
 #### Local tickets go to the Studio too
 
-A ticket created in Runtime (by the Pilot, from a screen with
-`forge ticket new`, or by hand) whose repository is the bridge's repository,
+A ticket created in Runtime (by the Pilot, from a screen or
+the loop of `forge` with **New ticket**, or by hand) whose repository is the bridge's repository,
 and which is neither `done` nor `cancelled`, becomes a `tache` under the epic.
 Tickets of other repositories stay local. Before each read of the epic, the
 orchestrator creates up to 20 such tasks: the title (200 characters at most),

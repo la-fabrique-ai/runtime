@@ -1290,7 +1290,7 @@ test("refresh : demandé à chaque tour ; un dépôt en échec ou un hôte qui r
   assert.equal(host2.assigned.length, 1);
 });
 
-// Première installation, plan 1, tâche 3 : un ticket bloqué dit pourquoi, et forge retry réessaie tout de suite.
+// Première installation, plan 1, tâche 3 : un ticket bloqué dit pourquoi, et « Retry what is stuck » réessaie tout de suite.
 test("un assign refusé est un problème du ticket et de la sous-tâche, avec sa prochaine tentative, redit tant qu'il attend ; clearWaits l'oublie", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);
@@ -1311,7 +1311,7 @@ test("un assign refusé est un problème du ticket et de la sous-tâche, avec sa
   t += 60_000;
   const r2 = await turn({ tickets, host, cursor, refusals, why, now });
   assert.deepEqual(r2.problems.filter((p) => p.ticket === "T-2").map((p) => p.retryAt), ["2026-11-30T10:05:00.000Z"]);
-  // forge retry : l'attente est oubliée, le tour suivant retente aussitôt.
+  // ticket.retry : l'attente est oubliée, le tour suivant retente aussitôt.
   assert.equal(clearWaits(refusals, why, "T-2"), 1);
   assert.equal(clearWaits(refusals, why, "T-2"), 0);
   host.failAssign = null;
@@ -1518,7 +1518,7 @@ test("a QA released by the human and taken again by another executor: the first 
   assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "released"], ["T-2.2", "b", "qa", null]]);
 });
 
-test("point 12 (#190): three restarts of the same sub-task, then none: the mission stays held, a problem agent-crashing; forge retry starts again", async () => {
+test("point 12 (#190): three restarts of the same sub-task, then none: the mission stays held, a problem agent-crashing; Retry what is stuck starts again", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b"]);
   const cursor = memCursor();
@@ -1536,8 +1536,8 @@ test("point 12 (#190): three restarts of the same sub-task, then none: the missi
   assert.equal(host.executors[1].mission?.subtask, "T-1.1");
   const p = r.problems.find((x) => x.code === "agent-crashing");
   assert.deepEqual([p?.ticket, p?.subtask], ["T-1", "T-1.1"], JSON.stringify(r.problems));
-  assert.match(p!.text, /forge retry T-1/);
-  // forge retry T-1 : le compte repart de zéro, la reprise revient.
+  assert.match(p!.text, /open T-1 in forge and choose Retry what is stuck/);
+  // ticket.retry T-1 : le compte repart de zéro, la reprise revient.
   assert.ok(clearWaits(new Map(), new Map(), "T-1", restarts) >= 1);
   assert.deepEqual((await turn({ tickets, host, cursor, restarts })).recovered, ["T-1.1"]);
 });

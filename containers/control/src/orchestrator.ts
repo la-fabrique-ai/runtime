@@ -138,7 +138,7 @@ async function main(): Promise<number> {
         agentRuns!)
       : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
-    // (redit à chaque tour) ; `forge retry` les oublie par le canal réservé.
+    // (redit à chaque tour) ; ticket.retry les oublie par le canal réservé.
     const refusals = new Map<string, number>();
     const why = new Map<string, Problem>();
     const restarts = new Map<string, number>();

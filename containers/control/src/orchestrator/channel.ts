@@ -47,7 +47,7 @@ import {
 // les verbes des briefs répondent `no brief store`.
 // `host` : l'API de l'hôte, pour `cancel-subtasks` (quelles branches il a vues,
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
-// `retry` : oublie les attentes d'un ticket (forge retry), rend leur nombre ;
+// `retry` : oublie les attentes d'un ticket (ticket.retry), rend leur nombre ;
 // seul le canal réservé le sert.
 // `studioSync` : une passe du pont du Studio tout de suite, attendue un temps
 // borné (forge start) ; absente, aucun pont n'est configuré.
@@ -631,7 +631,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "pr-states":
       return prStates(d, ticketId(req.id), req.merged);
     case "answer": {
-      // La réponse de l'humain depuis sa machine (forge answer). Une demande
+      // La réponse de l'humain depuis sa machine (request.answer). Une demande
       // absente ou déjà répondue est refusée ici, avec son code.
       const id = ticketId(req.id);
       if (!isSeq(req.request)) throw new ChannelError("answer: request must be a request number");
@@ -696,7 +696,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "propose-split":
       return proposeSplit(d, ticketId(req.id), req.subtasks, req.note);
     case "cancel": {
-      // Le geste de l'humain (forge cancel) : de tout statut sauf `done`. Ses
+      // Le geste de l'humain (ticket.cancel) : de tout statut sauf `done`. Ses
       // branches, ses pull requests et ses liens de brief restent. Il répond
       // comme un geste (décision 98), sans jamais réveiller le Pilote.
       const id = ticketId(req.id);
@@ -1092,7 +1092,7 @@ async function prepared(tickets: Connector, id: string, verb: string, phases: Pr
   const ticket = await tickets.getTicket({ id });
   const prep = await tickets.getPreparation({ ticket: id });
   if (prep === null) {
-    throw new ChannelError(`${id} is not prepared on a screen: ${verb} goes only with a ticket opened by forge prepare`, "phase");
+    throw new ChannelError(`${id} is not prepared on a screen: ${verb} goes only with a ticket prepared on a screen (open it in forge: Prepare the ticket)`, "phase");
   }
   if (prep.phase !== "launched" && ticket.status !== "spec") {
     throw new ChannelError(`${id} is ${ticket.status}, its preparation stopped in ${prep.phase}: ${verb} is refused`, "phase");
@@ -1132,7 +1132,7 @@ const phaseOf = async (tickets: Connector, id: string): Promise<PreparationPhase
 // `new` (décisions 96 et 97) : un ticket qui porte déjà ce geste, de tout
 // statut, est rendu sans rien créer ; sinon la base vérifiée par l'hôte comme
 // pour une importation, puis le ticket créé `todo`, priorité 0. Personne n'est
-// réveillé : un ticket `todo` attend forge prepare ou forge pilot.
+// réveillé : un ticket `todo` attend sa préparation sur un écran (ticket.prepare) ou forge pilot.
 async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   const title = req.title;

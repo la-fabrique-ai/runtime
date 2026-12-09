@@ -410,7 +410,7 @@ async function mayRemove(ctx: Context, host: LaptopHost, name: string): Promise<
   }
   if (under.length === 0) return true;
   ctx.err(`${name} has tickets under way: ${under.join(", ")}. Their missions would be refused without it: ` +
-    "let them finish, or cancel them (forge cancel <ticket>), then remove it.");
+    "let them finish, or cancel them (open each ticket in forge: Cancel the ticket), then remove it.");
   return false;
 }
 
