@@ -144,6 +144,7 @@ const FUTURE: Record<string, string | null> = {
   "cli/lib/laptop/clone.ts": "workstation/src/services/git/clone.ts",
   "cli/lib/laptop/clones.ts": "workstation/src/services/git/clones.ts",
   "cli/lib/laptop/cloud.ts": "workstation/src/services/install/cloud.ts",
+  "cli/lib/laptop/completion.ts": "workstation/src/commands/completion.ts",
   "cli/lib/laptop/console.ts": "workstation/src/services/herdr/console.ts",
   "cli/lib/laptop/github-comments.ts": "workstation/src/services/git/github-comments.ts",
   "cli/lib/laptop/herdr-bar.ts": "workstation/src/services/herdr/bar.ts",

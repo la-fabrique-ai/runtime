@@ -629,6 +629,8 @@ My VM is the contributor's Linux dev VM: it runs the unit and contract tests, th
 
 6. **2026-12-09, step A — `forge image` and `forge egress` keep their switch** (the maintainer agreed). Their tests call `cmdImage` (7 times, 4 of them on its usage refusal) and `cmdEgress` (32 times, 11 through `log`) directly. `cmdImage` stays in `image-build.ts` with its usage check and hands `commit` to `image-commit.ts`; `cmdEgress` stays in `egress.ts` and hands `log` to `cmdLog` in `egress-log.ts`; the tests change their import paths only. A command may import a file of the same command, in the same folder; importing a command of another group stays forbidden (`buildCommit` goes to `containers.ts`). On the host, `forge team`'s usage goes to `project.ts` as `TEAM_USAGE` with `TeamOptions`, beside `requireRepository`, which reads it, as `TEAM_USAGE` went to `laptop/remote.ts` on the workstation.
 
+7. **2026-12-09, step B — the workstation's completion lists no repository.** Task 1b.7 says its copy keeps `repos` unchanged, but `repos` reads the containers through `forgeRepos` (`containers.ts`, the host's), which the workstation may not import. On the human's machine there is no Incus: today `forge completion repos` prints nothing there and exits 0 (checked with a `PATH` without `incus`). The copy's `repos` does the same without the host's code; `bash` prints the same script with its own `cli/forge`. A test pins both.
+
 ## Recette finale
 
 What the maintainer checks by hand, on macOS, Herdr App and the real host (my VM has none of them). Completed at each milestone.

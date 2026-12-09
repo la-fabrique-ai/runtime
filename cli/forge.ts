@@ -13,6 +13,7 @@ import { cmdEgress } from "./lib/commands/egress.ts";
 import { cmdImage } from "./lib/commands/image-build.ts";
 import { cmdUploadPack } from "./lib/commands/upload-pack.ts";
 import { cmdCompletion } from "./lib/commands/completion.ts";
+import { cmdCompletion as cmdLaptopCompletion } from "./lib/laptop/completion.ts";
 import { cmdCloud } from "./lib/commands/cloud.ts";
 import { cmdInstall } from "./lib/commands/install.ts";
 import { cmdUpdate } from "./lib/commands/update.ts";
@@ -122,7 +123,7 @@ function dispatch(
         ? cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief })
         : cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "image": return cmdImage(ctx, a, b);
-    case "completion": return cmdCompletion(ctx, a);
+    case "completion": return currentSide() === "laptop" ? cmdLaptopCompletion(ctx, a) : cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });

@@ -102,3 +102,13 @@ test("egress completes repos and log, then the modes, and log's repos", () => {
   assert.deepEqual(complete(["forge", "egress", "o/r", ""]), ["strict", "open"]);
   assert.deepEqual(complete(["forge", "egress", "log", ""]), ["o/r", "acme/w"]);
 });
+
+// The workstation's copy (decision 5): the same script, its own cli/forge; no container to list there.
+test("the workstation's completion is the host's script, and lists no repository", async () => {
+  const laptop = await import("../cli/lib/laptop/completion.ts");
+  assert.equal(laptop.FORGE_BIN, FORGE_BIN);
+  assert.equal(laptop.completionScript(laptop.FORGE_BIN), completionScript(FORGE_BIN));
+  const c = ctx();
+  assert.equal(await laptop.cmdCompletion(c, "repos"), 0);
+  await assert.rejects(() => laptop.cmdCompletion(ctx(), "zsh"), /Usage: forge completion/);
+});
