@@ -1,0 +1,57 @@
+// Une action que l'hôte propose pour un ticket (`actions` de ticket.read : un verbe et ses paramètres
+// déjà remplis) : son libellé, et ce que la boucle de forge demande avant de l'envoyer (design de la
+// petite CLI, §6). Ce qui manque se lit dans le schéma du verbe : un geste nouveau de l'hôte apparaît
+// dans le menu sans code ici. La table des libellés est un confort, jamais une condition.
+import { describeParams, kindOf } from "../../../../shared/src/workstation-api/describe.ts";
+
+export type HostAction = { verb: string; params: Record<string, unknown> };
+export type Question = { key: string; kind: "text" | "boolean" | "choice"; choices?: string[] };
+export type ActionPlan =
+  | { kind: "run"; questions: Question[]; confirm: boolean }
+  | { kind: "answer"; request: number; revision: number | null }
+  | { kind: "unknown-verb" }
+  | { kind: "unavailable"; key: string };
+
+// Le libellé de chaque verbe connu ({clé} : la valeur remplie par l'hôte), et ceux qui s'envoient sans
+// question : rien qu'un humain puisse regretter.
+const LABELS: Record<string, string> = {
+  "ticket.prepare": "Prepare the ticket (the Pilot interviews you)",
+  "ticket.note": "Add a note",
+  "ticket.tell": "Tell the Pilot something",
+  "ticket.spec-request": "Ask for the spec",
+  "ticket.approve": "Approve the {file}, version {revision}",
+  "ticket.request-change": "Ask for a change of the {file}, version {revision}",
+  "ticket.cancel": "Cancel the ticket",
+  "ticket.retry": "Retry what is stuck",
+};
+const NO_CONFIRMATION = new Set(["ticket.retry"]);
+// Ce que la boucle remplit elle-même : le ticket, et un identifiant de geste neuf.
+const FILLED = new Set(["id", "gesture"]);
+
+/** What the loop asks before it sends the action, or why it cannot. */
+export function planAction(a: HostAction): ActionPlan {
+  const params = describeParams(a.verb);
+  if (params === null) return { kind: "unknown-verb" };
+  if (a.verb === "request.answer") {
+    return { kind: "answer", request: Number(a.params.request), revision: typeof a.params.revision === "number" ? a.params.revision : null };
+  }
+  const missing = params.filter((p) => !FILLED.has(p.key) && !p.optional && !Object.hasOwn(a.params, p.key));
+  const cannot = missing.find((p) => p.kind === "other");
+  if (cannot !== undefined) return { kind: "unavailable", key: cannot.key };
+  const questions: Question[] = missing.map((p) => (p.kind === "choice"
+    ? { key: p.key, kind: "choice", choices: p.choices ?? [] }
+    : { key: p.key, kind: p.kind as "text" | "boolean" }));
+  const confirm = kindOf(a.verb) === "write" && !questions.some((q) => q.kind === "text") && !NO_CONFIRMATION.has(a.verb);
+  return { kind: "run", questions, confirm };
+}
+
+/** The action's label in the menu: the table's, filled; else the verb's name and its parameters. */
+export function labelOf(a: HostAction): string {
+  if (a.verb === "request.answer") {
+    return typeof a.params.revision === "number" ? `Answer question ${String(a.params.request)}` : `Answer request ${String(a.params.request)}`;
+  }
+  const template = LABELS[a.verb];
+  if (template !== undefined) return template.replace(/\{(\w+)\}/g, (_m, key: string) => String(a.params[key] ?? "?"));
+  const shown = Object.entries(a.params).filter(([k]) => k !== "id").map(([k, v]) => `${k}: ${String(v)}`);
+  return shown.length > 0 ? `${a.verb} (${shown.join(", ")})` : a.verb;
+}
