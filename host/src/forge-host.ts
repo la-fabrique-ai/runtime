@@ -2,6 +2,7 @@
 // commande de l'hôte, et une seule place où les erreurs deviennent un message et un code de sortie.
 // Sur l'hôte, /usr/local/bin/forge mène aussi ici. Les vérifications d'options sont celles de
 // cli/forge.ts, mot pour mot : une option donnée à la mauvaise commande dit la même chose des deux côtés.
+import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { Context } from "../../shared/src/system/context.ts";
 import { createContext, ForgeError } from "../../shared/src/system/context.ts";
@@ -15,7 +16,6 @@ import { cmdEgress } from "./commands/runtime/egress.ts";
 import { cmdImage } from "./commands/runtime/image-build.ts";
 import { cmdUploadPack } from "./commands/internal/upload-pack.ts";
 import { cmdCompletion } from "./commands/completion.ts";
-import { cmdRelay } from "../../contributor/src/commands/relay.ts";
 import { cmdApi } from "./commands/internal/api-serve.ts";
 import { cmdNotify } from "./commands/internal/notify.ts";
 import { cmdTeam } from "./commands/team/index.ts";
@@ -44,6 +44,16 @@ type LaptopOptions = {
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
 type NoticeArgs = { pid?: string; rssKib?: string };
 
+// The relay's client lives in contributor/, which only the dev VM's release holds (plan des sous-projets,
+// étape 5, décision 13): loaded when forge relay is typed, and named where it runs when it is absent.
+async function relayCommand(ctx: Context, sub: string | undefined, rest: string[], relay: RelayArgs): Promise<number> {
+  if (!existsSync(new URL("../../contributor/src/commands/relay.ts", import.meta.url))) {
+    throw new ForgeError("forge relay runs on the contributor's dev VM");
+  }
+  const { cmdRelay } = await import("../../contributor/src/commands/relay.ts");
+  return cmdRelay(ctx, sub, rest, relay);
+}
+
 function dispatch(
   ctx: Context, positionals: string[], force: boolean, laptop: LaptopOptions, relay: RelayArgs, notice: NoticeArgs,
 ): Promise<number> {
@@ -55,7 +65,7 @@ function dispatch(
     case "list": return cmdList(ctx);
     case "egress": return cmdEgress(ctx, a, b);
     case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
-    case "relay": return cmdRelay(ctx, a, positionals.slice(2), relay);
+    case "relay": return relayCommand(ctx, a, positionals.slice(2), relay);
     case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
     case "api": return cmdApi(ctx, a);
     case "rpc":

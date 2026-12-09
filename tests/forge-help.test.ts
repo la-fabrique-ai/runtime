@@ -3,7 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 const ENTRY = { laptop: resolve("workstation/src/forge.ts"), host: resolve("host/src/forge-host.ts") };
 
@@ -119,4 +122,22 @@ test("with --json, a command on the protocol refuses its command line by a proto
   assert.equal(cancel.stderr, "");
   const fetch = forge(["fetch", "--json"], "laptop");
   assert.equal(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).version, 1);
+});
+
+// Plan des sous-projets, tâche 5b.4 : a plain host's release has no contributor/. forge-host loads the relay
+// command only when it is typed, and says where it runs. A copy of host/ and shared/, zod beside them.
+test("on a host without contributor/, forge relay says it runs on the contributor's dev VM", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-host-release-"));
+  try {
+    for (const p of ["host/src", "shared/src"]) cpSync(resolve(p), join(dir, p), { recursive: true });
+    cpSync(resolve("shared/package.json"), join(dir, "shared/package.json"));
+    const zod = dirname(createRequire(resolve("shared/package.json")).resolve("zod/package.json"));
+    mkdirSync(join(dir, "node_modules"));
+    symlinkSync(zod, join(dir, "node_modules", "zod"));
+    const r = spawnSync("node", [join(dir, "host/src/forge-host.ts"), "relay", "read", "1"], { encoding: "utf8", input: "" });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /forge relay runs on the contributor's dev VM/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
