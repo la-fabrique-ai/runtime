@@ -10,7 +10,7 @@ import { cmdGuide } from "../src/commands/guide/index.ts";
 import type { TicketLine } from "../src/services/host/reading.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
-import { requests, rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
+import { requests, rpcAnswers, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -103,4 +103,40 @@ test("a failed reading of the tickets is said, and not followed by nothing waits
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
   assert.match(ctx.err_lines.join("\n"), /Connection refused/);
   assert.doesNotMatch(ctx.out_lines.join("\n"), /Nothing waits for you/);
+});
+
+// New ticket on a host whose project this machine never read: the host asks for the repository (usage),
+// the loop asks it as a text and sends the same ticket once more, with the same gesture.
+const SEVERAL = "the project has several repositories: say which one with the repository parameter (lfs, todo)";
+const CREATED = { ticket: "T-4", already: false, phase: null, pilot: null };
+
+test("New ticket refused for its repository: the repository typed, the same ticket sent again", async () => {
+  const ctx = fakeContext({
+    rules: [
+      rpcAnswers("tickets.list", { tickets: [], problems: [] }),
+      { ...rpcAnswers("ticket.new", CREATED), input: '"repository":"todo"' },
+      rpcRefuses("ticket.new", "usage", SEVERAL),
+    ],
+    // New ticket; the title; the text; the repository; Quit.
+    answers: [2, "Fix the login", "The form drops the email", "todo", 5],
+  });
+  assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
+  const sent = requests(ctx).filter((r) => r.verb === "ticket.new");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.params.repository, undefined);
+  assert.deepEqual({ ...sent[1]!.params }, { ...sent[0]!.params, repository: "todo" });
+  assert.match(ctx.err_lines.join("\n"), /several repositories/);
+  assert.ok(ctx.err_lines.includes("Repository> "), ctx.err_lines.join("\n"));
+  assert.match(ctx.out_lines.join("\n"), /T-4 created\./);
+});
+
+test("New ticket refused for its repository, then Ctrl-C: nothing sent again", async () => {
+  const ctx = fakeContext({
+    rules: [rpcAnswers("tickets.list", { tickets: [], problems: [] }), rpcRefuses("ticket.new", "usage", SEVERAL)],
+    // New ticket; the title; the text; Ctrl-C at the repository; Quit.
+    answers: [2, "Fix the login", "The form drops the email", null, 5],
+  });
+  assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
+  assert.equal(requests(ctx).filter((r) => r.verb === "ticket.new").length, 1);
+  assert.match(ctx.out_lines.join("\n"), /Nothing sent\./);
 });
