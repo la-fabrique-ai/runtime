@@ -1,0 +1,768 @@
+{
+  "programs": {
+    "host/src/commands/runtime/image-build.ts": {
+      "removed": [
+        "    join(root, \"ansible\", \"image.yml\"),"
+      ],
+      "added": [
+        "    join(root, \"host\", \"ansible\", \"image.yml\"),"
+      ]
+    },
+    "host/src/container-api/access.ts": {
+      "removed": [
+        "  await pushFile(ctx, \"push forge-team\", join(repoRoot(), \"container\", \"forge-team\"), name, \"/usr/local/bin/forge-team\", 0, \"755\");"
+      ],
+      "added": [
+        "  await pushFile(ctx, \"push forge-team\", join(repoRoot(), \"containers\", \"common\", \"forge-team\"), name, \"/usr/local/bin/forge-team\", 0, \"755\");"
+      ]
+    },
+    "host/src/services/config/paths.ts": {
+      "removed": [
+        "  return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), \"cli\", \"forge-host\");",
+        "  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), \"..\", \"..\");"
+      ],
+      "added": [
+        "  return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), \"host\", \"forge-host\");",
+        "  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), \"..\", \"..\", \"..\", \"..\");"
+      ]
+    },
+    "host/src/services/project/agent-files.ts": {
+      "removed": [
+        "  const instructions = readFileSync(join(repoRoot(), \"container\", \"CLAUDE.md\"), \"utf8\");",
+        "  await pushFile(ctx, \"push forge-agent\", join(repoRoot(), \"container\", \"forge-agent\"),",
+        "  await pushFile(ctx, \"push OpenCode's status plugin\", join(repoRoot(), \"container\", \"opencode-status.js\"),",
+        "  const base = JSON.parse(readFileSync(join(repoRoot(), \"container\", \"settings.json\"), \"utf8\")) as Record<string, unknown>;"
+      ],
+      "added": [
+        "  const instructions = readFileSync(join(repoRoot(), \"containers\", \"common\", \"agent-instructions.md\"), \"utf8\");",
+        "  await pushFile(ctx, \"push forge-agent\", join(repoRoot(), \"containers\", \"common\", \"forge-agent\"),",
+        "  await pushFile(ctx, \"push OpenCode's status plugin\", join(repoRoot(), \"containers\", \"common\", \"opencode-status.js\"),",
+        "  const base = JSON.parse(readFileSync(join(repoRoot(), \"containers\", \"common\", \"settings.json\"), \"utf8\")) as Record<string, unknown>;"
+      ]
+    },
+    "host/src/services/project/provision.ts": {
+      "removed": [
+        "const executorPrompt = (): string => join(referenceDir(), \"prompts\", \"executor.md\");",
+        "const controlPrompt = (): string => join(referenceDir(), \"prompts\", \"control.md\");",
+        "  await pushFile(ctx, \"push onboarding state\", join(repoRoot(), \"container\", \"claude.json\"),",
+        "export const CONTROL_SOURCES: readonly string[] = [\"cli/orchestrator.ts\", \"cli/lib/orchestrator/\", \"cli/lib/tickets/\"];",
+        "export const HUMAN_CLIENT = `${ORCH_DIR}/cli/lib/orchestrator/human-client.ts`;",
+        "    `ExecStart=/usr/bin/node ${ORCH_DIR}/cli/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : \"\"} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +"
+      ],
+      "added": [
+        "const executorPrompt = (): string => join(repoRoot(), \"containers\", \"executor\", \"executor-prompt.md\");",
+        "const controlPrompt = (): string => join(repoRoot(), \"containers\", \"control\", \"pilot-prompt.md\");",
+        "  await pushFile(ctx, \"push onboarding state\", join(repoRoot(), \"containers\", \"common\", \"claude.json\"),",
+        "export const CONTROL_SOURCES: readonly string[] = [",
+        "  \"containers/control/src/human-client.ts\",",
+        "  \"containers/control/src/orchestrator.ts\",",
+        "  \"containers/control/src/orchestrator/\",",
+        "  \"containers/control/src/studio/\",",
+        "  \"containers/control/src/tickets/\",",
+        "  \"shared/src/studio-http.ts\",",
+        "  \"shared/src/container-api/\",",
+        "  \"shared/src/ticket/\",",
+        "];",
+        "export const HUMAN_CLIENT = `${ORCH_DIR}/containers/control/src/human-client.ts`;",
+        "    `ExecStart=/usr/bin/node ${ORCH_DIR}/containers/control/src/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : \"\"} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +"
+      ]
+    },
+    "host/src/services/project/reference-kit.ts": {
+      "removed": [
+        "  return join(repoRoot(), \"teams\", \"reference\");"
+      ],
+      "added": [
+        "  return join(repoRoot(), \"containers\", \"common\");"
+      ]
+    },
+    "host/src/services/sessions/pilot.ts": {
+      "removed": [
+        "    const reader = readFileSync(new URL(\"./pilot-transcript.ts\", import.meta.url), \"utf8\");"
+      ],
+      "added": [
+        "    const reader = readFileSync(new URL(\"../../../../containers/control/src/pilot-transcript.ts\", import.meta.url), \"utf8\");"
+      ]
+    },
+    "host/src/workstation-api/pilot.ts": {
+      "removed": [
+        "  const reader = readFileSync(new URL(\"../pilot-transcript.ts\", import.meta.url), \"utf8\");"
+      ],
+      "added": [
+        "  const reader = readFileSync(new URL(\"../../../containers/control/src/pilot-transcript.ts\", import.meta.url), \"utf8\");"
+      ]
+    },
+    "shared/launcher.sh": {
+      "removed": [
+        "exec node \"$dir/$name.ts\" \"$@\""
+      ],
+      "added": [
+        "exec node \"$dir/src/$name.ts\" \"$@\""
+      ]
+    },
+    "workstation/src/commands/completion.ts": {
+      "removed": [
+        "export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), \"..\", \"..\", \"forge\");"
+      ],
+      "added": [
+        "export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), \"..\", \"..\", \"..\", \"cli\", \"forge\");"
+      ]
+    },
+    "workstation/src/commands/git/preview.ts": {
+      "removed": [
+        "      const browse = spawn(join(repoRoot(), \"herdr\", \"console\", \"browse.sh\"), [url], { stdio: [\"ignore\", \"ignore\", \"inherit\"] });"
+      ],
+      "added": [
+        "      const browse = spawn(join(repoRoot(), \"workstation\", \"console\", \"browse.sh\"), [url], { stdio: [\"ignore\", \"ignore\", \"inherit\"] });"
+      ]
+    },
+    "workstation/src/commands/machine/install.ts": {
+      "removed": [
+        "  const vm = await ensureLimaVm(ctx, join(checkout, \"ansible\", \"lima\", \"forge.yaml\"), lima);",
+        "  const requirements = join(checkout, \"ansible\", \"requirements.yml\");",
+        "    const play = await ctx.attach([\"ansible-playbook\", \"-i\", inventory, join(checkout, \"ansible\", file), ...extra], opts);",
+        "  const source = join(repoRoot(), \"herdr\", \"mods\", \"forge\");"
+      ],
+      "added": [
+        "  const vm = await ensureLimaVm(ctx, join(checkout, \"host\", \"ansible\", \"lima\", \"forge.yaml\"), lima);",
+        "  const requirements = join(checkout, \"host\", \"ansible\", \"requirements.yml\");",
+        "    const play = await ctx.attach([\"ansible-playbook\", \"-i\", inventory, join(checkout, \"host\", \"ansible\", file), ...extra], opts);",
+        "  const source = join(repoRoot(), \"workstation\", \"console\", \"forge-bar\");"
+      ]
+    },
+    "workstation/src/commands/machine/update.ts": {
+      "removed": [
+        "const ANSIBLE_DIRS: readonly string[] = [\"ansible\"];",
+        "const INFRA_DIRS: readonly string[] = [\"infra\"];"
+      ],
+      "added": [
+        "const ANSIBLE_DIRS: readonly string[] = [\"host/ansible\", \"ansible\"];",
+        "const INFRA_DIRS: readonly string[] = [\"contributor/infra\", \"infra\"];"
+      ]
+    },
+    "workstation/src/services/herdr/console.ts": {
+      "removed": [
+        "  const child = spawn(join(repoRoot(), \"herdr\", \"console\", \"launch.sh\"), [], {"
+      ],
+      "added": [
+        "  const child = spawn(join(repoRoot(), \"workstation\", \"console\", \"launch.sh\"), [], {"
+      ]
+    },
+    "workstation/src/services/install/cloud.ts": {
+      "removed": [
+        "  return [\"tofu\", `-chdir=${infra.checkout}/infra/aws`, ...args];"
+      ],
+      "added": [
+        "  return [\"tofu\", `-chdir=${infra.checkout}/contributor/infra/aws`, ...args];"
+      ]
+    },
+    "workstation/src/services/install/host-steps.ts": {
+      "removed": [
+        "  const log = await git(\"log\", \"-1\", \"--format=%H\", \"--\", \"ansible/image.yml\", \"ansible/roles/forge_image\", \"cli/lib/commands/image.ts\",",
+        "    \"cli/lib/commands/image-build.ts\");"
+      ],
+      "added": [
+        "  const log = await git(\"log\", \"-1\", \"--format=%H\", \"--\", \"host/ansible/image.yml\", \"host/ansible/roles/forge_image\", \"host/src/commands/runtime/image-build.ts\",",
+        "    \"ansible/image.yml\", \"ansible/roles/forge_image\", \"cli/lib/commands/image.ts\", \"cli/lib/commands/image-build.ts\");"
+      ]
+    },
+    "workstation/src/services/install/paths.ts": {
+      "removed": [
+        "  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), \"..\", \"..\", \"..\");"
+      ],
+      "added": [
+        "  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), \"..\", \"..\", \"..\", \"..\");"
+      ]
+    }
+  },
+  "tests": {
+    "containers/common/tests/test-claude-container-settings.sh": {
+      "removed": [
+        "FILE=\"$(cd \"$(dirname \"$0\")/..\" && pwd)/container/settings.json\""
+      ],
+      "added": [
+        "FILE=\"$(cd \"$(dirname \"$0\")/..\" && pwd)/settings.json\""
+      ]
+    },
+    "containers/common/tests/test-claude-onboarding-state.sh": {
+      "removed": [
+        "FILE=\"$(cd \"$(dirname \"$0\")/..\" && pwd)/container/claude.json\""
+      ],
+      "added": [
+        "FILE=\"$(cd \"$(dirname \"$0\")/..\" && pwd)/claude.json\""
+      ]
+    },
+    "containers/common/tests/test-forge-agent.sh": {
+      "removed": [
+        "LAUNCHER=\"$PWD/container/forge-agent\""
+      ],
+      "added": [
+        "LAUNCHER=\"$PWD/forge-agent\""
+      ]
+    },
+    "containers/common/tests/test-pre-bash.sh": {
+      "removed": [
+        "HOOK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)/container/pre-bash.sh\""
+      ],
+      "added": [
+        "HOOK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)/pre-bash.sh\""
+      ]
+    },
+    "containers/control/tests/orchestrator-main.test.ts": {
+      "removed": [
+        "const script = resolve(import.meta.dirname, \"..\", \"cli\", \"orchestrator.ts\");",
+        "  const markdown = resolve(import.meta.dirname, \"..\", \"cli\", \"markdown-adapter.ts\");"
+      ],
+      "added": [
+        "const script = resolve(import.meta.dirname, \"..\", \"src\", \"orchestrator.ts\");",
+        "  const markdown = resolve(import.meta.dirname, \"..\", \"src\", \"markdown-adapter.ts\");"
+      ]
+    },
+    "containers/control/tests/studio-publish.test.ts": {
+      "removed": [
+        "    import { openMarkdownBase } from \"./cli/lib/tickets/markdown-base.ts\";",
+        "    import { createStudioPublish } from \"./cli/lib/orchestrator/studio-publish.ts\";"
+      ],
+      "added": [
+        "    import { openMarkdownBase } from \"./containers/control/src/tickets/markdown-base.ts\";",
+        "    import { createStudioPublish } from \"./containers/control/src/studio/publish.ts\";"
+      ]
+    },
+    "containers/control/tests/studio-receipt.test.ts": {
+      "removed": [
+        "  const code = `import { openMarkdownBase } from \"./cli/lib/tickets/markdown-base.ts\";"
+      ],
+      "added": [
+        "  const code = `import { openMarkdownBase } from \"./containers/control/src/tickets/markdown-base.ts\";"
+      ]
+    },
+    "containers/control/tests/tickets-conformance.test.ts": {
+      "removed": [
+        "const ADAPTER = join(import.meta.dirname, \"..\", \"cli\", \"markdown-adapter.ts\");"
+      ],
+      "added": [
+        "const ADAPTER = join(import.meta.dirname, \"..\", \"src\", \"markdown-adapter.ts\");"
+      ]
+    },
+    "contributor/tests/relay-client.test.ts": {
+      "removed": [
+        "  execFileSync(\"bash\", [path.join(import.meta.dirname, \"..\", \"container\", \"pre-bash.sh\")], {"
+      ],
+      "added": [
+        "  execFileSync(\"bash\", [path.join(import.meta.dirname, \"..\", \"..\", \"containers\", \"common\", \"pre-bash.sh\")], {"
+      ]
+    },
+    "host/ansible/tests/unit/forge_memory_watchdog.yml": {
+      "removed": [
+        "          - \"'Environment=FORGE_WATCHDOG_FORGE=/opt/agent-forge/current/cli/forge-host\\n' in unit_text\""
+      ],
+      "added": [
+        "          - \"'Environment=FORGE_WATCHDOG_FORGE=/opt/agent-forge/current/host/forge-host\\n' in unit_text\""
+      ]
+    },
+    "host/ansible/tests/unit/forge_users.yml": {
+      "removed": [
+        "    unit_repo_root: \"{{ (playbook_dir ~ '/../../..') | realpath }}\"",
+        "    unit_repo_root: \"{{ (playbook_dir ~ '/../../..') | realpath }}\"",
+        "      {{ lookup('ansible.builtin.file', unit_repo_root ~ '/cli/launcher.sh')",
+        "          mkdir cli && printf '#!/bin/bash\\n' > cli/launcher.sh && chmod 755 cli/launcher.sh &&",
+        "          ln -s launcher.sh cli/forge && ln -s launcher.sh cli/forge-host",
+        "          - unit_legacy.results | map(attribute='stat.lnk_target') | list == [forge_users_cli_entrypoint | basename] * (forge_users_legacy_entrypoints | length)"
+      ],
+      "added": [
+        "    unit_repo_root: \"{{ (playbook_dir ~ '/../../../..') | realpath }}\"",
+        "    unit_repo_root: \"{{ (playbook_dir ~ '/../../../..') | realpath }}\"",
+        "      {{ lookup('ansible.builtin.file', unit_repo_root ~ '/shared/launcher.sh')",
+        "          mkdir cli shared host workstation && printf '#!/bin/bash\\n' > shared/launcher.sh && chmod 755 shared/launcher.sh &&",
+        "          ln -s ../shared/launcher.sh host/forge-host && ln -s ../shared/launcher.sh workstation/forge && ln -s ../workstation/forge cli/forge",
+        "          - unit_legacy.results | map(attribute='stat.lnk_target') | list == ['../host/forge-host'] * (forge_users_legacy_entrypoints | length)"
+      ]
+    },
+    "host/ansible/tests/verify/forge_users.yml": {
+      "removed": [
+        "      - verify_forge_link.results | map(attribute='stat.lnk_target') | list == ['/opt/agent-forge/current/cli/forge-host'] * 2",
+        "        | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/cli/launcher.sh$') | list | length == 2",
+        "      - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == 'forge-host'"
+      ],
+      "added": [
+        "      - verify_forge_link.results | map(attribute='stat.lnk_target') | list == ['/opt/agent-forge/current/host/forge-host'] * 2",
+        "        | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/shared/launcher.sh$') | list | length == 2",
+        "      - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == '../host/forge-host'"
+      ]
+    },
+    "host/tests/api-server.test.ts": {
+      "removed": [
+        "    const child = spawn(join(import.meta.dirname, \"..\", \"cli\", \"forge-host\"), [\"api\", \"serve\"], {"
+      ],
+      "added": [
+        "    const child = spawn(join(import.meta.dirname, \"..\", \"forge-host\"), [\"api\", \"serve\"], {"
+      ]
+    },
+    "host/tests/hc-session.test.ts": {
+      "removed": [
+        "    const r = spawnSync(\"bash\", [join(import.meta.dirname, \"..\", \"container\", \"forge-agent\"), ...args], {"
+      ],
+      "added": [
+        "    const r = spawnSync(\"bash\", [join(import.meta.dirname, \"..\", \"..\", \"containers\", \"common\", \"forge-agent\"), ...args], {"
+      ]
+    },
+    "host/tests/image.test.ts": {
+      "removed": [
+        "    \"/opt/agent-forge/releases/abc/ansible/image.yml\","
+      ],
+      "added": [
+        "    \"/opt/agent-forge/releases/abc/host/ansible/image.yml\","
+      ]
+    },
+    "host/tests/mission-lock.test.ts": {
+      "removed": [
+        "  const script = `import { withMissionLock } from ${JSON.stringify(join(import.meta.dirname, \"..\", \"cli\", \"lib\", \"api\", \"mission-lock.ts\"))};"
+      ],
+      "added": [
+        "  const script = `import { withMissionLock } from ${JSON.stringify(join(import.meta.dirname, \"..\", \"src\", \"container-api\", \"mission-lock.ts\"))};"
+      ]
+    },
+    "host/tests/project-provision.test.ts": {
+      "removed": [
+        "const sources = (dir: string) => readdirSync(join(process.cwd(), \"cli\", \"lib\", dir)).filter((f) => f.endsWith(\".ts\"));",
+        "  const pushed = [\"/opt/forge/cli/orchestrator.ts\",",
+        "    ...sources(\"orchestrator\").map((f) => `/opt/forge/cli/lib/orchestrator/${f}`),",
+        "    ...sources(\"tickets\").map((f) => `/opt/forge/cli/lib/tickets/${f}`)];",
+        "  assert.ok(pushed.includes(\"/opt/forge/cli/lib/orchestrator/tick.ts\") && pushed.includes(\"/opt/forge/cli/lib/tickets/markdown-base.ts\"));",
+        "    \"ExecStart=/usr/bin/node /opt/forge/cli/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state\" +",
+        "    const expected = [\"/opt/forge/cli/orchestrator.ts\",",
+        "      ...sources(\"orchestrator\").map((f) => `/opt/forge/cli/lib/orchestrator/${f}`),",
+        "      ...sources(\"tickets\").map((f) => `/opt/forge/cli/lib/tickets/${f}`),",
+        "    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes(\"ExecStart=/usr/bin/node /opt/forge/cli/orchestrator.ts \"));",
+        "    for (const d of [\"cli\", \"container\", \"teams\"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });",
+        "    appendFileSync(join(repo, \"cli\", \"lib\", \"orchestrator\", \"tick.ts\"), \"\\n// changé\\n\");",
+        "    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/cli/lib/orchestrator/tick.ts`)!.content.endsWith(\"// changé\\n\"));",
+        "  const mission = readFileSync(join(process.cwd(), \"container\", \"CLAUDE.md\"), \"utf8\");",
+        "  const prompt = readFileSync(join(process.cwd(), \"teams\", \"reference\", \"prompts\", \"executor.md\"), \"utf8\");",
+        "  const control = readFileSync(join(process.cwd(), \"teams\", \"reference\", \"prompts\", \"control.md\"), \"utf8\");",
+        "    for (const d of [\"cli\", \"container\", \"teams\"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });",
+        "    appendFileSync(join(repo, \"cli\", \"lib\", \"orchestrator\", \"tick.ts\"), \"\\n// changé\\n\");"
+      ],
+      "added": [
+        "const sources = (dir: string) => readdirSync(join(process.cwd(), dir)).filter((f) => f.endsWith(\".ts\"));",
+        "const COPIED = () => [\"/opt/forge/containers/control/src/orchestrator.ts\", \"/opt/forge/containers/control/src/human-client.ts\", \"/opt/forge/shared/src/studio-http.ts\",",
+        "  ...[\"containers/control/src/orchestrator\", \"containers/control/src/studio\", \"containers/control/src/tickets\", \"shared/src/container-api\", \"shared/src/ticket\"]",
+        "    .flatMap((dir) => sources(dir).map((f) => `/opt/forge/${dir}/${f}`))];",
+        "  const pushed = COPIED();",
+        "  assert.ok(pushed.includes(\"/opt/forge/containers/control/src/orchestrator/tick.ts\") && pushed.includes(\"/opt/forge/containers/control/src/tickets/markdown-base.ts\"));",
+        "    \"ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state\" +",
+        "    const expected = [...COPIED(),",
+        "    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes(\"ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts \"));",
+        "    for (const d of [\"containers\", \"shared\"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });",
+        "    appendFileSync(join(repo, \"containers\", \"control\", \"src\", \"orchestrator\", \"tick.ts\"), \"\\n// changé\\n\");",
+        "    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/containers/control/src/orchestrator/tick.ts`)!.content.endsWith(\"// changé\\n\"));",
+        "  const mission = readFileSync(join(process.cwd(), \"containers\", \"common\", \"agent-instructions.md\"), \"utf8\");",
+        "  const prompt = readFileSync(join(process.cwd(), \"containers\", \"executor\", \"executor-prompt.md\"), \"utf8\");",
+        "  const control = readFileSync(join(process.cwd(), \"containers\", \"control\", \"pilot-prompt.md\"), \"utf8\");",
+        "    for (const d of [\"containers\", \"shared\"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });",
+        "    appendFileSync(join(repo, \"containers\", \"control\", \"src\", \"orchestrator\", \"tick.ts\"), \"\\n// changé\\n\");"
+      ]
+    },
+    "host/tests/reference-kit.test.ts": {
+      "removed": [
+        "  const dir = join(root, \"teams\", \"reference\");",
+        "    rmSync(join(root, \"teams\", \"reference\", \"skills\", \"diagnose\", \"SKILL.md\"));"
+      ],
+      "added": [
+        "  const dir = join(root, \"containers\", \"common\");",
+        "    rmSync(join(root, \"containers\", \"common\", \"skills\", \"diagnose\", \"SKILL.md\"));"
+      ]
+    },
+    "host/tests/team-command.test.ts": {
+      "removed": [
+        "  const client = \"/opt/forge/cli/lib/orchestrator/human-client.ts\";",
+        "const CLIENT_RULE = (added: number): ExecRule => ({ match: \"/opt/forge/cli/lib/orchestrator/human-client.ts\", stdout: `{\"ok\":true,\"added\":${added}}\\n` });",
+        "  match: \"/opt/forge/cli/lib/orchestrator/human-client.ts\", stdout: `${JSON.stringify(reply)}\\n`, code,",
+        "  const client: ExecRule = { match: \"/opt/forge/cli/lib/orchestrator/human-client.ts\", stdout: '{\"ok\":true,\"outcome\":\"stopped\"}\\n' };"
+      ],
+      "added": [
+        "  const client = \"/opt/forge/containers/control/src/human-client.ts\";",
+        "const CLIENT_RULE = (added: number): ExecRule => ({ match: \"/opt/forge/containers/control/src/human-client.ts\", stdout: `{\"ok\":true,\"added\":${added}}\\n` });",
+        "  match: \"/opt/forge/containers/control/src/human-client.ts\", stdout: `${JSON.stringify(reply)}\\n`, code,",
+        "  const client: ExecRule = { match: \"/opt/forge/containers/control/src/human-client.ts\", stdout: '{\"ok\":true,\"outcome\":\"stopped\"}\\n' };"
+      ]
+    },
+    "shared/tests/test-forge-shim.sh": {
+      "removed": [
+        "ROOT=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"",
+        "LAUNCHER=\"$ROOT/cli/launcher.sh\"",
+        "assert_contains 'exec node \"$dir/$name.ts\" \"$@\"'",
+        "assert_eq \"cli/forge is a link to the launcher\" \"$(readlink \"$ROOT/cli/forge\")\" \"launcher.sh\"",
+        "mkdir -p \"$tmp/repo/cli\" \"$tmp/repo/node_modules/zod\" \"$tmp/bin\" \"$tmp/usr\"",
+        "cp \"$LAUNCHER\" \"$tmp/repo/cli/launcher.sh\"",
+        "for p in forge forge-host; do",
+        "  ln -s launcher.sh \"$tmp/repo/cli/$p\"",
+        "  echo \"console.log(\\\"$p\\\", process.argv.slice(2).join(\\\" \\\"));\" > \"$tmp/repo/cli/$p.ts\"",
+        "ln -s \"$tmp/repo/cli/forge-host\" \"$tmp/usr/forge\""
+      ],
+      "added": [
+        "ROOT=\"$(cd \"$(dirname \"$0\")/../..\" && pwd)\"",
+        "LAUNCHER=\"$ROOT/shared/launcher.sh\"",
+        "assert_contains 'exec node \"$dir/src/$name.ts\" \"$@\"'",
+        "assert_eq \"cli/forge is a link to the launcher\" \"$(readlink \"$ROOT/cli/forge\")\" \"../workstation/forge\"",
+        "mkdir -p \"$tmp/repo/cli\" \"$tmp/repo/shared\" \"$tmp/repo/workstation/src\" \"$tmp/repo/host/src\" \"$tmp/repo/node_modules/zod\" \"$tmp/bin\" \"$tmp/usr\"",
+        "cp \"$LAUNCHER\" \"$tmp/repo/shared/launcher.sh\"",
+        "for pp in workstation/forge host/forge-host; do",
+        "  p=\"${pp#*/}\"",
+        "  ln -s ../shared/launcher.sh \"$tmp/repo/$pp\"",
+        "  echo \"console.log(\\\"$p\\\", process.argv.slice(2).join(\\\" \\\"));\" > \"$tmp/repo/${pp%/*}/src/$p.ts\"",
+        "ln -s ../workstation/forge \"$tmp/repo/cli/forge\"",
+        "ln -s \"$tmp/repo/host/forge-host\" \"$tmp/usr/forge\""
+      ]
+    },
+    "tests/api-missions.test.ts": {
+      "removed": [
+        "  copyFileSync(join(import.meta.dirname, \"..\", \"container\", \"claude.json\"), file);"
+      ],
+      "added": [
+        "  copyFileSync(join(import.meta.dirname, \"..\", \"containers\", \"common\", \"claude.json\"), file);"
+      ]
+    },
+    "tests/console-screen.test.ts": {
+      "removed": [
+        "const screen = new URL(\"../herdr/console/screen/main.ts\", import.meta.url).href;",
+        "  const channel = readFileSync(new URL(\"../cli/lib/orchestrator/channel.ts\", import.meta.url), \"utf8\");"
+      ],
+      "added": [
+        "const screen = new URL(\"../workstation/console/screen/main.ts\", import.meta.url).href;",
+        "  const channel = readFileSync(new URL(\"../containers/control/src/orchestrator/channel.ts\", import.meta.url), \"utf8\");"
+      ]
+    },
+    "tests/e2e.test.ts": {
+      "removed": [
+        "const ENTRY = resolve(\"cli/forge-host.ts\");",
+        "const LAPTOP_ENTRY = resolve(\"cli/forge.ts\");",
+        "  const r = spawnSync(resolve(\"cli/forge-host\"), [\"list\"], {"
+      ],
+      "added": [
+        "const ENTRY = resolve(\"host/src/forge-host.ts\");",
+        "const LAPTOP_ENTRY = resolve(\"workstation/src/forge.ts\");",
+        "  const r = spawnSync(resolve(\"host/forge-host\"), [\"list\"], {"
+      ]
+    },
+    "tests/forge-help.test.ts": {
+      "removed": [
+        "const ENTRY = { laptop: resolve(\"cli/forge.ts\"), host: resolve(\"cli/forge-host.ts\") };"
+      ],
+      "added": [
+        "const ENTRY = { laptop: resolve(\"workstation/src/forge.ts\"), host: resolve(\"host/src/forge-host.ts\") };"
+      ]
+    },
+    "tests/forge-team.test.ts": {
+      "removed": [
+        "const SOURCE = join(import.meta.dirname, \"..\", \"container\", \"forge-team\");"
+      ],
+      "added": [
+        "const SOURCE = join(import.meta.dirname, \"..\", \"containers\", \"common\", \"forge-team\");"
+      ]
+    },
+    "tests/import-rule.test.ts": {
+      "removed": [
+        "const EXCEPTIONS: [string, string][] = [[\"cli/forge-host.ts\", \"cli/lib/commands/relay.ts\"]];",
+        "const SCANNED = [\"cli\", \"herdr/console\", \"ansible/roles/forge_memory_watchdog/files\"];"
+      ],
+      "added": [
+        "const EXCEPTIONS: [string, string][] = [[\"host/src/forge-host.ts\", \"contributor/src/commands/relay.ts\"]];",
+        "const SCANNED = [\"workstation/src\", \"workstation/console\", \"host/src\", \"host/ansible/roles/forge_memory_watchdog/files\", \"shared/src\", \"contributor/src\", \"containers/control/src\"];"
+      ]
+    },
+    "tests/integration/egress.test.ts": {
+      "removed": [
+        "const lib = (name: string) => `'${REPO_ROOT}/cli/lib/${name}'`;",
+        "    `import { currentPlan } from ${lib(\"strict.ts\")}; console.log(JSON.stringify(currentPlan()));`)).stdout);",
+        "    `import { currentPlan, strictLaunchArgs } from ${lib(\"strict.ts\")}; import { egressNames } from ${lib(\"objects.ts\")};` +",
+        "    `import { createContext } from ${lib(\"context.ts\")}; import { egressAfterStart } from ${lib(\"strict.ts\")};` +",
+        "    `import { createContext } from ${lib(\"context.ts\")}; import { egressAfterStart } from ${lib(\"strict.ts\")};` +"
+      ],
+      "added": [
+        "const lib = (name: string) => `'${REPO_ROOT}/${name}'`;",
+        "    `import { currentPlan } from ${lib(\"host/src/services/egress/strict.ts\")}; console.log(JSON.stringify(currentPlan()));`)).stdout);",
+        "    `import { currentPlan, strictLaunchArgs } from ${lib(\"host/src/services/egress/strict.ts\")}; import { egressNames } from ${lib(\"host/src/services/incus/objects.ts\")};` +",
+        "    `import { createContext } from ${lib(\"shared/src/system/context.ts\")}; import { egressAfterStart } from ${lib(\"host/src/services/egress/strict.ts\")};` +",
+        "    `import { createContext } from ${lib(\"shared/src/system/context.ts\")}; import { egressAfterStart } from ${lib(\"host/src/services/egress/strict.ts\")};` +"
+      ]
+    },
+    "tests/integration/lib.ts": {
+      "removed": [
+        "export const FORGE = resolve(\"cli/forge-host\");"
+      ],
+      "added": [
+        "export const FORGE = resolve(\"host/forge-host\");"
+      ]
+    },
+    "tests/integration/project.test.ts": {
+      "removed": [
+        "    \"/usr/bin/node /opt/forge/cli/orchestrator.ts\");",
+        "  const CLIENT = \"/opt/forge/cli/lib/orchestrator/human-client.ts\";"
+      ],
+      "added": [
+        "    \"/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts\");",
+        "  const CLIENT = \"/opt/forge/containers/control/src/human-client.ts\";"
+      ]
+    },
+    "tests/lib/control-fixture.ts": {
+      "removed": [
+        "const CLIENT = \"/opt/forge/cli/lib/orchestrator/human-client.ts\";"
+      ],
+      "added": [
+        "const CLIENT = \"/opt/forge/containers/control/src/human-client.ts\";"
+      ]
+    },
+    "tests/orchestrator-channel.test.ts": {
+      "removed": [
+        "const CLIENT = join(import.meta.dirname, \"..\", \"cli\", \"lib\", \"orchestrator\", \"human-client.ts\");"
+      ],
+      "added": [
+        "const CLIENT = join(import.meta.dirname, \"..\", \"containers\", \"control\", \"src\", \"human-client.ts\");"
+      ]
+    },
+    "tests/paths.test.ts": {
+      "removed": [
+        "  assert.equal(forgeCommand(), resolve(repoRoot(), \"cli\", \"forge-host\"));"
+      ],
+      "added": [
+        "  assert.equal(forgeCommand(), resolve(repoRoot(), \"host\", \"forge-host\"));"
+      ]
+    },
+    "tests/pilot.test.ts": {
+      "removed": [
+        "    const run = spawnSync(process.execPath, [\"cli/forge.ts\", ...args], { input: \"\", encoding: \"utf8\", env: { ...process.env } });",
+        "    const result = spawnSync(process.execPath, [join(import.meta.dirname, \"../cli/forge.ts\"), \"pilot\", ...args, \"--bounded-pilot\", \"--host\", \"forge-local\"], {",
+        "    const result = spawnSync(process.execPath, [join(import.meta.dirname, \"../cli/forge-host.ts\"), \"pilot\", \"T-3\", \"--bounded-pilot\"], {"
+      ],
+      "added": [
+        "    const run = spawnSync(process.execPath, [\"workstation/src/forge.ts\", ...args], { input: \"\", encoding: \"utf8\", env: { ...process.env } });",
+        "    const result = spawnSync(process.execPath, [join(import.meta.dirname, \"../workstation/src/forge.ts\"), \"pilot\", ...args, \"--bounded-pilot\", \"--host\", \"forge-local\"], {",
+        "    const result = spawnSync(process.execPath, [join(import.meta.dirname, \"../host/src/forge-host.ts\"), \"pilot\", \"T-3\", \"--bounded-pilot\"], {"
+      ]
+    },
+    "workstation/tests/console-fixture.ts": {
+      "removed": [
+        "    execFile(process.execPath, [join(import.meta.dirname, \"../herdr/console/engine/cli.ts\"), name, JSON.stringify(payload)],"
+      ],
+      "added": [
+        "    execFile(process.execPath, [join(import.meta.dirname, \"../console/engine/cli.ts\"), name, JSON.stringify(payload)],"
+      ]
+    },
+    "workstation/tests/console-screen-gestes.test.ts": {
+      "removed": [
+        "const screen = new URL(\"../herdr/console/screen/main.ts\", import.meta.url).href;"
+      ],
+      "added": [
+        "const screen = new URL(\"../console/screen/main.ts\", import.meta.url).href;"
+      ]
+    },
+    "workstation/tests/diagnostic.test.ts": {
+      "removed": [
+        "  const r = spawnSync(\"node\", [resolve(\"cli/forge.ts\"), \"hosts\", \"--json\", \"--yes\"], { encoding: \"utf8\", input: \"\", env });",
+        "    const r = spawnSync(\"node\", [resolve(\"cli/forge.ts\"), \"pilot\", \"messages\", \"--json\", ...option], {",
+        "  const run = (...args: string[]) => spawnSync(\"node\", [resolve(\"cli/forge.ts\"), ...args, \"--json\", \"--yes\"], {"
+      ],
+      "added": [
+        "  const r = spawnSync(\"node\", [resolve(\"workstation/src/forge.ts\"), \"hosts\", \"--json\", \"--yes\"], { encoding: \"utf8\", input: \"\", env });",
+        "    const r = spawnSync(\"node\", [resolve(\"workstation/src/forge.ts\"), \"pilot\", \"messages\", \"--json\", ...option], {",
+        "  const run = (...args: string[]) => spawnSync(\"node\", [resolve(\"workstation/src/forge.ts\"), ...args, \"--json\", \"--yes\"], {"
+      ]
+    },
+    "workstation/tests/hc.test.ts": {
+      "removed": [
+        "  const defaults = readFileSync(join(repoRoot(), \"ansible/roles/forge_image/defaults/main.yml\"), \"utf8\");"
+      ],
+      "added": [
+        "  const defaults = readFileSync(join(repoRoot(), \"host/ansible/roles/forge_image/defaults/main.yml\"), \"utf8\");"
+      ]
+    },
+    "workstation/tests/install.test.ts": {
+      "removed": [
+        "    [\"limactl\", \"create\", \"--tty=false\", \"--name\", \"forge-local\", \"--set\", \".ssh.localPort = 60022\", `${CHECKOUT}/ansible/lima/forge.yaml`],",
+        "    [\"ansible-galaxy\", \"collection\", \"install\", \"-r\", `${CHECKOUT}/ansible/requirements.yml`, \"-p\", collections],",
+        "    [\"ansible-playbook\", \"-i\", inventoryPath(\"forge-local\"), `${CHECKOUT}/ansible/site.yml`],",
+        "    `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`,",
+        "    `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/ansible/site.yml`,",
+        "  `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`,",
+        "  `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/ansible/site.yml`,",
+        "      `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`,",
+        "      `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/ansible/site.yml`,",
+        "  `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`;",
+        "  `ansible-playbook -i ${inventoryPath(\"forge-dev\")} ${CHECKOUT}/ansible/contributor.yml -e @${relayLinkPath(\"forge-dev\")}`,",
+        "  `ansible-playbook -i ${relayInventoryPath(\"forge-dev\")} ${CHECKOUT}/ansible/relay.yml ` +",
+        "    `tofu -chdir=${CHECKOUT}/infra/aws apply -var-file=${join(hostDir(\"forge-dev\"), \"tofu.tfvars.json\")}`,",
+        "  assert.ok(called(ctx).some((c) => c.startsWith(`tofu -chdir=${CHECKOUT}/infra/aws init`)), called(ctx).join(\"\\n\"));",
+        "    `tofu -chdir=${CHECKOUT}/infra/aws apply -var-file=${join(hostDir(\"forge-dev\"), \"tofu.tfvars.json\")}`,",
+        "    assert.equal(readFileSync(join(app, \"mods/forge\", f), \"utf8\"), readFileSync(join(\"herdr/mods/forge\", f), \"utf8\"), f);"
+      ],
+      "added": [
+        "    [\"limactl\", \"create\", \"--tty=false\", \"--name\", \"forge-local\", \"--set\", \".ssh.localPort = 60022\", `${CHECKOUT}/host/ansible/lima/forge.yaml`],",
+        "    [\"ansible-galaxy\", \"collection\", \"install\", \"-r\", `${CHECKOUT}/host/ansible/requirements.yml`, \"-p\", collections],",
+        "    [\"ansible-playbook\", \"-i\", inventoryPath(\"forge-local\"), `${CHECKOUT}/host/ansible/site.yml`],",
+        "    `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`,",
+        "    `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/host/ansible/site.yml`,",
+        "  `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`,",
+        "  `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/host/ansible/site.yml`,",
+        "      `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`,",
+        "      `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/host/ansible/site.yml`,",
+        "  `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, \".local/share/agent-forge/collections\")}`;",
+        "  `ansible-playbook -i ${inventoryPath(\"forge-dev\")} ${CHECKOUT}/host/ansible/contributor.yml -e @${relayLinkPath(\"forge-dev\")}`,",
+        "  `ansible-playbook -i ${relayInventoryPath(\"forge-dev\")} ${CHECKOUT}/host/ansible/relay.yml ` +",
+        "    `tofu -chdir=${CHECKOUT}/contributor/infra/aws apply -var-file=${join(hostDir(\"forge-dev\"), \"tofu.tfvars.json\")}`,",
+        "  assert.ok(called(ctx).some((c) => c.startsWith(`tofu -chdir=${CHECKOUT}/contributor/infra/aws init`)), called(ctx).join(\"\\n\"));",
+        "    `tofu -chdir=${CHECKOUT}/contributor/infra/aws apply -var-file=${join(hostDir(\"forge-dev\"), \"tofu.tfvars.json\")}`,",
+        "    assert.equal(readFileSync(join(app, \"mods/forge\", f), \"utf8\"), readFileSync(join(\"workstation/console/forge-bar\", f), \"utf8\"), f);"
+      ]
+    },
+    "workstation/tests/laptop-cloud.test.ts": {
+      "removed": [
+        "  assert.ok(init.includes(`-chdir=${INFRA.checkout}/infra/aws`));"
+      ],
+      "added": [
+        "  assert.ok(init.includes(`-chdir=${INFRA.checkout}/contributor/infra/aws`));"
+      ]
+    },
+    "workstation/tests/update.test.ts": {
+      "removed": [
+        "  { match: \"log -1 --format=%H -- ansible/image.yml\", stdout: `${OLD}\\n` },",
+        "    `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/ansible/site.yml --tags forge-deploy --skip-tags always`,",
+        "  assert.ok(outside.calls.some((c) => c.join(\" \").includes(`diff --name-status -M ${OLD} ${NEW} -- ansible infra`)), outside.calls.map((c) => c.join(\" \")).join(\"\\n\"));",
+        "    { match: \"log -1 --format=%H -- ansible/image.yml\", stdout: `${NEW}\\n` },"
+      ],
+      "added": [
+        "  { match: \"log -1 --format=%H -- host/ansible/image.yml\", stdout: `${OLD}\\n` },",
+        "    `ansible-playbook -i ${inventoryPath(\"forge-local\")} ${CHECKOUT}/host/ansible/site.yml --tags forge-deploy --skip-tags always`,",
+        "  assert.ok(outside.calls.some((c) => c.join(\" \").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible contributor/infra infra`)), outside.calls.map((c) => c.join(\" \")).join(\"\\n\"));",
+        "    { match: \"log -1 --format=%H -- host/ansible/image.yml\", stdout: `${NEW}\\n` },"
+      ]
+    }
+  },
+  "configuration": {
+    ".betterleaksignore": {
+      "removed": [
+        "12a09ebe5b282e3c20fd0c2aac8d86ff72515316:ansible/tests/unit-inventory.yml:generic-credential-uri:136"
+      ],
+      "added": [
+        "12a09ebe5b282e3c20fd0c2aac8d86ff72515316:host/ansible/tests/unit-inventory.yml:generic-credential-uri:136"
+      ]
+    },
+    ".claude/settings.json": {
+      "removed": [
+        "            \"command\": \"bash \\\"$CLAUDE_PROJECT_DIR\\\"/container/pre-bash.sh\""
+      ],
+      "added": [
+        "            \"command\": \"bash \\\"$CLAUDE_PROJECT_DIR\\\"/containers/common/pre-bash.sh\""
+      ]
+    },
+    ".github/workflows/ci.yml": {
+      "removed": [
+        "          args: ansible/",
+        "          requirements_file: ansible/requirements.yml",
+        "        run: ansible-galaxy collection install -r ansible/requirements.yml",
+        "        run: ansible-playbook -i ansible/tests/unit-inventory.yml ansible/tests/unit.yml"
+      ],
+      "added": [
+        "          args: host/ansible/",
+        "          requirements_file: host/ansible/requirements.yml",
+        "        run: ansible-galaxy collection install -r host/ansible/requirements.yml",
+        "        run: ansible-playbook -i host/ansible/tests/unit-inventory.yml host/ansible/tests/unit.yml"
+      ]
+    },
+    ".gitignore": {
+      "removed": [
+        "infra/**/.terraform/",
+        "infra/**/*.tfstate*",
+        "infra/**/*.tfvars.json",
+        "infra/**/*.tfplan"
+      ],
+      "added": [
+        "contributor/infra/**/.terraform/",
+        "contributor/infra/**/*.tfstate*",
+        "contributor/infra/**/*.tfvars.json",
+        "contributor/infra/**/*.tfplan"
+      ]
+    },
+    "contributor/forge-relay": {
+      "removed": [
+        "exec node \"$(dirname \"$(readlink -f \"${BASH_SOURCE[0]}\")\")/forge-relay.ts\" \"$@\""
+      ],
+      "added": [
+        "exec node \"$(dirname \"$(readlink -f \"${BASH_SOURCE[0]}\")\")/src/forge-relay.ts\" \"$@\""
+      ]
+    },
+    "host/ansible/roles/forge_contributor/tasks/agent.yml": {
+      "removed": [
+        "    -r \"{{ forge_contributor_clone_dir }}/ansible/requirements.yml\""
+      ],
+      "added": [
+        "    -r \"{{ forge_contributor_clone_dir }}/host/ansible/requirements.yml\""
+      ]
+    },
+    "host/ansible/roles/forge_memory_watchdog/defaults/main.yml": {
+      "removed": [
+        "forge_memory_watchdog_forge: \"{{ forge_users_install_root }}/current/cli/forge-host\""
+      ],
+      "added": [
+        "forge_memory_watchdog_forge: \"{{ forge_users_install_root }}/current/host/forge-host\""
+      ]
+    },
+    "host/ansible/roles/forge_relay/defaults/main.yml": {
+      "removed": [
+        "forge_relay_cli_entrypoint: cli/forge-relay",
+        "forge_relay_repo_root: \"{{ playbook_dir | dirname }}\""
+      ],
+      "added": [
+        "forge_relay_cli_entrypoint: contributor/forge-relay",
+        "forge_relay_repo_root: \"{{ playbook_dir | dirname | dirname }}\""
+      ]
+    },
+    "host/ansible/roles/forge_users/defaults/main.yml": {
+      "removed": [
+        "forge_users_cli_entrypoint: cli/forge-host",
+        "forge_users_repo_root: \"{{ playbook_dir | dirname }}\""
+      ],
+      "added": [
+        "forge_users_cli_entrypoint: host/forge-host",
+        "  - cli/forge-host",
+        "forge_users_repo_root: \"{{ playbook_dir | dirname | dirname }}\""
+      ]
+    },
+    "host/ansible/roles/forge_users/templates/forge-api.service.j2": {
+      "removed": [
+        "ExecStart={{ forge_users_install_root }}/current/cli/forge-host api serve"
+      ],
+      "added": [
+        "ExecStart={{ forge_users_install_root }}/current/host/forge-host api serve"
+      ]
+    },
+    "package.json": {
+      "removed": [
+        "    \"test:unit\": \"node --test tests/*.test.ts\",",
+        "    \"test:contract\": \"node --test tests/contract/*.test.ts\",",
+        "    \"test:bash\": \"for t in tests/test-*.sh; do bash \\\"$t\\\" || exit 1; done\",",
+        "    \"test:ansible\": \"ansible-playbook -i ansible/tests/unit-inventory.yml ansible/tests/unit.yml\",",
+        "    \"check\": \"tsc --noEmit && tsc --noEmit -p herdr/console\","
+      ],
+      "added": [
+        "    \"test:unit\": \"node --test tests/*.test.ts workstation/tests/*.test.ts host/tests/*.test.ts shared/tests/*.test.ts contributor/tests/*.test.ts containers/control/tests/*.test.ts\",",
+        "    \"test:contract\": \"node --test tests/contract/*.test.ts host/tests/contract/*.test.ts\",",
+        "    \"test:bash\": \"for t in tests/test-*.sh shared/tests/test-*.sh host/tests/test-*.sh containers/common/tests/test-*.sh; do bash \\\"$t\\\" || exit 1; done\",",
+        "    \"test:ansible\": \"ansible-playbook -i host/ansible/tests/unit-inventory.yml host/ansible/tests/unit.yml\",",
+        "    \"check\": \"tsc --noEmit && tsc --noEmit -p workstation/console\","
+      ]
+    },
+    "tsconfig.json": {
+      "removed": [
+        "  \"include\": [\"cli/**/*.ts\", \"tests/**/*.ts\", \"herdr/console/engine/**/*.ts\", \"herdr/console/install.ts\"]"
+      ],
+      "added": [
+        "  \"include\": [",
+        "    \"workstation/src/**/*.ts\", \"host/src/**/*.ts\", \"shared/src/**/*.ts\", \"contributor/src/**/*.ts\", \"containers/control/src/**/*.ts\",",
+        "    \"host/ansible/roles/forge_memory_watchdog/files/*.ts\",",
+        "    \"workstation/tests/**/*.ts\", \"host/tests/**/*.ts\", \"shared/tests/**/*.ts\", \"contributor/tests/**/*.ts\", \"containers/control/tests/**/*.ts\", \"tests/**/*.ts\",",
+        "    \"workstation/console/engine/**/*.ts\", \"workstation/console/install.ts\"",
+        "  ]"
+      ]
+    }
+  }
+}
