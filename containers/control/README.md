@@ -27,7 +27,8 @@ A change to a critical file is said in the report and needs a human review.
 - `src/tickets/`: the ticket base (Markdown by default, `markdown-base.ts`) and the connector of an
   adapter (`adapter-protocol.ts`, `spawn.ts`); `src/markdown-adapter.ts` is the Markdown base run as
   an adapter.
-- `src/studio/`: the bridge to Le Studio (import, export, sub-tasks, published comments).
+- `src/studio/`: the bridge to Le Studio (import, export, sub-tasks, published comments, agent
+  runs, and each task's journey: its steps, ways back and questions).
 - `src/human-client.ts`: the client of the reserved channel, which the host runs as `forge-orch`.
 - `src/pilot-transcript.ts`: reads the Pilot tool's log; the host runs it in the control.
 - `pilot-prompt.md`: the Pilot's prompt.

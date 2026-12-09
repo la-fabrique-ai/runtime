@@ -3,6 +3,7 @@
 // n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
 import { pollStudio, StudioDemand } from "./studio/bridge.ts";
 import { AgentRunQueue, captureAgentRuns } from "./studio/agent-runs.ts";
+import { JourneyStore } from "./studio/journey.ts";
 import { parseStudioSettings } from "../../../shared/src/ticket/studio-source.ts";
 import { asProblem, problemText, type Problem } from "./orchestrator/problems.ts";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
@@ -129,13 +130,15 @@ async function main(): Promise<number> {
     const studioDemand = args.studio && markdown ? new StudioDemand() : null;
     // Les passages d'agents à déclarer au Studio (agent-runs.ts), gardés dans l'état.
     const agentRuns = args.studio && markdown ? new AgentRunQueue(join(args.state, "studio-agent-runs")) : null;
+    // Le trajet de chaque tâche du Studio (journey.ts), gardé dans l'état.
+    const journey = args.studio && markdown ? new JourneyStore(join(args.state, "studio-journey")) : null;
     const studio = args.studio && markdown
       ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
           const previous = new Set(studioProblems.map(problemText));
           studioProblems = lines.map(line => asProblem(line, "studio-import"));
           for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
         }, fetch, args.briefs === null ? undefined : { store: args.briefs, stateFile: join(args.state, "studio-briefs.json"), host }, studioDemand!,
-        agentRuns!)
+        agentRuns!, journey!)
       : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
     // (redit à chaque tour) ; ticket.retry les oublie par le canal réservé.

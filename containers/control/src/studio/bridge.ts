@@ -2,6 +2,7 @@ import { createStudioPublish } from "./publish.ts";
 import { exportToStudio } from "./export.ts";
 import { createBriefSync } from "./briefs.ts";
 import { createAgentRunReport, type AgentRunQueue } from "./agent-runs.ts";
+import { createJourneyReport, type JourneyStore } from "./journey.ts";
 import { briefChanged } from "../orchestrator/channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
@@ -261,7 +262,7 @@ const CONTINUES_MS = 1_000;
 
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
   publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand(),
-  agentRuns?: AgentRunQueue): Promise<void> {
+  agentRuns?: AgentRunQueue, journey?: JourneyStore): Promise<void> {
   let run: ((signal: AbortSignal, force: boolean) => Promise<ImportResult & { continues: boolean }>) | undefined;
   // Les demandes en cours de service, et si leur première passe est faite.
   let serving: ((problems: string[]) => void)[] = [];
@@ -282,6 +283,8 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
           }
           // Les passages d'agents en attente (agent-runs.ts), déclarés à leur tâche.
           if (agentRuns) bridges.push(createAgentRunReport(settings, db, agentRuns, send));
+          // Le trajet de chaque tâche (journey.ts) : ses étapes et ses questions.
+          if (journey) bridges.push(createJourneyReport(settings, db, journey, send));
           const due = bridges.map(() => 0), issues: string[][] = bridges.map(() => []);
           // Jusqu'à quand un quota retient chaque pont : une demande ne le force pas.
           const quotaUntil = bridges.map(() => 0);
