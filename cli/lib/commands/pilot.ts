@@ -3,24 +3,19 @@
 import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import type { Context } from "../context.ts";
 import { ForgeError } from "../context.ts";
-import { loadConfig } from "../config.ts";
 import { remoteAttach, remoteAttachForwarding } from "../laptop/remote.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
-import { configPath } from "../paths.ts";
-import { PilotRefusal } from "../pilot.ts";
-import { hostPilotDeadline, hostUptimeMs, remotePilotEnv } from "../pilot-deadline.ts";
+import { checkPilotMessage, PilotRefusal } from "../pilot-checks.ts";
+import { PILOT_RUNNING } from "../pilot-diagnostics.ts";
+import { remotePilotEnv } from "../laptop/pilot-deadline.ts";
 import { exitOf, UNKNOWN_OUTCOMES } from "../laptop/answered.ts";
 import { callHost } from "../laptop/rpc-client.ts";
 import { printableText } from "../printable.ts";
 import { isConversationId } from "../pilot-conversation.ts";
-import { RpcError } from "../protocol/envelope.ts";
-import { checkPilotMessage, isBriefName, openPilot } from "../rpc/pilot.ts";
+import { isBriefName } from "../briefs-archive.ts";
 import { isTicketId } from "../tickets/model.ts";
 
 const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
-// Le code d'un forge pilot sans ticket quand une session tourne déjà : la
-// machine de dev propose alors les tickets.
-export const PILOT_RUNNING = 3;
 
 export type PilotOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; brief?: string };
 
@@ -100,40 +95,4 @@ export function sendOutcome(code: string, message: string): string {
     return "Whether the message reached the Pilot is unknown: read the conversation (forge pilot messages) before sending it again.";
   }
   return `${code.replaceAll("-", "_")}: ${printableText(message)}`;
-}
-
-export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions): Promise<number> {
-  const id = args.length ? ticketArg(args) : undefined;
-  const brief = id === undefined && opts.brief !== undefined ? briefArg(opts.brief) : undefined;
-  const expiresAt = await hostPilotDeadline(ctx);
-  if (expiresAt !== undefined && hostUptimeMs() >= expiresAt) throw new ForgeError("The Pilot startup deadline expired. Try again in a moment.");
-  const project = loadConfig(configPath()).project;
-  if (project === null) throw new ForgeError(`no project in ${configPath()}: declare it from your machine with forge project.`);
-  // openPilot (cli/lib/rpc/pilot.ts) ; ses avertissements sur stderr, ses refus comme
-  // aujourd'hui : une issue inconnue sort en 2, le reste est une ForgeError.
-  let r;
-  try {
-    r = await openPilot(ctx, project, { id, brief, fresh: opts.fresh, bypassPermissions: opts.bypassPermissions }, expiresAt,
-      (w) => ctx.err(`WARNING: ${w.message}`));
-  } catch (error) {
-    if (!(error instanceof RpcError)) throw error;
-    if (error.code === "pilot-open-unconfirmed" || error.code === "pilot-start-unconfirmed") {
-      ctx.err(error.message);
-      return 2;
-    }
-    throw new ForgeError(error.message);
-  }
-  if (r.running) {
-    ctx.err("The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.");
-    return PILOT_RUNNING;
-  }
-  const session = r.session;
-  if (session === "started" && opts.bypassPermissions) {
-    ctx.err("WARNING: the Pilot runs without permission checks (bypassPermissions) until its next restart; forge pilot --fresh puts it back in auto mode.");
-  }
-  if (id) ctx.out(`The Pilot is on ${id}: talk to it in its terminal (its Herdr App machine).`);
-  else ctx.out(session === "started"
-    ? "Started the Pilot's session: talk to it in its terminal (its Herdr App machine). To open a ticket with it: forge pilot <ticket>."
-    : "The Pilot was told: talk to it in its terminal (its Herdr App machine).");
-  return 0;
 }

@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ForgeError } from "./context.ts";
-import { isBriefPath } from "./orchestrator/links.ts";
+import { isBriefPath, isSetName } from "./orchestrator/links.ts";
 
 // Les bornes d'un jeu, refusées au dépôt.
 export const BRIEF_BOUNDS = { files: 5000, fileBytes: 26_214_400, setBytes: 209_715_200, pathBytes: 400 };
@@ -259,4 +259,10 @@ export function writeArchive(out: string, root: string, paths: string[], read: (
   } finally {
     closeSync(fd);
   }
+}
+
+// Ce que forge pilot --brief nomme : <jeu>/<chemin>.
+export function isBriefName(brief: string): boolean {
+  const slash = brief.indexOf("/");
+  return slash >= 0 && isSetName(brief.slice(0, slash)) && isBriefPath(brief.slice(slash + 1));
 }

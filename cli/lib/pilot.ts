@@ -18,23 +18,14 @@ import { NoticeRefused, PILOT_OPERATION_MS, sessionInfo, startSession, typeNotic
 import { execAsAgentArgv } from "./incus.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "./pilot-conversation.ts";
 import { hostUptimeMs } from "./pilot-deadline.ts";
-import { PILOT_SEND_REFUSALS, type PilotSendRefusal } from "./pilot-diagnostics.ts";
+import { PilotRefusal } from "./pilot-checks.ts";
 import type { PilotDelivery } from "./pilot-diagnostics.ts";
 import { isConversationId } from "./pilot-conversation.ts";
 import { CONTROL } from "./project.ts";
 
-export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";
+export { PilotRefusal };
 
-export class PilotRefusal extends ForgeError {
-  // Le code et la phrase, séparés pour le protocole d'un écran (cli/lib/rpc/pilot.ts).
-  readonly code: PilotSendRefusal;
-  readonly detail: string;
-  constructor(code: PilotSendRefusal, message: string = PILOT_SEND_REFUSALS[code]) {
-    super(`${code}: ${message}`);
-    this.code = code;
-    this.detail = message;
-  }
-}
+export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";
 
 // La session du Pilote ne peut pas démarrer, rien n'est lancé : son outil n'a pas de
 // login sur l'hôte, ou les réglages des agents sont illisibles (le protocole les code).

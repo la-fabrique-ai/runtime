@@ -11,7 +11,8 @@ import { ensurePilot, PILOT_INSTRUCTION } from "../cli/lib/pilot.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdPilot, cmdPilotLaptop, cmdPilotSend } from "../cli/lib/commands/pilot.ts";
+import { cmdPilotLaptop, cmdPilotSend } from "../cli/lib/commands/pilot.ts";
+import { cmdPilot } from "../cli/lib/commands/pilot-host.ts";
 import { saveHost } from "../cli/lib/laptop/state.ts";
 import { pilotSend } from "../cli/lib/rpc/pilot.ts";
 import { hostPilotDeadline } from "../cli/lib/pilot-deadline.ts";
@@ -605,7 +606,7 @@ test("a fresh opening cannot replace a Pilot after a delayed launch or a reboot 
 }));
 
 test("a successful SSH probe can consume the remaining deadline and expiry refuses without submitting", async t => {
-  const { remotePilotEnv } = await import("../cli/lib/pilot-deadline.ts");
+  const { remotePilotEnv } = await import("../cli/lib/laptop/pilot-deadline.ts");
   const { PilotRefusal } = await import("../cli/lib/pilot.ts");
   const old = process.env.FORGE_PILOT_DEADLINE_MS;
   let now = 100_000;

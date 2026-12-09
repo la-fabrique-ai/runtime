@@ -38,3 +38,7 @@ export function noticeProblem(receipt: Receipt): string | undefined {
     default: return "Delivery is unconfirmed. Check the Pilot conversation.";
   }
 }
+
+// The exit code of the host's forge pilot without a ticket when a session already runs: the
+// workstation then offers the tickets.
+export const PILOT_RUNNING = 3;

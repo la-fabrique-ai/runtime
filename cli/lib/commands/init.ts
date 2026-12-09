@@ -23,7 +23,8 @@ import { answered, HostUnreachable, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { cmdBriefs } from "./briefs.ts";
 import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
-import { PILOT_RUNNING, pilotStartupCommand } from "./pilot.ts";
+import { pilotStartupCommand } from "./pilot.ts";
+import { PILOT_RUNNING } from "../pilot-diagnostics.ts";
 import { askSize, cmdProject, type ProjectOptions } from "./project.ts";
 import { cmdTeamLaptop, teamReady } from "./team-laptop.ts";
 

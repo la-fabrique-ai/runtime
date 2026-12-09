@@ -2,16 +2,17 @@
 // chacun rend ses données ou lève une RpcError. `expiresAt` est sur l'horloge de
 // l'hôte (son uptime), comme ensurePilot et tellPilot la prennent.
 import { readFileSync } from "node:fs";
-import { isBriefPath, isSetName } from "../briefs.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { SessionStartUnconfirmed, sessionInfo } from "../hc-session.ts";
 import { execAsAgentArgv, instanceStatus } from "../incus.ts";
 import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../pilot.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../pilot-conversation.ts";
 import { hostUptimeMs } from "../pilot-deadline.ts";
+import { checkPilotMessage } from "../pilot-checks.ts";
+import { isBriefName } from "../briefs-archive.ts";
 import type { PilotSendRefusal } from "../pilot-diagnostics.ts";
 import { pilotConversation } from "../pilot-reading.ts";
-import { isConversationId, isConversationText } from "../pilot-conversation.ts";
+import { isConversationId } from "../pilot-conversation.ts";
 import { printableText } from "../printable.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { CONTROL, refreshOriginMirror } from "../project.ts";
@@ -23,24 +24,6 @@ import { refusalCode } from "./control.ts";
 // Le code d'un refus du Pilote : son nom, `_` écrit `-`.
 const refusal = (code: PilotSendRefusal): ErrorCode => code.replaceAll("_", "-") as ErrorCode;
 const fromRefusal = (e: PilotRefusal) => new RpcError(refusal(e.code), e.detail);
-
-// Ce que forge pilot --brief nomme : <jeu>/<chemin>.
-export function isBriefName(brief: string): boolean {
-  const slash = brief.indexOf("/");
-  return slash >= 0 && isSetName(brief.slice(0, slash)) && isBriefPath(brief.slice(slash + 1));
-}
-
-// Le texte d'un message au Pilote, vérifié avant que rien ne parte. Le transcript ne
-// projette que des invites ordinaires, de 4096 points de code au plus.
-export function checkPilotMessage(input: string): void {
-  const trimmed = input.trimStart();
-  if ([...input].length > 4096) throw new PilotRefusal("pilot_message_too_long");
-  if (printableText(input) !== input) throw new PilotRefusal("pilot_message_control");
-  if (!trimmed) throw new PilotRefusal("pilot_message_empty");
-  if (/^[!/]/u.test(trimmed)) throw new PilotRefusal("pilot_message_command");
-  if (trimmed.startsWith("[forge] ")) throw new PilotRefusal("pilot_message_reserved");
-  if (!isConversationText(input)) throw new PilotRefusal("pilot_message_markup");
-}
 
 // Les clones du Pilote restent sinon au commit de leur création : chacun, en
 // aiuser, va chercher son origine (le miroir que l'on vient de rafraîchir) et

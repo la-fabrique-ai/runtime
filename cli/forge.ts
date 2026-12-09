@@ -43,7 +43,8 @@ import { cmdTeam } from "./lib/commands/team.ts";
 import { cmdTeamLaptop } from "./lib/commands/team-laptop.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdCall } from "./lib/commands/call.ts";
-import { cmdPilot, cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts";
+import { cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts";
+import { cmdPilot } from "./lib/commands/pilot-host.ts";
 import { laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
 
 // forge pilot send and messages run on the human's machine; on the host, a screen sends pilot.send and

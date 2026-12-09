@@ -6,7 +6,12 @@ import type { Context } from "./context.ts";
 import { ForgeError } from "./context.ts";
 import { HostUnreachable } from "./laptop/remote.ts";
 import { Answered, HostAnswered } from "./laptop/answered.ts";
+import { PilotClockUnreadable } from "./pilot-checks.ts";
 export { Answered };
+
+// Read as a host that does not answer: HostUnreachable on the workstation, PilotClockUnreadable on the
+// host (forge pilot, its boot clock unreadable). Both exit 2.
+const unreachable = (e: unknown): boolean => e instanceof HostUnreachable || e instanceof PilotClockUnreadable;
 
 // A reply of another version than the one this forge reads.
 export class VersionMismatch extends ForgeError {
@@ -31,7 +36,7 @@ function failureOf(e: unknown): { code: FailureCode; message: string; expected?:
   const message = e instanceof Error ? e.message : String(e);
   if (e instanceof VersionMismatch) return { code: "version-mismatch", message, expected: e.expected, received: e.received };
   if (e instanceof UsageError) return { code: "usage", message };
-  if (e instanceof HostUnreachable) return { code: "unreachable", message };
+  if (unreachable(e)) return { code: "unreachable", message };
   if (e instanceof HostAnswered) return { code: e.exit === 2 ? "unreachable" : "failed", message };
   // Not a ForgeError: forge did not expect it, a bug.
   if (!(e instanceof ForgeError)) return { code: "internal", message };
@@ -59,7 +64,7 @@ export function readDiagnostic(l: string): { code: string; message: string } | u
 // protocol on stdout, as forge call prints it (usage, unreachable, refused, internal), nothing on stderr.
 function protocolFailure(e: unknown): { line: string; exit: number } {
   const message = e instanceof Error ? e.message : String(e);
-  const code = e instanceof UsageError ? "usage" : e instanceof HostUnreachable ? "unreachable" : e instanceof ForgeError ? "refused" : "internal";
+  const code = e instanceof UsageError ? "usage" : unreachable(e) ? "unreachable" : e instanceof ForgeError ? "refused" : "internal";
   return { line: JSON.stringify({ v: 1, ok: false, error: { code, message } }), exit: code === "unreachable" || code === "internal" ? 2 : 1 };
 }
 
@@ -87,6 +92,6 @@ export async function runWithDiagnostic(ctx: Context, json: boolean, run: (ctx: 
     if (json) ctx.err(line(failureOf(e)));
     else ctx.err(`Error: ${e instanceof Error ? e.message : String(e)}`);
     // A host that does not answer: 2, as forge tickets.
-    return e instanceof HostUnreachable ? 2 : e instanceof HostAnswered ? e.exit : 1;
+    return unreachable(e) ? 2 : e instanceof HostAnswered ? e.exit : 1;
   }
 }
