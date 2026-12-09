@@ -75,10 +75,11 @@
 
 # An older release's entry path (forge_users_legacy_entrypoints): a unit outside forge update's tag may
 # still call it, and it must run the host program (plan des sous-projets, tâche 3a.8).
-- name: Read the legacy entry point of the release
+- name: Read the legacy entry points of the release
   ansible.builtin.stat:
-    path: /opt/agent-forge/current/cli/forge
+    path: "/opt/agent-forge/current/{{ item }}"
   register: verify_forge_legacy
+  loop: [cli/forge, cli/forge-host]
 
 # The projects of the release (plan des sous-projets, étape 5): those the host receives, never workstation/.
 # forge_users_projects as the run set it: the role's default, or contributor.yml's for the dev VM.
@@ -105,7 +106,8 @@
         | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/shared/launcher.sh$') | list | length == 2
       - verify_forge_target.results | map(attribute='stat.exists') | list == [true, true]
       - verify_forge_target.results | map(attribute='stat.executable') | list == [true, true]
-      - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == '../host/forge-host'
+      - verify_forge_legacy.results | map(attribute='stat.islnk') | list == [true, true]
+      - verify_forge_legacy.results | map(attribute='stat.lnk_target') | list == ['../host/forge-host'] * 2
       - >-
         verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list
         == ['host', 'containers', 'shared', 'contributor'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
