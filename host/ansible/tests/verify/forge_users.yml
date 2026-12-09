@@ -111,7 +111,11 @@
       - >-
         verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list
         == ['host', 'containers', 'shared', 'contributor'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
-    fail_msg: "{{ {'legacy': verify_forge_legacy.results | map(attribute='stat') | map(attribute='lnk_target', default=None) | list, 'projects': verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list, 'links': verify_forge_link.results | map(attribute='stat.lnk_target', default=None) | list} | to_json }}"
+    # What the checks read, when one fails: the legacy entries' targets, the release's projects, the links'.
+    fail_msg: >-
+      {{ {'legacy': verify_forge_legacy.results | map(attribute='stat') | map(attribute='lnk_target', default=None) | list,
+          'projects': verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list,
+          'links': verify_forge_link.results | map(attribute='stat.lnk_target', default=None) | list} | to_json }}
 
 - name: Run the container smoke test as the forge user
   ansible.builtin.shell:
