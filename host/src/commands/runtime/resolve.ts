@@ -5,9 +5,9 @@
 // Quand on ne peut pas demander — pas de TTY, liste vide, saisie interrompue —
 // on lève l'usage de l'appelant : un appel scripté obtient un message et un
 // code 1, jamais un blocage sur une invite que personne ne lira.
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { forgeRepos } from "../containers.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { forgeRepos } from "../../services/incus/containers.ts";
 
 export async function resolveRepo(
   ctx: Context,

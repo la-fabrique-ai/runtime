@@ -7,13 +7,13 @@
 // Of a check, the query asks for its name and its state, never its log, title,
 // summary or description; the name is shown filtered and cut.
 import { homedir } from "node:os";
-import { ForgeError, type Context } from "../context.ts";
-import { printable, printableText } from "../printable.ts";
-import { readTicketWhole, Unreachable, type TicketWhole } from "../laptop/reading.ts";
-import { selectHost } from "../laptop/state.ts";
-import { isTicketId } from "../tickets/model.ts";
-import { columnWidths, formatRow } from "../table.ts";
-import { ghReady } from "./sync.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { readTicketWhole, Unreachable, type TicketWhole } from "../../services/host/reading.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
+import { ghReady } from "../git/sync.ts";
 
 export type TicketPrsOptions = { host?: string; json?: boolean };
 

@@ -1,10 +1,10 @@
 // forge ticket new: create a todo ticket from a screen (decisions 96 and 97). No ticket id in the
 // request; the answer names the ticket created.
-import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../protocol/envelope.ts";
+import type { Context } from "../../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
 import { bodyOf, byOf, gestureOf, type GestureOptions } from "./options.ts";
-import { HostAnswered, said, sendRequest } from "../../../laptop/answered.ts";
-import { isBranchBase, isRepoName } from "../../../tickets/model.ts";
+import { HostAnswered, said, sendRequest } from "../../../services/host/answered.ts";
+import { isBranchBase, isRepoName } from "../../../../../shared/src/ticket/model.ts";
 
 const USAGE = "forge ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>] [--by <name>] [--json]";
 

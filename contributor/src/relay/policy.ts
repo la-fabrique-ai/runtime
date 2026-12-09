@@ -2,8 +2,8 @@
 // the bot's, start from upstream main and only merge upstream main. All of it
 // comes from the dev VM, so every check refuses what it cannot read as allowed,
 // naming the commit by its short SHA (its subject is the agent's text).
-import { mustSucceed, ForgeError, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
+import { mustSucceed, ForgeError, type Context } from "../../../shared/src/system/context.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
 import { RelayError, type RelayConfig } from "./config.ts";
 import { gitIn, shortSha, type CommitMeta } from "./replay.ts";
 import { crossReferences } from "./text.ts";

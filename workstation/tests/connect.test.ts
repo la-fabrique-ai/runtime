@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { cmdConnect, originOf } from "../cli/lib/commands/connect.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { cmdConnect, originOf } from "../src/commands/project/connect-studio.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 
 let dir: string;
 // hosts.json lives under XDG_CONFIG_HOME when it is set (the CI runner sets it): every test file gets its own.

@@ -8,15 +8,15 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { dirname, join } from "node:path";
-import { ForgeError, mustSucceed, type Context } from "./context.ts";
-import { parseConfig } from "./config.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { parseConfig } from "../config/config.ts";
 import { checkDeployKey } from "./deploy-key.ts";
-import { hostPath } from "./host-paths.ts";
-import { ensureMirror, refreshMirror } from "./mirror.ts";
+import { hostPath } from "../config/host-paths.ts";
+import { ensureMirror, refreshMirror } from "../git/mirror.ts";
 import { repoOriginMirror } from "./project.ts";
-import { REPO_NAME, type ProjectConfig } from "./project-config.ts";
-import { printableText } from "./printable.ts";
-import { learnBase, repoBase } from "./repo-base.ts";
+import { REPO_NAME, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { learnBase, repoBase } from "../git/repo-base.ts";
 import { hostReserveBytes } from "./team-memory.ts";
 
 // Ce que le guide lit et écrit. `deployKey` : vrai quand le dépôt en a une ;

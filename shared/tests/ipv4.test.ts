@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressIn, cidrWithin, isHostAddress, parseAddress, parseCidr, proxyPlan, REJECTED_RANGES } from "../cli/lib/ipv4.ts";
+import { addressIn, cidrWithin, isHostAddress, parseAddress, parseCidr, proxyPlan, REJECTED_RANGES } from "../src/system/ipv4.ts";
 
 const cidr = (text: string) => parseCidr(text)!;
 

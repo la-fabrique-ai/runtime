@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdAgents } from "../cli/lib/commands/agents.ts";
-import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext } from "./lib/fake-context.ts";
-import { requests, rpcAnswers, rpcRefuses } from "./lib/fake-rpc.ts";
+import { cmdAgents } from "../src/commands/project/agents.ts";
+import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { requests, rpcAnswers, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
 
 let tmp: string;
 // hosts.json lives under XDG_CONFIG_HOME when it is set (the CI runner sets it): every test file gets its own.

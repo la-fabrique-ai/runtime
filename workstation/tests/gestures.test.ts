@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdApprove } from "../cli/lib/commands/ticket/workflow/approve.ts";
-import { cmdTell } from "../cli/lib/commands/ticket/workflow/tell.ts";
-import { cmdTicketNew } from "../cli/lib/commands/ticket/workflow/new.ts";
-import { cmdAnswer } from "../cli/lib/commands/answer.ts";
-import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext } from "./lib/fake-context.ts";
-import { requests, rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
+import { cmdApprove } from "../src/commands/ticket/workflow/approve.ts";
+import { cmdTell } from "../src/commands/ticket/workflow/tell.ts";
+import { cmdTicketNew } from "../src/commands/ticket/workflow/new.ts";
+import { cmdAnswer } from "../src/commands/ticket/workflow/answer.ts";
+import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { requests, rpcAnswers, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -87,7 +87,7 @@ test("forge ticket new on a project of several repositories: the terminal names 
 });
 
 test("forge ticket new sends its title, its text and its gesture, and prints the new ticket; forge cancel --json needs --yes", async () => {
-  const { cmdCancel } = await import("../cli/lib/commands/cancel.ts");
+  const { cmdCancel } = await import("../src/commands/ticket/workflow/cancel.ts");
   const file = join(tmp, "req.md");
   writeFileSync(file, "A CSV of the cart.\n");
   const created = ok("T-5");

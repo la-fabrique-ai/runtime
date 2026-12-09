@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { converge, differs, ensureProject } from "../cli/lib/converge.ts";
-import { desiredProject } from "../cli/lib/objects.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { converge, differs, ensureProject } from "../src/services/incus/converge.ts";
+import { desiredProject } from "../src/services/incus/objects.ts";
 
 const writes = (fake: FakeIncus) => fake.calls.filter((c) => c.argv.includes("create") || c.argv.includes("edit"));
 const PROFILE = {

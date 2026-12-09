@@ -3,14 +3,14 @@
 // one instance it is given. Ansible's output streams live, as v1's
 // v1's image script did.
 import { join } from "node:path";
-import type { Context } from "../context.ts";
-import { ForgeError, mustSucceed } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { BASE_IMAGE, buildCommit } from "../containers.ts";
-import { checkHost, checkIpForward, checkStoragePool, type ProcPaths } from "../host.ts";
-import { deleteInstance, forgeProject, imageExists, imageFingerprint, incus, instanceExists, listObjects, waitReady } from "../incus.ts";
-import { PROFILE } from "../objects.ts";
-import { configPath, repoRoot } from "../paths.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { BASE_IMAGE, buildCommit } from "../../services/incus/containers.ts";
+import { checkHost, checkIpForward, checkStoragePool, type ProcPaths } from "../../services/incus/host-contract.ts";
+import { deleteInstance, forgeProject, imageExists, imageFingerprint, incus, instanceExists, listObjects, waitReady } from "../../services/incus/incus.ts";
+import { PROFILE } from "../../services/incus/objects.ts";
+import { configPath, repoRoot } from "../../services/config/paths.ts";
 import { imageCommit } from "./image-commit.ts";
 
 // Not "agent-…": `forge list` never shows it.
@@ -115,7 +115,7 @@ export function ansibleArgv(project: string, root: string): string[] {
     "-e", "ansible_connection=community.general.incus",
     "-e", `ansible_incus_project=${project}`,
     "-e", "ansible_pipelining=true",
-    join(root, "ansible", "image.yml"),
+    join(root, "host", "ansible", "image.yml"),
   ];
 }
 

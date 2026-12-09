@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localUrl, packageManager, webRun } from "../cli/lib/laptop/preview.ts";
+import { localUrl, packageManager, webRun } from "../src/services/git/preview.ts";
 
 test("a web project: a framework or an index.html with a dev or start script, or an index.html alone", () => {
   const pkg = (o: object) => JSON.stringify(o);

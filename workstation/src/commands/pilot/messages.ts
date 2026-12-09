@@ -1,8 +1,8 @@
-import { ForgeError, type Context } from "../context.ts";
-import { VersionMismatch } from "../diagnostic.ts";
-import { pilotConversation } from "../pilot-reading.ts";
-import { printableText } from "../printable.ts";
-import { request } from "../laptop/answered.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { VersionMismatch } from "../../ui/diagnostic.ts";
+import { pilotConversation } from "../../../../shared/src/workstation-api/pilot-reading.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { request } from "../../services/host/answered.ts";
 
 function display(ctx: Context, value: unknown, json: boolean): number {
   if (value !== null && typeof value === "object") {

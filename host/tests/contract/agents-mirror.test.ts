@@ -9,9 +9,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createContext } from "../../cli/lib/context.ts";
-import { copyToTeamMirror } from "../../cli/lib/api/missions.ts";
-import { repoTeamMirror } from "../../cli/lib/project.ts";
+import { createContext } from "../../../shared/src/system/context.ts";
+import { copyToTeamMirror } from "../../src/container-api/missions.ts";
+import { repoTeamMirror } from "../../src/services/project/project.ts";
 
 let root: string;
 const git = (args: string[], cwd: string) =>

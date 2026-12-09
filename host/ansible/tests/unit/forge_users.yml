@@ -10,7 +10,7 @@
   vars:
     # The role's default derives the repository root from site.yml's
     # directory; here the playbook lives three levels below the root.
-    unit_repo_root: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+    unit_repo_root: "{{ (playbook_dir ~ '/../../../..') | realpath }}"
   tasks:
     - name: Stat the entry point in this checkout
       ansible.builtin.stat:
@@ -39,10 +39,10 @@
   vars_files:
     - ../../roles/forge_users/defaults/main.yml
   vars:
-    unit_repo_root: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+    unit_repo_root: "{{ (playbook_dir ~ '/../../../..') | realpath }}"
     # The guard in cli/launcher.sh (cli/forge links to it): `if ! [ "$major" -ge 24 ]`.
     unit_cli_floor: >-
-      {{ lookup('ansible.builtin.file', unit_repo_root ~ '/cli/launcher.sh')
+      {{ lookup('ansible.builtin.file', unit_repo_root ~ '/shared/launcher.sh')
          | regex_search('"\$major" -ge (\d+)', '\1') | first }}
     unit_repo_major: >-
       {{ forge_users_nodesource_uri | regex_search('/node_(\d+)\.x$', '\1') | first }}
@@ -114,8 +114,8 @@
     - name: Lay out cli/ as the archive does (forge and forge-host link to the launcher)
       ansible.builtin.shell:
         cmd: >-
-          mkdir cli && printf '#!/bin/bash\n' > cli/launcher.sh && chmod 755 cli/launcher.sh &&
-          ln -s launcher.sh cli/forge && ln -s launcher.sh cli/forge-host
+          mkdir cli shared host workstation && printf '#!/bin/bash\n' > shared/launcher.sh && chmod 755 shared/launcher.sh &&
+          ln -s ../shared/launcher.sh host/forge-host && ln -s ../shared/launcher.sh workstation/forge && ln -s ../workstation/forge cli/forge
         chdir: "{{ unit_release.path }}"
       changed_when: true
 
@@ -134,7 +134,7 @@
       ansible.builtin.assert:
         that:
           - forge_users_legacy_entrypoints | length > 0
-          - unit_legacy.results | map(attribute='stat.lnk_target') | list == [forge_users_cli_entrypoint | basename] * (forge_users_legacy_entrypoints | length)
+          - unit_legacy.results | map(attribute='stat.lnk_target') | list == ['../host/forge-host'] * (forge_users_legacy_entrypoints | length)
           - (unit_legacy.results | map(attribute='stat.lnk_source') | map('basename') | unique | list) == ['launcher.sh']
         fail_msg: "{{ unit_legacy.results | map(attribute='stat') | list | to_json }}"
 

@@ -2,7 +2,7 @@
 // error shape, "<file>: <key> must be …", one way to read an object while
 // refusing the keys forge does not know, and the readers of the small values
 // (plugins, a .env path, a boolean, a memory size).
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../system/context.ts";
 
 // An Incus size: "50GiB", "12GB", "512MiB".
 export const SIZE = /^[0-9]+(\.[0-9]+)?(B|[kKMGTPE]i?B)$/;

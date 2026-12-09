@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { fakeProc } from "./lib/fake-host.ts";
-import { ansibleArgv, cmdImage } from "../cli/lib/commands/image-build.ts";
-import { buildCommit } from "../cli/lib/containers.ts";
+import { ansibleArgv, cmdImage } from "../src/commands/runtime/image-build.ts";
+import { buildCommit } from "../src/services/incus/containers.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const dirs: string[] = [];
@@ -149,7 +149,7 @@ test("ansible-playbook gets the instance, the incus connection and the repo's pl
     "-e", "ansible_connection=community.general.incus",
     "-e", "ansible_incus_project=agent-forge",
     "-e", "ansible_pipelining=true",
-    "/opt/agent-forge/releases/abc/ansible/image.yml",
+    "/opt/agent-forge/releases/abc/host/ansible/image.yml",
   ]);
 });
 

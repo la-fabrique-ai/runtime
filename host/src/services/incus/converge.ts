@@ -2,8 +2,8 @@
 // `list -f json`, compare it field by field with its desired state, and write
 // the whole object only when it differs. A second run therefore makes no
 // mutating call at all.
-import type { Context } from "./context.ts";
-import { ForgeError, mustSucceed } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import type { IncusObject, ObjectKind } from "./incus.ts";
 import { createObject, editObject, listObjects } from "./incus.ts";
 

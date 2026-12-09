@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-const ENTRY = { laptop: resolve("cli/forge.ts"), host: resolve("cli/forge-host.ts") };
+const ENTRY = { laptop: resolve("workstation/src/forge.ts"), host: resolve("host/src/forge-host.ts") };
 
 function forge(args: string[], side: "host" | "laptop") {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_")));

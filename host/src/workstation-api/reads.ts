@@ -2,29 +2,29 @@
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
 // enveloppent encore (cli/lib/commands/team.ts).
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../api/missions.ts";
-import { branchRecord } from "../branch-records.ts";
-import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../briefs.ts";
-import { listSet } from "../briefs-archive.ts";
-import { sessionState } from "../hc-session.ts";
-import { listInstances, type Instance } from "../incus.ts";
-import { briefFile, splitStorePath } from "../orchestrator/links.ts";
-import { mergedOf } from "../orchestrator/merged.ts";
-import { preparationReading } from "../orchestrator/preparation.ts";
-import { stackOf } from "../tickets/model.ts";
-import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../orchestrator/verdicts.ts";
-import { awaitsAndSince } from "../orchestrator/waiting.ts";
-import { printableText } from "../printable.ts";
-import { CONTROL, projectMembers, repoOriginMirror, type ProjectMember } from "../project.ts";
-import type { ProjectConfig } from "../project-config.ts";
-import { orchestratorState } from "../project-provision.ts";
-import { RpcError } from "../protocol/envelope.ts";
-import type { Params, Result } from "../protocol/verbs.ts";
-import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../tickets/model.ts";
-import type { HeldMission } from "../orchestrator/missions.ts";
-import type { ProjectMemberStatus } from "../protocol/results.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";
+import { branchRecord } from "../services/git/branch-records.ts";
+import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
+import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { sessionState } from "../services/sessions/hc-session.ts";
+import { listInstances, type Instance } from "../services/incus/incus.ts";
+import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
+import { mergedOf } from "../../../shared/src/ticket/merged.ts";
+import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
+import { stackOf } from "../../../shared/src/ticket/model.ts";
+import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
+import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { CONTROL, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
+import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import { orchestratorState } from "../services/project/provision.ts";
+import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
+import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
+import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../../../shared/src/ticket/model.ts";
+import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
+import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { readControl } from "./control.ts";
 
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);

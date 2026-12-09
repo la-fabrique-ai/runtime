@@ -1,8 +1,8 @@
 // Les instructions des missions (dev, rebase, QA), envoyées à l'agent. Le texte
 // libre (ticket, sous-tâche, question, réponse, fichier de mission) est copié
 // tel quel : c'est de la donnée, jamais interprétée ici.
-import type { Mission, Request } from "../tickets/model.ts";
-import type { MissionFiles } from "./missions.ts";
+import type { Mission, Request } from "../../../../shared/src/ticket/model.ts";
+import type { MissionFiles } from "../../../../shared/src/container-api/missions.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 
 const MAX_BYTES = 65_536;

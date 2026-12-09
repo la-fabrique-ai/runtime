@@ -1,9 +1,9 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { ForgeError } from "../cli/lib/context.ts";
-import { ensurePr, mergedElsewhere, prState, prTitle, reachedBase, requireGh } from "../cli/lib/laptop/pr.ts";
-import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { ensurePr, mergedElsewhere, prState, prTitle, reachedBase, requireGh } from "../src/services/git/pr.ts";
+import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
 
 const OR = "acme/widgets";
 const LIST = `gh pr list --repo ${OR} --head agent/t --state all --json url,state,baseRefName,mergeCommit`;

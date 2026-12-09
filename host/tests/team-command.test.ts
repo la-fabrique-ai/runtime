@@ -2,16 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { cmdTeam } from "../cli/lib/commands/team/index.ts";
-import { recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
-import { recordBase } from "../cli/lib/repo-base.ts";
-import { home, inControl, project, PROJECT, RULES, useHome } from "./lib/control-fixture.ts";
-import { HANDLERS } from "../cli/lib/rpc/handlers.ts";
-import { answerLine } from "../cli/lib/rpc/server.ts";
-import { loadConfig } from "../cli/lib/config.ts";
-import { configPath } from "../cli/lib/paths.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { cmdTeam } from "../src/commands/team/index.ts";
+import { recordBranch, setBuiltOn } from "../src/services/git/branch-records.ts";
+import { recordBase } from "../src/services/git/repo-base.ts";
+import { home, inControl, project, PROJECT, RULES, useHome } from "../../tests/lib/control-fixture.ts";
+import { HANDLERS } from "../src/workstation-api/handlers.ts";
+import { answerLine } from "../src/workstation-api/server.ts";
+import { loadConfig } from "../src/services/config/config.ts";
+import { configPath } from "../src/services/config/paths.ts";
 
 // A verb of the protocol through the table, as forge rpc answers it (the replaced forge team verbs are
 // gone, step 3 of forge rpc): the answer's data as the last line of stdout, 0; a refusal, its code and
@@ -424,7 +424,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
 
 test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
   const prs = [{ subtask: "T-1.1", url: "https://github.com/o/web/pull/1" }];
-  const client = "/opt/forge/cli/lib/orchestrator/human-client.ts";
+  const client = "/opt/forge/containers/control/src/human-client.ts";
   const { ctx } = project(inControl(), [
     { match: "id -u forge-orch", stdout: "1002\n" },
     { match: "id -g forge-orch", stdout: "1002\n" },
@@ -449,7 +449,7 @@ test("team shipped runs the reserved channel's client as the orchestrator's user
 // ------------------------------------------- les commentaires des pairs, côté hôte (plan 3e, tâche 2)
 
 const ORCH_IDS: ExecRule[] = [{ match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }];
-const CLIENT_RULE = (added: number): ExecRule => ({ match: "/opt/forge/cli/lib/orchestrator/human-client.ts", stdout: `{"ok":true,"added":${added}}\n` });
+const CLIENT_RULE = (added: number): ExecRule => ({ match: "/opt/forge/containers/control/src/human-client.ts", stdout: `{"ok":true,"added":${added}}\n` });
 const PEER_INPUT = async () => JSON.stringify([{ key: "https://github.com/o/web/pull/1#comment-1", author: "alice", subtask: "T-1.1", where: null, text: "Rename it." }]);
 const typed = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes(" hc send "));
 const IDENTITY: ExecRule = { match: "--input-type=module-typescript", stdout: JSON.stringify("00000000-0000-4000-8000-000000000001") };
@@ -515,7 +515,7 @@ test("team peer-comments with the Pilot's session exited types nothing, starts n
 
 // Lot 4 : les gestes d'un écran, par le canal réservé, puis la ligne qui réveille le Pilote (décision 90).
 const GESTURE_CLIENT = (reply: object, code = 0): ExecRule => ({
-  match: "/opt/forge/cli/lib/orchestrator/human-client.ts", stdout: `${JSON.stringify(reply)}\n`, code,
+  match: "/opt/forge/containers/control/src/human-client.ts", stdout: `${JSON.stringify(reply)}\n`, code,
   ...(code === 1 ? { stderr: `${(reply as { error?: string }).error}\n` } : {}),
 });
 const WAKE = "[forge] T-1: the human acted; read it with forge-team inbox T-1";
@@ -580,7 +580,7 @@ test("ticket.new: no ticket id, the only repository filled by the host, several 
 // ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
 
 test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
-  const { writeArchive } = await import("../cli/lib/briefs-archive.ts");
+  const { writeArchive } = await import("../../shared/src/workstation-api/briefs-archive.ts");
   const src = join(home, "src");
   mkdirSync(src);
   writeFileSync(join(src, "a.md"), "a");
@@ -601,8 +601,8 @@ test("team briefs-receive takes an archive on stdin and prints what changed; bri
 
 // Plan c des briefs, tâche 3 : un dépôt qui change le brief d'un ticket le dit à l'orchestrateur, et au Pilote par une ligne.
 test("team briefs-receive tells the orchestrator of each touched ticket, then types the set and a count to the Pilot, no path", async () => {
-  const { writeArchive } = await import("../cli/lib/briefs-archive.ts");
-  const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const { writeArchive } = await import("../../shared/src/workstation-api/briefs-archive.ts");
+  const { hashBrief, writeLinks } = await import("../../shared/src/ticket/brief-links.ts");
   const src = join(home, "src");
   mkdirSync(src);
   writeFileSync(join(src, "story.md"), "v1");
@@ -613,7 +613,7 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
   writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
   writeFileSync(join(src, "story.md"), "v2");
   writeArchive(tar, src, ["story.md"]);
-  const client: ExecRule = { match: "/opt/forge/cli/lib/orchestrator/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
+  const client: ExecRule = { match: "/opt/forge/containers/control/src/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
   const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, IDENTITY, SENT]);
   assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
@@ -626,8 +626,8 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
 });
 
 for (const failedSend of [false, true]) test(`briefs-receive keeps the deposit after ${failedSend ? "a status mismatch" : "the Pilot exits"}`, async () => {
-  const { writeArchive } = await import("../cli/lib/briefs-archive.ts");
-  const { hashBrief, writeLinks } = await import("../cli/lib/orchestrator/links.ts");
+  const { writeArchive } = await import("../../shared/src/workstation-api/briefs-archive.ts");
+  const { hashBrief, writeLinks } = await import("../../shared/src/ticket/brief-links.ts");
   const src = join(home, "src");
   mkdirSync(src);
   writeFileSync(join(src, "story.md"), "v1");

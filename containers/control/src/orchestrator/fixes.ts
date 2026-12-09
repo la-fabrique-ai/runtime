@@ -2,7 +2,7 @@
 // une sous-tâche du ticket, une seule fois. Le texte du défaut est copié tel
 // quel, jamais interprété.
 import type { Connector } from "../tickets/connector.ts";
-import type { Subtask, Ticket } from "../tickets/model.ts";
+import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { RuleError } from "./rule.ts";
 
 // La sous-tâche d'implémentation à laquelle un défaut appartient : `id`

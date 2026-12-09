@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { studioId, studioKey, studioOrigin, type StudioSource } from "./studio-source.ts";
-import { StudioOutbox, outboxFolder } from "./studio-outbox.ts";
+import { studioId, studioKey, studioOrigin, type StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
+import { StudioOutbox, outboxFolder } from "../studio/outbox.ts";
 import type { Connector } from "./connector.ts";
 import { formatDocument, parseDocument } from "./header.ts";
 import {
@@ -33,8 +33,8 @@ import {
   REVISION_FILES,
   RUN_KINDS,
   RUN_OUTCOMES,
-} from "./model.ts";
-import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, Subtask, Ticket } from "./model.ts";
+} from "../../../../shared/src/ticket/model.ts";
+import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 
 // Au-delà, un fichier n'est pas chargé : une base qui enfle ne doit pas
 // épuiser la mémoire de la forge.

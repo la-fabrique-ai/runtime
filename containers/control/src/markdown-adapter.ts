@@ -5,9 +5,9 @@
 // ticket ids it creates (T by default).
 // Usage: node cli/markdown-adapter.ts <folder> [--prefix <p>]
 // It imports only node:* and cli/lib/tickets/, like the orchestrator.
-import { openMarkdownBase } from "./lib/tickets/markdown-base.ts";
-import { ConnectorError } from "./lib/tickets/model.ts";
-import { serveLine } from "./lib/tickets/protocol.ts";
+import { openMarkdownBase } from "./tickets/markdown-base.ts";
+import { ConnectorError } from "../../../shared/src/ticket/model.ts";
+import { serveLine } from "./tickets/adapter-protocol.ts";
 
 const USAGE = "usage: markdown-adapter.ts <folder> [--prefix <p>]";
 

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { remoteAttach, remoteExec } from "../cli/lib/laptop/remote.ts";
-import type { LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+import { remoteAttach, remoteExec } from "../src/services/host/remote.ts";
+import type { LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
 
 const host: LaptopHost = {
   name: "forge-acme", kind: "remote", address: "203.0.113.10", port: 22, user: "forge",

@@ -1,14 +1,14 @@
 // forge team ticket <ticket> (hôte) : lu par forge fetch, forge ship et forge comments.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { execAsAgentArgv } from "../../incus.ts";
-import { printableText } from "../../printable.ts";
-import { CONTROL } from "../../project.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import type { Comment } from "../../tickets/model.ts";
-import { lastVerdict } from "../../orchestrator/verdicts.ts";
-import { ticketComments } from "../../rpc/reads.ts";
-import { requireTicketId, TICKET_MS } from "../../rpc/control.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { execAsAgentArgv } from "../../services/incus/incus.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { CONTROL } from "../../services/project/project.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import type { Comment } from "../../../../shared/src/ticket/model.ts";
+import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
+import { ticketComments } from "../../workstation-api/reads.ts";
+import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
 
 type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; text: string };
 

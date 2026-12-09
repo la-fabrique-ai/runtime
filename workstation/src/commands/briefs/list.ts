@@ -1,8 +1,8 @@
 // forge briefs: the brief sets on the host.
-import { ForgeError, type Context } from "../../context.ts";
-import { remoteExec } from "../../laptop/remote.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { MIB, type BriefsOptions } from "../../laptop/briefs-local.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { MIB, type BriefsOptions } from "../../services/briefs/local.ts";
 
 export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);

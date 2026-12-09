@@ -1,8 +1,8 @@
 // The developer's own clone of a GitHub repository, on the laptop: its root,
 // its owner/repo, and the git remote that fetches the agents' branches from the
 // team mirror, through the forge host.
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { sanitizeContainerName, validateRepo } from "../validate.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { sanitizeContainerName, validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 
 // scp-like (git@github.com:o/r), ssh:// and https:// forms; `.git` and a
 // trailing slash are optional.

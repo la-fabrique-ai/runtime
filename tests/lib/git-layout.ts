@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createContext } from "../../cli/lib/context.ts";
+import { createContext } from "../../shared/src/system/context.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "./fake-context.ts";
 
 const emptyConfig = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "forge-gitcfg-")), "gitconfig");

@@ -5,8 +5,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ForgeError } from "../cli/lib/context.ts";
-import { missionChangeTarget, withMissionLock } from "../cli/lib/api/mission-lock.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { missionChangeTarget, withMissionLock } from "../src/container-api/mission-lock.ts";
 
 let dir: string;
 let lock: string;
@@ -49,7 +49,7 @@ test("a lock another live process holds is waited for, then taken once it is rel
 
 test("a second process waits for the first one's change, then runs its own", async () => {
   // Le premier : un vrai processus Node qui prend le verrou et le garde 600 ms.
-  const script = `import { withMissionLock } from ${JSON.stringify(join(import.meta.dirname, "..", "cli", "lib", "api", "mission-lock.ts"))};
+  const script = `import { withMissionLock } from ${JSON.stringify(join(import.meta.dirname, "..", "src", "container-api", "mission-lock.ts"))};
 await withMissionLock(async () => { console.log("held"); await new Promise((r) => setTimeout(r, 600)); }, { path: ${JSON.stringify(lock)} });`;
   const first = spawn("node", ["--input-type=module", "-e", script]);
   // Les écouteurs d'abord : sous charge, le premier peut avoir fini (et son

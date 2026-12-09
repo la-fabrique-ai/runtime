@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runtime, subtask, whole } from "./console-fixture.ts";
-import { sections } from "../herdr/console/engine/from-runtime.ts";
-import { missingDependencies } from "../herdr/console/engine/deps.ts";
+import { sections } from "../console/engine/from-runtime.ts";
+import { missingDependencies } from "../console/engine/deps.ts";
 
 const line = (id: string, status: string) => ({ id, title: "Ticket " + id, status, priority: 0, waiting: 0, held: false, lastQa: null, prs: [], problems: [],
   subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 } });
@@ -425,7 +425,7 @@ test("malformed optional QA metadata still allows a mission to pair its report a
 });
 
 test("what a ticket waits for is forge's own word: held first, then `awaits`; an older host says it by its answers and its status", async () => {
-  const { issueOf, waitsOf } = await import("../herdr/console/engine/from-runtime.ts");
+  const { issueOf, waitsOf } = await import("../console/engine/from-runtime.ts");
   assert.equal(waitsOf({ status: "in-dev", held: true, awaits: "answer" }), "held");
   assert.equal(waitsOf({ status: "spec", awaits: "spec-approval" }), "spec-approval");
   assert.equal(waitsOf({ status: "in-dev", awaits: "a-newer-word" }), "a-newer-word"); // kept as it is

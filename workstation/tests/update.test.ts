@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdUpdate, outsideAreas } from "../cli/lib/commands/update.ts";
-import { HC_MIN_VERSION } from "../cli/lib/hc.ts";
-import { inventoryPath, loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
+import { cmdUpdate, outsideAreas } from "../src/commands/machine/update.ts";
+import { HC_MIN_VERSION } from "../src/services/herdr/hc.ts";
+import { inventoryPath, loadHosts, saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 
 let home: string;
 beforeEach(() => {
@@ -46,7 +46,7 @@ const rules = (head = NEW, ancestor = 1): ExecRule[] => [
   { match: "hc machine ls --json", stdout: JSON.stringify({ machines: [] }) },
   // agent-base built from OLD, after the last change to what builds it.
   { match: "'forge-host' 'image' 'commit'", stdout: `${OLD}\n` },
-  { match: "log -1 --format=%H -- ansible/image.yml", stdout: `${OLD}\n` },
+  { match: "log -1 --format=%H -- host/ansible/image.yml", stdout: `${OLD}\n` },
 ];
 const run = (ctx: FakeContext, o: { host?: string } = {}) => cmdUpdate(ctx, { checkout: CHECKOUT, now: () => NOW, ...o });
 const attached = (ctx: FakeContext) => ctx.attachCalls.map((a) => a.argv.join(" "));
@@ -58,7 +58,7 @@ test("update deploys with the forge-deploy tag only, then runs setup, then conve
   const a = attached(ctx);
   const plays = a.filter((c) => c.startsWith("ansible-playbook"));
   assert.deepEqual(plays, [
-    `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml --tags forge-deploy --skip-tags always`,
+    `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/host/ansible/site.yml --tags forge-deploy --skip-tags always`,
   ]);
   const play = a.indexOf(plays[0]);
   const setup = a.findIndex((c) => c.endsWith("'forge-host' 'setup'"));
@@ -148,7 +148,7 @@ test("a release that changes a role outside forge-deploy ends on forge install; 
   host();
   const outside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/firewall/tasks/main.yml"]), ...rules()] });
   assert.equal(await run(outside), 0);
-  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- ansible infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
+  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible contributor/infra infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
   assert.match(outside.out_lines.at(-1)!, /ansible\/roles\/firewall[^]*forge install --host forge-local/);
 
   host();
@@ -188,7 +188,7 @@ test("the comparison starts at the whole playbook's last commit, not at the last
 test("an image older than what builds it ends on forge install, which rebuilds it", async () => {
   host();
   const ctx = fakeContext({ rules: [
-    { match: "log -1 --format=%H -- ansible/image.yml", stdout: `${NEW}\n` },
+    { match: "log -1 --format=%H -- host/ansible/image.yml", stdout: `${NEW}\n` },
     { match: `merge-base --is-ancestor ${NEW} ${OLD}`, code: 1 },
     ...rules(),
   ] });

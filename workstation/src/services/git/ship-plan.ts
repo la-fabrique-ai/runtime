@@ -7,7 +7,7 @@
 // decide what is replayed, and onto what. And a full name only reaches git
 // once refExists has seen that very ref: missing, git would fall back to
 // refs/tags/<the full name>.
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 
 export type Base =
   | { kind: "task"; task: string }

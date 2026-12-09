@@ -1,21 +1,21 @@
 // forge team converge (hôte) : un projet converge en entier, le contrôle, les exécuteurs, le Pilote.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { restartApiService } from "../../api/access.ts";
-import { MISSION_KEY, readHeld } from "../../api/missions.ts";
-import type { ForgeConfig } from "../../config.ts";
-import { provisioningMarker } from "../../containers.ts";
-import { readEnvFile } from "../../dotenv.ts";
-import { forgeProject, incus, listInstances, type Instance } from "../../incus.ts";
-import { checkDeployKey } from "../../deploy-key.ts";
-import { hostPath } from "../../host-paths.ts";
-import { printableText } from "../../printable.ts";
-import { ensurePilot } from "../../pilot.ts";
-import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../project.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { convergeControl, convergeExecutor, provisionControl, provisionExecutor } from "../../project-provision.ts";
-import { hostReserveBytes, memoryWarning } from "../../team-memory.ts";
-import { requireHostLfs } from "../provision.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { restartApiService } from "../../container-api/access.ts";
+import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
+import type { ForgeConfig } from "../../services/config/config.ts";
+import { provisioningMarker } from "../../services/incus/containers.ts";
+import { readEnvFile } from "../../services/project/dotenv.ts";
+import { forgeProject, incus, listInstances, type Instance } from "../../services/incus/incus.ts";
+import { checkDeployKey } from "../../services/project/deploy-key.ts";
+import { hostPath } from "../../services/config/host-paths.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { ensurePilot } from "../../services/sessions/pilot.ts";
+import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { convergeControl, convergeExecutor, provisionControl, provisionExecutor } from "../../services/project/provision.ts";
+import { hostReserveBytes, memoryWarning } from "../../services/project/team-memory.ts";
+import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
 // La mission que tient un exécuteur (MISSION_KEY), lue comme l'API la lit ;
 // "unreadable" pour une valeur abîmée, qui n'est ni libre ni lisible.

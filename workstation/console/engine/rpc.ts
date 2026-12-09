@@ -2,12 +2,12 @@
 // one request of the protocol per call, `forge rpc` on the host over its SSH alias, through
 // the same client as `forge call` (cli/lib/laptop/rpc-client.ts). Each code the screen can
 // meet becomes a fixed French sentence; nothing is guessed from an exit code or a stderr text.
-import { createContext } from "../../../cli/lib/context.ts";
-import { callHost, type ClientCode } from "../../../cli/lib/laptop/rpc-client.ts";
-import { loadHosts } from "../../../cli/lib/laptop/state.ts";
-import type { ErrorCode as ProtocolCode, Warning } from "../../../cli/lib/protocol/envelope.ts";
-import { VERBS, type Params, type Result, type VerbName } from "../../../cli/lib/protocol/verbs.ts";
-import { type PilotSendRefusal } from "../../../cli/lib/pilot-diagnostics.ts";
+import { createContext } from "../../../shared/src/system/context.ts";
+import { callHost, type ClientCode } from "../../src/services/host/rpc-client.ts";
+import { loadHosts } from "../../src/services/host/state.ts";
+import type { ErrorCode as ProtocolCode, Warning } from "../../../shared/src/workstation-api/envelope.ts";
+import { VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
+import { type PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { CommandError, type ErrorCode } from "./contract.ts";
 
 export const UNREACHABLE = "L’hôte du runtime ne répond pas.";

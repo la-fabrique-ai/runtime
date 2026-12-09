@@ -5,14 +5,14 @@
 import { closeSync, constants, createReadStream, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { ForgeError, mustSucceed } from "../context.ts";
-import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../agent.ts";
-import type { Context } from "../context.ts";
-import { adminAttach, adminExec, answered, HostUnreachable, remoteAttach, remoteExec as rawRemoteExec } from "./remote.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../../../../shared/src/config/agent.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { adminAttach, adminExec, answered, HostUnreachable, remoteAttach, remoteExec as rawRemoteExec } from "../host/remote.ts";
 
 // Les étapes de l'hôte : un hôte qui ne répond pas (255) est HostUnreachable.
 const remoteExec: typeof rawRemoteExec = async (ctx, host, ...rest) => answered(host, await rawRemoteExec(ctx, host, ...rest));
-import type { LaptopHost } from "./state.ts";
+import type { LaptopHost } from "../host/state.ts";
 
 type Identity = { name: string; email: string };
 
@@ -279,8 +279,8 @@ export async function imageDecision(
   if (!image) return "build";
   const git = (...args: string[]) => ctx.exec(["git", "-C", checkout, ...args]);
   if ((await git("cat-file", "-e", `${image}^{commit}`)).code !== 0) return "ask";
-  const log = await git("log", "-1", "--format=%H", "--", "ansible/image.yml", "ansible/roles/forge_image", "cli/lib/commands/image.ts",
-    "cli/lib/commands/image-build.ts");
+  const log = await git("log", "-1", "--format=%H", "--", "host/ansible/image.yml", "host/ansible/roles/forge_image", "host/src/commands/runtime/image-build.ts",
+    "ansible/image.yml", "ansible/roles/forge_image", "cli/lib/commands/image.ts", "cli/lib/commands/image-build.ts");
   const last = log.code === 0 ? log.stdout.trim() : "";
   if (!last) return "ask";
   // 0 = ancestor, 1 = not; anything else is a git error (shallow clone, ...).

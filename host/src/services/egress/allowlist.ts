@@ -4,7 +4,7 @@
 // uppercase name, a port, a wildcard) must stop forge, never be ignored.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 
 export const DEFAULT_ALLOWLIST = `# agent-forge egress allowlist: the only domains strict containers reach,
 # through forge-proxy. One entry per line; "#" starts a comment.

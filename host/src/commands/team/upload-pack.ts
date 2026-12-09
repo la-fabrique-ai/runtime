@@ -1,7 +1,7 @@
 // forge team upload-pack <dépôt> (hôte) : le miroir des agents servi à git fetch.
-import type { Context } from "../../context.ts";
-import { repoTeamMirror, requireRepository } from "../../project.ts";
-import type { ProjectConfig } from "../../project-config.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { repoTeamMirror, requireRepository } from "../../services/project/project.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 
 // Invoqué par le `git fetch` du laptop (remote.forge-<nom>.uploadpack) : le
 // miroir des agents du dépôt, tel que les `done` l'ont rempli. stdout porte le

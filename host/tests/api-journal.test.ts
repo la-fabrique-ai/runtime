@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Journal } from "../cli/lib/api/journal.ts";
+import { Journal } from "../src/container-api/journal.ts";
 
 const NOW = new Date("2026-11-14T10:00:00Z");
 const base = { to: null, task: null, outcome: "ok", error: null, summary: null, text: null } as const;

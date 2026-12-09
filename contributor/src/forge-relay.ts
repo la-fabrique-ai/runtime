@@ -2,15 +2,15 @@
 // command of the dev VM's key, `setup` is the maintainer's check.
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createContext } from "./lib/context.ts";
-import { loadRelayConfig } from "./lib/relay/config.ts";
-import { githubClient } from "./lib/relay/github.ts";
-import { RELAY_PATHS, readToken, type RelayPaths } from "./lib/relay/paths.ts";
-import type { RelayDeps } from "./lib/relay/publish.ts";
-import { auditFor, fail, serve } from "./lib/relay/serve.ts";
-import { RelayError } from "./lib/relay/config.ts";
-import { MAX_REQUEST_BYTES as MAX_INPUT } from "./lib/relay/policy.ts";
-import { relaySetup } from "./lib/relay/setup.ts";
+import { createContext } from "../../shared/src/system/context.ts";
+import { loadRelayConfig } from "./relay/config.ts";
+import { githubClient } from "./relay/github.ts";
+import { RELAY_PATHS, readToken, type RelayPaths } from "./relay/paths.ts";
+import type { RelayDeps } from "./relay/publish.ts";
+import { auditFor, fail, serve } from "./relay/serve.ts";
+import { RelayError } from "./relay/config.ts";
+import { MAX_REQUEST_BYTES as MAX_INPUT } from "./relay/policy.ts";
+import { relaySetup } from "./relay/setup.ts";
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 

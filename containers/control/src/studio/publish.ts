@@ -1,9 +1,9 @@
 import type { MarkdownBase } from "../tickets/markdown-base.ts";
-import { commentHash, studioText, type Publication, StudioOutbox } from "../tickets/studio-outbox.ts";
-import { studioId, studioKey, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
-import type { ImportResult } from "./studio.ts";
-import { object, readStudioCredential, StudioError, studioRequest } from "./studio-http.ts";
-import { subtasksDue, syncSubtasks, type Create, type Read } from "./studio-subtasks.ts";
+import { commentHash, studioText, type Publication, StudioOutbox } from "./outbox.ts";
+import { studioId, studioKey, type StudioSettings, type StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
+import type { ImportResult } from "./bridge.ts";
+import { object, readStudioCredential, StudioError, studioRequest } from "../../../../shared/src/studio-http.ts";
+import { subtasksDue, syncSubtasks, type Create, type Read } from "./subtasks.ts";
 
 function comment(ticket: string, event: Publication, token: string, tail: string) {
   const head = "Forge · " + ticket + " · " + event.heading + "\n\n";

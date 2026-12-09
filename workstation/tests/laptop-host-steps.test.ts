@@ -4,13 +4,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createContext, ForgeError } from "../cli/lib/context.ts";
-import type { Context } from "../cli/lib/context.ts";
+import { createContext, ForgeError } from "../../shared/src/system/context.ts";
+import type { Context } from "../../shared/src/system/context.ts";
 import {
   ensureClaudeToken, ensureGitIdentity, ensureImage, ensureRelayCredentials, imageDecision, runSetup, tokenFromTranscript,
-} from "../cli/lib/laptop/host-steps.ts";
-import type { LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+} from "../src/services/install/host-steps.ts";
+import type { LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
 
 const host: LaptopHost = {
   name: "forge-acme", kind: "remote", address: "203.0.113.10", port: 22, user: "forge",

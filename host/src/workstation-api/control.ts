@@ -1,13 +1,13 @@
 // Atteindre le contrôle depuis l'hôte, pour le protocole d'un écran : chaque échec
 // est une RpcError, son code dit ce qui s'est passé.
-import type { Context } from "../context.ts";
-import { execAsAgentArgv, incus, listInstances } from "../incus.ts";
-import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../project-provision.ts";
-import { printableText } from "../printable.ts";
-import { CONTROL, TEAM_USAGE } from "../project.ts";
-import { ERROR_CODES, RpcError, type ErrorCode } from "../protocol/envelope.ts";
-import { ForgeError } from "../context.ts";
-import { isTicketId } from "../tickets/model.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { execAsAgentArgv, incus, listInstances } from "../services/incus/incus.ts";
+import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../services/project/provision.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { CONTROL, TEAM_USAGE } from "../services/project/project.ts";
+import { ERROR_CODES, RpcError, type ErrorCode } from "../../../shared/src/workstation-api/envelope.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { isTicketId } from "../../../shared/src/ticket/model.ts";
 
 // Le contrôle répond en 15 s, ou c'est control-unreachable.
 export const CONTROL_MS = 15_000;

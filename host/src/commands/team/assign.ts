@@ -1,14 +1,14 @@
 // forge team assign <exécuteur> <sous-tâche> (hôte) : la main de l'humain, sans l'orchestrateur.
-import type { Context } from "../../context.ts";
-import { ForgeError, readStdin } from "../../context.ts";
-import { Journal, journalPath } from "../../api/journal.ts";
-import { humanAssign } from "../../api/missions.ts";
-import { readBranchRecords } from "../../branch-records.ts";
-import { repoOriginMirror, TEAM_USAGE, type TeamOptions } from "../../project.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { validateGitRef } from "../../validate.ts";
-import { handedOutSecrets } from "../api.ts";
-import { EMPTY_REPO, knownBase } from "../../repo-base.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
+import { Journal, journalPath } from "../../container-api/journal.ts";
+import { humanAssign } from "../../container-api/missions.ts";
+import { readBranchRecords } from "../../services/git/branch-records.ts";
+import { repoOriginMirror, TEAM_USAGE, type TeamOptions } from "../../services/project/project.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { validateGitRef } from "../../../../shared/src/safe-text/validate.ts";
+import { handedOutSecrets } from "../internal/api-serve.ts";
+import { EMPTY_REPO, knownBase } from "../../services/git/repo-base.ts";
 
 // La main de l'humain sur un exécuteur (spec §6.10) : une mission `dev` de la
 // sous-tâche, sa consigne lue sur stdin. Le dépôt et la base viennent des

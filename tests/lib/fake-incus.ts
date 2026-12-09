@@ -15,7 +15,7 @@
 // Anything it does not model fails with exit code 1, so that a test never
 // passes on a command the fake silently ignored.
 import { readFileSync } from "node:fs";
-import type { ExecResult } from "../../cli/lib/context.ts";
+import type { ExecResult } from "../../shared/src/system/context.ts";
 
 export type Config = Record<string, string>;
 export type Devices = Record<string, Record<string, string>>;

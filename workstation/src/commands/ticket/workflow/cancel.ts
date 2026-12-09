@@ -7,15 +7,15 @@
 // is required. The ticket's branches stay in the team mirror. --by names who
 // asked (decision 98); --json prints the answer line and needs --yes, the
 // screen asked its own question.
-import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import { ForgeError, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
-import { readTicketWhole } from "../laptop/reading.ts";
-import { selectHost } from "../laptop/state.ts";
-import { isTicketId } from "../tickets/model.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { byOf } from "./ticket/workflow/options.ts";
-import { said, sendRequest } from "../laptop/answered.ts";
+import { pickTicketOr2 } from "../../../ui/pick-ticket.ts";
+import { ForgeError, type Context } from "../../../../../shared/src/system/context.ts";
+import { printable } from "../../../../../shared/src/safe-text/printable.ts";
+import { readTicketWhole } from "../../../services/host/reading.ts";
+import { selectHost } from "../../../services/host/state.ts";
+import { isTicketId } from "../../../../../shared/src/ticket/model.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
+import { byOf } from "./options.ts";
+import { said, sendRequest } from "../../../services/host/answered.ts";
 
 export async function cmdCancel(
   ctx: Context, id: string | undefined, opts: { host?: string; yes?: boolean; json?: boolean; by?: string } = {},

@@ -7,16 +7,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { cmdInstall } from "../cli/lib/commands/install.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { HostUnreachable } from "../cli/lib/laptop/remote.ts";
-import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../cli/lib/laptop/cloud.ts";
+import { cmdInstall } from "../src/commands/machine/install.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { HostUnreachable } from "../src/services/host/remote.ts";
+import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../src/services/install/cloud.ts";
 import {
   forgeKeyPath, hostDir, inventoryPath, knownHostsPath, loadHosts, preferencesPath, relayClientKeyPath, relayInventoryPath,
   relayLinkPath, saveHost, type InstallStep, type LaptopHost,
-} from "../cli/lib/laptop/state.ts";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { hostKeyOf, withKnownHosts } from "./lib/fake-known-hosts.ts";
+} from "../src/services/host/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { hostKeyOf, withKnownHosts } from "../../tests/lib/fake-known-hosts.ts";
 
 // Every laptop path lives in a temporary home: never the real one, never the
 // real ~/.ssh or herdr config, never a real VM.
@@ -143,10 +143,10 @@ test("a first local install runs every step in order", async () => {
 
   const collections = join(home, ".local/share/agent-forge/collections");
   assert.deepEqual(ctx.attachCalls.map((a) => a.argv), [
-    ["limactl", "create", "--tty=false", "--name", "forge-local", "--set", ".ssh.localPort = 60022", `${CHECKOUT}/ansible/lima/forge.yaml`],
+    ["limactl", "create", "--tty=false", "--name", "forge-local", "--set", ".ssh.localPort = 60022", `${CHECKOUT}/host/ansible/lima/forge.yaml`],
     ["limactl", "start", "--tty=false", "forge-local"],
-    ["ansible-galaxy", "collection", "install", "-r", `${CHECKOUT}/ansible/requirements.yml`, "-p", collections],
-    ["ansible-playbook", "-i", inventoryPath("forge-local"), `${CHECKOUT}/ansible/site.yml`],
+    ["ansible-galaxy", "collection", "install", "-r", `${CHECKOUT}/host/ansible/requirements.yml`, "-p", collections],
+    ["ansible-playbook", "-i", inventoryPath("forge-local"), `${CHECKOUT}/host/ansible/site.yml`],
     ["ssh", "-o", "ForwardAgent=no", "forge-local", "--", "'forge-host' 'setup'"],
     ["ssh", "-o", "ForwardAgent=no", "-t", "forge-local", "--", "'forge-host' 'image' 'build'"],
   ]);
@@ -271,8 +271,8 @@ test("a re-run of a finished host updates it", async () => {
   const ctx = laptop(world);
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.deepEqual(attached(ctx), [
-    `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
-    `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
+    `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
+    `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/host/ansible/site.yml`,
     "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
     "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
   ]);
@@ -337,8 +337,8 @@ test("a resume after a setup failure with the same checkout skips the playbook",
 });
 
 const replayed = (): string[] => [
-  `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
-  `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
+  `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
+  `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/host/ansible/site.yml`,
   "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
   "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
 ];
@@ -375,8 +375,8 @@ test("a resume after a setup failure with a new checkout commit re-runs playbook
     const ctx = laptop(world, { rules: [rule] });
     assert.equal(await cmdInstall(ctx, OPTS), 0);
     assert.deepEqual(attached(ctx), [
-      `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
-      `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/ansible/site.yml`,
+      `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`,
+      `ansible-playbook -i ${inventoryPath("forge-local")} ${CHECKOUT}/host/ansible/site.yml`,
       "ssh -o ForwardAgent=no forge-local -- 'forge-host' 'setup'",
       "ssh -o ForwardAgent=no -t forge-local -- 'forge-host' 'image' 'build'",
     ], rule.stdout ?? rule.stderr);
@@ -1068,11 +1068,11 @@ const metadataFlags = (): unknown[] => {
 const devFirst = (address: string) =>
   `ssh -o UserKnownHostsFile=${knownHostsPath()} -o IdentitiesOnly=yes -o ForwardAgent=no -i ${forgeKeyPath("forge-dev")} ubuntu@${address} true`;
 const galaxy = () =>
-  `ansible-galaxy collection install -r ${CHECKOUT}/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`;
+  `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`;
 // The dev VM's playbook with the relay link, then the relay's.
 const playbooks = () => [
-  `ansible-playbook -i ${inventoryPath("forge-dev")} ${CHECKOUT}/ansible/contributor.yml -e @${relayLinkPath("forge-dev")}`,
-  `ansible-playbook -i ${relayInventoryPath("forge-dev")} ${CHECKOUT}/ansible/relay.yml ` +
+  `ansible-playbook -i ${inventoryPath("forge-dev")} ${CHECKOUT}/host/ansible/contributor.yml -e @${relayLinkPath("forge-dev")}`,
+  `ansible-playbook -i ${relayInventoryPath("forge-dev")} ${CHECKOUT}/host/ansible/relay.yml ` +
   `-e ${JSON.stringify({ forge_relay_client_key_file: relayClientKeyPath("forge-dev") })}`,
 ];
 
@@ -1103,7 +1103,7 @@ test("a new cloud host: settings asked, infra applied, address recorded, contrib
   assert.ok(called(ctx).includes("ssh-keyscan -T 5 203.0.113.20"), called(ctx).join("\n"));
   assert.ok(called(ctx).includes("ssh-keyscan -T 5 203.0.113.21"), called(ctx).join("\n"));
   assert.deepEqual(attached(ctx), [
-    `tofu -chdir=${CHECKOUT}/infra/aws apply -var-file=${join(hostDir("forge-dev"), "tofu.tfvars.json")}`,
+    `tofu -chdir=${CHECKOUT}/contributor/infra/aws apply -var-file=${join(hostDir("forge-dev"), "tofu.tfvars.json")}`,
     // By address, not by the alias: the alias's ForwardAgent no would not apply.
     devFirst("203.0.113.20"),
     devFirst("203.0.113.21"),
@@ -1263,9 +1263,9 @@ test("a re-run of a finished cloud host applies OpenTofu, the playbooks and the 
     rules: [{ match: "checkip.amazonaws.com", stdout: "198.51.100.8\n" }, BOT_TOKEN_STORED, TOKEN_STORED], answers: [1, 2, 2],
   });
   assert.equal(await cmdInstall(ctx, { checkout: CHECKOUT, host: "forge-dev", sleep: noWait }), 0);
-  assert.ok(called(ctx).some((c) => c.startsWith(`tofu -chdir=${CHECKOUT}/infra/aws init`)), called(ctx).join("\n"));
+  assert.ok(called(ctx).some((c) => c.startsWith(`tofu -chdir=${CHECKOUT}/contributor/infra/aws init`)), called(ctx).join("\n"));
   assert.deepEqual(attached(ctx), [
-    `tofu -chdir=${CHECKOUT}/infra/aws apply -var-file=${join(hostDir("forge-dev"), "tofu.tfvars.json")}`,
+    `tofu -chdir=${CHECKOUT}/contributor/infra/aws apply -var-file=${join(hostDir("forge-dev"), "tofu.tfvars.json")}`,
     galaxy(),
     ...playbooks(),
     relaySetupCall(),
@@ -1331,7 +1331,7 @@ test("an install copies the forge mod on every run and leaves an existing keys.j
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.ok(ctx.out_lines.includes("  Herdr App forge bar: Herdr App is not running"), ctx.out_lines.join("\n"));
   for (const f of ["main.js", "logic.js", "mod.json"]) {
-    assert.equal(readFileSync(join(app, "mods/forge", f), "utf8"), readFileSync(join("herdr/mods/forge", f), "utf8"), f);
+    assert.equal(readFileSync(join(app, "mods/forge", f), "utf8"), readFileSync(join("workstation/console/forge-bar", f), "utf8"), f);
   }
   assert.equal(readFileSync(join(app, "keys.json"), "utf8"), '{ "my": "shortcuts" }\n');
 });

@@ -1,9 +1,9 @@
 // forge approve <ticket> <spec|split>: approve the last version; the split's approval launches the ticket.
-import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../protocol/envelope.ts";
+import type { Context } from "../../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
 import { byOf, revisionOf, type GestureOptions } from "./options.ts";
-import { said, sendRequest } from "../../../laptop/answered.ts";
-import { isTicketId } from "../../../tickets/model.ts";
+import { said, sendRequest } from "../../../services/host/answered.ts";
+import { isTicketId } from "../../../../../shared/src/ticket/model.ts";
 
 const USAGE = "forge approve <ticket> <spec|split> --revision <r> [--by <name>] [--json]";
 

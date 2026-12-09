@@ -11,14 +11,14 @@
 //
 // stdout carries the git protocol. This command must never write to it, not
 // even a progress line: errors go through forge.ts's catch, on stderr.
-import type { Context } from "../context.ts";
-import { ForgeError, mustSucceed } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { containerRepo, isRunning } from "../containers.ts";
-import { configGet, startInstance, uploadPackArgv } from "../incus.ts";
-import { configPath } from "../paths.ts";
-import { REPO_NAME } from "../project-config.ts";
-import { validateContainerName } from "../validate.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { containerRepo, isRunning } from "../../services/incus/containers.ts";
+import { configGet, startInstance, uploadPackArgv } from "../../services/incus/incus.ts";
+import { configPath } from "../../services/config/paths.ts";
+import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
 
 // Le clone d'un dépôt chez un exécuteur : un nom de dépôt de projet, rien d'autre.
 const EXECUTOR_CLONE = new RegExp(`^/workspace/${REPO_NAME.source.slice(1)}`);

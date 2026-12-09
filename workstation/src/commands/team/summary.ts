@@ -1,10 +1,10 @@
 // forge team summary --json: what the forge bar of Herdr App reads, every installed host.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
-import { loadHosts } from "../../laptop/state.ts";
-import { printableText } from "../../printable.ts";
-import type { ProjectStatus } from "../../protocol/results.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { loadHosts } from "../../services/host/state.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import type { ProjectStatus } from "../../../../shared/src/workstation-api/results.ts";
 import { STATUS } from "./up.ts";
 
 // What the forge bar of Herdr App reads: per installed host, its executors at

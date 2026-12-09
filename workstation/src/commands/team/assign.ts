@@ -1,10 +1,10 @@
 // forge team assign <executor> <sub-task>: the human's hand, without the orchestrator; the
 // instruction read from stdin, relayed to the host's forge team assign.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { INSTRUCTION_MAX } from "../../orchestrator/missions.ts";
-import { relayed, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
-import { selectHost } from "../../laptop/state.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { INSTRUCTION_MAX } from "../../../../shared/src/container-api/missions.ts";
+import { relayed, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { selectHost } from "../../services/host/state.ts";
 
 async function readStdin(): Promise<string> {
   // Un terminal ne donne pas de consigne : le dire plutôt qu'attendre sans rien afficher.

@@ -1,14 +1,14 @@
 // forge fetch: in the developer's clone, fetch the agents' agent/* branches
 // from the team mirror through the forge host, refresh origin, and list the tasks.
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, teamRemote } from "../laptop/clone.ts";
-import { remoteExec } from "../laptop/remote.ts";
-import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../laptop/ship-plan.ts";
-import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
-import { readTicket } from "../laptop/ticket.ts";
-import { workingClone, type Repository } from "../laptop/clones.ts";
-import { printable } from "../printable.ts";
-import { isTaskName } from "../validate.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, teamRemote } from "../../services/git/clone.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../../services/git/ship-plan.ts";
+import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { readTicket } from "../../services/host/stack.ts";
+import { workingClone, type Repository } from "../../services/git/clones.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
 
 export type Fetched = {
   root: string; ownerRepo: string; team: string; remote: string; host: LaptopHost;

@@ -4,23 +4,23 @@
 // bare-metal run outside Ansible warns that no VM protects this machine.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
-import type { Context } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { converge, ensureProject, type Outcome } from "../converge.ts";
-import { loadAllowlist } from "../allowlist.ts";
-import { ForgeError } from "../context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { converge, ensureProject, type Outcome } from "../../services/incus/converge.ts";
+import { loadAllowlist } from "../../services/egress/allowlist.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
   checkHost, checkIpForward, checkStoragePool, detectVirt, exposedHostAddresses, gateOverrideWarning,
   runsOnBareMetalOutsideAnsible, strictGateOverridden, strictModeSupported, type ProcPaths,
-} from "../host.ts";
-import { forgeProject, listInstances, serverInfo } from "../incus.ts";
-import { proxyPlan } from "../ipv4.ts";
+} from "../../services/incus/host-contract.ts";
+import { forgeProject, listInstances, serverInfo } from "../../services/incus/incus.ts";
+import { proxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
   ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProfile, desiredProject,
   desiredProxyAcl, desiredProxyProfile, desiredStrictAcl, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
-} from "../objects.ts";
-import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../paths.ts";
-import { convergeProxy } from "../proxy.ts";
+} from "../../services/incus/objects.ts";
+import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
+import { convergeProxy } from "../../services/egress/proxy.ts";
 
 export type SetupOptions = {
   proc?: ProcPaths;

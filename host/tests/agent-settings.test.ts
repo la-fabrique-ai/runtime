@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applyChange, defaultSettings, parseSettings, profileArgs, readAgentSettings, resolveProfile, roleOfMission, writeAgentSettings,
-} from "../cli/lib/agent-settings.ts";
-import { parseTarget } from "../cli/lib/agent.ts";
+} from "../src/services/project/agents.ts";
+import { parseTarget } from "../../shared/src/config/agent.ts";
 
 const codex = { agent: "codex" as const, model: "gpt-6.2-sol", effort: "high" as const };
 

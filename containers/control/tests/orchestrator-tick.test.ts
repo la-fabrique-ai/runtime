@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { ConnectorError } from "../cli/lib/tickets/model.ts";
-import type { Connector } from "../cli/lib/tickets/connector.ts";
-import { HostError, HostTimeout } from "../cli/lib/orchestrator/host.ts";
-import type { BriefSynced, HostApi } from "../cli/lib/orchestrator/host.ts";
-import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../cli/lib/orchestrator/missions.ts";
-import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../cli/lib/orchestrator/tick.ts";
-import { hashBrief, writeLinks } from "../cli/lib/orchestrator/links.ts";
-import { isBriefChange } from "../cli/lib/orchestrator/brief-change.ts";
-import type { Cursor } from "../cli/lib/orchestrator/tick.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { ConnectorError } from "../../../shared/src/ticket/model.ts";
+import type { Connector } from "../src/tickets/connector.ts";
+import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
+import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
+import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
+import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
+import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
+import { isBriefChange } from "../src/orchestrator/brief-change.ts";
+import type { Cursor } from "../src/orchestrator/tick.ts";
 // Un tour : les tests passent leurs dépendances telles quelles.
 const turn = tick;
 // Les lignes des problèmes d'un tour, telles que le journal les écrit.

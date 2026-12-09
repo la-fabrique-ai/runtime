@@ -64,7 +64,7 @@ export const PROJECT = { project: { repositories: { web: { repo: "o/web" }, api:
 
 // The rules a control built by inControl(opts) brings with it.
 const controlRules = new WeakMap<FakeIncus, ExecRule[]>();
-const CLIENT = "/opt/forge/cli/lib/orchestrator/human-client.ts";
+const CLIENT = "/opt/forge/containers/control/src/human-client.ts";
 
 export function project(fake = FakeIncus.withRuntime(), rules: ExecRule[] = []) {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(PROJECT));

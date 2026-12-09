@@ -2,7 +2,7 @@
 // reads filtered by author, and the fork created when it is missing. Every
 // path is built here from the relay's configuration and validated integers;
 // nothing the dev VM sends is a path, a URL or a repository.
-import { printable, printableText } from "../printable.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { RelayError, type RelayConfig } from "./config.ts";
 import { validTask } from "./policy.ts";
 

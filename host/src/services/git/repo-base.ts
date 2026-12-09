@@ -4,11 +4,11 @@
 // miroirs dans `bases.json`. Une base déclarée dans la config l'emporte.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ForgeError, type Context } from "./context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { HOST_GIT_CWD, GITHUB, remoteDefaultBranch, type GitRemote } from "./mirror.ts";
-import { mirrorsDir } from "./paths.ts";
-import type { ProjectConfig } from "./project-config.ts";
-import { emptyRepo } from "./orchestrator/base-messages.ts";
+import { mirrorsDir } from "../config/paths.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { emptyRepo } from "../../../../shared/src/ticket/base-messages.ts";
 
 const basesPath = () => join(mirrorsDir(), "bases.json");
 

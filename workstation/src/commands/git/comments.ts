@@ -4,17 +4,17 @@
 // Pilot is told with one line; when every pull request of the stack is merged,
 // the ticket is done. It never merges, never comments on GitHub and never
 // changes a pull request.
-import { selectHost } from "../laptop/state.ts";
-import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import { ForgeError, type Context } from "../context.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
-import { noticeProblem, PEER_COMMENT_BATCH } from "../pilot-diagnostics.ts";
-import { printable } from "../printable.ts";
-import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../laptop/github-comments.ts";
-import { mergedElsewhere, prState, reachedBase, requireGh } from "../laptop/pr.ts";
-import { remoteExec } from "../laptop/remote.ts";
-import { readTicket } from "../laptop/ticket.ts";
-import { isTicketId } from "../tickets/model.ts";
+import { noticeProblem, PEER_COMMENT_BATCH } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { humanLogin, readPeerComments, repoRoles, type LeftOut, type PeerComment } from "../../services/git/github-comments.ts";
+import { mergedElsewhere, prState, reachedBase, requireGh } from "../../services/git/pr.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { readTicket } from "../../services/host/stack.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "Usage: forge comments <ticket> [--host <name>]";
 

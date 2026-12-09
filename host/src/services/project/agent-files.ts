@@ -4,15 +4,15 @@
 // d'API et forge-team, les réglages, le kit et les plugins.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "./context.ts";
-import { ForgeError, mustSucceed } from "./context.ts";
-import { execAsAgentArgv, incus, pullText, pushText } from "./incus.ts";
-import { pushFile } from "./commands/provision.ts";
-import { repoRoot } from "./paths.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { execAsAgentArgv, incus, pullText, pushText } from "../incus/incus.ts";
+import { pushFile } from "./provision-parts.ts";
+import { repoRoot } from "../config/paths.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
-import { ensureApiAccess, type SocketOwner } from "./api/access.ts";
+import { ensureApiAccess, type SocketOwner } from "../../container-api/access.ts";
 import { installReferenceKit, type ReferenceKit } from "./reference-kit.ts";
-import { CODEX_HOME } from "./commands/provision.ts";
+import { CODEX_HOME } from "./provision-parts.ts";
 
 // OpenCode lit ses instructions globales dans ~/.config/opencode/AGENTS.md (à
 // défaut, ~/.claude/CLAUDE.md, sans la note qui suit) et ses réglages dans
@@ -55,7 +55,7 @@ export type AgentFiles = {
 export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner, trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
   ctx.out("Installing the agents' instructions...");
   const rolePrompt = m.prompt === null ? "" : readPrompt(m);
-  const instructions = readFileSync(join(repoRoot(), "container", "CLAUDE.md"), "utf8");
+  const instructions = readFileSync(join(repoRoot(), "containers", "common", "agent-instructions.md"), "utf8");
   const text = [instructions, rolePrompt].filter((p) => p !== "").join("\n");
   const codexText = [instructions, CODEX_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
   const opencodeText = [instructions, OPENCODE_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
@@ -70,7 +70,7 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   const opencodeBefore = await pullText(ctx, m.name, OPENCODE_AGENTS_MD);
   await mustSucceed("push OpenCode's AGENTS.md", pushText(ctx, m.name, OPENCODE_AGENTS_MD, opencodeText, { uid: 1001, gid: 1001, mode: "644" }));
   const envChanged = await installEnv(ctx, m, env);
-  await pushFile(ctx, "push forge-agent", join(repoRoot(), "container", "forge-agent"),
+  await pushFile(ctx, "push forge-agent", join(repoRoot(), "containers", "common", "forge-agent"),
     m.name, "/usr/local/bin/forge-agent", 0, "755");
   await ensureApiAccess(ctx, m.name, owner);
 
@@ -88,7 +88,7 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   // Ceux d'OpenCode, à aiuser comme ceux de Codex, réécrits à chaque converge.
   await mustSucceed("push OpenCode settings", pushText(ctx, m.name, OPENCODE_CONFIG, opencodeConfig(), { uid: 1001, gid: 1001, mode: "600" }));
   await mustSucceed("create OpenCode's plugin directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", OPENCODE_PLUGIN_DIR]));
-  await pushFile(ctx, "push OpenCode's status plugin", join(repoRoot(), "container", "opencode-status.js"),
+  await pushFile(ctx, "push OpenCode's status plugin", join(repoRoot(), "containers", "common", "opencode-status.js"),
     m.name, OPENCODE_STATUS_PLUGIN, 1001, "644");
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
@@ -185,7 +185,7 @@ async function installEnv(ctx: Context, m: AgentFiles, env: string | null): Prom
 
 // container/settings.json, plus `enabledPlugins` quand il y a des plugins.
 function settingsFor(m: AgentFiles): string {
-  const base = JSON.parse(readFileSync(join(repoRoot(), "container", "settings.json"), "utf8")) as Record<string, unknown>;
+  const base = JSON.parse(readFileSync(join(repoRoot(), "containers", "common", "settings.json"), "utf8")) as Record<string, unknown>;
   if (m.plugins.length > 0) base.enabledPlugins = Object.fromEntries(m.plugins.map((p) => [p, true]));
   // Un kit sans mémoire (l'exécuteur) : chaque mission part d'une session neuve.
   if (m.reference?.memory === false) base.autoMemoryEnabled = false;

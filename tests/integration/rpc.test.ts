@@ -6,7 +6,7 @@ import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { parseAnswer } from "../../cli/lib/protocol/envelope.ts";
+import { parseAnswer } from "../../shared/src/workstation-api/envelope.ts";
 import { ENABLED, FORGE, must, raw } from "./lib.ts";
 import { pause, projectHarness, runAsync, type ProjectHarness } from "./project-lib.ts";
 

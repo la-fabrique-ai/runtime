@@ -1,15 +1,15 @@
 // forge team briefs-receive <jeu> (hôte) : une archive de briefs sur stdin (forge briefs push).
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import type { ProjectConfig } from "../../project-config.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { briefsDir, isSetName } from "../../briefs.ts";
-import { BRIEF_BOUNDS } from "../../briefs-archive.ts";
-import { receiveSet, type Received } from "../../briefs-transfer.ts";
-import { readable } from "../../briefs-host.ts";
-import { tellChange } from "../../briefs-changes.ts";
+import { briefsDir, isSetName } from "../../services/briefs/store.ts";
+import { BRIEF_BOUNDS } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { receiveSet, type Received } from "../../services/briefs/receive.ts";
+import { readable } from "../../services/briefs/write.ts";
+import { tellChange } from "../../services/briefs/changes.ts";
 
 // Ce que l'archive d'un jeu peut peser au plus : le jeu, et l'en-tête de chaque fichier.
 const ARCHIVE_MAX = BRIEF_BOUNDS.setBytes + BRIEF_BOUNDS.files * 2048 + 16 * 1024 * 1024;

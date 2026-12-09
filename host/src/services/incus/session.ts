@@ -1,10 +1,10 @@
 // Starting a project container: make sure it runs, with the egress
 // rules honoured.
-import type { Context } from "./context.ts";
-import { inTime, mustSucceed } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { inTime, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { isRunning } from "./containers.ts";
 import { instanceStatus, startInstance } from "./incus.ts";
-import { egressBeforeStart } from "./strict.ts";
+import { egressBeforeStart } from "../egress/strict.ts";
 
 // Every path that starts a container goes through here (assign and converge). The egress check comes first, even on a
 // running container (sub-project 3's contract): a too-old Incus or a

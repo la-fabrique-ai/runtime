@@ -2,12 +2,12 @@
 // (#240, lot 3): {"version": 1, "error": {"code", "message"}}, plus `expected`
 // and `received` for a version mismatch. The exit codes do not change: 2 when
 // a host does not answer, 1 for anything else. Without --json, nothing changes.
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
-import { HostUnreachable } from "./laptop/remote.ts";
-import { Answered, HostAnswered } from "./laptop/answered.ts";
-import { PilotClockUnreadable } from "./pilot-checks.ts";
-import { diagnosticLine, readDiagnostic, UsageError, type FailureCode } from "./protocol/envelope.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { HostUnreachable } from "../services/host/remote.ts";
+import { Answered, HostAnswered } from "../services/host/answered.ts";
+import { PilotClockUnreadable } from "../../../shared/src/workstation-api/pilot-checks.ts";
+import { diagnosticLine, readDiagnostic, UsageError, type FailureCode } from "../../../shared/src/workstation-api/envelope.ts";
 export { Answered };
 
 // Read as a host that does not answer: HostUnreachable on the workstation, PilotClockUnreadable on the

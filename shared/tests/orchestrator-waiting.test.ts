@@ -1,9 +1,9 @@
 // Depuis quand un ticket attend l'humain (#240, lot 3, PR B), relu des notes de forge.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { shipText, waitingSince } from "../cli/lib/orchestrator/waiting.ts";
-import { verdictText } from "../cli/lib/orchestrator/verdicts.ts";
-import type { Comment, Request } from "../cli/lib/tickets/model.ts";
+import { shipText, waitingSince } from "../src/ticket/waiting.ts";
+import { verdictText } from "../src/ticket/verdicts.ts";
+import type { Comment, Request } from "../src/ticket/model.ts";
 
 let n = 0;
 const note = (text: string, at: string, author = "orchestrator"): Comment =>

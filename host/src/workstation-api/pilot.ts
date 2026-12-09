@@ -2,23 +2,23 @@
 // chacun rend ses données ou lève une RpcError. `expiresAt` est sur l'horloge de
 // l'hôte (son uptime), comme ensurePilot et tellPilot la prennent.
 import { readFileSync } from "node:fs";
-import { ForgeError, type Context } from "../context.ts";
-import { SessionStartUnconfirmed, sessionInfo } from "../hc-session.ts";
-import { execAsAgentArgv, instanceStatus } from "../incus.ts";
-import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../pilot.ts";
-import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../pilot-conversation.ts";
-import { hostUptimeMs } from "../pilot-deadline.ts";
-import { checkPilotMessage } from "../pilot-checks.ts";
-import { isBriefName } from "../briefs-archive.ts";
-import type { PilotSendRefusal } from "../pilot-diagnostics.ts";
-import { pilotConversation } from "../pilot-reading.ts";
-import { isConversationId } from "../pilot-conversation.ts";
-import { printableText } from "../printable.ts";
-import type { ProjectConfig } from "../project-config.ts";
-import { CONTROL, refreshOriginMirror } from "../project.ts";
-import { cloneDir } from "../project-config.ts";
-import { RpcError, type ErrorCode, type Warning } from "../protocol/envelope.ts";
-import type { Params, Result } from "../protocol/verbs.ts";
+import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
+import { SessionStartUnconfirmed, sessionInfo } from "../services/sessions/hc-session.ts";
+import { execAsAgentArgv, instanceStatus } from "../services/incus/incus.ts";
+import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../../../shared/src/workstation-api/pilot-conversation.ts";
+import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
+import { checkPilotMessage } from "../../../shared/src/workstation-api/pilot-checks.ts";
+import { isBriefName } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
+import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import { CONTROL, refreshOriginMirror } from "../services/project/project.ts";
+import { cloneDir } from "../../../shared/src/config/project-config.ts";
+import { RpcError, type ErrorCode, type Warning } from "../../../shared/src/workstation-api/envelope.ts";
+import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
 import { refusalCode } from "./control.ts";
 
 // Le code d'un refus du Pilote : son nom, `_` écrit `-`.
@@ -196,7 +196,7 @@ export async function readPilotMessages(ctx: Context): Promise<Record<string, un
   if (pilotSessionAbsent(initial.state)) return empty(initial.state);
   if (initial.state === "unknown" || initial.pid === undefined) return unreadable(initial.state);
 
-  const reader = readFileSync(new URL("../pilot-transcript.ts", import.meta.url), "utf8");
+  const reader = readFileSync(new URL("../../../containers/control/src/pilot-transcript.ts", import.meta.url), "utf8");
   const script = reader + "\nconsole.log(JSON.stringify(readPilotTranscript(Number(process.argv[1]))));";
   const result = await execAsAgentArgv(ctx, CONTROL, ["node", "--input-type=module-typescript", "-e", script, String(initial.pid)], { timeoutMs: READ_MS });
   const latest = await lookup();

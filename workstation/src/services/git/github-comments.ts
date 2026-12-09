@@ -7,7 +7,7 @@
 // Bots and everyone else are left out, counted login by login, and nothing of
 // theirs leaves the human's machine. A comment is outside text: capped here,
 // never interpreted.
-import { ForgeError, type Context } from "../context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 
 export type PeerComment = {
   // author null: the human themself.

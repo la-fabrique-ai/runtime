@@ -4,7 +4,7 @@
 # lanceur refuse sans jamais afficher de valeur.
 set -e
 cd "$(dirname "$0")/.."
-LAUNCHER="$PWD/container/forge-agent"
+LAUNCHER="$PWD/forge-agent"
 
 TMP=$(mktemp -d)
 trap 'rm -r "$TMP"' EXIT

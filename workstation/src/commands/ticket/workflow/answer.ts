@@ -8,14 +8,14 @@
 // answered with --revision (the one the screen saw) and --accept (its
 // proposal) or --body-file. --json prints the answer line, as forge call.
 import { createInterface } from "node:readline";
-import { ForgeError, type Context } from "../context.ts";
-import { printableText } from "../printable.ts";
-import { readTicketWhole, Unreachable } from "../laptop/reading.ts";
-import { selectHost } from "../laptop/state.ts";
-import { isTicketId } from "../tickets/model.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { bodyOf, byOf, revisionOf } from "./ticket/workflow/options.ts";
-import { said, sendRequest } from "../laptop/answered.ts";
+import { ForgeError, type Context } from "../../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../../shared/src/safe-text/printable.ts";
+import { readTicketWhole, Unreachable } from "../../../services/host/reading.ts";
+import { selectHost } from "../../../services/host/state.ts";
+import { isTicketId } from "../../../../../shared/src/ticket/model.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
+import { bodyOf, byOf, revisionOf } from "./options.ts";
+import { said, sendRequest } from "../../../services/host/answered.ts";
 
 // `input` : le flux du terminal (stdin par défaut) ; `stdin` : l'entrée lue d'un
 // coup, quand elle ne vient pas d'un terminal.

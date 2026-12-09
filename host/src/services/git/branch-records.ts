@@ -4,9 +4,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { ForgeError } from "./context.ts";
-import { apiDataDir } from "./paths.ts";
-import { validateGitRef } from "./validate.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { apiDataDir } from "../config/paths.ts";
+import { validateGitRef } from "../../../../shared/src/safe-text/validate.ts";
 
 // `builtOn` : le commit de sa base sur lequel la branche était posée à son
 // dernier rendu (null : jamais enregistré).

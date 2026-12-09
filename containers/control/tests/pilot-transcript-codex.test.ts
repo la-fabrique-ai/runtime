@@ -1,7 +1,7 @@
 // The chat reads the Pilot's Codex journal in both of Codex's formats.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { visibleCodex } from "../cli/lib/pilot-transcript.ts";
+import { visibleCodex } from "../src/pilot-transcript.ts";
 
 const at = "2026-12-07T12:57:30.926Z";
 const line = (payload: unknown) => JSON.stringify({ timestamp: at, type: "event_msg", payload });
@@ -24,7 +24,7 @@ test("no process holds Codex's journal open: the session is the newest journal w
   const { mkdtempSync, mkdirSync, writeFileSync, utimesSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { sessionId } = await import("../cli/lib/pilot-transcript.ts");
+  const { sessionId } = await import("../src/pilot-transcript.ts");
   const root = mkdtempSync(join(tmpdir(), "forge-codex-session-"));
   const proc = join(root, "proc");
   const home = join(root, "home");

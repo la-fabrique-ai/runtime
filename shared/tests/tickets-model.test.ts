@@ -8,7 +8,7 @@ import {
   isTicketId,
   parseSubtask,
   parseTicket,
-} from "../cli/lib/tickets/model.ts";
+} from "../src/ticket/model.ts";
 
 const ticket = {
   id: "T-1",

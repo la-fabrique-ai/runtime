@@ -4,13 +4,13 @@ import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdtempSync, m
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { parseConfig, type ForgeConfig } from "../cli/lib/config.ts";
-import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../cli/lib/project.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { parseConfig, type ForgeConfig } from "../src/services/config/config.ts";
+import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import {
   CLAUDE_JSON, convergeControl, convergeExecutor, provisionControl, provisionExecutor, ticketsBase, TICKETS_MOUNT, TRUST_SCRIPT,
-} from "../cli/lib/project-provision.ts";
+} from "../src/services/project/provision.ts";
 
 let home: string;
 beforeEach(() => {
@@ -309,7 +309,10 @@ const restarts = (ctx: ReturnType<typeof fakeContext>) =>
 const controlConfig = (prefix: string) => parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets", prefix } },
 });
-const sources = (dir: string) => readdirSync(join(process.cwd(), "cli", "lib", dir)).filter((f) => f.endsWith(".ts"));
+const sources = (dir: string) => readdirSync(join(process.cwd(), dir)).filter((f) => f.endsWith(".ts"));
+const COPIED = () => ["/opt/forge/containers/control/src/orchestrator.ts", "/opt/forge/containers/control/src/human-client.ts", "/opt/forge/shared/src/studio-http.ts",
+  ...["containers/control/src/orchestrator", "containers/control/src/studio", "containers/control/src/tickets", "shared/src/container-api", "shared/src/ticket"]
+    .flatMap((dir) => sources(dir).map((f) => `/opt/forge/${dir}/${f}`))];
 const ACTIVE: ExecRule[] = [{ match: "systemctl is-active forge-orchestrator", stdout: "active\n" }];
 
 test("the control's first provisioning pushes the orchestrator (root, 0644), its unit and manifest, then enables and restarts it", async () => {
@@ -318,10 +321,8 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
 
   const file = (p: string) => fake.files.get(`agent-forge/${CONTROL}${p}`);
-  const pushed = ["/opt/forge/cli/orchestrator.ts",
-    ...sources("orchestrator").map((f) => `/opt/forge/cli/lib/orchestrator/${f}`),
-    ...sources("tickets").map((f) => `/opt/forge/cli/lib/tickets/${f}`)];
-  assert.ok(pushed.includes("/opt/forge/cli/lib/orchestrator/tick.ts") && pushed.includes("/opt/forge/cli/lib/tickets/markdown-base.ts"));
+  const pushed = COPIED();
+  assert.ok(pushed.includes("/opt/forge/containers/control/src/orchestrator/tick.ts") && pushed.includes("/opt/forge/containers/control/src/tickets/markdown-base.ts"));
   for (const p of [...pushed, UNIT, MANIFEST]) {
     const f = file(p);
     assert.ok(f, `${p} pushed`);
@@ -330,7 +331,7 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   const unit = file(UNIT)!.content;
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
     "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
-    "ExecStart=/usr/bin/node /opt/forge/cli/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
+    "ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
       " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock --briefs /var/lib/forge-orch/briefs"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
@@ -364,13 +365,11 @@ test("a control left by an older layout is cleared, then gets exactly the copied
     const pushes = calls.map((c, i) => ({ i, dest: /file push \S+ agent-control(\/opt\/forge\/\S+)/.exec(c)?.[1] })).filter((x) => x.dest !== undefined);
     const clear = calls.findIndex((c) => c.endsWith("-- rm -rf /opt/forge"));
     assert.ok(clear >= 0 && pushes.length > 0 && clear < pushes[0]!.i, calls.join("\n"));
-    const expected = ["/opt/forge/cli/orchestrator.ts",
-      ...sources("orchestrator").map((f) => `/opt/forge/cli/lib/orchestrator/${f}`),
-      ...sources("tickets").map((f) => `/opt/forge/cli/lib/tickets/${f}`),
+    const expected = [...COPIED(),
       ...(withStudio ? ["/opt/forge/studio.json"] : []), MANIFEST];
     assert.deepEqual(pushes.map((x) => x.dest).sort(), expected.sort());
     assert.equal(pushes.at(-1)!.dest, MANIFEST);
-    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes("ExecStart=/usr/bin/node /opt/forge/cli/orchestrator.ts "));
+    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes("ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts "));
   }
 });
 
@@ -395,18 +394,18 @@ test("converging an unchanged control restarts nothing; a stopped service is onl
 test("a changed orchestrator source, or a changed prefix, restarts the service at the next converge", async () => {
   const repo = mkdtempSync(join(tmpdir(), "forge-repo-copy-"));
   try {
-    for (const d of ["cli", "container", "teams"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
+    for (const d of ["containers", "shared"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
     process.env.FORGE_REPO_DIR = repo;
     const cfg = controlConfig("T");
     const { fake, ctx } = setup();
     await provisionControl(ctx, cfg, member(cfg, CONTROL));
     assert.equal(restarts(ctx).length, 1);
 
-    appendFileSync(join(repo, "cli", "lib", "orchestrator", "tick.ts"), "\n// changé\n");
+    appendFileSync(join(repo, "containers", "control", "src", "orchestrator", "tick.ts"), "\n// changé\n");
     const changed = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
     await convergeControl(changed, cfg, member(cfg, CONTROL));
     assert.equal(restarts(changed).length, 1);
-    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/cli/lib/orchestrator/tick.ts`)!.content.endsWith("// changé\n"));
+    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/containers/control/src/orchestrator/tick.ts`)!.content.endsWith("// changé\n"));
 
     const renamed = controlConfig("R");
     const prefixed = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
@@ -421,15 +420,15 @@ test("a changed orchestrator source, or a changed prefix, restarts the service a
 test("the instructions of project members are the mission text, with the executor's prompt for an executor only", async () => {
   const cfg = config();
   const { fake, ctx } = setup(NO_CLONE);
-  const mission = readFileSync(join(process.cwd(), "container", "CLAUDE.md"), "utf8");
-  const prompt = readFileSync(join(process.cwd(), "teams", "reference", "prompts", "executor.md"), "utf8");
+  const mission = readFileSync(join(process.cwd(), "containers", "common", "agent-instructions.md"), "utf8");
+  const prompt = readFileSync(join(process.cwd(), "containers", "executor", "executor-prompt.md"), "utf8");
   const claudeMd = (name: string) => fake.files.get(`agent-forge/${name}/home/aiuser/.claude/CLAUDE.md`)?.content;
   await provisionExecutor(ctx, cfg, member(cfg, executorName(1)));
   assert.equal(claudeMd(executorName(1)), `${mission}\n${prompt}`);
   assert.ok(fake.files.get(`agent-forge/${executorName(1)}/home/aiuser/.claude/agents/scout.md`));
   assert.ok(fake.files.get(`agent-forge/${executorName(1)}/home/aiuser/.claude/skills/verify-before-report/SKILL.md`));
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
-  const control = readFileSync(join(process.cwd(), "teams", "reference", "prompts", "control.md"), "utf8");
+  const control = readFileSync(join(process.cwd(), "containers", "control", "pilot-prompt.md"), "utf8");
   assert.equal(claudeMd(CONTROL), `${mission}\n${control}`);
 });
 
@@ -725,12 +724,12 @@ test("a size changed since reaches the running containers at the next converge; 
 test("a restart that fails leaves the old manifest: the next converge installs and restarts again (#190, point 6)", async () => {
   const repo = mkdtempSync(join(tmpdir(), "forge-repo-copy-"));
   try {
-    for (const d of ["cli", "container", "teams"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
+    for (const d of ["containers", "shared"]) cpSync(join(process.cwd(), d), join(repo, d), { recursive: true });
     process.env.FORGE_REPO_DIR = repo;
     const cfg = controlConfig("T");
     const { fake, ctx } = setup();
     await provisionControl(ctx, cfg, member(cfg, CONTROL));
-    appendFileSync(join(repo, "cli", "lib", "orchestrator", "tick.ts"), "\n// changé\n");
+    appendFileSync(join(repo, "containers", "control", "src", "orchestrator", "tick.ts"), "\n// changé\n");
     const failing = fakeContext({ incus: fake, rules: [{ match: "-- systemctl restart forge-orchestrator", code: 1, stderr: "failed" }, ...ACTIVE, ...IDENTITY] });
     await assert.rejects(convergeControl(failing, cfg, member(cfg, CONTROL)));
     const again = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });

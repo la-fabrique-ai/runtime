@@ -9,16 +9,16 @@ import {
   chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync,
 } from "node:fs";
 import { join, sep } from "node:path";
-import { briefFile } from "./orchestrator/links.ts";
-import { ForgeError } from "./context.ts";
-import { hostPath, realPath, within } from "./host-paths.ts";
-import { mirrorsDir, workspacesDir } from "./paths.ts";
-import type { ProjectConfig } from "./project-config.ts";
+import { briefFile } from "../../../../shared/src/ticket/brief-links.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { hostPath, realPath, within } from "../config/host-paths.ts";
+import { mirrorsDir, workspacesDir } from "../config/paths.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 
 
 // Les règles d'un jeu et d'un chemin, et les marques du Pilote : écrites dans
 // le dossier de l'orchestrateur, qui n'importe rien d'autre.
-export { isBriefPath, isSetName, pilotMarksPath, readPilotMarks, writePilotMarks } from "./orchestrator/links.ts";
+export { isBriefPath, isSetName, pilotMarksPath, readPilotMarks, writePilotMarks } from "../../../../shared/src/ticket/brief-links.ts";
 
 // Le dossier des briefs sur l'hôte, `~/` résolu, en 0750 : son groupe (celui
 // de l'utilisateur forge, 1001 dans le contrôle, dont forge-orch est) le lit ;

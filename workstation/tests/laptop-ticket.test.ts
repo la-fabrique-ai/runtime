@@ -2,8 +2,8 @@
 // and its base become git arguments.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ForgeError } from "../cli/lib/context.ts";
-import { parseTicket } from "../cli/lib/laptop/ticket.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { parseTicket } from "../src/services/host/stack.ts";
 
 export const REPLY = {
   id: "T-3", title: "Paginate", status: "human-review",

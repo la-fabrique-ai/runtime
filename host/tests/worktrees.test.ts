@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
 import {
   parseWorktreeDirs, parseAgentBranches, parseRunningTasks,
   taskNames, branchExists, probeRunningTasks, runningTasks, worktreeAbsPath,
-} from "../cli/lib/worktrees.ts";
+} from "../src/services/incus/worktrees.ts";
 
 test("parseWorktreeDirs drops the main clone and keeps the features", () => {
   const porcelain = [

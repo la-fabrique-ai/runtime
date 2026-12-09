@@ -1,11 +1,11 @@
 // forge pilot send: the operator's chat text from stdin to the Pilot (pilot.send, within its budget).
-import type { Context } from "../../context.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { checkPilotMessage, PilotRefusal } from "../../pilot-checks.ts";
-import { exitOf, UNKNOWN_OUTCOMES } from "../../laptop/answered.ts";
-import { callHost } from "../../laptop/rpc-client.ts";
-import { printableText } from "../../printable.ts";
-import { isConversationId } from "../../pilot-conversation.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { checkPilotMessage, PilotRefusal } from "../../../../shared/src/workstation-api/pilot-checks.ts";
+import { exitOf, UNKNOWN_OUTCOMES } from "../../services/host/answered.ts";
+import { callHost } from "../../services/host/rpc-client.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 
 // The operator's chat draft goes to pilot.send on stdin (the protocol, within its budget); the
 // transcript projects only ordinary prompts, with up to 4096 code points of text per message. The

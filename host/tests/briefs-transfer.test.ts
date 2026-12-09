@@ -6,9 +6,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
-import { hashFile, writeArchive } from "../cli/lib/briefs-archive.ts";
-import { confirmSent, listSets, receiveSet, sendSet } from "../cli/lib/briefs-transfer.ts";
+import { readPilotMarks, writePilotMarks } from "../src/services/briefs/store.ts";
+import { hashFile, writeArchive } from "../../shared/src/workstation-api/briefs-archive.ts";
+import { confirmSent, listSets, receiveSet, sendSet } from "../src/services/briefs/receive.ts";
 
 let root: string;
 let store: string;

@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDeployKey } from "../cli/lib/deploy-key.ts";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
+import { checkDeployKey } from "../src/services/project/deploy-key.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import {
   cloneWorkspace, ensureMirror, fetchMirrorLfs, keyEnv, hasOriginDevice, mirrorRepo, pointOriginAtMirror, refreshMirror,
-} from "../cli/lib/mirror.ts";
+} from "../src/services/git/mirror.ts";
 
 let dir: string;
 let mirror: string;

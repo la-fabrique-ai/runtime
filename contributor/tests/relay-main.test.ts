@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RelayError } from "../cli/lib/relay/config.ts";
-import { RELAY_PATHS, readToken } from "../cli/lib/relay/paths.ts";
-import { main, type MainIo } from "../cli/forge-relay.ts";
+import { RelayError } from "../src/relay/config.ts";
+import { RELAY_PATHS, readToken } from "../src/relay/paths.ts";
+import { main, type MainIo } from "../src/forge-relay.ts";
 
 let root: string;
 let out: string[];

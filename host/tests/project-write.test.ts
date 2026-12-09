@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { cmdTeam } from "../cli/lib/commands/team/index.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { cmdTeam } from "../src/commands/team/index.ts";
 
 let home: string;
 let cfgFile: string;

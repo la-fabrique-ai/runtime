@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hashBrief, linksPath, readLinks, ticketsOf, writeLinks } from "../cli/lib/orchestrator/links.ts";
-import { ConnectorError } from "../cli/lib/tickets/model.ts";
+import { hashBrief, linksPath, readLinks, ticketsOf, writeLinks } from "../src/ticket/brief-links.ts";
+import { ConnectorError } from "../src/ticket/model.ts";
 
 let store: string;
 beforeEach(() => {

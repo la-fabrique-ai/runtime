@@ -4,8 +4,8 @@
 // done on the human's machine: what is left out is counted, login by login.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { capBody, readPeerComments, repoRoles } from "../cli/lib/laptop/github-comments.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+import { capBody, readPeerComments, repoRoles } from "../src/services/git/github-comments.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
 
 const PR = { url: "https://github.com/acme/widgets/pull/7", subtask: "T-3.2" };
 const lines = (...objs: unknown[]) => objs.map((o) => JSON.stringify(o)).join("\n") + "\n";

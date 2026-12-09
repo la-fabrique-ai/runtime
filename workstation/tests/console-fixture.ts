@@ -95,7 +95,7 @@ console.log("Briefs sent.");
     put(prefix + "status", { members: [{ name: "agent-control", kind: "control", present: true, mission: null, session: "idle" }], problems: null, tickets: null });
   }
   const action = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
-    execFile(process.execPath, [join(import.meta.dirname, "../herdr/console/engine/cli.ts"), name, JSON.stringify(payload)],
+    execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name, JSON.stringify(payload)],
       { cwd: home, env: { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin" } }, (error, stdout) => {
         try { resolve(JSON.parse(stdout)); } catch (cause) { reject(error ?? cause); }
       });

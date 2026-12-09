@@ -2,12 +2,12 @@
 // read the ticket from the host, never from a session on it. `--json` prints the host's line as it
 // is (docs/reading.md); otherwise a readable form, every text from the ticket base passed through
 // printableText.
-import { pickTicketOr2 } from "../../laptop/pick-ticket.ts";
-import { ForgeError, type Context } from "../../context.ts";
-import { printableText } from "../../printable.ts";
-import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine } from "../../laptop/reading.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { isTicketId } from "../../tickets/model.ts";
+import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine } from "../../services/host/reading.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const p = (s: string) => printableText(s);
 

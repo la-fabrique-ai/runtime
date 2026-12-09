@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ForgeError } from "../cli/lib/context.ts";
-import { CONTROL, EXECUTOR_MIN, EXECUTOR_OFFERED, GIB, LAPTOP_KEEPS, VM_SYSTEM, lineFor, sizeLines } from "../cli/lib/sizing.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { CONTROL, EXECUTOR_MIN, EXECUTOR_OFFERED, GIB, LAPTOP_KEEPS, VM_SYSTEM, lineFor, sizeLines } from "../src/services/install/sizing.ts";
 
 const RESERVE = 640 * 2 ** 20;
 const local = (gib: number, cpus = 10) => ({ memoryBytes: gib * GIB, cpus, local: true });

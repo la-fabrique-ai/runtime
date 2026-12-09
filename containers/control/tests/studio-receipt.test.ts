@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 
 const source = { origin: "https://studio.example", id: "12345678-abcd-4123-8123-123456789abc", key: "PLAN-3", backlog: "PLAN" };
 const draft = { title: "Une tâche", description: "Première ligne.\n\nSuite.\n", priority: 1 as const, repositories: [{ name: "demo", base: "trunk" }] };
@@ -13,7 +13,7 @@ const draft = { title: "Une tâche", description: "Première ligne.\n\nSuite.\n"
 test("parallel processes and normal creations share one allocation; losing a reply preserves the ticket", async t => {
   const dir = mkdtempSync(join(tmpdir(), "studio-race-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const code = `import { openMarkdownBase } from "./cli/lib/tickets/markdown-base.ts";
+  const code = `import { openMarkdownBase } from "./containers/control/src/tickets/markdown-base.ts";
     const db = openMarkdownBase(process.argv[1]);
     if (process.argv[2] === "studio") db.importStudioTicket(${JSON.stringify(source)}, ${JSON.stringify(draft)});
     else await db.createTicket(${JSON.stringify(draft)});`;

@@ -2,9 +2,9 @@
 // state: its Pilot writes the spec and the split, its orchestrator hands each
 // sub-task to an executor, its QA tests the stack. Nothing is invented here;
 // what the runtime does not say yet stays empty.
-import { machineName } from "../../../cli/lib/laptop/machines.ts";
-import { verdictsOf } from "../../../cli/lib/orchestrator/verdicts.ts";
-import { isCommentId } from "../../../cli/lib/tickets/model.ts";
+import { machineName } from "../../src/services/herdr/machines.ts";
+import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
+import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import type { Development, IssueSummary, MissionDetail, Plan, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 

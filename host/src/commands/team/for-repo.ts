@@ -1,8 +1,8 @@
 // forge team for-repo <owner/repo> (hôte) : lu par forge fetch et forge ship.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { TEAM_USAGE } from "../../project.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { TEAM_USAGE } from "../../services/project/project.ts";
 
 // Le laptop demande quel dépôt du projet est son clone : le nom sur stdout
 // (le remote forge-<nom> du clone), ou rien et 1.

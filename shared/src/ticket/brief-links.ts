@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConnectorError, isTicketId } from "../tickets/model.ts";
+import { ConnectorError, isTicketId } from "./model.ts";
 
 export type BriefLink = { path: string; hash: string | null };
 

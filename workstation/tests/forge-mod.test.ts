@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 // logic.js is a plain ES module with no import of the app's view library.
 // @ts-expect-error: a JavaScript module, not typed
-import { barText, shouldPoll, spaceRenames } from "../herdr/mods/forge/logic.js";
+import { barText, shouldPoll, spaceRenames } from "../console/forge-bar/logic.js";
 
 const host = (name: string, over: object = {}) =>
   ({ host: name, executors: { working: 0, idle: 0, free: 0 }, orchestrator: "active", error: null, ...over });

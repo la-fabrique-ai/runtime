@@ -26,7 +26,7 @@ forge_memory_watchdog_dir: /usr/local/lib/agent-forge
 forge_memory_watchdog_node: /usr/bin/node
 
 # What the watchdog's `forge-host notify` runs: the current release's host program.
-forge_memory_watchdog_forge: "{{ forge_users_install_root }}/current/cli/forge-host"
+forge_memory_watchdog_forge: "{{ forge_users_install_root }}/current/host/forge-host"
 
 # The host stays, the containers vary. Containers whose limits add up to more
 # than the RAM, or a build that fills one, must never take sshd, Incus or the

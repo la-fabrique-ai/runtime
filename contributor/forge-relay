@@ -9,4 +9,4 @@ if ! [ "$major" -ge 24 ] 2>/dev/null; then
   echo "forge-relay requires Node 24+ (found $version)" >&2
   exit 1
 fi
-exec node "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/forge-relay.ts" "$@"
+exec node "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/src/forge-relay.ts" "$@"

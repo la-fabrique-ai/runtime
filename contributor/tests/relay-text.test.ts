@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRelayConfig } from "../cli/lib/relay/config.ts";
-import { checkPublicText, codeSpans, crossReferences, neutralizeMentions } from "../cli/lib/relay/text.ts";
-import { printableText } from "../cli/lib/printable.ts";
+import { parseRelayConfig } from "../src/relay/config.ts";
+import { checkPublicText, codeSpans, crossReferences, neutralizeMentions } from "../src/relay/text.ts";
+import { printableText } from "../../shared/src/safe-text/printable.ts";
 
 const raw = {
   upstream: "acme/widgets",

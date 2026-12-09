@@ -1,8 +1,8 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ORCH_SOCKET, restartApiService } from "../cli/lib/api/access.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ORCH_SOCKET, restartApiService } from "../src/container-api/access.ts";
 
 beforeEach(() => {
   process.env.FORGE_API_RUNTIME = "/run/user/1000/forge-api";

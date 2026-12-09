@@ -7,14 +7,14 @@
 // encore là, pas pour empêcher une perte de données.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "../context.ts";
-import { ForgeError, mustSucceed } from "../context.ts";
-import { sanitizeContainerName, validateRepo } from "../validate.ts";
-import { checkNameCollision, containerForRepo, nameOccupant, requireContainerForRepo } from "../containers.ts";
-import { deleteInstance, instanceStatus } from "../incus.ts";
-import { mirrorPath, workspacesDir } from "../paths.ts";
-import { checkAllWorktrees } from "../wip.ts";
-import { discardHalfProvisioned } from "./provision.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { sanitizeContainerName, validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { checkNameCollision, containerForRepo, nameOccupant, requireContainerForRepo } from "../../services/incus/containers.ts";
+import { deleteInstance, instanceStatus } from "../../services/incus/incus.ts";
+import { mirrorPath, workspacesDir } from "../../services/config/paths.ts";
+import { checkAllWorktrees } from "../../services/incus/wip.ts";
+import { discardHalfProvisioned } from "../../services/project/provision-parts.ts";
 import { resolveRepo } from "./resolve.ts";
 
 const USAGE = "Usage: forge delete <owner/repo> [--force]";

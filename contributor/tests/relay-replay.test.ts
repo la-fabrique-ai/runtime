@@ -4,10 +4,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseRelayConfig, RelayError } from "../cli/lib/relay/config.ts";
-import { checkAuthorship, checkCommits, validTask } from "../cli/lib/relay/policy.ts";
-import { readCommit, replaySigned } from "../cli/lib/relay/replay.ts";
-import { git, hybridContext } from "./lib/git-layout.ts";
+import { parseRelayConfig, RelayError } from "../src/relay/config.ts";
+import { checkAuthorship, checkCommits, validTask } from "../src/relay/policy.ts";
+import { readCommit, replaySigned } from "../src/relay/replay.ts";
+import { git, hybridContext } from "../../tests/lib/git-layout.ts";
 
 const cfg = parseRelayConfig({
   upstream: "acme/widgets",

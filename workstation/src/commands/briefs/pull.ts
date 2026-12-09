@@ -2,13 +2,13 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ForgeError, type Context } from "../../context.ts";
-import { isSetName } from "../../orchestrator/links.ts";
-import { hashFile, listSet, unpackArchive, type SentFile } from "../../briefs-archive.ts";
-import { printable } from "../../printable.ts";
-import { remoteExec, remoteExecFiles } from "../../laptop/remote.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { type BriefsOptions, readRecord, writeRecord } from "../../laptop/briefs-local.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
+import { hashFile, listSet, unpackArchive, type SentFile } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { remoteExec, remoteExecFiles } from "../../services/host/remote.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { type BriefsOptions, readRecord, writeRecord } from "../../services/briefs/local.ts";
 
 export async function pull(ctx: Context, dir: string, set: string, opts: BriefsOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);

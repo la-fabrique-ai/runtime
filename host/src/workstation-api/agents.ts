@@ -1,10 +1,10 @@
 // Les réglages des agents (le protocole d'un écran, §4 : agents.read, agents.write),
 // la lecture (agentsRead) et le changement (agentsChange) de agent-settings.ts derrière la table.
-import { ForgeError, type Context } from "../context.ts";
-import { agentsRead, AgentSettingsUnreadable, applyChange, parseProfile, readAgentSettings, writeAgentSettings } from "../agent-settings.ts";
-import { parseTarget } from "../agent.ts";
-import { RpcError } from "../protocol/envelope.ts";
-import type { Params, Result } from "../protocol/verbs.ts";
+import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
+import { agentsRead, AgentSettingsUnreadable, applyChange, parseProfile, readAgentSettings, writeAgentSettings } from "../services/project/agents.ts";
+import { parseTarget } from "../../../shared/src/config/agent.ts";
+import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
+import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
 
 // Les réglages illisibles sont agent-settings ; `other` dit ce qu'est une autre ForgeError.
 async function coded<T>(run: () => Promise<T> | T, other: "control-unreachable"): Promise<T> {

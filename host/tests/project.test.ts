@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { validateContainerName } from "../cli/lib/validate.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { validateContainerName } from "../../shared/src/safe-text/validate.ts";
 import {
   CONTROL, ensureRepoMirrors, executorName, projectMembers, repoOriginMirror, repoTeamMirror,
-} from "../cli/lib/project.ts";
-import type { ProjectConfig } from "../cli/lib/project-config.ts";
+} from "../src/services/project/project.ts";
+import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 
 let home: string;
 beforeEach(() => {

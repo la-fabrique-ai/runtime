@@ -3,10 +3,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ExecOptions, ExecResult } from "../cli/lib/context.ts";
-import { execAdapter, OPS, serveLine } from "../cli/lib/tickets/protocol.ts";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+import type { ExecOptions, ExecResult } from "../../../shared/src/system/context.ts";
+import { execAdapter, OPS, serveLine } from "../src/tickets/adapter-protocol.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { fakeContext } from "../../../tests/lib/fake-context.ts";
 
 type Exec = (argv: string[], o?: ExecOptions) => Promise<ExecResult>;
 

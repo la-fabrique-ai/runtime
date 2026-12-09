@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ForgeError } from "../cli/lib/context.ts";
-import { validateRepo, validateTaskName, validateGitRef, validateContainerName, sanitizeContainerName } from "../cli/lib/validate.ts";
+import { ForgeError } from "../src/system/context.ts";
+import { validateRepo, validateTaskName, validateGitRef, validateContainerName, sanitizeContainerName } from "../src/safe-text/validate.ts";
 
 test("validateRepo accepts owner/repo and rejects anything else", () => {
   validateRepo("alice/project");

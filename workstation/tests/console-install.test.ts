@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installScreens, MARKER, selectConsoleLayout } from "../herdr/console/install.ts";
+import { installScreens, MARKER, selectConsoleLayout } from "../console/install.ts";
 
 test("the screens go only into a marked home, and the console becomes the layout the app opens on, dark, on the Pilot", () => {
   const home = mkdtempSync(join(tmpdir(), "console-home-"));

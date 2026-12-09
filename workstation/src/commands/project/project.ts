@@ -7,22 +7,22 @@
 // commandes, attend, regarde de nouveau.
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
-import { isSetName } from "../orchestrator/links.ts";
-import { SIZE } from "../config-fields.ts";
-import { printable, printableText } from "../printable.ts";
-import { REPO_NAME } from "../project-config.ts";
-import { cloneDir } from "../project-config.ts";
-import { EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../sizing.ts";
-import { isGitRef } from "../tickets/model.ts";
-import { validateRepo } from "../validate.ts";
-import { openClone } from "../laptop/clone.ts";
-import { setClone } from "../laptop/clones.ts";
-import { readTickets } from "../laptop/reading.ts";
-import { HostUnreachable } from "../laptop/remote.ts";
-import { hostLine } from "../laptop/host-line.ts";
-import { connectStudio, linkOf, type StudioLink } from "./connect.ts";
-import { loadHosts, saveHost, selectHost, type LaptopHost } from "../laptop/state.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
+import { SIZE } from "../../../../shared/src/config/config-fields.ts";
+import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import { cloneDir } from "../../../../shared/src/config/project-config.ts";
+import { EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
+import { isGitRef } from "../../../../shared/src/ticket/model.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { openClone } from "../../services/git/clone.ts";
+import { setClone } from "../../services/git/clones.ts";
+import { readTickets } from "../../services/host/reading.ts";
+import { HostUnreachable } from "../../services/host/remote.ts";
+import { hostLine } from "../../services/host/host-line.ts";
+import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
+import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 
 export type ProjectOptions = {
   host?: string; json?: boolean; cwd?: string; tty?: boolean;

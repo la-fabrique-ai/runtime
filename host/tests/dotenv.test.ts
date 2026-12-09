@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseDotenv, readEnvFile } from "../cli/lib/dotenv.ts";
+import { parseDotenv, readEnvFile } from "../src/services/project/dotenv.ts";
 
 test("parseDotenv: the strict subset, values taken literally, never run", () => {
   const text = "A=1\nexport B=\"x y\"\nC='$(touch z)'\n# note\n\n";

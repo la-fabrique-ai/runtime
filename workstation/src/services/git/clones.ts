@@ -3,9 +3,9 @@
 // `forge comments` work in it, whatever the current directory. A configured
 // path is the authority: one that is no longer a clone of its repository is an
 // error, never a silent fallback to the current directory.
-import { ForgeError, type Context } from "../context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { openClone } from "./clone.ts";
-import { loadHosts, saveHost, type LaptopHost } from "./state.ts";
+import { loadHosts, saveHost, type LaptopHost } from "../host/state.ts";
 
 export type Repository = { name: string; repo: string };
 

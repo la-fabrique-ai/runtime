@@ -14,7 +14,7 @@ import {
   parseRun,
   parseSubtask,
   parseTicket,
-} from "./model.ts";
+} from "../../../../shared/src/ticket/model.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 

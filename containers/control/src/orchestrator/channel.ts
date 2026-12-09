@@ -22,26 +22,26 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
-import { HostError, type HostApi } from "./host.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../tickets/model.ts";
+import { HostError, type HostApi } from "./host-client.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
-} from "../tickets/model.ts";
+} from "../../../../shared/src/ticket/model.ts";
 import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
-} from "./preparation.ts";
+} from "../../../../shared/src/ticket/preparation.ts";
 import { addFix, resolveFixed } from "./fixes.ts";
-import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "./verdicts.ts";
-import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "./waiting.ts";
+import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
+import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
-import { stackOf } from "../tickets/model.ts";
+import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
-import { mergedOf, mergedText } from "./merged.ts";
-import { emptyRepo, noBranch } from "./base-messages.ts";
+import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, setTotals, splitStorePath, type BriefLink,
-} from "./links.ts";
+} from "../../../../shared/src/ticket/brief-links.ts";
 
 // `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
 // les verbes des briefs répondent `no brief store`.

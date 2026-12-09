@@ -1,11 +1,11 @@
 // Verbe → handler : chacun, la fonction d'aujourd'hui déplacée derrière la table.
-import { PROTOCOL } from "../protocol/envelope.ts";
-import { hostUptimeMs } from "../pilot-deadline.ts";
-import { VERBS } from "../protocol/verbs.ts";
+import { PROTOCOL } from "../../../shared/src/workstation-api/envelope.ts";
+import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
+import { VERBS } from "../../../shared/src/workstation-api/verbs.ts";
 import type { Handlers } from "./server.ts";
 import { actionsOf } from "./actions.ts";
 import { readBrief, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
-import { gesture } from "./gestures.ts";
+import { gesture } from "./ticket-workflow.ts";
 import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
 import { readAgents, writeAgents } from "./agents.ts";
 

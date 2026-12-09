@@ -1,22 +1,22 @@
 // Les noms et les miroirs d'un projet (forge à tickets) : un container de
 // contrôle, N exécuteurs, et par dépôt deux miroirs nus sur l'hôte (l'origine,
 // copie de GitHub, et celui des branches des agents).
-import { hostPath } from "./host-paths.ts";
+import { hostPath } from "../config/host-paths.ts";
 import { join } from "node:path";
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
-import { ensureBareTeamMirror, ensureMirror, fetchMirrorLfs, refreshMirror } from "./mirror.ts";
-import { requireHostLfs } from "./commands/provision.ts";
-import type { Warning } from "./protocol/envelope.ts";
-import { mirrorPath, mirrorsDir } from "./paths.ts";
-import { EMPTY_REPO, learnBase } from "./repo-base.ts";
-import type { ProjectConfig, ProjectMember } from "./project-config.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { ensureBareTeamMirror, ensureMirror, fetchMirrorLfs, refreshMirror } from "../git/mirror.ts";
+import { requireHostLfs } from "./provision-parts.ts";
+import type { Warning } from "../../../../shared/src/workstation-api/envelope.ts";
+import { mirrorPath, mirrorsDir } from "../config/paths.ts";
+import { EMPTY_REPO, learnBase } from "../git/repo-base.ts";
+import type { ProjectConfig, ProjectMember } from "../../../../shared/src/config/project-config.ts";
 // ProjectMember vit avec la config du projet (shared) : team status le décrit à la machine de dev.
 export type { ProjectMember };
-import { validateContainerName } from "./validate.ts";
-import type { HeldMission } from "./orchestrator/missions.ts";
-import { printableText } from "./printable.ts";
-import { columnWidths, formatRow } from "./table.ts";
+import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
+import type { HeldMission } from "../../../../shared/src/container-api/missions.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
 export const CONTROL = "agent-control";
 

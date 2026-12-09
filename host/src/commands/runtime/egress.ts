@@ -5,15 +5,15 @@
 // so that an interruption leaves the container stricter, never looser: the ACL
 // goes on first when going strict and comes off last when going open. The
 // files inside the container follow when it next starts.
-import type { Context } from "../context.ts";
-import { ForgeError, mustSucceed } from "../context.ts";
-import { validateRepo } from "../validate.ts";
-import { readAllowlist } from "../allowlist.ts";
-import { allowlistPath } from "../paths.ts";
-import { requireContainerForRepo } from "../containers.ts";
-import { configSet, configSetMany, configUnset, deviceOverride, deviceRemove, deviceSet, forgeProject, listInstances, type Instance } from "../incus.ts";
-import { effectiveEgress, egressNames, type EgressMode } from "../objects.ts";
-import { ENV_KEYS, currentPlan, egressMismatch, proxyEnv, requireStrictRuntime } from "../strict.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { readAllowlist } from "../../services/egress/allowlist.ts";
+import { allowlistPath } from "../../services/config/paths.ts";
+import { requireContainerForRepo } from "../../services/incus/containers.ts";
+import { configSet, configSetMany, configUnset, deviceOverride, deviceRemove, deviceSet, forgeProject, listInstances, type Instance } from "../../services/incus/incus.ts";
+import { effectiveEgress, egressNames, type EgressMode } from "../../services/incus/objects.ts";
+import { ENV_KEYS, currentPlan, egressMismatch, proxyEnv, requireStrictRuntime } from "../../services/egress/strict.ts";
 import { resolveRepo } from "./resolve.ts";
 import { cmdLog } from "./egress-log.ts";
 

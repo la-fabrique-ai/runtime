@@ -4,7 +4,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { createPrompt } from "./prompt.ts";
-import { INSTRUCTION_MAX } from "./orchestrator/missions.ts";
+import { INSTRUCTION_MAX } from "../container-api/missions.ts";
 
 // `timedOut` : présent, et vrai, seulement quand `timeoutMs` a coupé la commande.
 export type ExecResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };

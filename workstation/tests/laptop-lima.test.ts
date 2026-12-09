@@ -4,9 +4,9 @@ import { createServer } from "node:net";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { ensureLimaVm, freePort, limaInstance, resizeLimaVm, LIMA_DEFAULT_PORT, LIMA_NAME } from "../cli/lib/laptop/lima.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { ensureLimaVm, freePort, limaInstance, resizeLimaVm, LIMA_DEFAULT_PORT, LIMA_NAME } from "../src/services/install/lima.ts";
 
 const TEMPLATE = "/repo/ansible/lima/forge.yaml";
 

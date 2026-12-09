@@ -4,17 +4,17 @@
 // or find one pull request per sub-task, link them as a GitHub stack, then
 // tell the host the ticket is shipped (pr-review). Nothing is signed before
 // every check and question has passed.
-import { selectHost } from "../laptop/state.ts";
-import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
-import { printable } from "../printable.ts";
-import { ensurePr, linkStack, prState, requireGh } from "../laptop/pr.ts";
-import { remoteExec } from "../laptop/remote.ts";
-import { replayAndPush, type SpecFile } from "../laptop/replay.ts";
-import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../laptop/ship-plan.ts";
-import { readTicket, type TicketStack } from "../laptop/ticket.ts";
-import { isSubtaskId, isTicketId } from "../tickets/model.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { ensurePr, linkStack, prState, requireGh } from "../../services/git/pr.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
+import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { readTicket, type TicketStack } from "../../services/host/stack.ts";
+import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "Usage: forge ship <ticket> [--host <name>]";
 // The spec copied into the repository: the limit of the ticket base's files.

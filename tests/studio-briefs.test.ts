@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { setLinksOnHost, studioNotice, syncBriefOnHost } from "../cli/lib/briefs-host.ts";
-import { readPilotMarks } from "../cli/lib/orchestrator/links.ts";
-import { createBriefSync, SETTLE_MS } from "../cli/lib/orchestrator/studio-briefs.ts";
+import { setLinksOnHost, studioNotice, syncBriefOnHost } from "../host/src/services/briefs/write.ts";
+import { readPilotMarks } from "../shared/src/ticket/brief-links.ts";
+import { createBriefSync, SETTLE_MS } from "../containers/control/src/studio/briefs.ts";
 
 const origin = "https://studio.example";
 type SpecNode = { id: string; parentId: string | null; kind: "folder" | "document"; title: string; content: string | null; revision: string; updatedAt: string; trashed: boolean };

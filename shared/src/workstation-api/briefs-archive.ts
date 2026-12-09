@@ -12,8 +12,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ForgeError } from "./context.ts";
-import { isBriefPath, isSetName } from "./orchestrator/links.ts";
+import { ForgeError } from "../system/context.ts";
+import { isBriefPath, isSetName } from "../ticket/brief-links.ts";
 
 // Les bornes d'un jeu, refusées au dépôt.
 export const BRIEF_BOUNDS = { files: 5000, fileBytes: 26_214_400, setBytes: 209_715_200, pathBytes: 400 };

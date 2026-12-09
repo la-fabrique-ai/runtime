@@ -2,13 +2,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ForgeError, type Context } from "../../context.ts";
-import { hashFile, writeArchive, type SetDiff } from "../../briefs-archive.ts";
-import { noticeProblem } from "../../pilot-diagnostics.ts";
-import { printable } from "../../printable.ts";
-import { remoteExecFiles } from "../../laptop/remote.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { type BriefsOptions, writeRecord, filesOf, checkBounds } from "../../laptop/briefs-local.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { hashFile, writeArchive, type SetDiff } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { noticeProblem } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { remoteExecFiles } from "../../services/host/remote.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { type BriefsOptions, writeRecord, filesOf, checkBounds } from "../../services/briefs/local.ts";
 
 // Up to this many paths of each kind after a push.
 const SHOWN = 20;

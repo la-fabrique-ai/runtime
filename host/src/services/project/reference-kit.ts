@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Context } from "./context.ts";
-import { ForgeError, mustSucceed } from "./context.ts";
-import { execAsAgentArgv, pullText, pushText } from "./incus.ts";
-import { repoRoot } from "./paths.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { execAsAgentArgv, pullText, pushText } from "../incus/incus.ts";
+import { repoRoot } from "../config/paths.ts";
 
 export const SKILLS_DIR = "/home/aiuser/.claude/skills";
 export const AGENTS_DIR = "/home/aiuser/.claude/agents";
@@ -45,7 +45,7 @@ export type ReferenceKit = { skills: string[]; agents: string[]; memory: boolean
 
 // Lu à l'appel, pas au chargement : les tests pointent FORGE_REPO_DIR ailleurs.
 export function referenceDir(): string {
-  return join(repoRoot(), "teams", "reference");
+  return join(repoRoot(), "containers", "common");
 }
 
 export function referenceKit(role: string): ReferenceKit {

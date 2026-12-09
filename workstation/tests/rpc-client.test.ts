@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { callHost } from "../cli/lib/laptop/rpc-client.ts";
-import { cmdCall } from "../cli/lib/commands/call.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { callHost } from "../src/services/host/rpc-client.ts";
+import { cmdCall } from "../src/commands/call.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 
 // remoteCommand quote chaque mot de la commande distante.
 const RPC = "'forge-host' 'rpc'";

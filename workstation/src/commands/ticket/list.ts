@@ -1,11 +1,11 @@
 // `forge tickets`, on the human's machine (briefs spec, §6.6): read the tickets from the host, never
 // from a session on it. `--json` prints the host's line as it is (docs/reading.md); otherwise a
 // readable form, every text from the ticket base passed through printableText.
-import { ForgeError, type Context } from "../../context.ts";
-import { printableText } from "../../printable.ts";
-import { baseNote, guarded, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../laptop/reading.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { TICKET_STATUSES } from "../../tickets/model.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { baseNote, guarded, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 
 const p = (s: string) => printableText(s);
 

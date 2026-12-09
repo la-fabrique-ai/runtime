@@ -1,12 +1,12 @@
 // `forge call <verb>` (machine de dev) : une requête du protocole à un hôte, sa ligne
 // de réponse sur la sortie. Pour un client, et pour essayer un verbe à la main.
 import { readFileSync } from "node:fs";
-import type { Context } from "../context.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { isVerb, VERBS, type Params, type VerbName } from "../protocol/verbs.ts";
-import { answerLine, exitOf } from "../laptop/answered.ts";
-import { callHost } from "../laptop/rpc-client.ts";
-import { selectHost } from "../laptop/state.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { UsageError } from "../../../shared/src/workstation-api/envelope.ts";
+import { isVerb, VERBS, type Params, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
+import { answerLine, exitOf } from "../services/host/answered.ts";
+import { callHost } from "../services/host/rpc-client.ts";
+import { selectHost } from "../services/host/state.ts";
 
 const USAGE = "usage: forge call <verb> [--params-file <file|->] [--by <name>] [--host <name>]";
 

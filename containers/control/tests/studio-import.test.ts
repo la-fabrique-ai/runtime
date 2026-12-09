@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { createStudioImport } from "../cli/lib/orchestrator/studio.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { createStudioImport } from "../src/studio/bridge.ts";
 
 const origin = "https://studio.example";
 const backlog = { key: "PLAN", id: randomUUID() };
@@ -118,9 +118,9 @@ test("automatic polling exposes the imported ticket and diagnostics on the forge
   writeFileSync(credential, randomUUID(), { mode: 0o600 });
   writeFileSync(config, JSON.stringify({ origin, backlog: "PLAN", epic: epic.key, repository: "demo", credential }));
   const stop = new AbortController();
-  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
-  const { handleChannel } = await import("../cli/lib/orchestrator/channel.ts");
-  const { asProblem } = await import("../cli/lib/orchestrator/problems.ts");
+  const { pollStudio } = await import("../src/studio/bridge.ts");
+  const { handleChannel } = await import("../src/orchestrator/channel.ts");
+  const { asProblem } = await import("../src/orchestrator/problems.ts");
   let list = "";
   await pollStudio(config, db, async () => ({ present: true, base: "trunk" }), stop.signal, problems => {
     list = problems.join("\n");
@@ -153,7 +153,7 @@ test("a new Studio task is picked up by the running poller within a minute", asy
   const stop = new AbortController();
   t.after(() => stop.abort());
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
-  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
+  const { pollStudio } = await import("../src/studio/bridge.ts");
   const polling = pollStudio(config, db, async () => ({ present: true, base: "trunk" }), stop.signal, problems => {
     assert.deepEqual(problems, []);
     if (++passes === 1) first();
@@ -298,7 +298,7 @@ test("an unexpected publication error is logged, exposed, and retried by the Stu
   const { db, dir, credential } = fixture(t, () => json({}));
   const config = join(dir, "studio.json");
   writeFileSync(config, JSON.stringify({ origin, backlog: backlog.key, epic: epic.key, repository: "demo", credential }));
-  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
+  const { pollStudio } = await import("../src/studio/bridge.ts");
   const stop = new AbortController();
   t.after(() => stop.abort());
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
@@ -394,7 +394,7 @@ test("a pass asked for (forge start) runs at once, without waiting for the polle
   const completed = new Promise<void>(resolve => { first = resolve; });
   const stop = new AbortController();
   t.after(() => stop.abort());
-  const { pollStudio, StudioDemand } = await import("../cli/lib/orchestrator/studio.ts");
+  const { pollStudio, StudioDemand } = await import("../src/studio/bridge.ts");
   const demand = new StudioDemand();
   const polling = pollStudio(config, db, async () => ({ present: true, base: "trunk" }), stop.signal, () => first(), async url => {
     if (new URL(String(url)).searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });

@@ -1,13 +1,13 @@
 // forge api serve (DX 5, §5.4) : le service qui répond aux containers. Lancé par
 // l'unité systemd de l'utilisateur forge, que le rôle Ansible forge_users installe.
 import { readFileSync } from "node:fs";
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { Journal, journalPath } from "../api/journal.ts";
-import { listeners, serveApi } from "../api/server.ts";
-import { configPath } from "../paths.ts";
-import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "./provision.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { Journal, journalPath } from "../../container-api/journal.ts";
+import { listeners, serveApi } from "../../container-api/server.ts";
+import { configPath } from "../../services/config/paths.ts";
+import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "../../services/project/provision-parts.ts";
 
 const USAGE = "Usage: forge api serve";
 

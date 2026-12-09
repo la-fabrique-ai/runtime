@@ -2,7 +2,7 @@
 // de l'état du ticket, sans rien écrire. Qui doit l'étape suivante (décision
 // 92), la dernière version d'un fichier, et les fichiers de mission écrits des
 // questions répondues et de la version approuvée.
-import type { Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "../tickets/model.ts";
+import type { Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "./model.ts";
 
 // Les textes de l'humain sur un écran : des commentaires d'auteur `human` (décision 86).
 export const HUMAN_AUTHOR = "human";

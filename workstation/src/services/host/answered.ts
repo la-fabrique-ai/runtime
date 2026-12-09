@@ -1,10 +1,10 @@
 // Ce qu'une commande de la machine de dev fait d'une réponse du protocole (le design,
 // docs/superpowers/specs/2026-12-06-host-rpc-design.md, §3) : sa ligne, que `--json`
 // imprime comme `forge call`, et le code de sortie de `forge call`.
-import { ForgeError, type Context } from "../context.ts";
-import { PROTOCOL } from "../protocol/envelope.ts";
-import type { Params, Result, VerbName } from "../protocol/verbs.ts";
-import { printableText } from "../printable.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { PROTOCOL } from "../../../../shared/src/workstation-api/envelope.ts";
+import type { Params, Result, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { callHost, type Called } from "./rpc-client.ts";
 import { selectHost, type LaptopHost } from "./state.ts";
 

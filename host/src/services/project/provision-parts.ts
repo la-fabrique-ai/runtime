@@ -8,15 +8,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Context, ExecResult } from "../context.ts";
-import { ForgeError, mustSucceed } from "../context.ts";
-import { BASE_IMAGE, provisioningMarker } from "../containers.ts";
-import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus.ts";
-import { HOST_GIT_CWD } from "../mirror.ts";
-import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../agent.ts";
-import type { AgentKind } from "../agent.ts";
-import { PROFILE } from "../objects.ts";
-import { forgeHome, workspacesDir } from "../paths.ts";
+import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { BASE_IMAGE, provisioningMarker } from "../incus/containers.ts";
+import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus/incus.ts";
+import { HOST_GIT_CWD } from "../git/mirror.ts";
+import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../../../../shared/src/config/agent.ts";
+import type { AgentKind } from "../../../../shared/src/config/agent.ts";
+import { PROFILE } from "../incus/objects.ts";
+import { forgeHome, workspacesDir } from "../config/paths.ts";
 
 // Le token Claude dans le container (DX 5, décision 20) : un fichier mode 600
 // dans un répertoire 700. Le lanceur forge-agent le lit et l'exporte pour le

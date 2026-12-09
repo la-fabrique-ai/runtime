@@ -1,8 +1,8 @@
 // The agent seam. Every container holds Claude Code, OpenAI's Codex CLI and
 // OpenCode; which one a session runs is chosen when it starts (agent-settings.ts). What
 // identifies the agent's process lives here.
-import { ForgeError } from "./context.ts";
-import { isTicketId } from "./tickets/model.ts";
+import { ForgeError } from "../system/context.ts";
+import { isTicketId } from "../ticket/model.ts";
 
 export type Agent = {
   // Text that appears in the agent's process command line. Used to tell

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { mirrorPath, workspacesDir } from "../cli/lib/paths.ts";
-import { cmdStop } from "../cli/lib/commands/stop.ts";
-import { cmdDelete } from "../cli/lib/commands/delete.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { mirrorPath, workspacesDir } from "../src/services/config/paths.ts";
+import { cmdStop } from "../src/commands/runtime/stop.ts";
+import { cmdDelete } from "../src/commands/runtime/delete.ts";
 
 // Jamais le vrai home : delete regarde si le miroir existe.
 const dir = mkdtempSync(join(tmpdir(), "forge-delete-"));

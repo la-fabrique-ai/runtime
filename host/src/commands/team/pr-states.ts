@@ -1,7 +1,7 @@
 // forge team pr-states <ticket> (hôte) : appelé par forge sync, les sous-tâches fusionnées sur stdin.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { humanClient, requireTicketId } from "../../rpc/control.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { humanClient, requireTicketId } from "../../workstation-api/control.ts";
 
 // `forge team pr-states <ticket>` : la liste JSON des sous-tâches fusionnées,
 // sur stdin, au canal réservé ; une ligne `{"done": …}`.

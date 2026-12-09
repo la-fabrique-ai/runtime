@@ -5,15 +5,15 @@
 // y a installé est dit, pas défait. Rien n'est supprimé sans une question qui
 // montre ce qui le sera ; du travail rendu et pas récupéré bloque.
 import { existsSync, rmSync } from "node:fs";
-import { ForgeError, type Context } from "../context.ts";
-import { printableText } from "../printable.ts";
-import { stateHasResources, tofuStatePath } from "../laptop/cloud.ts";
-import { forgetHostKeys, HOST_KEY_ALIAS, limaInstance } from "../laptop/lima.ts";
-import { forgeMachines, removeMachine } from "../laptop/machines.ts";
-import { readTickets, Unreachable } from "../laptop/reading.ts";
-import { forgeSshConfigPath, rewriteForgeSshConfig } from "../laptop/ssh-config.ts";
-import { forgetHost, hostDir, knownHostsPath, selectHost, type LaptopHost } from "../laptop/state.ts";
-import { isTicketId } from "../tickets/model.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { stateHasResources, tofuStatePath } from "../../services/install/cloud.ts";
+import { forgetHostKeys, HOST_KEY_ALIAS, limaInstance } from "../../services/install/lima.ts";
+import { forgeMachines, removeMachine } from "../../services/herdr/machines.ts";
+import { readTickets, Unreachable } from "../../services/host/reading.ts";
+import { forgeSshConfigPath, rewriteForgeSshConfig } from "../../services/install/ssh-config.ts";
+import { forgetHost, hostDir, knownHostsPath, selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 export const REMOVE_USAGE = "Usage: forge remove [--host <name>] [--force]";
 

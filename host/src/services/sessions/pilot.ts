@@ -9,19 +9,19 @@
 // aucun message de l'orchestrateur.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { withMissionLock } from "./api/mission-lock.ts";
-import { apiDataDir } from "./paths.ts";
-import { ForgeError, type Context } from "./context.ts";
-import { readAgentSettings, resolveProfile } from "./agent-settings.ts";
-import { requireAgentCredential } from "./commands/provision.ts";
+import { withMissionLock } from "../../container-api/mission-lock.ts";
+import { apiDataDir } from "../config/paths.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { readAgentSettings, resolveProfile } from "../project/agents.ts";
+import { requireAgentCredential } from "../project/provision-parts.ts";
 import { NoticeRefused, PILOT_OPERATION_MS, sessionInfo, startSession, typeNotice, type NoticeTarget } from "./hc-session.ts";
-import { execAsAgentArgv } from "./incus.ts";
-import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "./pilot-conversation.ts";
+import { execAsAgentArgv } from "../incus/incus.ts";
+import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { hostUptimeMs } from "./pilot-deadline.ts";
-import { PilotRefusal } from "./pilot-checks.ts";
-import type { PilotDelivery } from "./pilot-diagnostics.ts";
-import { isConversationId } from "./pilot-conversation.ts";
-import { CONTROL } from "./project.ts";
+import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-checks.ts";
+import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
+import { CONTROL } from "../project/project.ts";
 
 export { PilotRefusal };
 
@@ -163,7 +163,7 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
     if (!checkBlocked) receiverState(before.state);
     const unavailable = new NoticeRefused(undefined, checkBlocked ? "blocked" : undefined);
     if (!before.pid || (!before.address && !checkBlocked)) throw unavailable;
-    const reader = readFileSync(new URL("./pilot-transcript.ts", import.meta.url), "utf8");
+    const reader = readFileSync(new URL("../../../../containers/control/src/pilot-transcript.ts", import.meta.url), "utf8");
     const script = reader + "\nconsole.log(JSON.stringify(sessionId(Number(process.argv[1])) ?? null));";
     const result = await execAsAgentArgv(sessionCtx, CONTROL, ["node", "--input-type=module-typescript", "-e", script, String(before.pid)], { timeoutMs: 7_000 });
     if (result.code !== 0 || result.timedOut) throw unavailable;

@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { hostDir } from "../cli/lib/laptop/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { hostDir } from "../src/services/host/state.ts";
 import {
   applyInteractive, applyQuiet, askCloudSettings, checkNestedVirt, currentPublicIp, infraOutputs, renderTfvars,
   type CloudSettings, type Infra,
-} from "../cli/lib/laptop/cloud.ts";
+} from "../src/services/install/cloud.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
 let tmp: string;
@@ -202,7 +202,7 @@ test("tofu runs in the checkout's infra/aws with the host's data directory and s
   const ctx = fakeContext({ rules: [{ match: " show -json ", stdout: planJson([]) }] });
   await applyQuiet(ctx, INFRA, true);
   const init = ctx.calls.find((c) => c.includes("init"))!;
-  assert.ok(init.includes(`-chdir=${INFRA.checkout}/infra/aws`));
+  assert.ok(init.includes(`-chdir=${INFRA.checkout}/contributor/infra/aws`));
   assert.ok(init.some((a) => a === `-backend-config=path=${join(hostDir("forge-dev"), "terraform.tfstate")}`));
   assert.equal(ctx.execOptions[ctx.calls.indexOf(init)]?.env?.TF_DATA_DIR, join(hostDir("forge-dev"), "tofu"));
 });

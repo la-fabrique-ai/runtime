@@ -6,13 +6,13 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { recordChange } from "./briefs-changes.ts";
-import { ForgeError } from "./context.ts";
+import { recordChange } from "./changes.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, ticketsOf, writeAtomic, writeLinks,
   writePilotMarks, type BriefLink,
-} from "./orchestrator/links.ts";
-import { isTicketId } from "./tickets/model.ts";
+} from "../../../../shared/src/ticket/brief-links.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 export const BRIEF_TEXT_MAX = 1_048_576;
 const SET_FILES_MAX = 5000;

@@ -3,12 +3,12 @@
 // qu'une ligne est écrite, refus compris.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { configPath, repoRoot } from "../paths.ts";
-import type { ProjectConfig } from "../project-config.ts";
-import { failLine, okLine, PROTOCOL, REQUEST_MAX, requestSchema, RpcError } from "../protocol/envelope.ts";
-import { isVerb, VERBS, type Params, type Result, type VerbName } from "../protocol/verbs.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { loadConfig } from "../services/config/config.ts";
+import { configPath, repoRoot } from "../services/config/paths.ts";
+import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import { failLine, okLine, PROTOCOL, REQUEST_MAX, requestSchema, RpcError } from "../../../shared/src/workstation-api/envelope.ts";
+import { isVerb, VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { HANDLERS, helloData } from "./handlers.ts";
 
 // `deadline` : l'instant (Date.now()) après lequel le handler ne commence plus rien.

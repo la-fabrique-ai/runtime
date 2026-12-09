@@ -16,14 +16,14 @@ export function forgeHome(): string {
 // shim), le shim de ce checkout ou de cette release, jamais un `forge` nu que le
 // PATH pourrait résoudre vers un autre forge.
 export function forgeCommand(): string {
-  return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), "cli", "forge-host");
+  return process.env.FORGE_INVOKED_AS ? resolve(process.env.FORGE_INVOKED_AS) : resolve(repoRoot(), "host", "forge-host");
 }
 
 // cli/lib/paths.ts → the repository (or release) root is two levels up. The
 // shim resolves symlinks first, so an installed /usr/local/bin/forge lands on
 // the release directory, where COMMIT lives.
 export function repoRoot(): string {
-  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 }
 
 export function workspacesDir(): string {

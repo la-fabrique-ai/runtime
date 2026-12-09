@@ -1,10 +1,10 @@
 // forge team briefs-sent <jeu> (hôte) : ce que forge briefs pull a écrit, sur stdin.
-import { ForgeError } from "../../context.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { briefsDir, isBriefPath } from "../../briefs.ts";
-import type { SentFile } from "../../briefs-archive.ts";
-import { confirmSent } from "../../briefs-transfer.ts";
-import { readable } from "../../briefs-host.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { briefsDir, isBriefPath } from "../../services/briefs/store.ts";
+import type { SentFile } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { confirmSent } from "../../services/briefs/receive.ts";
+import { readable } from "../../services/briefs/write.ts";
 
 // `forge team briefs-sent <set>` : [{path, hash}…] sur stdin, ce que la machine
 // de l'humain a écrit.

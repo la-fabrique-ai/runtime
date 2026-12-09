@@ -1,9 +1,9 @@
 // forge request-change <ticket> <spec|split>: ask for a change on the last version.
-import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../protocol/envelope.ts";
+import type { Context } from "../../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
 import { bodyOf, byOf, gestureOf, revisionOf, type GestureOptions } from "./options.ts";
-import { said, sendRequest } from "../../../laptop/answered.ts";
-import { isTicketId } from "../../../tickets/model.ts";
+import { said, sendRequest } from "../../../services/host/answered.ts";
+import { isTicketId } from "../../../../../shared/src/ticket/model.ts";
 
 const USAGE = "forge request-change <ticket> <spec|split> --revision <r> --body-file <file> --gesture <id> [--by <name>] [--json]";
 

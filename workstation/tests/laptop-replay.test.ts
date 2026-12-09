@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ForgeError } from "../cli/lib/context.ts";
-import { replayAndPush } from "../cli/lib/laptop/replay.ts";
-import { planTask, type Base, type TaskPlan } from "../cli/lib/laptop/ship-plan.ts";
-import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { replayAndPush } from "../src/services/git/replay.ts";
+import { planTask, type Base, type TaskPlan } from "../src/services/git/ship-plan.ts";
+import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
 const C = "agent-acme-widgets";
 const main: Base = { kind: "branch", branch: "main", assumed: false };

@@ -4,14 +4,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExecResult } from "../cli/lib/context.ts";
-import { parseRelayConfig, RelayError } from "../cli/lib/relay/config.ts";
-import type { GitHub } from "../cli/lib/relay/github.ts";
-import { RELAY_PATHS } from "../cli/lib/relay/paths.ts";
-import { publish, type RelayDeps } from "../cli/lib/relay/publish.ts";
-import { takeWrite, withState, type RelayState } from "../cli/lib/relay/state.ts";
-import { git, hybridContext } from "./lib/git-layout.ts";
-import type { FakeContext } from "./lib/fake-context.ts";
+import type { ExecResult } from "../../shared/src/system/context.ts";
+import { parseRelayConfig, RelayError } from "../src/relay/config.ts";
+import type { GitHub } from "../src/relay/github.ts";
+import { RELAY_PATHS } from "../src/relay/paths.ts";
+import { publish, type RelayDeps } from "../src/relay/publish.ts";
+import { takeWrite, withState, type RelayState } from "../src/relay/state.ts";
+import { git, hybridContext } from "../../tests/lib/git-layout.ts";
+import type { FakeContext } from "../../tests/lib/fake-context.ts";
 
 const cfg = parseRelayConfig({
   upstream: "acme/widgets",

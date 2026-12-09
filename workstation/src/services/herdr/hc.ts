@@ -1,5 +1,5 @@
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 
 // herdr-core (hc). The image pins an exact version, its sum checked,
 // `forge_image_hc_version` in ansible/roles/forge_image/defaults/main.yml.

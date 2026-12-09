@@ -1,8 +1,8 @@
 // Pré-vol avant toute opération destructrice. Le but est de faire apparaître
 // du travail *oublié*, pas d'empêcher une perte de données : le workspace est
 // monté depuis l'hôte et survit de toute façon.
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { execAsAgent } from "./incus.ts";
 import { containerMode } from "./containers.ts";
 import { worktreeDirs } from "./worktrees.ts";

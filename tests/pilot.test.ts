@@ -5,19 +5,19 @@ import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { requests, rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
-import { createContext } from "../cli/lib/context.ts";
-import { apiDataDir } from "../cli/lib/paths.ts";
-import { ensurePilot, PILOT_INSTRUCTION } from "../cli/lib/pilot.ts";
+import { createContext } from "../shared/src/system/context.ts";
+import { apiDataDir } from "../host/src/services/config/paths.ts";
+import { ensurePilot, PILOT_INSTRUCTION } from "../host/src/services/sessions/pilot.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdPilotLaptop } from "../cli/lib/commands/pilot.ts";
-import { cmdPilotSend } from "../cli/lib/commands/pilot/send.ts";
-import { cmdPilot } from "../cli/lib/commands/pilot-host.ts";
-import { saveHost } from "../cli/lib/laptop/state.ts";
-import { pilotSend } from "../cli/lib/rpc/pilot.ts";
-import { hostPilotDeadline } from "../cli/lib/pilot-deadline.ts";
-import { RpcError } from "../cli/lib/protocol/envelope.ts";
+import { cmdPilotLaptop } from "../workstation/src/commands/pilot/open.ts";
+import { cmdPilotSend } from "../workstation/src/commands/pilot/send.ts";
+import { cmdPilot } from "../host/src/commands/pilot.ts";
+import { saveHost } from "../workstation/src/services/host/state.ts";
+import { pilotSend } from "../host/src/workstation-api/pilot.ts";
+import { hostPilotDeadline } from "../host/src/services/sessions/pilot-deadline.ts";
+import { RpcError } from "../shared/src/workstation-api/envelope.ts";
 
 // The pilot.send handler (cli/lib/rpc/pilot.ts), which forge rpc calls (the host's forge pilot send is
 // gone, step 3 of forge rpc), within the deadline the test sets: 0 sent; a refusal `code: message`, 1;
@@ -197,7 +197,7 @@ test("an existing Pilot whose send lost its acknowledgement reports an unknown o
 }));
 
 test("pilot send rejects an invisible prompt and types chat input", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
+  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const ctx = setup([state("done"), { match: " hc send --json t7", stdout: '{"turn":2}' }]);
   for (const text of ["", "<system-reminder>command output</system-reminder>", "/help"]) {
@@ -213,7 +213,7 @@ test("pilot send rejects an invisible prompt and types chat input", withProject(
 // Step 3 of forge rpc: from the laptop, pilot.send within its budget (300 s); at the limit, one sentence
 // says whether the message left, did not, or is unknown, by the code the host or the client gave.
 test("from the laptop, pilot send is pilot.send, and says whether the message left, did not, or is unknown", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
+  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const sent = setup([rpcAnswers("pilot.send", { warnings: [] })]);
   assert.equal(await cmdPilotSend(sent, "forge-local", "texte", conversation), 0);
@@ -233,7 +233,7 @@ test("from the laptop, pilot send is pilot.send, and says whether the message le
 }));
 
 test("pilot send identifies the refused input before either host access or delivery", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
+  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   const ctx = setup([]);
   for (const [text, code] of [
     ["  ", "pilot_message_empty"], ["é".repeat(4097), "pilot_message_too_long"],
@@ -256,7 +256,7 @@ test("pilot send identifies the refused input before either host access or deliv
 }));
 
 test("pilot send names the session refusal", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
+  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   for (const [status, code] of [["none", "pilot_session_absent"], ["exited", "pilot_session_absent"], ["blocked", "pilot_session_blocked"], ["unknown", "pilot_session_unavailable"]]) {
     const ctx = setup([state(status)]);
     assert.equal(await hostSend(ctx, "Bonjour"), 1);
@@ -266,7 +266,7 @@ test("pilot send names the session refusal", withProject(async () => {
 }));
 
 test("pilot send keeps a refusal at delivery distinct from a missing acknowledgement", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
+  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   for (const [rule, exit, reason] of [
     [{ match: " hc send", code: 9 }, 1, "pilot_session_blocked:"],
     [{ match: " hc send", code: 11 }, 1, "pilot_session_absent:"],
@@ -440,7 +440,7 @@ test("forge accepts the conversation option only on pilot send and rejects a mal
     [["pilot", "messages", "--conversation", conversation], /only goes with pilot send/],
     [["pilot", "send", "--conversation", conversation], /pilot_message_empty:/],
   ] as const) {
-    const run = spawnSync(process.execPath, ["cli/forge.ts", ...args], { input: "", encoding: "utf8", env: { ...process.env } });
+    const run = spawnSync(process.execPath, ["workstation/src/forge.ts", ...args], { input: "", encoding: "utf8", env: { ...process.env } });
     assert.equal(run.status, 1);
     assert.equal(run.stdout, "");
     assert.match(run.stderr, diagnostic);
@@ -607,8 +607,8 @@ test("a fresh opening cannot replace a Pilot after a delayed launch or a reboot 
 }));
 
 test("a successful SSH probe can consume the remaining deadline and expiry refuses without submitting", async t => {
-  const { remotePilotEnv } = await import("../cli/lib/laptop/pilot-deadline.ts");
-  const { PilotRefusal } = await import("../cli/lib/pilot.ts");
+  const { remotePilotEnv } = await import("../workstation/src/services/host/pilot-deadline.ts");
+  const { PilotRefusal } = await import("../host/src/services/sessions/pilot.ts");
   const old = process.env.FORGE_PILOT_DEADLINE_MS;
   let now = 100_000;
   t.mock.method(process.hrtime, "bigint", () => BigInt(now) * 1_000_000n);
@@ -723,7 +723,7 @@ test("a failed clock probe exits 2 before a second SSH command on fresh", withPr
   writeFileSync(join(dataHome, "ssh"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit "$PROBE_EXIT"\n', { mode: 0o700 });
   for (const [args, probeExit] of [[["T-3", "--fresh"], "1"]] as const) {
     writeFileSync(calls, "");
-    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge.ts"), "pilot", ...args, "--bounded-pilot", "--host", "forge-local"], {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../workstation/src/forge.ts"), "pilot", ...args, "--bounded-pilot", "--host", "forge-local"], {
       encoding: "utf8", input: "Bonjour", env: { ...process.env, PATH: dataHome + ":" + process.env.PATH,
         CALLS: calls, PROBE_EXIT: probeExit, FORGE_PILOT_DEADLINE_MS: String(Number(process.hrtime.bigint() / 1_000_000n) + 60_000) },
     });
@@ -742,7 +742,7 @@ test("on the host, forge pilot with an unreadable boot clock exits 2 before anyt
   const bin = mkdtempSync(join(tmpdir(), "forge-pilot-clock-"));
   try {
     writeFileSync(join(bin, "cat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../cli/forge-host.ts"), "pilot", "T-3", "--bounded-pilot"], {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "../host/src/forge-host.ts"), "pilot", "T-3", "--bounded-pilot"], {
       encoding: "utf8", input: "",
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FORGE_PILOT_DEADLINE_MS: "60000",
         FORGE_PILOT_BOOT_ID: "0e8f7a64-2c1b-4d3e-9f5a-6b7c8d9e0f1a" },
@@ -758,7 +758,7 @@ test("on the host, forge pilot with an unreadable boot clock exits 2 before anyt
 test("an implicit restart reports the historical busy message if another command owns the lock", async () => {
   const lock = join(apiDataDir(), "pilot.lock");
   const ctx = setup([state("none")]);
-  const { withMissionLock } = await import("../cli/lib/api/mission-lock.ts");
+  const { withMissionLock } = await import("../host/src/container-api/mission-lock.ts");
   await withMissionLock(async () => {
     await assert.rejects(ensurePilot(ctx), { message: "the Pilot is busy with a conversation change or a message delivery" });
     assert.deepEqual(runs(ctx), []);
@@ -768,7 +768,7 @@ test("an implicit restart reports the historical busy message if another command
 test("a silent clock probe killed by the real deadline reports an unreachable host for fresh", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const prior = process.env.FORGE_PILOT_DEADLINE_MS;
-  const { HostUnreachable } = await import("../cli/lib/laptop/remote.ts");
+  const { HostUnreachable } = await import("../workstation/src/services/host/remote.ts");
   try {
     for (const action of ["fresh"]) {
       const ctx = setup([]), real = createContext();

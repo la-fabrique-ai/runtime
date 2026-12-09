@@ -1,17 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REQUEST_MAX, RpcError, okLine, failLine, parseAnswer } from "../cli/lib/protocol/envelope.ts";
-import { VERBS } from "../cli/lib/protocol/verbs.ts";
-import { answerLine, type RpcDeps } from "../cli/lib/rpc/server.ts";
-import { HANDLERS } from "../cli/lib/rpc/handlers.ts";
-import type { ProjectConfig } from "../cli/lib/project-config.ts";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { REQUEST_MAX, RpcError, okLine, failLine, parseAnswer } from "../../shared/src/workstation-api/envelope.ts";
+import { VERBS } from "../../shared/src/workstation-api/verbs.ts";
+import { answerLine, type RpcDeps } from "../src/workstation-api/server.ts";
+import { HANDLERS } from "../src/workstation-api/handlers.ts";
+import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { home, inControl, PROJECT, project, useHome } from "./lib/control-fixture.ts";
-import { loadConfig } from "../cli/lib/config.ts";
-import { configPath } from "../cli/lib/paths.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
+import { loadConfig } from "../src/services/config/config.ts";
+import { configPath } from "../src/services/config/paths.ts";
 
 // Le protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md).
 

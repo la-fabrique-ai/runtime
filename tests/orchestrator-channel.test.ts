@@ -5,14 +5,14 @@ import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import type { Connector } from "../cli/lib/tickets/connector.ts";
-import { HostError, type HostApi } from "../cli/lib/orchestrator/host.ts";
-import { setLinksOnHost, writeBriefOnHost } from "../cli/lib/briefs-host.ts";
-import { ConnectorError } from "../cli/lib/tickets/model.ts";
-import { handleChannel, serveChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
-import { hashBrief, linksPath, readLinks, readPilotMarks } from "../cli/lib/orchestrator/links.ts";
-import { verdictText } from "../cli/lib/orchestrator/verdicts.ts";
+import { openMarkdownBase } from "../containers/control/src/tickets/markdown-base.ts";
+import type { Connector } from "../containers/control/src/tickets/connector.ts";
+import { HostError, type HostApi } from "../containers/control/src/orchestrator/host-client.ts";
+import { setLinksOnHost, writeBriefOnHost } from "../host/src/services/briefs/write.ts";
+import { ConnectorError } from "../shared/src/ticket/model.ts";
+import { handleChannel, serveChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
+import { hashBrief, linksPath, readLinks, readPilotMarks } from "../shared/src/ticket/brief-links.ts";
+import { verdictText } from "../shared/src/ticket/verdicts.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "forge-channel-"));
@@ -327,7 +327,7 @@ test("serveChannel for the reserved verbs leaves its socket in mode 600", async 
 // Le client du canal réservé, que l'hôte lance dans le contrôle : une requête
 // sur stdin, la réponse sur stdout ; 0 accepté, 1 refusé (le message sur
 // stderr), 2 sans réponse de la socket.
-const CLIENT = join(import.meta.dirname, "..", "cli", "lib", "orchestrator", "human-client.ts");
+const CLIENT = join(import.meta.dirname, "..", "containers", "control", "src", "human-client.ts");
 function runClient(socket: string, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLIENT, socket], { stdio: ["pipe", "pipe", "pipe"] });

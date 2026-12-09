@@ -4,10 +4,10 @@
 // line to run on the machine as its last argument, and the bytes go both ways
 // untouched through ssh to `forge hc-exec` on the host. No secret passes here:
 // the agent is not forwarded, and nothing is asked (BatchMode).
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { remoteCommand } from "../laptop/remote.ts";
-import { validateContainerName } from "../validate.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { remoteCommand } from "../../services/host/remote.ts";
+import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
 
 // An ssh alias, not an option: it never starts with a dash.
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

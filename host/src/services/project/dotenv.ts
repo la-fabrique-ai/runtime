@@ -2,7 +2,7 @@
 // way here and in container/forge-agent, and never executed. No `source`, no
 // `eval`, no interpolation, no escapes, no multi-line value.
 import { readFileSync, statSync } from "node:fs";
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 
 // Where the file lands in a role's containers (uid 1001, mode 600).
 export const CONTAINER_ENV_PATH = "/home/aiuser/.config/forge/env";

@@ -46,4 +46,4 @@ fi
 # Chemin d'invocation stable pour herdr (il le tape dans ses onglets), contrairement au chemin résolu,
 # qui change à chaque release.
 export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"
-exec node "$dir/$name.ts" "$@"
+exec node "$dir/src/$name.ts" "$@"

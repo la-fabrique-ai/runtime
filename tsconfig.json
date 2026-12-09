@@ -11,5 +11,10 @@
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
-  "include": ["cli/**/*.ts", "tests/**/*.ts", "herdr/console/engine/**/*.ts", "herdr/console/install.ts"]
+  "include": [
+    "workstation/src/**/*.ts", "host/src/**/*.ts", "shared/src/**/*.ts", "contributor/src/**/*.ts", "containers/control/src/**/*.ts",
+    "host/ansible/roles/forge_memory_watchdog/files/*.ts",
+    "workstation/tests/**/*.ts", "host/tests/**/*.ts", "shared/tests/**/*.ts", "contributor/tests/**/*.ts", "containers/control/tests/**/*.ts", "tests/**/*.ts",
+    "workstation/console/engine/**/*.ts", "workstation/console/install.ts"
+  ]
 }

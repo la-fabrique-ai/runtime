@@ -3,15 +3,15 @@
 // Deux colonnes ont disparu parce qu'elles étaient déductibles et faisaient
 // wrapper la sortie : le nom du container (toujours agent-<repo assaini>) et
 // la branche d'une tâche (toujours agent/<task>).
-import type { Context } from "../context.ts";
-import { columnWidths, formatRow } from "../table.ts";
-import { forgeProject, listInstances } from "../incus.ts";
-import { effectiveEgress, egressNames } from "../objects.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
+import { forgeProject, listInstances } from "../../services/incus/incus.ts";
+import { effectiveEgress, egressNames } from "../../services/incus/objects.ts";
 import {
   buildStatus, containerImageCommit, containerMode, containerRepo,
   latestImageCommit, forgeContainerNames,
-} from "../containers.ts";
-import { runningTasks, taskNames } from "../worktrees.ts";
+} from "../../services/incus/containers.ts";
+import { runningTasks, taskNames } from "../../services/incus/worktrees.ts";
 
 const HEADER = ["REPO", "MODE", "EGRESS", "STATE", "BUILD"];
 

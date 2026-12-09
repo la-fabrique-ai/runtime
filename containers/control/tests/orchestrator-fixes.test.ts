@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import type { Connector } from "../cli/lib/tickets/connector.ts";
-import type { Ticket } from "../cli/lib/tickets/model.ts";
-import { addFix, resolveFixed } from "../cli/lib/orchestrator/fixes.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import type { Connector } from "../src/tickets/connector.ts";
+import type { Ticket } from "../../../shared/src/ticket/model.ts";
+import { addFix, resolveFixed } from "../src/orchestrator/fixes.ts";
 
 // T-1 : A (T-1.1, position 1) et B (T-1.2, position 2), finies, dans web.
 async function setup(): Promise<{ tickets: Connector; t: Ticket; dir: string }> {

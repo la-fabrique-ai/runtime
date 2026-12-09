@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import type { Connector } from "../cli/lib/tickets/connector.ts";
-import type { HostApi } from "../cli/lib/orchestrator/host.ts";
-import { handleChannel, type ChannelDeps } from "../cli/lib/orchestrator/channel.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import type { Connector } from "../src/tickets/connector.ts";
+import type { HostApi } from "../src/orchestrator/host-client.ts";
+import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 
 type Reply = { ok: boolean; error?: string; code?: string; current?: number; [k: string]: unknown };
 

@@ -6,7 +6,7 @@
 // Usage : node human-client.ts [<socket>]
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
-import { HUMAN_SOCKET } from "./reserved-channel.ts";
+import { HUMAN_SOCKET } from "../../../shared/src/container-api/reserved-channel.ts";
 
 const TIMEOUT_MS = 10_000;
 const INPUT_MAX = 2_097_152;

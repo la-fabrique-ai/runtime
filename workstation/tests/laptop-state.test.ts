@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { laptopDataDir, laptopStateDir, limaHome, sshDir } from "../cli/lib/laptop/paths.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { laptopDataDir, laptopStateDir, limaHome, sshDir } from "../src/services/install/paths.ts";
 import {
   forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadHosts, saveHost, selectHost, validHostName,
   type LaptopHost,
-} from "../cli/lib/laptop/state.ts";
+} from "../src/services/host/state.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 let tmp: string;

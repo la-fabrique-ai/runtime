@@ -9,12 +9,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { Journal } from "../../cli/lib/api/journal.ts";
-import { hostSocketPath, serveApi } from "../../cli/lib/api/server.ts";
-import { parseConfig, type ForgeConfig } from "../../cli/lib/config.ts";
-import { createContext } from "../../cli/lib/context.ts";
-import { CONTROL, executorName } from "../../cli/lib/project.ts";
-import { ORCH_HOME, ORCH_USER } from "../../cli/lib/project-provision.ts";
+import { Journal } from "../../host/src/container-api/journal.ts";
+import { hostSocketPath, serveApi } from "../../host/src/container-api/server.ts";
+import { parseConfig, type ForgeConfig } from "../../host/src/services/config/config.ts";
+import { createContext } from "../../shared/src/system/context.ts";
+import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
+import { ORCH_HOME, ORCH_USER } from "../../host/src/services/project/provision.ts";
 import { FORGE, SENTINEL, copyImage, incus, must, raw, run, teardownProject, type Run } from "./lib.ts";
 
 export const REPO = "web";

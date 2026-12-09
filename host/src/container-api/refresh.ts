@@ -5,12 +5,12 @@
 // rien d'autre. Le contrôle le demande à chaque tour : c'est l'hôte qui décide.
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
-import { learnBase } from "../repo-base.ts";
-import { hostPath } from "../host-paths.ts";
-import { fetchMirrorLfs, refreshMirror } from "../mirror.ts";
-import { repoOriginMirror } from "../project.ts";
-import type { ProjectConfig } from "../project-config.ts";
+import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
+import { learnBase } from "../services/git/repo-base.ts";
+import { hostPath } from "../services/config/host-paths.ts";
+import { fetchMirrorLfs, refreshMirror } from "../services/git/mirror.ts";
+import { repoOriginMirror } from "../services/project/project.ts";
+import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
 
 export const REFRESH_MS = 300_000;
 // The time limits of a refresh: the fetch, then the LFS fetch (each of its two

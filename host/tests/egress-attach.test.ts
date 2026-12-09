@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { ensureRunning } from "../cli/lib/session.ts";
-import { startSession } from "../cli/lib/hc-session.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { ensureRunning } from "../src/services/incus/session.ts";
+import { startSession } from "../src/services/sessions/hc-session.ts";
 
 // The proxy plan comes from the user's config: never the real one.
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "forge-egress-attach-xdg-"));

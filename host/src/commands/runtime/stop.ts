@@ -1,11 +1,11 @@
 // forge stop [<owner/repo>] [--force]
 // Pré-vol WIP (arbre sale / commits non poussés) sauf --force.
-import type { Context } from "../context.ts";
-import { mustSucceed } from "../context.ts";
-import { validateRepo } from "../validate.ts";
-import { isRunning, requireContainerForRepo } from "../containers.ts";
-import { stopInstance } from "../incus.ts";
-import { checkAllWorktrees } from "../wip.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { mustSucceed } from "../../../../shared/src/system/context.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { isRunning, requireContainerForRepo } from "../../services/incus/containers.ts";
+import { stopInstance } from "../../services/incus/incus.ts";
+import { checkAllWorktrees } from "../../services/incus/wip.ts";
 import { resolveRepo } from "./resolve.ts";
 
 const USAGE = "Usage: forge stop <owner/repo> [--force]";

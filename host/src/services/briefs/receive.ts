@@ -6,11 +6,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ForgeError } from "./context.ts";
-import { isSetFolder, isSetName, readPilotMarks, readStoreFile, writePilotMarks } from "./briefs.ts";
-import { listSet, unpackArchive, writeArchive, type SentFile, type SetDiff } from "./briefs-archive.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { isSetFolder, isSetName, readPilotMarks, readStoreFile, writePilotMarks } from "./store.ts";
+import { listSet, unpackArchive, writeArchive, type SentFile, type SetDiff } from "../../../../shared/src/workstation-api/briefs-archive.ts";
 import { createHash } from "node:crypto";
-import { recordChange } from "./briefs-changes.ts";
+import { recordChange } from "./changes.ts";
 
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un
 // ticket (briefs-changes.ts), null sans.

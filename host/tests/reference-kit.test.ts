@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { installReferenceKit, KIT_MANIFEST, referenceDir, referenceKit } from "../cli/lib/reference-kit.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { installReferenceKit, KIT_MANIFEST, referenceDir, referenceKit } from "../src/services/project/reference-kit.ts";
 
 const realRoot = process.env.FORGE_REPO_DIR;
 afterEach(() => {
@@ -22,7 +22,7 @@ const FILES: Record<string, string> = {
 
 function kitRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "forge-kit-"));
-  const dir = join(root, "teams", "reference");
+  const dir = join(root, "containers", "common");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "roles.json"),
     JSON.stringify({ dev: { skills: ["tdd", "diagnose"], agents: ["scout"], memory: true } }));
@@ -88,7 +88,7 @@ test("a container without a kit (the control) gets nothing", async () => {
 test("a kit file missing from the repository stops before any push", async () => {
   const root = kitRoot();
   try {
-    rmSync(join(root, "teams", "reference", "skills", "diagnose", "SKILL.md"));
+    rmSync(join(root, "containers", "common", "skills", "diagnose", "SKILL.md"));
     const c = fakeContext();
     await assert.rejects(() => installReferenceKit(c, DEV),
       (e: unknown) => e instanceof ForgeError && e.message.includes("teams/reference/skills/diagnose/SKILL.md"));

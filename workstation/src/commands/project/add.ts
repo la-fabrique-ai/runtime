@@ -15,13 +15,13 @@
 //
 // claude : un token de `claude setup-token`, demandé comme à forge install, qui
 // remplace celui de l'hôte ; converge le recopie dans chaque container.
-import type { Context } from "../context.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { hostLine } from "../laptop/host-line.ts";
-import { localCodexAuthPath, localOpencodeAuthPath, storeClaudeToken, storeCodexAuth, storeOpencodeAuth } from "../laptop/host-steps.ts";
-import { agentLabel } from "../agent.ts";
-import { selectHost, type LaptopHost } from "../laptop/state.ts";
-import { cmdTeamLaptop } from "./team-laptop/index.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
+import { hostLine } from "../../services/host/host-line.ts";
+import { localCodexAuthPath, localOpencodeAuthPath, storeClaudeToken, storeCodexAuth, storeOpencodeAuth } from "../../services/install/host-steps.ts";
+import { agentLabel } from "../../../../shared/src/config/agent.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { cmdTeamLaptop } from "../team/index.ts";
 
 export type AddOptions = {
   host?: string;

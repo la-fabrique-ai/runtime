@@ -6,9 +6,9 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { strictModeSupported } from "../../cli/lib/host.ts";
-import { proxyInstance } from "../../cli/lib/objects.ts";
-import { configPath } from "../../cli/lib/paths.ts";
+import { strictModeSupported } from "../../host/src/services/incus/host-contract.ts";
+import { proxyInstance } from "../../host/src/services/incus/objects.ts";
+import { configPath } from "../../host/src/services/config/paths.ts";
 
 export const ENABLED = process.env.FORGE_INTEGRATION === "1";
 // Instances are deleted only when both their name prefix and their sentinel
@@ -17,7 +17,7 @@ export const ENABLED = process.env.FORGE_INTEGRATION === "1";
 export const PREFIX = "agent-forge-selftest-";
 export const SENTINEL = "forge-selftest/throwaway";
 export const SENTINEL_PEER = "forge-selftest/peer";
-export const FORGE = resolve("cli/forge-host");
+export const FORGE = resolve("host/forge-host");
 export const REPO_ROOT = resolve(".");
 
 export type Run = { status: number | null; stdout: string; stderr: string };

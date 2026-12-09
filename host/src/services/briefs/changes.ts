@@ -8,15 +8,15 @@
 // dossier de changement.
 import { existsSync, mkdirSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readLinks, ticketsOf, writeAtomic, writeLinks } from "./orchestrator/links.ts";
-import { readStoreFile } from "./briefs.ts";
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
-import { noticeReceipt } from "./pilot-notice.ts";
-import type { PilotDelivery } from "./pilot-diagnostics.ts";
-import { tellPilot } from "./pilot.ts";
-import { readable } from "./briefs-host.ts";
-import { humanClient } from "./rpc/control.ts";
+import { readLinks, ticketsOf, writeAtomic, writeLinks } from "../../../../shared/src/ticket/brief-links.ts";
+import { readStoreFile } from "./store.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { noticeReceipt } from "../sessions/pilot-notice.ts";
+import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { tellPilot } from "../sessions/pilot.ts";
+import { readable } from "./write.ts";
+import { humanClient } from "../../workstation-api/control.ts";
 
 export type ChangeRecord = { change: number; tickets: { ticket: string; paths: string[] }[] };
 // `added` : un fichier lié qui avait quitté le jeu, remis par ce dépôt.

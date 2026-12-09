@@ -1,7 +1,7 @@
 // Ce que le ticket attend de l'humain, et depuis quand (#240) : la règle de
 // docs/reading.md (« What "waits for the human" means »), lue par la liste du
 // canal et par le ticket entier de l'hôte.
-import { isIsoDate, type Comment, type Preparation, type Request, type Revision } from "../tickets/model.ts";
+import { isIsoDate, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
 import { preparationAwaits, questionsOf, type PreparationAwaits } from "./preparation.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 

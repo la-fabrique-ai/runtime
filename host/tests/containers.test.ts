@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { ForgeError } from "../cli/lib/context.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
 import {
   listForgeContainers, forgeRepos, containerForRepo, requireContainerForRepo,
   checkNameCollision, isRunning, buildStatus, latestImageCommit, provisioningMarker,
-} from "../cli/lib/containers.ts";
+} from "../src/services/incus/containers.ts";
 
 const LIST = JSON.stringify([
   { name: "agent-alice-project", status: "Running" },

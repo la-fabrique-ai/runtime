@@ -4,9 +4,9 @@
 //
 // This file holds the switch over the sub-commands and the option checks shared by several of them;
 // each sub-command is in its own file.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
 import { upCommand } from "./up.ts";
 import { assign } from "./assign.ts";
 import { release } from "./release.ts";

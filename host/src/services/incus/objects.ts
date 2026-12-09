@@ -2,9 +2,9 @@
 // like given forge's config and the caller's UID/GID (spec "forge setup →
 // Objects"). converge.ts compares them with what Incus holds; nothing here
 // talks to Incus.
-import type { ForgeConfig } from "./config.ts";
+import type { ForgeConfig } from "../config/config.ts";
 import { DEFAULT_PROJECT, forgeProject } from "./incus.ts";
-import { REJECTED_RANGES, dhcpRanges, type ProxyPlan } from "./ipv4.ts";
+import { REJECTED_RANGES, dhcpRanges, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 
 // Shared with sub-project 1: the host firewall matches the bridge by name.
 export const BRIDGE = "forgebr0";

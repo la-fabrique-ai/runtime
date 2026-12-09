@@ -7,10 +7,10 @@ import { dirname, join } from "node:path";
 import {
   addInclude, forgeSshConfigDefines, hostDefinedElsewhere, includeState, overriddenSettings,
   removeOldForgeSshConfig, renderForgeSshConfig, sshOption, writeForgeSshConfig,
-} from "../cli/lib/laptop/ssh-config.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import type { LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext } from "./lib/fake-context.ts";
+} from "../src/services/install/ssh-config.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import type { LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
 
 const lima: LaptopHost = {
   name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge",

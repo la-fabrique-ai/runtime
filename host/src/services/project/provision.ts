@@ -3,35 +3,35 @@
 // exécuteurs, qui ont un clone de chaque dépôt (/workspace/<nom>). Les fichiers
 // que forge pose dans chacun sont ceux d'agent-files.ts. Le contrôle a aussi
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
-import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "./orchestrator/reserved-channel.ts";
+import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/container-api/reserved-channel.ts";
 import { createHash } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import type { Context } from "./context.ts";
-import { ForgeError, mustSucceed } from "./context.ts";
-import { hostPath, realPath, within } from "./host-paths.ts";
-import { briefsDir } from "./briefs.ts";
-import type { ForgeConfig } from "./config.ts";
-import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "./containers.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { hostPath, realPath, within } from "../config/host-paths.ts";
+import { briefsDir } from "../briefs/store.ts";
+import type { ForgeConfig } from "../config/config.ts";
+import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "../incus/containers.ts";
 import {
   AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
-} from "./incus.ts";
-import { lfsMirrorConfig } from "./mirror.ts";
+} from "../incus/incus.ts";
+import { lfsMirrorConfig } from "../git/mirror.ts";
 import {
   hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, pushFile, refreshClaude,
   requireHostLfs, requireRuntime, requireSomeAgentCredential,
-} from "./commands/provision.ts";
-import { egressNames, PROFILE } from "./objects.ts";
-import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "./paths.ts";
+} from "./provision-parts.ts";
+import { egressNames, PROFILE } from "../incus/objects.ts";
+import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "../config/paths.ts";
 import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
-import { readStudioCredential } from "./orchestrator/studio-http.ts";
-import type { StudioSettings } from "./tickets/studio-source.ts";
-import type { OrchestratorState } from "./protocol/results.ts";
-import { cloneDir, type ProjectConfig } from "./project-config.ts";
-import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "./strict.ts";
+import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
+import type { StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
+import type { OrchestratorState } from "../../../../shared/src/workstation-api/results.ts";
+import { cloneDir, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
-import { AIUSER_SOCKET, CONTAINER_SOCKET, ORCH_SOCKET } from "./api/access.ts";
-import { ensureRunning } from "./session.ts";
+import { AIUSER_SOCKET, CONTAINER_SOCKET, ORCH_SOCKET } from "../../container-api/access.ts";
+import { ensureRunning } from "../incus/session.ts";
 import { installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
 
 const MODE = "supervised";
@@ -66,11 +66,11 @@ const NO_ORCH = "the image has no forge-orch user: run forge image build";
 // container/CLAUDE.md) sont les mêmes pour le contrôle, qui les lit pour
 // comprendre ce que font les exécuteurs.
 export const executorKit = (): ReferenceKit => referenceKit("executor");
-const executorPrompt = (): string => join(referenceDir(), "prompts", "executor.md");
+const executorPrompt = (): string => join(repoRoot(), "containers", "executor", "executor-prompt.md");
 // Le contrôle : le Pilote et les sessions de question (le rôle `control`,
 // teams/reference/prompts/control.md).
 export const controlKit = (): ReferenceKit => referenceKit("control");
-const controlPrompt = (): string => join(referenceDir(), "prompts", "control.md");
+const controlPrompt = (): string => join(repoRoot(), "containers", "control", "pilot-prompt.md");
 
 function requireProject(cfg: ForgeConfig): ProjectConfig {
   if (cfg.project === null) throw new ForgeError("no project in the configuration");
@@ -262,7 +262,7 @@ async function pushAgentState(ctx: Context, name: string, opts: { converge?: boo
   await pushClaudeToken(ctx, name);
   if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
-  await pushFile(ctx, "push onboarding state", join(repoRoot(), "container", "claude.json"),
+  await pushFile(ctx, "push onboarding state", join(repoRoot(), "containers", "common", "claude.json"),
     name, CLAUDE_JSON, 1001, "600");
 }
 
@@ -632,9 +632,18 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
 // (il n'importe que node:* et ce qui est copié : tests/import-rule.test.ts le lit ici). Plan des
 // sous-projets, décision 11.
 export const ORCH_DIR = "/opt/forge";
-export const CONTROL_SOURCES: readonly string[] = ["cli/orchestrator.ts", "cli/lib/orchestrator/", "cli/lib/tickets/"];
+export const CONTROL_SOURCES: readonly string[] = [
+  "containers/control/src/human-client.ts",
+  "containers/control/src/orchestrator.ts",
+  "containers/control/src/orchestrator/",
+  "containers/control/src/studio/",
+  "containers/control/src/tickets/",
+  "shared/src/studio-http.ts",
+  "shared/src/container-api/",
+  "shared/src/ticket/",
+];
 // Ce que l'hôte lance, en forge-orch dans le contrôle, pour le canal réservé (rpc/control.ts).
-export const HUMAN_CLIENT = `${ORCH_DIR}/cli/lib/orchestrator/human-client.ts`;
+export const HUMAN_CLIENT = `${ORCH_DIR}/containers/control/src/human-client.ts`;
 export const ORCH_UNIT = "/etc/systemd/system/forge-orchestrator.service";
 export const ORCH_SERVICE = "forge-orchestrator";
 // Le canal local de l'orchestrateur (plan 2c), dans le dossier d'exécution que
@@ -729,7 +738,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     // vers la socket, qui seule est ouverte à son groupe).
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
-    `ExecStart=/usr/bin/node ${ORCH_DIR}/cli/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : ""} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
+    `ExecStart=/usr/bin/node ${ORCH_DIR}/containers/control/src/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : ""} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
       ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
     "Restart=always",
     "RestartSec=5",

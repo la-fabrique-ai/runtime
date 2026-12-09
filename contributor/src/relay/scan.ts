@@ -12,8 +12,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../shared/src/system/context.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
 import { RelayError } from "./config.ts";
 import { gitIn } from "./replay.ts";
 

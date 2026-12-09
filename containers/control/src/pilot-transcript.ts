@@ -2,7 +2,7 @@
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { PilotAction, PilotMessage } from "./pilot-conversation.ts";
+import type { PilotAction, PilotMessage } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 
 const JOURNAL_BYTES = 1024 * 1024;
 const IDENTITY_BYTES = 64 * 1024; // per lookup, shared by /proc and all candidate session indices

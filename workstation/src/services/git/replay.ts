@@ -7,8 +7,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { shippedRef, shortRef, type TaskPlan } from "./ship-plan.ts";
 
 // No hook runs in or around the temporary worktree: its tree is the agent's.

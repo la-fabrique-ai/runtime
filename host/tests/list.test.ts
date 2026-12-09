@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { assertNoHostGitIn } from "./lib/host-git.ts";
-import { cmdList } from "../cli/lib/commands/list.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { assertNoHostGitIn } from "../../tests/lib/host-git.ts";
+import { cmdList } from "../src/commands/runtime/list.ts";
 
 const LIST = JSON.stringify([
   { name: "agent-alice-project", status: "Running" },

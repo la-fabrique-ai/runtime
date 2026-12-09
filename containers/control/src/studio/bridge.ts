@@ -1,15 +1,15 @@
-import { createStudioPublish } from "./studio-publish.ts";
-import { exportToStudio } from "./studio-export.ts";
-import { createBriefSync } from "./studio-briefs.ts";
-import { briefChanged } from "./channel.ts";
+import { createStudioPublish } from "./publish.ts";
+import { exportToStudio } from "./export.ts";
+import { createBriefSync } from "./briefs.ts";
+import { briefChanged } from "../orchestrator/channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
-import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../tickets/studio-source.ts";
+import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 import { StudioBaseError, type MarkdownBase, type StudioPlanning } from "../tickets/markdown-base.ts";
-import { isGitRef, isRank, isSprint, isTitle, type Ticket } from "../tickets/model.ts";
-import type { HostApi } from "./host.ts";
+import { isGitRef, isRank, isSprint, isTitle, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { HostApi } from "../orchestrator/host-client.ts";
 
-import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "./studio-http.ts";
+import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
 
 const POLL_MS = 20_000;
 const MAX_PROBLEMS = 64;

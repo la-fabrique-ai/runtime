@@ -2,10 +2,10 @@
 // offers the tickets it applies to, read from the host. At a terminal, one
 // ticket is a yes or no, several are a menu; without one (a script), nothing is
 // asked: the usage, with those tickets listed.
-import { ForgeError, type Context } from "../context.ts";
-import { printableText } from "../printable.ts";
-import { readTickets, Unreachable } from "./reading.ts";
-import type { LaptopHost } from "./state.ts";
+import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { readTickets, Unreachable } from "../services/host/reading.ts";
+import type { LaptopHost } from "../services/host/state.ts";
 
 export type PickOptions = { statuses: string[]; verb: string; usage: string };
 

@@ -9,16 +9,16 @@
 // d'agent de l'avis. Il arrive sur stdin, jamais dans un argv de l'hôte (visible
 // de `ps`), passe par la liste de caractères du résumé de l'API et est tronqué ;
 // le reste de la ligne est forge (un numéro, une taille).
-import { ForgeError } from "../context.ts";
-import type { Context } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { Journal, journalPath } from "../api/journal.ts";
-import { SUMMARY_ALLOWED } from "../api/protocol.ts";
-import { isLive, sessionState, typeNotice } from "../hc-session.ts";
-import { configPath } from "../paths.ts";
-import { tellPilot } from "../pilot.ts";
-import { CONTROL, projectMemberNamed } from "../project.ts";
-import { validateContainerName } from "../validate.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { Journal, journalPath } from "../../container-api/journal.ts";
+import { SUMMARY_ALLOWED } from "../../container-api/limits.ts";
+import { isLive, sessionState, typeNotice } from "../../services/sessions/hc-session.ts";
+import { configPath } from "../../services/config/paths.ts";
+import { tellPilot } from "../../services/sessions/pilot.ts";
+import { CONTROL, projectMemberNamed } from "../../services/project/project.ts";
+import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
 
 const USAGE = "Usage: forge notify <container> memory-kill --pid <n> --rss-kib <n>   (the process name on stdin)";
 export const NAME_MAX = 32; // des caractères (points de code)

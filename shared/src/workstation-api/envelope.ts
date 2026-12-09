@@ -2,7 +2,7 @@
 // une requête en JSON sur l'entrée de `forge rpc`, une ligne de réponse. Ce dossier
 // n'importe que `node:*` et zod : il pourra devenir un paquet à lui seul.
 import { z } from "zod";
-import { ForgeError } from "../context.ts";
+import { ForgeError } from "../system/context.ts";
 
 export const PROTOCOL = 1;
 // Le plafond d'une requête, celui de human-client.ts.

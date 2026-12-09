@@ -3,7 +3,7 @@
 // trop grande est dite comme telle.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnExec } from "../cli/lib/tickets/spawn.ts";
+import { spawnExec } from "../src/tickets/spawn.ts";
 
 test("an adapter that leaves a child holding stdout gives the hand back at the timeout, the child killed with it", async () => {
   const start = Date.now();

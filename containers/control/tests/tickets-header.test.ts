@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatDocument, parseDocument } from "../cli/lib/tickets/header.ts";
+import { formatDocument, parseDocument } from "../src/tickets/header.ts";
 
 test("aller-retour avec un corps qui ressemble à un en-tête", () => {
   const fields = { id: "T-1", status: "open" };

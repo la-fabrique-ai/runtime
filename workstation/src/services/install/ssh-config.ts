@@ -5,9 +5,9 @@ import {
   chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { forgeHome, sshDir } from "./paths.ts";
-import { forgeKeyPath, knownHostsPath, loadHosts, type LaptopHost } from "./state.ts";
+import { forgeKeyPath, knownHostsPath, loadHosts, type LaptopHost } from "../host/state.ts";
 
 const HEADER = "# Managed by forge install: edits are overwritten.";
 const FILE = "agent-forge.config";

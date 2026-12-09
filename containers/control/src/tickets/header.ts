@@ -1,4 +1,4 @@
-import { ConnectorError } from "./model.ts";
+import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
 
 const KEY = /^[a-z][a-z-]*$/;
 const LINE = /^([a-z][a-z-]*): ([^\n]*)$|^([a-z][a-z-]*):$/;

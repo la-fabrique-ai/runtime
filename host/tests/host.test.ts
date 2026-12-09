@@ -1,13 +1,13 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import type { NetworkInterfaceInfo } from "node:os";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { fakeProc } from "./lib/fake-host.ts";
 import {
   checkHost, checkIpForward, checkStoragePool, exposedHostAddresses, readProc, requireStrictIncus,
   runsOnBareMetalOutsideAnsible, strictGateOverridden, strictModeSupported,
-} from "../cli/lib/host.ts";
+} from "../src/services/incus/host-contract.ts";
 
 const USER = 1000;
 const ctx = (fake = new FakeIncus()) => fakeContext({ incus: fake });

@@ -9,11 +9,11 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { localUrl, packageManager, webRun } from "../laptop/preview.ts";
-import { laptopDataDir, repoRoot } from "../laptop/paths.ts";
-import { isTicketId } from "../tickets/model.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
+import { localUrl, packageManager, webRun } from "../../services/git/preview.ts";
+import { laptopDataDir, repoRoot } from "../../services/install/paths.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { cmdFetch } from "./fetch.ts";
 
 /** Where a ticket's preview worktree lives, beside forge's other data: one per clone and ticket. */
@@ -132,7 +132,7 @@ function serve(ctx: Context, dir: string, argv: string[]): Promise<number> {
       if (url === null) return;
       shown = true;
       ctx.err(`Showing ${url} in the console's browser.`);
-      const browse = spawn(join(repoRoot(), "herdr", "console", "browse.sh"), [url], { stdio: ["ignore", "ignore", "inherit"] });
+      const browse = spawn(join(repoRoot(), "workstation", "console", "browse.sh"), [url], { stdio: ["ignore", "ignore", "inherit"] });
       browse.on("error", () => ctx.err(`Could not reach the console's browser: open ${url} yourself.`));
     };
     child.stdout.on("data", (c: Buffer) => watch(c, process.stdout));

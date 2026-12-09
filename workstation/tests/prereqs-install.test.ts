@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { installMissing, printPrerequisites } from "../cli/lib/laptop/prereqs-install.ts";
-import { allPrerequisites } from "../cli/lib/laptop/prereqs.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { installMissing, printPrerequisites } from "../src/services/install/prereqs-install.ts";
+import { allPrerequisites } from "../src/services/install/prereqs.ts";
 
 const PRESENT: ExecRule[] = [
   { match: "limactl --version", stdout: "limactl version 2.1.2\n" },

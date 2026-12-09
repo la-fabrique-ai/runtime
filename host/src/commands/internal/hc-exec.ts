@@ -11,15 +11,15 @@
 // /run/user/<uid> yet, would get its core somewhere forge's own hc never
 // looks: both are refused (hc's client retries), and the line runs with the
 // same variables as forge's hcArgv.
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { provisioningMarker } from "../containers.ts";
-import { HC_ENV, HC_RUNTIME_DIR } from "../hc-session.ts";
-import { incus } from "../incus.ts";
-import { configPath } from "../paths.ts";
-import { projectMemberNamed } from "../project.ts";
-import { validateContainerName } from "../validate.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { provisioningMarker } from "../../services/incus/containers.ts";
+import { HC_ENV, HC_RUNTIME_DIR } from "../../services/sessions/hc-session.ts";
+import { incus } from "../../services/incus/incus.ts";
+import { configPath } from "../../services/config/paths.ts";
+import { projectMemberNamed } from "../../services/project/project.ts";
+import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
 
 export async function cmdHcExec(ctx: Context, container: string | undefined, line: string | undefined): Promise<number> {
   validateContainerName(container ?? "");

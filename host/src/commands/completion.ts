@@ -2,9 +2,9 @@
 // l'alimente — et qui sert aussi de source aux menus interactifs.
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { forgeRepos } from "../containers.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { forgeRepos } from "../services/incus/containers.ts";
 
 const USAGE = "Usage: forge completion bash|repos";
 

@@ -8,7 +8,7 @@
 // `exit` sans attendre la fin des flux. Un petit-enfant resté bloqué (un `curl`
 // qui garde stdout ouvert) ne retient donc jamais le tour.
 import { spawn } from "node:child_process";
-import type { ExecContext } from "./protocol.ts";
+import type { ExecContext } from "./adapter-protocol.ts";
 
 // Ce qu'un adaptateur peut écrire au plus sur chaque flux : au-delà, il est tué.
 const OUTPUT_MAX = 16 * 1024 * 1024;

@@ -10,8 +10,8 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LFS_FILTERS_INSTALL, LFS_FILTERS_READ, LFS_HOOKS_INSTALL, LFS_HOOKS_READ } from "../../cli/lib/commands/provision.ts";
-import { lfsMirrorConfig } from "../../cli/lib/mirror.ts";
+import { LFS_FILTERS_INSTALL, LFS_FILTERS_READ, LFS_HOOKS_INSTALL, LFS_HOOKS_READ } from "../../src/services/project/provision-parts.ts";
+import { lfsMirrorConfig } from "../../src/services/git/mirror.ts";
 
 const present = spawnSync("git", ["lfs", "version"], { stdio: "ignore" }).status === 0;
 const skip = !present && process.env.CI !== "true";

@@ -3,7 +3,7 @@
 # Lancer : bash tests/test-claude-onboarding-state.sh
 set -e
 
-FILE="$(cd "$(dirname "$0")/.." && pwd)/container/claude.json"
+FILE="$(cd "$(dirname "$0")/.." && pwd)/claude.json"
 PASS=0
 FAIL=0
 

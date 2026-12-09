@@ -1,7 +1,7 @@
 // forge team repositories (hôte) : appelé par forge sync et forge fetch, une ligne JSON.
-import type { Context } from "../../context.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { repoBase } from "../../repo-base.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { repoBase } from "../../services/git/repo-base.ts";
 
 // `forge team repositories` : les dépôts du projet, et lesquels ont une clé de
 // déploiement (jamais son chemin) ; lu par forge sync.

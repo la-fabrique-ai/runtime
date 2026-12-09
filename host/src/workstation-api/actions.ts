@@ -2,7 +2,7 @@
 // le menu d'un client, calculée de ce que l'hôte lit déjà. Le canal revérifie chaque
 // geste ; chaque règle suit les phases qu'il passe à `prepared(...)` pour ce verbe
 // (cli/lib/orchestrator/channel.ts).
-import type { VerbName } from "../protocol/verbs.ts";
+import type { VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 
 export type Action = { verb: VerbName; params: Record<string, unknown> };
 

@@ -4,14 +4,14 @@
 // l'hôte qui lit les containers (plan des sous-projets, écart 7).
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
 
 const USAGE = "Usage: forge completion bash|repos";
 
 // Chemin absolu du shim `cli/forge`. import.meta.url designe forge.ts ;
 // le shim est son voisin, et c'est lui l'executable.
-export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "forge");
+export const FORGE_BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "cli", "forge");
 
 // La fonction emise appelle forge par CHEMIN ABSOLU, jamais par son nom. Un
 // `eval "$(forge completion bash)"` place dans un .bashrc avant la ligne qui

@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdRemove } from "../cli/lib/commands/remove.ts";
-import { viaCommand } from "../cli/lib/laptop/machines.ts";
-import { forgeSshConfigPath, renderForgeSshConfig, writeForgeSshConfig } from "../cli/lib/laptop/ssh-config.ts";
-import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
+import { cmdRemove } from "../src/commands/machine/remove.ts";
+import { viaCommand } from "../src/services/herdr/machines.ts";
+import { forgeSshConfigPath, renderForgeSshConfig, writeForgeSshConfig } from "../src/services/install/ssh-config.ts";
+import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { rpcAnswers, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};

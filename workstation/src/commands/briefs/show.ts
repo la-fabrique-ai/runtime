@@ -1,10 +1,10 @@
 // forge briefs show <set>[/<path>]: a set's files, or one text file, read by the protocol.
-import type { Context } from "../../context.ts";
-import { printable, printableText } from "../../printable.ts";
-import { onProtocol } from "../../laptop/answered.ts";
-import { readBrief, Unreachable } from "../../laptop/reading.ts";
-import { selectHost } from "../../laptop/state.ts";
-import type { BriefsOptions } from "../../laptop/briefs-local.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { onProtocol } from "../../services/host/answered.ts";
+import { readBrief, Unreachable } from "../../services/host/reading.ts";
+import { selectHost } from "../../services/host/state.ts";
+import type { BriefsOptions } from "../../services/briefs/local.ts";
 
 // `forge briefs show <set>[/<path>]`: a set's files with their size, or one text
 // file; a file that is not text is named with its size, its bytes never shown.

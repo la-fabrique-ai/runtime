@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { readPilotTranscript } from "../cli/lib/pilot-transcript.ts";
+import { readPilotTranscript } from "../src/pilot-transcript.ts";
 
 const STARTED = (1_000_000 + 50) * 1000;
 

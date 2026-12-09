@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { cmdEgress } from "../cli/lib/commands/egress.ts";
-import { parseSquidLine } from "../cli/lib/commands/egress-log.ts";
-import { ENV_KEYS, currentPlan, proxyEnv } from "../cli/lib/strict.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { cmdEgress } from "../src/commands/runtime/egress.ts";
+import { parseSquidLine } from "../src/commands/runtime/egress-log.ts";
+import { ENV_KEYS, currentPlan, proxyEnv } from "../src/services/egress/strict.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "forge-egress-"));
 process.env.XDG_CONFIG_HOME = dir;

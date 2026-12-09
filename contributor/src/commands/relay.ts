@@ -2,10 +2,10 @@
 // relay. Each subcommand is one request; what comes back is text the agent's
 // side did not write, so it passes through printable before it is shown.
 import { readFileSync } from "node:fs";
-import { ForgeError, type Context } from "../context.ts";
+import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
 import { loadRelayClientConfig, publishBranch, relayCall } from "../relay/client.ts";
 import type { Thread, ThreadItem } from "../relay/github.ts";
-import { printable, printableText } from "../printable.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 
 export type RelayOptions = {
   title?: string;

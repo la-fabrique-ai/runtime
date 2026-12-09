@@ -1,7 +1,7 @@
 // La règle de l'orchestrateur : quelle sous-tâche lancer, sur quelle base.
 // Fonctions pures, sans entrée-sortie.
-import { live, stackOf, type Subtask, type Ticket } from "../tickets/model.ts";
-import type { StackBranch } from "./missions.ts";
+import { live, stackOf, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { StackBranch } from "../../../../shared/src/container-api/missions.ts";
 
 export class RuleError extends Error {}
 

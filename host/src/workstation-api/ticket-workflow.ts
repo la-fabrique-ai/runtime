@@ -3,15 +3,15 @@
 // miroirs, sans atteindre l'origine (décision 94) ; quand la réponse dit `wake`, la
 // session du Pilote lancée si elle est morte (ses clones d'abord), puis la ligne fixe
 // qui le réveille, le ticket seul (décision 90).
-import type { Context } from "../context.ts";
-import { sessionState, typeNotice, type SessionState } from "../hc-session.ts";
-import { ensurePilot } from "../pilot.ts";
-import { printableText } from "../printable.ts";
-import { CONTROL } from "../project.ts";
-import type { ProjectConfig } from "../project-config.ts";
-import { RpcError, type Warning } from "../protocol/envelope.ts";
-import type { Result } from "../protocol/verbs.ts";
-import { isTicketId } from "../tickets/model.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { sessionState, typeNotice, type SessionState } from "../services/sessions/hc-session.ts";
+import { ensurePilot } from "../services/sessions/pilot.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { CONTROL } from "../services/project/project.ts";
+import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import { RpcError, type Warning } from "../../../shared/src/workstation-api/envelope.ts";
+import type { Result } from "../../../shared/src/workstation-api/verbs.ts";
+import { isTicketId } from "../../../shared/src/ticket/model.ts";
 import { humanCall } from "./control.ts";
 import { refreshPilotClones } from "./pilot.ts";
 

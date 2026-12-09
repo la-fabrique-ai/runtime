@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import type { Context } from "../cli/lib/context.ts";
-import { proxyPlan } from "../cli/lib/ipv4.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import type { Context } from "../../shared/src/system/context.ts";
+import { proxyPlan } from "../../shared/src/system/ipv4.ts";
 import {
   PROXY_RECIPE, SQUID_ACCESS_LOG, SQUID_ALLOWLIST, SQUID_CONF, allowlistText, convergeProxy, squidConfig,
-} from "../cli/lib/proxy.ts";
+} from "../src/services/egress/proxy.ts";
 
 const plan = proxyPlan("10.77.0.1/24", 0);
 const conf = squidConfig(plan, { hasEntries: true });

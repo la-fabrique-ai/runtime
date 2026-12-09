@@ -2,15 +2,15 @@
 // lifecycle. This is the choke point of strict egress mode, so every failure
 // stops `forge setup`; a broken proxy only denies, it never opens anything.
 import { createHash } from "node:crypto";
-import type { Context } from "./context.ts";
-import { ForgeError, mustSucceed } from "./context.ts";
-import type { Outcome } from "./converge.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import type { Outcome } from "../incus/converge.ts";
 import {
   configSet, configUnset, deleteInstance, execArgv, forgeProject, incus, listInstances, pullText, pushText,
   startInstance, waitReady,
-} from "./incus.ts";
-import type { ProxyPlan } from "./ipv4.ts";
-import { PROXY_PORT, PROXY_PROFILE, proxyInstance } from "./objects.ts";
+} from "../incus/incus.ts";
+import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
+import { PROXY_PORT, PROXY_PROFILE, proxyInstance } from "../incus/objects.ts";
 
 // Versions the package set and installation steps; bump it to replace every
 // existing proxy instance on the next `forge setup`.

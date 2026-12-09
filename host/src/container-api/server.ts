@@ -5,11 +5,11 @@
 import { type Server, type Socket, createServer } from "node:net";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { ForgeError } from "../context.ts";
-import { apiRuntimeDir } from "../paths.ts";
-import { projectMembers } from "../project.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { apiRuntimeDir } from "../services/config/paths.ts";
+import { projectMembers } from "../services/project/project.ts";
 import { handleMission, type ApiDeps, type ApiReply } from "./missions.ts";
-import { REQUEST_MAX } from "./protocol.ts";
+import { REQUEST_MAX } from "./limits.ts";
 
 // Une socket Unix tient en 107 octets (sun_path de Linux, moins le zéro final).
 const SOCKET_PATH_MAX = 107;

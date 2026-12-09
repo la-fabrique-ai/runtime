@@ -71,7 +71,7 @@
   become_user: "{{ forge_contributor_user }}"
   ansible.builtin.command: >-
     ansible-galaxy collection install
-    -r "{{ forge_contributor_clone_dir }}/ansible/requirements.yml"
+    -r "{{ forge_contributor_clone_dir }}/host/ansible/requirements.yml"
   register: forge_contributor_collections
   changed_when: "'Installing' in forge_contributor_collections.stdout"
 

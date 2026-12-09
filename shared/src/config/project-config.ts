@@ -2,10 +2,10 @@
 // projet, ses exécuteurs, l'endroit des tickets. Validée à la main comme
 // le reste de la config : une faute de frappe arrête forge avec le fichier et la clé.
 import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.ts";
-import { ForgeError } from "./context.ts";
-import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioSettings } from "./tickets/studio-source.ts";
-import { validateRepo } from "./validate.ts";
-import { isGitRef, isTicketId, REPO_NAME } from "./tickets/model.ts";
+import { ForgeError } from "../system/context.ts";
+import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioSettings } from "../ticket/studio-source.ts";
+import { validateRepo } from "../safe-text/validate.ts";
+import { isGitRef, isTicketId, REPO_NAME } from "../ticket/model.ts";
 
 // Le clone d'un dépôt dans un container (le Pilote, un exécuteur) : la machine de dev le nomme aussi.
 export const cloneDir = (repo: string) => `/workspace/${repo}`;

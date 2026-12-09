@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ForgeError } from "../cli/lib/context.ts";
-import { cmdComments } from "../cli/lib/commands/comments.ts";
-import { saveHost } from "../cli/lib/laptop/state.ts";
-import type { ExecRule, FakeContext } from "./lib/fake-context.ts";
-import { createLayout, hybridContext, type Layout } from "./lib/git-layout.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { cmdComments } from "../src/commands/git/comments.ts";
+import { saveHost } from "../src/services/host/state.ts";
+import type { ExecRule, FakeContext } from "../../tests/lib/fake-context.ts";
+import { createLayout, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
 const T = "web";
 const OR = "acme/widgets";

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CONFIG, parseConfig } from "../cli/lib/config.ts";
+import { DEFAULT_CONFIG, parseConfig } from "../src/services/config/config.ts";
 
 const PATH = "/home/u/.config/agent-forge/config.json";
 const parse = (raw: unknown) => parseConfig(PATH, raw);

@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Subtask, Ticket } from "../cli/lib/tickets/model.ts";
-import { activeSubtask, branchOf, candidates, missionBase, qaCandidates, RuleError } from "../cli/lib/orchestrator/rule.ts";
-import { stackOf } from "../cli/lib/tickets/model.ts";
-import { devInstruction, missionFiles, MISSION_FILE_MAX, qaInstruction, rebaseInstruction } from "../cli/lib/orchestrator/instruction.ts";
-import type { Request } from "../cli/lib/tickets/model.ts";
+import type { Subtask, Ticket } from "../../../shared/src/ticket/model.ts";
+import { activeSubtask, branchOf, candidates, missionBase, qaCandidates, RuleError } from "../src/orchestrator/rule.ts";
+import { stackOf } from "../../../shared/src/ticket/model.ts";
+import { devInstruction, missionFiles, MISSION_FILE_MAX, qaInstruction, rebaseInstruction } from "../src/orchestrator/instruction.ts";
+import type { Request } from "../../../shared/src/ticket/model.ts";
 
 const none = { answered: [] as Request[], files: { spec: null, answers: null, split: null } };
 

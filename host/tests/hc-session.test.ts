@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionState, startSession } from "../cli/lib/hc-session.ts";
-import { AGENT_WRITE_SCRIPT } from "../cli/lib/incus.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
+import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +63,7 @@ test("startSession's forge-agent arguments are the ones the launcher reads: the 
     writeFileSync(join(dir, "instruction"), "Fais X");
     const args = run.slice(run.indexOf("forge-agent") + 1)
       .map((a) => (a === INSTRUCTION_PATH ? join(dir, "instruction") : a));
-    const r = spawnSync("bash", [join(import.meta.dirname, "..", "container", "forge-agent"), ...args], {
+    const r = spawnSync("bash", [join(import.meta.dirname, "..", "..", "containers", "common", "forge-agent"), ...args], {
       encoding: "utf8",
       env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, FORGE_TOKEN_FILE: join(dir, "token") },
     });

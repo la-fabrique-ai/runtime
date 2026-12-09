@@ -1,17 +1,17 @@
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
-import { pollStudio, StudioDemand } from "./lib/orchestrator/studio.ts";
-import { asProblem, problemText, type Problem } from "./lib/orchestrator/problems.ts";
+import { pollStudio, StudioDemand } from "./studio/bridge.ts";
+import { asProblem, problemText, type Problem } from "./orchestrator/problems.ts";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openMarkdownBase } from "./lib/tickets/markdown-base.ts";
-import { execAdapter } from "./lib/tickets/protocol.ts";
-import { spawnExec } from "./lib/tickets/spawn.ts";
-import { socketHost } from "./lib/orchestrator/host.ts";
-import { serveChannel } from "./lib/orchestrator/channel.ts";
-import { clearWaits, fileCursor, tick } from "./lib/orchestrator/tick.ts";
+import { openMarkdownBase } from "./tickets/markdown-base.ts";
+import { execAdapter } from "./tickets/adapter-protocol.ts";
+import { spawnExec } from "./tickets/spawn.ts";
+import { socketHost } from "./orchestrator/host-client.ts";
+import { serveChannel } from "./orchestrator/channel.ts";
+import { clearWaits, fileCursor, tick } from "./orchestrator/tick.ts";
 
 export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son

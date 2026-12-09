@@ -3,15 +3,15 @@
 // and `stop` switch the instances on and off, `rebuild` replaces the dev VM
 // with a new one, `rebuild-relay` the relay.
 import { existsSync } from "node:fs";
-import { ForgeError, type Context } from "../context.ts";
-import { repoRoot } from "../laptop/paths.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { repoRoot } from "../../services/install/paths.ts";
 import {
   applyInteractive, applyQuiet, currentPublicIp, destroyInteractive, DEV_INSTANCE, infraFor, loadCloudSettings, RELAY_INSTANCE,
   saveCloudSettings, tofuStatePath,
-} from "../laptop/cloud.ts";
-import { forgetHostKeys } from "../laptop/lima.ts";
-import { remoteExec } from "../laptop/remote.ts";
-import { loadHosts, saveHost, type LaptopHost } from "../laptop/state.ts";
+} from "../../services/install/cloud.ts";
+import { forgetHostKeys } from "../../services/install/lima.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { loadHosts, saveHost, type LaptopHost } from "../../services/host/state.ts";
 import { CLOUD_STEPS, cmdInstall, relayReached } from "./install.ts";
 
 export type CloudOptions = { host?: string; checkout?: string; sleep?: (ms: number) => Promise<void> };

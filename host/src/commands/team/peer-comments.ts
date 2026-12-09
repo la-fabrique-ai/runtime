@@ -1,10 +1,10 @@
 // forge team peer-comments <ticket> (hôte) : les commentaires des membres, sur stdin (forge comments).
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { noticeReceipt } from "../../pilot-notice.ts";
-import { PEER_COMMENT_BATCH } from "../../pilot-diagnostics.ts";
-import { tellPilot } from "../../pilot.ts";
-import { humanClient, requireTicketId } from "../../rpc/control.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { noticeReceipt } from "../../services/sessions/pilot-notice.ts";
+import { PEER_COMMENT_BATCH } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { tellPilot } from "../../services/sessions/pilot.ts";
+import { humanClient, requireTicketId } from "../../workstation-api/control.ts";
 
 // `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
 // stdin, gardés par le canal réservé ; puis, s'il y en a de nouveaux, une ligne

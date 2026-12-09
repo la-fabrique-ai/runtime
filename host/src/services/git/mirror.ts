@@ -7,12 +7,12 @@
 // The mirror is mounted read-only in the container, which clones from it.
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Context, ExecResult } from "./context.ts";
-import { ForgeError } from "./context.ts";
-import { deviceNames, execAsAgentArgv } from "./incus.ts";
-import { forgeHome } from "./paths.ts";
-import { validateRepo } from "./validate.ts";
-import { isGitRef } from "./tickets/model.ts";
+import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { deviceNames, execAsAgentArgv } from "../incus/incus.ts";
+import { forgeHome } from "../config/paths.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 
 export const MIRROR_MOUNT = "/forge/origin.git";
 export const ORIGIN_DEVICE = "origin";

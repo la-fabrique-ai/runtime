@@ -6,10 +6,10 @@
 // ticket (décision 107). Un journal perdu retrouve ses items par le préfixe
 // `<id> · ` de leur titre.
 import { randomUUID } from "node:crypto";
-import { studioText, type StudioOutbox } from "../tickets/studio-outbox.ts";
-import { studioId, studioKey, type StudioSettings, type StudioSource } from "../tickets/studio-source.ts";
-import type { Subtask, SubtaskStatus, Ticket } from "../tickets/model.ts";
-import { object, StudioError } from "./studio-http.ts";
+import { studioText, type StudioOutbox } from "./outbox.ts";
+import { studioId, studioKey, type StudioSettings, type StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
+import type { Subtask, SubtaskStatus, Ticket } from "../../../../shared/src/ticket/model.ts";
+import { object, StudioError } from "../../../../shared/src/studio-http.ts";
 
 const CATEGORIES = ["todo", "in_progress", "done"] as const;
 type Category = (typeof CATEGORIES)[number];

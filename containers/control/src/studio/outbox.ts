@@ -3,8 +3,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
-import type { StudioSource } from "./studio-source.ts";
-import type { Request, Subtask, Ticket, TicketStatus } from "./model.ts";
+import type { StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
+import type { Request, Subtask, Ticket, TicketStatus } from "../../../../shared/src/ticket/model.ts";
 
 export type Publication = {
   seq: number; marker: string; heading: string; text: string; status: TicketStatus | null;

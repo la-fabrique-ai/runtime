@@ -3,10 +3,10 @@
 // paths to key files.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
-import { laptopStateDir } from "./paths.ts";
-import { isSetName } from "../orchestrator/links.ts";
-import { REPO_NAME } from "../project-config.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { laptopStateDir } from "../install/paths.ts";
+import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
+import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 
 export type InstallStep = "vm" | "inventory" | "playbook" | "ssh" | "identity" | "claude" | "setup" | "image" | "relay";
 

@@ -6,12 +6,12 @@
 // celle d'un ticket importé, et la publication des phases le suit ensuite.
 // L'import ne lit pas l'epic tant qu'une création reste incertaine : il
 // prendrait l'item pour une nouvelle tâche.
-import type { StudioSettings } from "../tickets/studio-source.ts";
-import { studioId, studioKey } from "../tickets/studio-source.ts";
-import { studioText } from "../tickets/studio-outbox.ts";
+import type { StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
+import { studioId, studioKey } from "../../../../shared/src/ticket/studio-source.ts";
+import { studioText } from "./outbox.ts";
 import { StudioBaseError, type MarkdownBase, type StudioExport } from "../tickets/markdown-base.ts";
-import type { Ticket, TicketStatus } from "../tickets/model.ts";
-import { object, StudioError, studioRequest } from "./studio-http.ts";
+import type { Ticket, TicketStatus } from "../../../../shared/src/ticket/model.ts";
+import { object, StudioError, studioRequest } from "../../../../shared/src/studio-http.ts";
 
 const MAX_PER_PASS = 20;
 const TITLE_MAX = 200;

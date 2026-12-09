@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { anchorForgeBar } from "../cli/lib/laptop/herdr-bar.ts";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
+import { anchorForgeBar } from "../src/services/herdr/bar.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 
 // Herdr App's files live in a temporary home, never the real one.
 let home: string;

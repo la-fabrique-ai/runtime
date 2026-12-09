@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderInventory, writeInventoryOnce } from "../cli/lib/laptop/inventory.ts";
-import type { LaptopHost } from "../cli/lib/laptop/state.ts";
+import { renderInventory, writeInventoryOnce } from "../src/services/install/inventory.ts";
+import type { LaptopHost } from "../src/services/host/state.ts";
 
 const lima: LaptopHost = {
   name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022, user: "forge",

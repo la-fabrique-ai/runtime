@@ -7,10 +7,10 @@
 // gardée en config.json.before. Aucune réponse ni erreur ne porte le jeton.
 import { chmodSync, existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ForgeError } from "./context.ts";
-import { parseConfig } from "./config.ts";
-import { readStudioCredential } from "./orchestrator/studio-http.ts";
-import { readRaw, replaceConfig } from "./project-write.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { parseConfig } from "../config/config.ts";
+import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
+import { readRaw, replaceConfig } from "./write.ts";
 
 export type StudioWrite =
   | { origin: string; backlog: string; epic: string; repository: string; token: string }

@@ -1,7 +1,7 @@
 // The relay's replay: the agent's commits re-created as the bot's signed
 // commits, on the same trees, with merges kept as merges. `forge ship`'s
 // replay cherry-picks, which cannot keep a merge of origin/main.
-import { mustSucceed, type Context } from "../context.ts";
+import { mustSucceed, type Context } from "../../../shared/src/system/context.ts";
 import { RelayError } from "./config.ts";
 
 // Every git command of the relay runs without hooks: the repository is the

@@ -3,11 +3,11 @@
 // host: a byte pipe, no secret. forge owns the machines whose name starts with
 // `<host alias>-` and whose command is its own transport for that alias; a
 // machine another tool added is never touched.
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { forgeCommand } from "./paths.ts";
-import { shellQuote } from "../shell.ts";
-import type { LaptopHost } from "./state.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { forgeCommand } from "../install/paths.ts";
+import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
+import type { LaptopHost } from "../host/state.ts";
 
 // "forge-local", "agent-web-dev-1" -> "forge-local-web-dev-1"
 export const machineName = (alias: string, container: string): string => `${alias}-${container.replace(/^agent-/, "")}`;

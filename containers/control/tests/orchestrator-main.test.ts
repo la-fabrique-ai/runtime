@@ -5,10 +5,10 @@ import { createServer } from "node:net";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { parseArgs } from "../cli/orchestrator.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { parseArgs } from "../src/orchestrator.ts";
 
-const script = resolve(import.meta.dirname, "..", "cli", "orchestrator.ts");
+const script = resolve(import.meta.dirname, "..", "src", "orchestrator.ts");
 
 test("parseArgs lit toutes les options", () => {
   assert.deepEqual(
@@ -214,7 +214,7 @@ test("a full turn through cli/markdown-adapter.ts plugged in as the adapter", as
   writeFileSync(credential, "token\n", { mode: 0o600 });
   // The adapter, as the host would install it: one executable, no argument.
   const adapter = join(dir, "adapter");
-  const markdown = resolve(import.meta.dirname, "..", "cli", "markdown-adapter.ts");
+  const markdown = resolve(import.meta.dirname, "..", "src", "markdown-adapter.ts");
   writeFileSync(adapter, `#!/bin/sh\n[ "$FORGE_ADAPTER_CREDENTIAL_FILE" = "${credential}" ] || exit 3\nexec "${process.execPath}" "${markdown}" "${base}"\n`, { mode: 0o700 });
 
   let onAssign: () => void = () => {};

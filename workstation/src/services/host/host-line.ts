@@ -1,8 +1,8 @@
 // Une commande de forge team sur l'hôte, lue par un guide de la machine de dev
 // (forge project, forge connect studio).
-import { ForgeError, type Context } from "../context.ts";
-import { VersionMismatch } from "../diagnostic.ts";
-import { printableText } from "../printable.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { VersionMismatch } from "../../ui/diagnostic.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { answered, remoteExec, remoteExecForwarding } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 

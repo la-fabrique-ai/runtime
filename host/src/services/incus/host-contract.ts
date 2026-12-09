@@ -5,10 +5,10 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { NetworkInterfaceInfo } from "node:os";
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { forgeProject, serverInfo, storagePoolExists } from "./incus.ts";
-import { REJECTED_RANGES, addressIn, parseAddress } from "./ipv4.ts";
+import { REJECTED_RANGES, addressIn, parseAddress } from "../../../../shared/src/system/ipv4.ts";
 import { BRIDGE } from "./objects.ts";
 
 export type ProcPaths = { restrictUserns: string; usernsClone: string; ipForward: string };

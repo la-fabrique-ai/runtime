@@ -91,13 +91,13 @@
       - (verify_commit.content | b64decode | trim) == verify_head.stdout
       # Both names lead to the host's program (cli/forge-host), a link to the launcher of the release.
       - verify_forge_link.results | map(attribute='stat.islnk') | list == [true, true]
-      - verify_forge_link.results | map(attribute='stat.lnk_target') | list == ['/opt/agent-forge/current/cli/forge-host'] * 2
+      - verify_forge_link.results | map(attribute='stat.lnk_target') | list == ['/opt/agent-forge/current/host/forge-host'] * 2
       - >-
         verify_forge_link.results | map(attribute='stat.lnk_source')
-        | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/cli/launcher.sh$') | list | length == 2
+        | select('match', '/opt/agent-forge/releases/[0-9a-f]{40}/shared/launcher.sh$') | list | length == 2
       - verify_forge_target.results | map(attribute='stat.exists') | list == [true, true]
       - verify_forge_target.results | map(attribute='stat.executable') | list == [true, true]
-      - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == 'forge-host'
+      - verify_forge_legacy.stat.islnk and verify_forge_legacy.stat.lnk_target == '../host/forge-host'
 
 - name: Run the container smoke test as the forge user
   ansible.builtin.shell:

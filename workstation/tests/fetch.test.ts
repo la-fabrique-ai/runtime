@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdFetch } from "../cli/lib/commands/fetch.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import type { ExecRule, FakeContext } from "./lib/fake-context.ts";
-import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
+import { cmdFetch } from "../src/commands/git/fetch.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import type { ExecRule, FakeContext } from "../../tests/lib/fake-context.ts";
+import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
 // The host answers `forge team for-repo` with the team the layout stands for.
 const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>

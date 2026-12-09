@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRelayConfig, RelayError } from "../cli/lib/relay/config.ts";
-import { ciLog, ciRuns, comment, ensureFork, filterByAuthor, githubClient, openPull, readThread, reply } from "../cli/lib/relay/github.ts";
-import { RELAY_PATHS } from "../cli/lib/relay/paths.ts";
-import { relaySetup } from "../cli/lib/relay/setup.ts";
-import { fakeContext, type FakeContext } from "./lib/fake-context.ts";
+import { parseRelayConfig, RelayError } from "../src/relay/config.ts";
+import { ciLog, ciRuns, comment, ensureFork, filterByAuthor, githubClient, openPull, readThread, reply } from "../src/relay/github.ts";
+import { RELAY_PATHS } from "../src/relay/paths.ts";
+import { relaySetup } from "../src/relay/setup.ts";
+import { fakeContext, type FakeContext } from "../../tests/lib/fake-context.ts";
 
 const cfg = parseRelayConfig({
   upstream: "acme/widgets",

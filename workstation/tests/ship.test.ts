@@ -4,18 +4,18 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ForgeError } from "../cli/lib/context.ts";
-import { cmdFetch, fetchAgents } from "../cli/lib/commands/fetch.ts";
-import { cmdShip } from "../cli/lib/commands/ship.ts";
-import { loadHosts, saveHost } from "../cli/lib/laptop/state.ts";
-import type { ExecRule, FakeContext } from "./lib/fake-context.ts";
-import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { cmdFetch, fetchAgents } from "../src/commands/git/fetch.ts";
+import { cmdShip } from "../src/commands/git/ship.ts";
+import { loadHosts, saveHost } from "../src/services/host/state.ts";
+import type { ExecRule, FakeContext } from "../../tests/lib/fake-context.ts";
+import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
 // The host answers `forge team for-repo` with the team the layout stands for.
 const teamContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {}) =>
   hybridContext({ ...opts, rules: [{ match: "'forge-host' 'team' 'for-repo'", stdout: "web\n" },
     { match: "'forge-host' 'team' 'task-base'", stdout: "" }, ...(opts.rules ?? []), { match: "'forge-host' 'team' 'repositories'", stdout: `${JSON.stringify({ version: 1, repositories: [{ name: "web", repo: "acme/widgets", deployKey: false, base: "main" }] })}\n` }] });
-import { hookScript } from "./lib/hostile-repo.ts";
+import { hookScript } from "../../tests/lib/hostile-repo.ts";
 
 const T = "web";
 // The clone's remote for the team.

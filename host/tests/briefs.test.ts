@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseConfig } from "../cli/lib/config.ts";
-import { briefsDir, isBriefPath, isSetName, readPilotMarks, writePilotMarks } from "../cli/lib/briefs.ts";
-import { hashFile, listSet } from "../cli/lib/briefs-archive.ts";
+import { parseConfig } from "../src/services/config/config.ts";
+import { briefsDir, isBriefPath, isSetName, readPilotMarks, writePilotMarks } from "../src/services/briefs/store.ts";
+import { hashFile, listSet } from "../../shared/src/workstation-api/briefs-archive.ts";
 
 let home: string;
 beforeEach(() => {
@@ -84,7 +84,7 @@ test("briefsDir creates the store 0750 (its group reads it) and refuses one insi
 // Relecture finale de la PR 215 : l'hôte ne suit jamais un lien planté dans le
 // dossier des briefs (le contrôle peut l'écrire).
 test("readStoreFile reads a file of the store; a link, or a link among its folders, is refused", async () => {
-  const { readStoreFile } = await import("../cli/lib/briefs.ts");
+  const { readStoreFile } = await import("../src/services/briefs/store.ts");
   const store = join(home, "store");
   mkdirSync(join(store, "s", "d"), { recursive: true });
   writeFileSync(join(store, "s", "d", "a.md"), "in the store");

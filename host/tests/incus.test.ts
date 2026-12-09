@@ -2,14 +2,14 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import {
   listInstances, instanceStatus, instanceExists, configGet, configSet, imageProperty,
   execAsAgent, startInstance, stopInstance, deleteInstance, forgeProject, waitReady,
   pushText, pullText, configSetMany, configUnset, deviceOverride, deviceSet, deviceRemove,
   restartInstance, execArgv,
-} from "../cli/lib/incus.ts";
+} from "../src/services/incus/incus.ts";
 
 const P = ["incus", "--project", "agent-forge"];
 const LIST_JSON = JSON.stringify([

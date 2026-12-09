@@ -5,10 +5,10 @@
 // montré, une question, la suppression. Les outils et ce checkout restent.
 import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
-import { configPath, forgeHome, herdrAppModsDir, laptopDataDir, laptopStateDir, mirrorsDir, repoRoot, sshDir } from "../laptop/paths.ts";
-import { forgeSshPaths, INCLUDE_LINE, removeInclude } from "../laptop/ssh-config.ts";
-import { loadHosts } from "../laptop/state.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { configPath, forgeHome, herdrAppModsDir, laptopDataDir, laptopStateDir, mirrorsDir, repoRoot, sshDir } from "../../services/install/paths.ts";
+import { forgeSshPaths, INCLUDE_LINE, removeInclude } from "../../services/install/ssh-config.ts";
+import { loadHosts } from "../../services/host/state.ts";
 import { removeHost } from "./remove.ts";
 
 export const DESTROY_USAGE = "Usage: forge destroy [--force]";

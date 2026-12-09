@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actionsOf } from "../cli/lib/rpc/actions.ts";
+import { actionsOf } from "../src/workstation-api/actions.ts";
 
 // Ce qu'un ticket accepte maintenant (le protocole d'un écran, §4), lu sur une
 // lecture minimale : `status` va dans le ticket, le reste à la racine.

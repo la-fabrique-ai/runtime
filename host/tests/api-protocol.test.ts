@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkText, SUMMARY_ALLOWED } from "../cli/lib/api/protocol.ts";
-import { INSTRUCTION_MAX } from "../cli/lib/orchestrator/missions.ts";
+import { checkText, SUMMARY_ALLOWED } from "../src/container-api/limits.ts";
+import { INSTRUCTION_MAX } from "../../shared/src/container-api/missions.ts";
 
 const TOKEN = "tok-123";
 

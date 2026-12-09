@@ -7,8 +7,8 @@
 // maintainer found them on Herdr App 0.1.16.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "../context.ts";
-import { herdrAppDir } from "./paths.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { herdrAppDir } from "../install/paths.ts";
 
 const MOD = "forge";
 const LAYOUT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

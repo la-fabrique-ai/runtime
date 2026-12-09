@@ -7,8 +7,8 @@
 // an external adapter at a test space.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Connector } from "../../cli/lib/tickets/connector.ts";
-import { ConnectorError, type Ticket } from "../../cli/lib/tickets/model.ts";
+import type { Connector } from "../../src/tickets/connector.ts";
+import { ConnectorError, type Ticket } from "../../../../shared/src/ticket/model.ts";
 
 // A text read back to the byte, final newline included, with a line that a
 // header-based store could mistake for a field.

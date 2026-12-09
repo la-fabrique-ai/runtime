@@ -15,9 +15,9 @@ forge_relay_client_key: "{{ lookup('ansible.builtin.file', forge_relay_client_ke
 
 forge_relay_install_root: /opt/forge-relay
 # The entry point inside a release: a shim that runs cli/forge-relay.ts.
-forge_relay_cli_entrypoint: cli/forge-relay
+forge_relay_cli_entrypoint: contributor/forge-relay
 # The repository root on the controller (relay.yml lives in ansible/).
-forge_relay_repo_root: "{{ playbook_dir | dirname }}"
+forge_relay_repo_root: "{{ playbook_dir | dirname | dirname }}"
 
 # Keep in step with forge_users' defaults.
 forge_relay_nodesource_key_url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key

@@ -1,9 +1,9 @@
 // A ticket's stack, as the host answers it (`forge team ticket <ticket>`): the
 // laptop never reads the ticket base. The reply is checked by hand, field by
 // field: its branch names and its base become git arguments.
-import { ForgeError, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
-import { isTaskName } from "../validate.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
 import { remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 

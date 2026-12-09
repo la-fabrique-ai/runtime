@@ -1,7 +1,7 @@
 // forge team studio-sync (hôte) : un passage du pont du Studio, maintenant (forge start).
-import type { Context } from "../../context.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { humanClient } from "../../rpc/control.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { humanClient } from "../../workstation-api/control.ts";
 
 // `forge team studio-sync` : une passe du pont du Studio tout de suite, par le
 // canal réservé (forge start, avant d'ouvrir la console). Une ligne JSON :

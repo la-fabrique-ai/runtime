@@ -25,8 +25,8 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { ForgeError } from "../context.ts";
-import { apiDataDir } from "../paths.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { apiDataDir } from "../services/config/paths.ts";
 
 export const LOCK_WAIT_MS = 150_000;
 const STEP_MS = 200;

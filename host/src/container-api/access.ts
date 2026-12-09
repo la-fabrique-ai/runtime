@@ -6,11 +6,11 @@
 // la supprimer, et le tmpfs que systemd monte sur /run au démarrage ne peut pas
 // la cacher.
 import { join } from "node:path";
-import type { Context } from "../context.ts";
-import { mustSucceed } from "../context.ts";
-import { pushFile } from "../commands/provision.ts";
-import { deviceNames, incus } from "../incus.ts";
-import { repoRoot } from "../paths.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { mustSucceed } from "../../../shared/src/system/context.ts";
+import { pushFile } from "../services/project/provision-parts.ts";
+import { deviceNames, incus } from "../services/incus/incus.ts";
+import { repoRoot } from "../services/config/paths.ts";
 import { hostSocketPath } from "./server.ts";
 
 export const API_DEVICE = "forge-api";
@@ -34,7 +34,7 @@ export async function ensureApiAccess(ctx: Context, name: string, owner: SocketO
       "bind=instance", `listen=unix:${CONTAINER_SOCKET}`, `connect=unix:${hostSocketPath(name)}`,
       `uid=${owner.uid}`, `gid=${owner.gid}`, "mode=0600")));
   }
-  await pushFile(ctx, "push forge-team", join(repoRoot(), "container", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
+  await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
 }
 
 // Le service lit la config au démarrage : un container ajouté n'a sa socket

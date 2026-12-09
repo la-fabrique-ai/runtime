@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_ALLOWLIST, loadAllowlist, opencodeHosts, parseAllowlist, readAllowlist } from "../cli/lib/allowlist.ts";
-import { opencodeSecrets } from "../cli/lib/commands/api.ts";
-import { ForgeError } from "../cli/lib/context.ts";
+import { DEFAULT_ALLOWLIST, loadAllowlist, opencodeHosts, parseAllowlist, readAllowlist } from "../src/services/egress/allowlist.ts";
+import { opencodeSecrets } from "../src/commands/internal/api-serve.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
 
 test("comments, inline comments and blank lines are ignored", () =>
   assert.deepEqual(parseAllowlist("f", "# head\n\napi.anthropic.com   # why\n.example.com\n"), ["api.anthropic.com", ".example.com"]));

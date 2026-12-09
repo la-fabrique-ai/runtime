@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir, type NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { fakeProc } from "./lib/fake-host.ts";
-import { cmdSetup, type SetupOptions } from "../cli/lib/commands/setup.ts";
+import { cmdSetup, type SetupOptions } from "../src/commands/runtime/setup.ts";
 
 let xdg: string;
 let savedForgeHome: string | undefined;

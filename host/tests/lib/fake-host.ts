@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProcPaths } from "../../cli/lib/host.ts";
+import type { ProcPaths } from "../../src/services/incus/host-contract.ts";
 
 export type ProcValues = { restrictUserns?: string | null; usernsClone?: string | null; ipForward?: string | null };
 

@@ -1,8 +1,8 @@
 // forge team shipped <ticket> (hôte) : forge ship a poussé la pile ; ses PR sur stdin, au canal réservé.
-import type { Context } from "../../context.ts";
-import { ForgeError, readStdin } from "../../context.ts";
-import type { TeamOptions } from "../../project.ts";
-import { humanGesture } from "../../rpc/control.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
+import type { TeamOptions } from "../../services/project/project.ts";
+import { humanGesture } from "../../workstation-api/control.ts";
 
 // Le tableau [{subtask, url}…] de `forge team shipped`, lu sur stdin.
 function readPrs(text: string): unknown[] {

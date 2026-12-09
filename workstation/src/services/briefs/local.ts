@@ -3,11 +3,11 @@
 // forge briefs push, pull, show and the listing (commands/briefs/).
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
-import { isBriefPath, isSetName } from "../orchestrator/links.ts";
-import { BRIEF_BOUNDS } from "../briefs-archive.ts";
-import { printable } from "../printable.ts";
-import { laptopDataDir } from "./paths.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isBriefPath, isSetName } from "../../../../shared/src/ticket/brief-links.ts";
+import { BRIEF_BOUNDS } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { laptopDataDir } from "../install/paths.ts";
 
 export const USAGE = `Usage: forge briefs [--host <name>]
        forge briefs push [<folder>] [--name <set>] [--host <name>]

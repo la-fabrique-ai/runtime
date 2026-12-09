@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdCloud } from "../cli/lib/commands/cloud.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../cli/lib/laptop/cloud.ts";
-import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, type InstallStep, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { hostKeyOf, withKnownHosts } from "./lib/fake-known-hosts.ts";
+import { cmdCloud } from "../src/commands/machine/cloud.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../src/services/install/cloud.ts";
+import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, type InstallStep, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { hostKeyOf, withKnownHosts } from "../../tests/lib/fake-known-hosts.ts";
 
 // Every laptop path lives in a temporary home, like install.test.ts.
 const ENV: Record<string, string> = {

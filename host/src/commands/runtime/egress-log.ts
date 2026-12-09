@@ -1,15 +1,15 @@
 // forge egress log [<owner/repo>]: what the proxy let through or refused, read from squid's log.
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { validateRepo } from "../validate.ts";
-import { requireContainerForRepo } from "../containers.ts";
-import { execArgv, listInstances, listLeases } from "../incus.ts";
-import { BRIDGE, proxyInstance } from "../objects.ts";
-import { SQUID_ACCESS_LOG } from "../proxy.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { requireContainerForRepo } from "../../services/incus/containers.ts";
+import { execArgv, listInstances, listLeases } from "../../services/incus/incus.ts";
+import { BRIDGE, proxyInstance } from "../../services/incus/objects.ts";
+import { SQUID_ACCESS_LOG } from "../../services/egress/proxy.ts";
 // The log's fields come from the agents' requests.
-import { printable } from "../printable.ts";
-import { ADDRESS_KEY } from "../strict.ts";
-import { columnWidths, formatRow } from "../table.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { ADDRESS_KEY } from "../../services/egress/strict.ts";
+import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
 export type LogEntry = {
   time: string; client: string; result: "allowed" | "denied" | "error"; method: string; host: string;

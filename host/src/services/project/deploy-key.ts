@@ -3,7 +3,7 @@
 // d'origine. Vérifiée par `forge team converge` ; jamais lue par forge, qui
 // n'en passe que le chemin à ssh, et jamais nommée que par son chemin.
 import { lstatSync } from "node:fs";
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 
 // Un fichier ordinaire (un lien n'est pas suivi), à l'utilisateur forge, de mode 600.
 export function checkDeployKey(path: string): void {

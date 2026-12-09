@@ -6,11 +6,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { rpcAnswers, rpcRefuses } from "./lib/fake-rpc.ts";
-import { cmdProject } from "../cli/lib/commands/project.ts";
-import { HostUnreachable } from "../cli/lib/laptop/remote.ts";
-import { loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { rpcAnswers, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
+import { cmdProject } from "../src/commands/project/project.ts";
+import { HostUnreachable } from "../src/services/host/remote.ts";
+import { loadHosts, saveHost, type LaptopHost } from "../src/services/host/state.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -251,7 +251,7 @@ test("switching a repository that has a deploy key to a deploy key keeps it", as
 });
 
 // Relecture du mainteneur (#234).
-import { askSize } from "../cli/lib/commands/project.ts";
+import { askSize } from "../src/commands/project/project.ts";
 
 const TWO = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
 const ticketsReply = (tickets: unknown[]) => rpcAnswers("tickets.list", { tickets, problems: [] });

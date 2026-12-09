@@ -7,11 +7,11 @@
 //
 // Ce fichier tient l'aiguillage sur les verbes et les vérifications communes à plusieurs d'entre eux ;
 // chaque verbe est dans son fichier.
-import type { Context } from "../../context.ts";
-import { ForgeError, readStdin } from "../../context.ts";
-import { loadConfig } from "../../config.ts";
-import { configPath } from "../../paths.ts";
-import { TEAM_USAGE, type TeamOptions } from "../../project.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../../services/config/config.ts";
+import { configPath } from "../../services/config/paths.ts";
+import { TEAM_USAGE, type TeamOptions } from "../../services/project/project.ts";
 import { converge } from "./converge.ts";
 import { status } from "./status.ts";
 import { assignCommand } from "./assign.ts";

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { AGENT } from "../cli/lib/agent.ts";
-import { ensureRunning } from "../cli/lib/session.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { AGENT } from "../../shared/src/config/agent.ts";
+import { ensureRunning } from "../src/services/incus/session.ts";
 
 const P = ["incus", "--project", "agent-forge"];
 const list = (status: string) => JSON.stringify([{ name: "agent-x", status }]);

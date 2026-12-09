@@ -3,7 +3,7 @@
 // peut ne viser que lui) : sinon le clone de l'hôte échoue plus tard en
 // `Permission denied (publickey)`.
 import { homedir } from "node:os";
-import { ForgeError, type Context } from "../context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 
 // L'agent propre à github.com, ou undefined si c'est l'agent par défaut
 // (absent, `SSH_AUTH_SOCK`, ou la même socket que SSH_AUTH_SOCK).

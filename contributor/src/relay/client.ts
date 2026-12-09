@@ -6,8 +6,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { printable, printableText } from "../printable.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../shared/src/system/context.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { MAX_REQUEST_BYTES, validTask } from "./policy.ts";
 
 export type RelayClientConfig = { address: string; user: string; key: string; knownHosts: string };

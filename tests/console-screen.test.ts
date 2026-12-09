@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "../herdr/console/engine/contract.ts";
+import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "../workstation/console/engine/contract.ts";
 
 // Each stand-in calls the test's hook of the same name (`globalThis.__herdr`), else throws: the journeys below drive
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
@@ -21,7 +21,7 @@ registerHooks({
 
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
-const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
+const screen = new URL("../workstation/console/screen/main.ts", import.meta.url).href;
 const { wasAtEnd, newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, consoleTabLabel, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, relativeTime, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, doneCount, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, projectsNote, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, pageLine, nobodyAtWork, historyNote, unconfirmedLine, projectsState, hostAnswer, splitBlocks, tableCells, codeMarkdown, columnWidths, replyWidth, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, backText, messageKey, actionLabel, lastCall, actionsSummary, activity, mergeActions, ...rest } = await import(screen) as {
   actionLabel: (action: { kind: string; path?: string }) => string;
   lastCall: (action: { kind: string; path?: string }) => string;
@@ -315,8 +315,8 @@ test("when the team could not be read, the page says so instead of showing that 
 // What the engine may take for each action, recomputed from the protocol's budgets (VERBS) and the client's SSH
 // margin, call by call as herdr/console/engine/forge.ts and engine.ts make them.
 test("no delay of the screen is under what the engine may take for the action, the Pilot's start included for an answer", async () => {
-  const { VERBS } = await import("../cli/lib/protocol/verbs.ts");
-  const { SSH_MARGIN_MS } = await import("../cli/lib/laptop/rpc-client.ts");
+  const { VERBS } = await import("../shared/src/workstation-api/verbs.ts");
+  const { SSH_MARGIN_MS } = await import("../workstation/src/services/host/rpc-client.ts");
   const c = (verb: keyof typeof VERBS) => VERBS[verb].budgetMs + SSH_MARGIN_MS;
   const mission = c("ticket.read") + c("status");
   // An answer: the ticket, the mission, the gesture, then pilot.start and the gesture again (pilot-not-told), the mission.
@@ -336,7 +336,7 @@ test("no delay of the screen is under what the engine may take for the action, t
   // Retry and cancel count no Pilot's start: the channel answers them `wake: false`, so pilot-not-told never comes.
   // When one of them wakes the Pilot, this fails: give it the answers' sequence, here and in the screen.
   const { readFileSync } = await import("node:fs");
-  const channel = readFileSync(new URL("../cli/lib/orchestrator/channel.ts", import.meta.url), "utf8");
+  const channel = readFileSync(new URL("../containers/control/src/orchestrator/channel.ts", import.meta.url), "utf8");
   assert.match(channel, /return \{ ok: true, already: t\.status === "cancelled", phase, wake: false \};/, "cancel's reply");
   assert.match(channel, /return \{ ok: true, cleared, already: cleared === 0, phase, wake: false \};/, "retry's reply");
 });

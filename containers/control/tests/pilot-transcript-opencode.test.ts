@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { readPilotTranscript, sessionId, visibleOpencode } from "../cli/lib/pilot-transcript.ts";
+import { readPilotTranscript, sessionId, visibleOpencode } from "../src/pilot-transcript.ts";
 
 const at = 1_796_668_686_067;
 const text = (t: string, extra = {}) => JSON.stringify({ type: "text", text: t, ...extra });

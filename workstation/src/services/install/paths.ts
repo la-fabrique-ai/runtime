@@ -24,7 +24,7 @@ export function forgeCommand(): string {
 // cli/lib/laptop/paths.ts → the checkout's root is three levels up. The shim
 // resolves symlinks first, so a linked ~/.local/bin/forge lands on the checkout.
 export function repoRoot(): string {
-  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+  return process.env.FORGE_REPO_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 }
 
 // Herdr App's directory on the machine of the maintainer: its settings and its

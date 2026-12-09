@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 let bin: string;
-const ENTRY = resolve("cli/forge-host.ts");
-const LAPTOP_ENTRY = resolve("cli/forge.ts");
+const ENTRY = resolve("host/src/forge-host.ts");
+const LAPTOP_ENTRY = resolve("workstation/src/forge.ts");
 
 before(() => {
   bin = mkdtempSync(join(tmpdir(), "forge-e2e-bin-"));
@@ -107,7 +107,7 @@ test("image without a subcommand fails with its usage", () => {
 });
 
 test("the bash shim runs the TypeScript entry", () => {
-  const r = spawnSync(resolve("cli/forge-host"), ["list"], {
+  const r = spawnSync(resolve("host/forge-host"), ["list"], {
     encoding: "utf8",
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });

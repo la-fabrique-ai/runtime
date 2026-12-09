@@ -8,7 +8,7 @@
 // 1,54 GiB pour le container de contrôle, 2,36 GiB pour l'exécuteur qui a
 // travaillé (cache de fichiers compris, qu'une limite récupère), 0,79 GiB pour
 // un exécuteur qui n'a rien fait. Un projet plus gros demande sa propre mesure.
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 
 export const GIB = 2 ** 30;
 // Offert par exécuteur : la mesure de 2,36 GiB, avec de la marge.

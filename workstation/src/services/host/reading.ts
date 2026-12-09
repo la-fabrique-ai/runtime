@@ -2,11 +2,11 @@
 // (docs/superpowers/specs/2026-12-06-host-rpc-design.md, docs/reading.md): read by
 // `forge tickets`, `forge ticket` and `forge briefs show`. Each answer is checked field
 // by field before anything is shown.
-import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../tickets/model.ts";
-import type { Context } from "../context.ts";
-import type { Params, VerbName } from "../protocol/verbs.ts";
+import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../../../../shared/src/ticket/model.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import type { Params, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { answerLine, failure, HostAnswered, onProtocol } from "./answered.ts";
-import { printableText } from "../printable.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { callHost } from "./rpc-client.ts";
 import type { LaptopHost } from "./state.ts";
 

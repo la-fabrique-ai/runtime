@@ -7,9 +7,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "../context.ts";
-import { forgeHome, repoRoot } from "./paths.ts";
-import { installScreens, isConsoleHome, MARKER } from "../../../herdr/console/install.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { forgeHome, repoRoot } from "../install/paths.ts";
+import { installScreens, isConsoleHome, MARKER } from "../../../console/install.ts";
 
 export const consoleDir = (): string => process.env.CONSOLE_INSTALL ?? join(forgeHome(), ".mc1");
 const appIn = (dir: string) => join(dir, "Herdr.app");
@@ -46,7 +46,7 @@ export async function setUpConsole(ctx: Context, source: string, dir = consoleDi
 export function openConsole(dir = consoleDir()): string {
   const log = join(dir, "console.log");
   const out = openSync(log, "a");
-  const child = spawn(join(repoRoot(), "herdr", "console", "launch.sh"), [], {
+  const child = spawn(join(repoRoot(), "workstation", "console", "launch.sh"), [], {
     detached: true, stdio: ["ignore", out, out], env: { ...process.env, CONSOLE_INSTALL: dir },
   });
   child.unref();

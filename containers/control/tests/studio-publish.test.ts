@@ -7,9 +7,9 @@ import { readdirSync, statSync, utimesSync, existsSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { studioText } from "../cli/lib/tickets/studio-outbox.ts";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { createStudioPublish } from "../cli/lib/orchestrator/studio-publish.ts";
+import { studioText } from "../src/studio/outbox.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { createStudioPublish } from "../src/studio/publish.ts";
 
 function fixture(t: TestContext, size = 2) {
   const dir = mkdtempSync(join(tmpdir(), "forge-publish-"));
@@ -183,8 +183,8 @@ test("a killed publisher releases its lock and simultaneous processes recover th
   const state = join(dir, "fake-studio.json");
   writeFileSync(state, JSON.stringify(items[0]));
   const worker = `
-    import { openMarkdownBase } from "./cli/lib/tickets/markdown-base.ts";
-    import { createStudioPublish } from "./cli/lib/orchestrator/studio-publish.ts";
+    import { openMarkdownBase } from "./containers/control/src/tickets/markdown-base.ts";
+    import { createStudioPublish } from "./containers/control/src/studio/publish.ts";
     import { readFileSync, writeFileSync } from "node:fs";
     import { randomUUID } from "node:crypto";
     import { setTimeout } from "node:timers/promises";
@@ -241,9 +241,9 @@ test("the orchestrator tries to publish a legacy ticket and reports missing writ
   await legacy.openRequest({ ticket, text: "Une demande historique" });
   const config = join(dir, "settings.json");
   writeFileSync(config, JSON.stringify(settings));
-  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
-  const { handleChannel } = await import("../cli/lib/orchestrator/channel.ts");
-  const { asProblem } = await import("../cli/lib/orchestrator/problems.ts");
+  const { pollStudio } = await import("../src/studio/bridge.ts");
+  const { handleChannel } = await import("../src/orchestrator/channel.ts");
+  const { asProblem } = await import("../src/orchestrator/problems.ts");
   const stop = new AbortController();
   let issues: string[] = [];
   await pollStudio(config, db, async () => ({ base: "main", present: true }), stop.signal, lines => {
@@ -966,7 +966,7 @@ test("an edited comment notice survives interruption up to its handoff to forge 
   assert.match(pass.problems.join(" "), /event 2.*edited/);
   const config = join(dir, "settings.json");
   writeFileSync(config, JSON.stringify(settings));
-  const { pollStudio } = await import("../cli/lib/orchestrator/studio.ts");
+  const { pollStudio } = await import("../src/studio/bridge.ts");
   for (const interrupted of [true, false]) {
     const stop = new AbortController();
     let received: string[] = [], atHandoff: unknown;

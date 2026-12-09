@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ForgeError, type Context, type ExecResult } from "./context.ts";
+import { ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
 
 export type Instance = {
   name: string;

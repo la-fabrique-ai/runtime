@@ -2,10 +2,10 @@
 // file where every key has a default. Validation is strict: a typo must stop
 // forge with the file, the key and the expected form, never be ignored.
 import { readFileSync } from "node:fs";
-import { configHelpers, SIZE } from "./config-fields.ts";
-import { ForgeError } from "./context.ts";
-import { PRIVATE_RANGES, cidrWithin, isHostAddress, parseCidr } from "./ipv4.ts";
-import { parseProject, type ProjectConfig } from "./project-config.ts";
+import { configHelpers, SIZE } from "../../../../shared/src/config/config-fields.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { PRIVATE_RANGES, cidrWithin, isHostAddress, parseCidr } from "../../../../shared/src/system/ipv4.ts";
+import { parseProject, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 
 export type Limits = { cpu: number | string | null; memory: string; processes: number; rootDisk: string };
 export type ForgeConfig = {

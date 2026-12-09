@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdTicketPrs } from "../cli/lib/commands/ticket-prs.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
+import { cmdTicketPrs } from "../src/commands/ticket/prs.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};

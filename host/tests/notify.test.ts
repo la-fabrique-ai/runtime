@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { cmdNotify, cleanProcessName, memoryKillNotice } from "../cli/lib/commands/notify.ts";
-import { parseMissionRequest } from "../cli/lib/api/missions.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { cmdNotify, cleanProcessName, memoryKillNotice } from "../src/commands/internal/notify.ts";
+import { parseMissionRequest } from "../src/container-api/missions.ts";
 
 let home: string;
 beforeEach(() => {

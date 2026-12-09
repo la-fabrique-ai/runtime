@@ -1,11 +1,11 @@
 // forge team up: converge the project on the host, then add each container as a machine of
 // Herdr App. forge update, forge init, forge start, forge add and forge connect run it too.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { checkLocalHc } from "../../hc.ts";
-import { missingMachines, syncMachines } from "../../laptop/machines.ts";
-import { answered, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
-import { selectHost, type LaptopHost } from "../../laptop/state.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { checkLocalHc } from "../../services/herdr/hc.ts";
+import { missingMachines, syncMachines } from "../../services/herdr/machines.ts";
+import { answered, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 
 export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
 

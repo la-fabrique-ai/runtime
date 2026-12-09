@@ -1,8 +1,8 @@
 // forge team release <executor>: relayed to the host's forge team release.
-import type { Context } from "../../context.ts";
-import { ForgeError } from "../../context.ts";
-import { relayed, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
-import { selectHost } from "../../laptop/state.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { relayed, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { selectHost } from "../../services/host/state.ts";
 
 export async function release(ctx: Context, args: string[], opts: TeamLaptopOptions): Promise<number> {
   const [a] = args;

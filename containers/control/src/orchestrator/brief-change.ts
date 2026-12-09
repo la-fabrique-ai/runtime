@@ -3,7 +3,7 @@
 // écrit. Elle arrête le ticket comme la question d'un développeur, sans faire
 // de la mission suivante une reprise ; sa réponse, la décision de l'humain, va
 // au développeur avec les autres questions répondues.
-import type { Request } from "../tickets/model.ts";
+import type { Request } from "../../../../shared/src/ticket/model.ts";
 
 const MARK = "[forge brief] change ";
 

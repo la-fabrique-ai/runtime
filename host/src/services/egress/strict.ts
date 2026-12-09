@@ -2,19 +2,19 @@
 // launch a container strict, and the hooks that re-apply the settings whenever
 // one starts. The ACL on the NIC is what enforces; these settings only point
 // the tools at the proxy, so a failure to write them is never a way out.
-import { ForgeError, mustSucceed, type Context } from "./context.ts";
-import { loadConfig } from "./config.ts";
-import { requireStrictIncus } from "./host.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { loadConfig } from "../config/config.ts";
+import { requireStrictIncus } from "../incus/host-contract.ts";
 import {
   configGet, configSetMany, execArgv, execAsAgent, forgeProject, incus, listInstances, listObjects, pullText, pushText,
   startInstance, type Instance,
-} from "./incus.ts";
-import { proxyPlan, type ProxyPlan } from "./ipv4.ts";
+} from "../incus/incus.ts";
+import { proxyPlan, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
   PROXY_PORT, effectiveEgress, egressNames, proxyInstance, type EgressMode, type EgressNames,
-} from "./objects.ts";
-import { configPath } from "./paths.ts";
-import { shellQuote } from "./shell.ts";
+} from "../incus/objects.ts";
+import { configPath } from "../config/paths.ts";
+import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 
 // All three are root's, under /etc. forge writes them as root at every start,
 // after the agent has run: never as root through a path the agent owns (its

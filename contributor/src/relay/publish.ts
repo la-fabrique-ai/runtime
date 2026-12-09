@@ -6,9 +6,9 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
-import { shellQuote } from "../shell.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../shared/src/system/context.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
 import { RelayError, type RelayConfig } from "./config.ts";
 import { ensureFork, type GitHub } from "./github.ts";
 import { githubSsh, type RelayPaths } from "./paths.ts";

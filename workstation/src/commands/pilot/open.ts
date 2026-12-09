@@ -1,14 +1,14 @@
 // The human opens a ticket or starts a first meeting (a chat message is pilot/send.ts).
 // Only opening a ticket forwards the SSH agent to refresh the origin mirrors.
-import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { remoteAttach, remoteAttachForwarding } from "../laptop/remote.ts";
-import { selectHost, type LaptopHost } from "../laptop/state.ts";
-import { PILOT_RUNNING } from "../pilot-diagnostics.ts";
-import { remotePilotEnv } from "../laptop/pilot-deadline.ts";
-import { isBriefName } from "../briefs-archive.ts";
-import { isTicketId } from "../tickets/model.ts";
+import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { remoteAttach, remoteAttachForwarding } from "../../services/host/remote.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { PILOT_RUNNING } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { remotePilotEnv } from "../../services/host/pilot-deadline.ts";
+import { isBriefName } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
 

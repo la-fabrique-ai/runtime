@@ -19,7 +19,7 @@ import type {
   SubtaskStatus,
   Ticket,
   TicketStatus,
-} from "./model.ts";
+} from "../../../../shared/src/ticket/model.ts";
 
 // Le connecteur : tout ce que la forge lit ou écrit dans un gestionnaire de
 // tickets. Chaque méthode prend un objet et renvoie une promesse.

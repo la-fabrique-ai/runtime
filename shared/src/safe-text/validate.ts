@@ -1,7 +1,7 @@
 // Ces jeux de caractères sont une frontière de sécurité, pas une politesse :
 // les valeurs sont interpolées dans une chaîne `su -c "…"` exécutée dans le
 // container. Voir §7 de la spec.
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../system/context.ts";
 
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 // Pas de tiret initial : un nom de tâche finit en argument d'incus et de git

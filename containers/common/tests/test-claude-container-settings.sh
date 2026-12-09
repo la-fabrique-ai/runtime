@@ -3,7 +3,7 @@
 # Lancer : bash tests/test-claude-container-settings.sh
 set -e
 
-FILE="$(cd "$(dirname "$0")/.." && pwd)/container/settings.json"
+FILE="$(cd "$(dirname "$0")/.." && pwd)/settings.json"
 PASS=0
 FAIL=0
 

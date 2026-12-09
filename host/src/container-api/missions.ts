@@ -10,41 +10,41 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { knownBase } from "../repo-base.ts";
-import { noBranch } from "../orchestrator/base-messages.ts";
+import { knownBase } from "../services/git/repo-base.ts";
+import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { refreshKeyed } from "./refresh.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Context, ExecResult } from "../context.ts";
-import { ForgeError, inTime, mustSucceed } from "../context.ts";
-import { branchRecord, recordBranch, setBuiltOn, setClean } from "../branch-records.ts";
-import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../hc-session.ts";
-import { readAgentSettings, resolveProfile, roleOfMission } from "../agent-settings.ts";
-import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../commands/provision.ts";
-import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../allowlist.ts";
-import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../incus.ts";
-import { ensureBareTeamMirror, HOST_GIT_CWD } from "../mirror.ts";
+import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
+import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
+import { branchRecord, recordBranch, setBuiltOn, setClean } from "../services/git/branch-records.ts";
+import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../services/sessions/hc-session.ts";
+import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
+import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
+import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
+import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
+import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
-} from "../orchestrator/missions.ts";
-import { allowlistPath, forgeCommand } from "../paths.ts";
-import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../project.ts";
-import { cloneDir } from "../project-config.ts";
-import { REPO_NAME, type ProjectConfig } from "../project-config.ts";
-import { briefsDir, readStoreFile } from "../briefs.ts";
-import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../briefs-host.ts";
-import { tellPilot } from "../pilot.ts";
-import { printable } from "../printable.ts";
-import { briefFile } from "../orchestrator/links.ts";
-import { ensureRunning } from "../session.ts";
-import { shellQuote } from "../shell.ts";
-import { isGitRef, isSubtaskId, isTicketId } from "../tickets/model.ts";
-import { validateGitRef } from "../validate.ts";
-import type { ForgeConfig } from "../config.ts";
+} from "../../../shared/src/container-api/missions.ts";
+import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
+import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
+import { cloneDir } from "../../../shared/src/config/project-config.ts";
+import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
+import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
+import { tellPilot } from "../services/sessions/pilot.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
+import { ensureRunning } from "../services/incus/session.ts";
+import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
+import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/model.ts";
+import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
+import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
-import { checkText, hasSecret, REQUEST_MAX } from "./protocol.ts";
-import { INSTRUCTION_MAX } from "../orchestrator/missions.ts";
+import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
+import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };

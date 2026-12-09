@@ -14,10 +14,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HostApi } from "./host.ts";
-import { briefFile, isBriefPath, isSetName, writeAtomic } from "./links.ts";
-import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "./studio-http.ts";
-import { studioId, type BriefsStudio, type StudioSettings } from "../tickets/studio-source.ts";
+import type { HostApi } from "../orchestrator/host-client.ts";
+import { briefFile, isBriefPath, isSetName, writeAtomic } from "../../../../shared/src/ticket/brief-links.ts";
+import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
+import { studioId, type BriefsStudio, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 
 export const SETTLE_MS = 60_000;
 const PASS_MS = 60_000;

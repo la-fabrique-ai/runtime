@@ -2,9 +2,9 @@
 // tell, spec request, request-change, approve, answer, cancel, retry): each is checked here, the same
 // way for every command that takes it.
 import { readFileSync } from "node:fs";
-import { ForgeError } from "../../../context.ts";
-import { UsageError } from "../../../protocol/envelope.ts";
-import { isGesture, isLabel } from "../../../tickets/model.ts";
+import { ForgeError } from "../../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
+import { isGesture, isLabel } from "../../../../../shared/src/ticket/model.ts";
 
 export type GestureOptions = {
   host?: string; json?: boolean; by?: string; gesture?: string; revision?: string; bodyFile?: string; accept?: boolean;

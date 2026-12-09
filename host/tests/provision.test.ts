@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { discardHalfProvisioned } from "../cli/lib/commands/provision.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { discardHalfProvisioned } from "../src/services/project/provision-parts.ts";
 
 // The provisioning of a project's containers is tested in
 // project-provision.test.ts, the hook probe in agent-files.test.ts; what is

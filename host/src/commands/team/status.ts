@@ -1,11 +1,11 @@
 // forge team status (hôte) : chaque container, sa mission, sa session, l'état de l'orchestrateur.
-import type { Context } from "../../context.ts";
-import { execAsAgentArgv } from "../../incus.ts";
-import { printableText } from "../../printable.ts";
-import { CONTROL, missionLabel, printTable } from "../../project.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import type { ProjectStatus, StatusTicketLine } from "../../protocol/results.ts";
-import { baseState, memberStatuses } from "../../rpc/reads.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { execAsAgentArgv } from "../../services/incus/incus.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { CONTROL, missionLabel, printTable } from "../../services/project/project.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
+import { baseState, memberStatuses } from "../../workstation-api/reads.ts";
 
 // Les problèmes du dernier tour de l'orchestrateur, demandés à son canal par
 // aiuser dans le contrôle (`forge-team problems --json`) ; null si le contrôle

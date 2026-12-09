@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
-import { shellQuote } from "../cli/lib/shell.ts";
-import { cmdCompletion, completionScript, FORGE_BIN } from "../cli/lib/commands/completion.ts";
+import { shellQuote } from "../shared/src/safe-text/shell.ts";
+import { cmdCompletion, completionScript, FORGE_BIN } from "../host/src/commands/completion.ts";
 
 const LIST = JSON.stringify([
   { name: "agent-alice-project", status: "Running" },
@@ -105,7 +105,7 @@ test("egress completes repos and log, then the modes, and log's repos", () => {
 
 // The workstation's copy (decision 5): the same script, its own cli/forge; no container to list there.
 test("the workstation's completion is the host's script, and lists no repository", async () => {
-  const laptop = await import("../cli/lib/laptop/completion.ts");
+  const laptop = await import("../workstation/src/commands/completion.ts");
   assert.match(laptop.FORGE_BIN, /\/cli\/forge$/);
   // The same function; only the host's completes forge-host too (decision 14).
   const body = (script: string) => script.split("\n").slice(0, -1).join("\n");

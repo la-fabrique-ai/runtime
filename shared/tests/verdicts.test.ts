@@ -1,8 +1,8 @@
 // Les passages de QA relus dans les verdicts (#240, relecture de la #241).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { heldReason, qaPasses, verdictText } from "../cli/lib/orchestrator/verdicts.ts";
-import type { Comment, Ticket } from "../cli/lib/tickets/model.ts";
+import { heldReason, qaPasses, verdictText } from "../src/ticket/verdicts.ts";
+import type { Comment, Ticket } from "../src/ticket/model.ts";
 
 const note = (text: string): Comment => ({ id: "000001", ticket: "WEB-1", author: "orchestrator", kind: "note", subtask: null, at: "2026-12-02T10:00:00Z", text, gesture: null, by: null });
 

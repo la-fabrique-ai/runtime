@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const SOURCE = join(import.meta.dirname, "..", "container", "forge-team");
+const SOURCE = join(import.meta.dirname, "..", "containers", "common", "forge-team");
 
 let dir: string;
 // Une copie hors du dépôt : dans le container, /usr/local/bin n'a pas de

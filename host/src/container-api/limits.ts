@@ -3,8 +3,8 @@
 // jeu de caractères d'un avis tapé dans une session (`forge notify`). Les
 // verbes de mission et leur lecture sont dans missions.ts. Un refus dit sa
 // règle et ne répète jamais un secret.
-import { ForgeError } from "../context.ts";
-import { INSTRUCTION_MAX } from "../orchestrator/missions.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 
 // Des plafonds contre un client emballé, pas une règle sur le contenu : le
 // JSON peut multiplier un texte par six en l'échappant.

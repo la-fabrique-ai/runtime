@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CONFIG, type ForgeConfig, type Limits } from "../cli/lib/config.ts";
+import { DEFAULT_CONFIG, type ForgeConfig, type Limits } from "../src/services/config/config.ts";
 import {
   ACL, BRIDGE, PROFILE, RAW_LXC, desiredAcl, desiredBridge, desiredProfile, desiredProject, desiredProxyAcl,
   desiredProxyProfile, desiredStrictAcl, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
-} from "../cli/lib/objects.ts";
-import { parseAddress, parseCidr, proxyPlan } from "../cli/lib/ipv4.ts";
+} from "../src/services/incus/objects.ts";
+import { parseAddress, parseCidr, proxyPlan } from "../../shared/src/system/ipv4.ts";
 
 const IDS = { uid: 501, gid: 20 };
 const cfg = (limits: Partial<Limits> = {}): ForgeConfig => {

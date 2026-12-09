@@ -3,13 +3,13 @@
 // forge seul (`--tags forge-deploy`), puis `forge setup`, puis ce que fait
 // `forge team up`. Le playbook entier reste à forge install, qui apporte aussi
 // les mises à jour du système.
-import { ForgeError, type Context } from "../context.ts";
-import { repoRoot } from "../laptop/paths.ts";
-import { imageDecision, runSetup } from "../laptop/host-steps.ts";
-import { HostUnreachable } from "../laptop/remote.ts";
-import { saveHost, selectHost, type LaptopHost } from "../laptop/state.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { repoRoot } from "../../services/install/paths.ts";
+import { imageDecision, runSetup } from "../../services/install/host-steps.ts";
+import { HostUnreachable } from "../../services/host/remote.ts";
+import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
-import { up } from "./team-laptop/up.ts";
+import { up } from "../team/up.ts";
 
 export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date };
 
@@ -21,8 +21,8 @@ const short = (sha: string | undefined): string => (sha ? sha.slice(0, 7) : "unk
 // Les dossiers d'Ansible et de l'infrastructure, le plus récent d'abord : le déplacement (étape C du plan
 // des sous-projets) ajoute host/ansible et contributor/infra, et garde les anciens dans le pathspec, pour
 // qu'un renommage de l'un à l'autre se lise comme un seul fichier.
-const ANSIBLE_DIRS: readonly string[] = ["ansible"];
-const INFRA_DIRS: readonly string[] = ["infra"];
+const ANSIBLE_DIRS: readonly string[] = ["host/ansible", "ansible"];
+const INFRA_DIRS: readonly string[] = ["contributor/infra", "infra"];
 
 // Ce que le tag forge-deploy déploie, ou qui ne touche pas l'hôte (tests,
 // docs, le template Lima d'une VM neuve), relatif au dossier d'Ansible. L'image

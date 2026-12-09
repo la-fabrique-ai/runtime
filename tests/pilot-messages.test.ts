@@ -5,13 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readPilotTranscript, isConversationId as transcriptId, isConversationText as transcriptText } from "../cli/lib/pilot-transcript.ts";
-import { isConversationId, isConversationText } from "../cli/lib/pilot-conversation.ts";
-import { pilotMessages } from "../cli/lib/rpc/pilot.ts";
-import { laptopPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
-import { saveHost } from "../cli/lib/laptop/state.ts";
+import { readPilotTranscript, isConversationId as transcriptId, isConversationText as transcriptText } from "../containers/control/src/pilot-transcript.ts";
+import { isConversationId, isConversationText } from "../shared/src/workstation-api/pilot-conversation.ts";
+import { pilotMessages } from "../host/src/workstation-api/pilot.ts";
+import { laptopPilotMessages } from "../workstation/src/commands/pilot/messages.ts";
+import { saveHost } from "../workstation/src/services/host/state.ts";
 import { rpcAnswers } from "./lib/fake-rpc.ts";
-import { RpcError } from "../cli/lib/protocol/envelope.ts";
+import { RpcError } from "../shared/src/workstation-api/envelope.ts";
 
 // The pilot.messages handler, as forge rpc calls it (the host's forge pilot messages is gone, step 3 of
 // forge rpc): its data, or its refusal and 2 (a stopped control, an unverified session).
@@ -25,7 +25,7 @@ async function handlerMessages(ctx: ReturnType<typeof fakeContext>): Promise<num
     return 2;
   }
 }
-import { pilotConversation } from "../cli/lib/pilot-reading.ts";
+import { pilotConversation } from "../shared/src/workstation-api/pilot-reading.ts";
 import { fakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 

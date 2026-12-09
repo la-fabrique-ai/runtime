@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createContext, ForgeError } from "../cli/lib/context.ts";
+import { createContext, ForgeError } from "../../shared/src/system/context.ts";
 import {
   ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, parseGithubUrl,
-} from "../cli/lib/laptop/clone.ts";
+} from "../src/services/git/clone.ts";
 // Imported for its side effect: git ignores the caller's global and system config.
-import "./lib/git-layout.ts";
+import "../../tests/lib/git-layout.ts";
 
 // A real temporary repository.
 async function withRepo(origin: string | null, fn: (dir: string) => Promise<void>): Promise<void> {

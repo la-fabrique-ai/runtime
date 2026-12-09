@@ -1,8 +1,8 @@
 // forge team task-base <dépôt> (hôte) : lu par forge fetch et forge ship.
-import type { Context } from "../../context.ts";
-import { readBranchRecords, safeRef } from "../../branch-records.ts";
-import type { ProjectConfig } from "../../project-config.ts";
-import { requireRepository } from "../../project.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { readBranchRecords, safeRef } from "../../services/git/branch-records.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { requireRepository } from "../../services/project/project.ts";
 
 export async function taskBase(ctx: Context, p: ProjectConfig, name: string | undefined): Promise<number> {
   const repo = requireRepository(p, name);

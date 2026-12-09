@@ -2,10 +2,10 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { allowlistPath, apiDataDir, configPath, forgeCommand, forgeHome, mirrorPath, repoRoot, workspacesDir } from "../cli/lib/paths.ts";
+import { allowlistPath, apiDataDir, configPath, forgeCommand, forgeHome, mirrorPath, repoRoot, workspacesDir } from "../host/src/services/config/paths.ts";
 // Read-only, for the one test below: the workstation's copy of the formulas.
-import * as workstation from "../cli/lib/laptop/paths.ts";
-import { relayClientConfigPath } from "../cli/lib/relay/client.ts";
+import * as workstation from "../workstation/src/services/install/paths.ts";
+import { relayClientConfigPath } from "../contributor/src/relay/client.ts";
 
 const KEYS = ["FORGE_HOME", "FORGE_REPO_DIR", "FORGE_WORKSPACES", "FORGE_MIRRORS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_INVOKED_AS"];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -83,7 +83,7 @@ test("forgeCommand is the invoked path, made absolute but not resolved", () => {
 
 test("forgeCommand falls back to the shim of this checkout, never a bare forge", () => {
   delete process.env.FORGE_INVOKED_AS;
-  assert.equal(forgeCommand(), resolve(repoRoot(), "cli", "forge-host"));
+  assert.equal(forgeCommand(), resolve(repoRoot(), "host", "forge-host"));
 });
 
 // The two programs each own their paths (plan des sous-projets, tâche 1b.1): the formulas they share are

@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkLocalHc, compareVersions, HC_MIN_VERSION, parseHcVersion } from "../cli/lib/hc.ts";
-import { fakeContext } from "./lib/fake-context.ts";
-import { repoRoot } from "../cli/lib/laptop/paths.ts";
+import { checkLocalHc, compareVersions, HC_MIN_VERSION, parseHcVersion } from "../src/services/herdr/hc.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { repoRoot } from "../src/services/install/paths.ts";
 
 const hc = (stdout: string) => fakeContext({ rules: [{ match: "hc --version", stdout }] });
 
 test("the Mac's minimum hc is at or below the image's", () => {
-  const defaults = readFileSync(join(repoRoot(), "ansible/roles/forge_image/defaults/main.yml"), "utf8");
+  const defaults = readFileSync(join(repoRoot(), "host/ansible/roles/forge_image/defaults/main.yml"), "utf8");
   const image = parseHcVersion(/^forge_image_hc_version:\s*"([^"]+)"/m.exec(defaults)?.[1] ?? "");
   assert.ok(image, "forge_image_hc_version is an x.y.z version");
   assert.ok(compareVersions(parseHcVersion(HC_MIN_VERSION)!, image) <= 0);

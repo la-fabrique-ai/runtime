@@ -3,8 +3,8 @@
 // commande ; pour le reste, ce que l'humain fait lui-même, puis « Done? »,
 // et forge regarde de nouveau. Rien qui demande sudo n'est jamais lancé :
 // la commande est écrite.
-import type { Context } from "../context.ts";
-import { columnWidths, formatRow } from "../table.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 import { allPrerequisites, type HostKind, type Prerequisite } from "./prereqs.ts";
 
 export function printPrerequisites(ctx: Context, list: Prerequisite[]): void {

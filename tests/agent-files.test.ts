@@ -5,10 +5,10 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
-import { installAgentFiles, requirePlugins, type AgentFiles } from "../cli/lib/agent-files.ts";
-import { AIUSER_SOCKET } from "../cli/lib/api/access.ts";
-import { referenceKit } from "../cli/lib/reference-kit.ts";
-import { MISSION_DIR } from "../cli/lib/orchestrator/instruction.ts";
+import { installAgentFiles, requirePlugins, type AgentFiles } from "../host/src/services/project/agent-files.ts";
+import { AIUSER_SOCKET } from "../host/src/container-api/access.ts";
+import { referenceKit } from "../host/src/services/project/reference-kit.ts";
+import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 
 beforeEach(() => {
   process.env.FORGE_REPO_DIR = process.cwd();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseConfig } from "../cli/lib/config.ts";
+import { parseConfig } from "../host/src/services/config/config.ts";
 
 const settings = { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "demo", credential: "~/studio/token" };
 const parse = (studio: unknown, extra = {}) => parseConfig("/config.json", { project: {
@@ -23,6 +23,6 @@ test("invalid Studio settings never echo the submitted value", () => {
 });
 
 test("the host's Studio diagnostic has its own problem code", async () => {
-  const { PROBLEM_CODES } = await import("../cli/lib/orchestrator/problems.ts");
+  const { PROBLEM_CODES } = await import("../containers/control/src/orchestrator/problems.ts");
   assert.ok(PROBLEM_CODES.includes("studio-import"));
 });

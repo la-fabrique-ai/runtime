@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig } from "../cli/lib/config.ts";
-import { memoryWarning } from "../cli/lib/team-memory.ts";
+import { parseConfig } from "../src/services/config/config.ts";
+import { memoryWarning } from "../src/services/project/team-memory.ts";
 
 const GIB = 2 ** 30;
 const cfg = (control: unknown) => parseConfig("/c.json", {

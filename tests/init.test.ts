@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "./lib/fake-context.ts";
-import { ForgeError } from "../cli/lib/context.ts";
-import { cmdInit, type InitDeps } from "../cli/lib/commands/init.ts";
-import type { Prerequisite } from "../cli/lib/laptop/prereqs.ts";
-import { loadHosts, saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
+import { ForgeError } from "../shared/src/system/context.ts";
+import { cmdInit, type InitDeps } from "../workstation/src/commands/machine/init.ts";
+import type { Prerequisite } from "../workstation/src/services/install/prereqs.ts";
+import { loadHosts, saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -169,7 +169,7 @@ test("without a terminal it prints the steps as --json does", async () => {
 });
 
 // Relecture finale : le projet n'est fait que quand l'hôte lit chacun de ses dépôts.
-import { projectReady } from "../cli/lib/commands/init.ts";
+import { projectReady } from "../workstation/src/commands/machine/init.ts";
 
 test("projectReady needs a project whose every repository the host has read", async () => {
   const reply = (read: Record<string, boolean>, project: unknown = { repositories: {} }) =>
@@ -228,7 +228,7 @@ test("a VM under the minimum is a size to do, unless the host already has a proj
 
 // Point 6 : un Pilote qui tourne déjà (code 3) n'est pas une erreur pour forge
 // init : le message de l'hôte n'est pas montré.
-import { startPilot } from "../cli/lib/commands/init.ts";
+import { startPilot } from "../workstation/src/commands/machine/init.ts";
 
 test("forge init's Pilot step hides the host's running-session message, and shows the rest", async () => {
   const running = fakeContext({ rules: [{ match: "'forge-host' 'pilot'", code: 3, stderr: "The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.\n" }] });
@@ -273,8 +273,8 @@ test("a ticketless opening with an expired deadline stops before SSH from init a
   const prior = process.env.FORGE_PILOT_DEADLINE_MS;
   process.env.FORGE_PILOT_DEADLINE_MS = "0";
   try {
-    const { cmdPilotLaptop } = await import("../cli/lib/commands/pilot.ts");
-    const { cmdPilot } = await import("../cli/lib/commands/pilot-host.ts");
+    const { cmdPilotLaptop } = await import("../workstation/src/commands/pilot/open.ts");
+    const { cmdPilot } = await import("../host/src/commands/pilot.ts");
     const ctx = fakeContext();
     saveHost(LOCAL);
     await assert.rejects(startPilot(ctx, LOCAL, "product/a.md"), /deadline/i);

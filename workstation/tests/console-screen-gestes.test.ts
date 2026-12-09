@@ -33,7 +33,7 @@ registerHooks({
   },
 });
 
-const screen = new URL("../herdr/console/screen/main.ts", import.meta.url).href;
+const screen = new URL("../console/screen/main.ts", import.meta.url).href;
 const lib = await import(screen) as Record<string, any>;
 const Console = lib.default as new () => any;
 const H = ((globalThis as any).__herdr ??= {}) as Record<string, unknown>;

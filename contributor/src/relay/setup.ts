@@ -1,7 +1,7 @@
 // The relay's setup check: the token, the fork and its Actions, then the two
 // keys the maintainer registers on the bot's account, the push key and the
 // signing key. Run by the maintainer after the bot's account is prepared.
-import { printable } from "../printable.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
 import { RelayError } from "./config.ts";
 import { ensureFork, type GitHub } from "./github.ts";
 import { githubSsh } from "./paths.ts";

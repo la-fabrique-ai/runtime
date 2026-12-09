@@ -1,7 +1,7 @@
 // Domaine : la correspondance container ↔ repo, le mode, et le tampon d'image.
 // Ne sait rien d'argv ni des terminaux.
-import type { Context } from "./context.ts";
-import { ForgeError } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import type { Instance } from "./incus.ts";
 import { configGet, imageProperty, instanceExists, instanceStatus, listInstances } from "./incus.ts";
 import { readFileSync } from "node:fs";

@@ -4,15 +4,15 @@
 // (le dépôt, quand il n'y en a qu'un), puis l'hôte range le jeton et écrit la
 // config (forge team studio-write, le jeton sur stdin), et l'équipe converge.
 // Relancée, la commande change le jeton ou l'epic, ou débranche le pont.
-import { ForgeError, type Context } from "../context.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { printableText } from "../printable.ts";
-import { REPO_NAME } from "../project-config.ts";
-import { StudioError, studioRequest, object, type Obj } from "../orchestrator/studio-http.ts";
-import { studioKey, studioOrigin } from "../tickets/studio-source.ts";
-import { hostLine } from "../laptop/host-line.ts";
-import { selectHost, type LaptopHost } from "../laptop/state.ts";
-import { cmdTeamLaptop } from "./team-laptop/index.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import { StudioError, studioRequest, object, type Obj } from "../../../../shared/src/studio-http.ts";
+import { studioKey, studioOrigin } from "../../../../shared/src/ticket/studio-source.ts";
+import { hostLine } from "../../services/host/host-line.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { cmdTeamLaptop } from "../team/index.ts";
 
 export type StudioLink = { origin: string; backlog: string; epic: string; repository: string };
 export type ConnectOptions = {

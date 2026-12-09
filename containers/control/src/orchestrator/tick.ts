@@ -5,22 +5,22 @@ import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
-import { ConnectorError } from "../tickets/model.ts";
-import type { Request, RunKind, RunOutcome, Subtask, Ticket } from "../tickets/model.ts";
+import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
+import type { Request, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
-import { isBaseMissing } from "./base-messages.ts";
-import { HostError, HostTimeout } from "./host.ts";
-import type { HostApi } from "./host.ts";
-import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } from "./missions.ts";
-import { readLinks } from "./links.ts";
-import { mergedOf } from "./merged.ts";
+import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
+import { HostError, HostTimeout } from "./host-client.ts";
+import type { HostApi } from "./host-client.ts";
+import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } from "../../../../shared/src/container-api/missions.ts";
+import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
+import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
-import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "./verdicts.ts";
+import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { addFix } from "./fixes.ts";
-import { fromDeveloper } from "./waiting.ts";
+import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
 // ticket ; rien ne la relit : la sous-tâche du commentaire est dans la base (#240, lot 3).

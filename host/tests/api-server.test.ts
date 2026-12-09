@@ -5,12 +5,12 @@ import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { parseConfig } from "../cli/lib/config.ts";
-import { Journal } from "../cli/lib/api/journal.ts";
-import { REQUEST_MAX } from "../cli/lib/api/protocol.ts";
-import { hostSocketPath, serveApi } from "../cli/lib/api/server.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { parseConfig } from "../src/services/config/config.ts";
+import { Journal } from "../src/container-api/journal.ts";
+import { REQUEST_MAX } from "../src/container-api/limits.ts";
+import { hostSocketPath, serveApi } from "../src/container-api/server.ts";
 
 const cfg = parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2 } },
@@ -117,7 +117,7 @@ test("aborting closes every listener and removes the socket files", async () => 
 test("forge api serve with no project keeps running, and stops cleanly on SIGTERM", async () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-api-idle-"));
   try {
-    const child = spawn(join(import.meta.dirname, "..", "cli", "forge-host"), ["api", "serve"], {
+    const child = spawn(join(import.meta.dirname, "..", "forge-host"), ["api", "serve"], {
       env: { ...process.env, FORGE_HOME: dir, XDG_CONFIG_HOME: join(dir, "c"), XDG_DATA_HOME: join(dir, "d"), FORGE_API_RUNTIME: join(dir, "run") },
     });
     let exited: number | null | undefined;

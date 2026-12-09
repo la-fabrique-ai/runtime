@@ -3,11 +3,11 @@
 // the one of a cloud host's relay.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ForgeError } from "../context.ts";
-import { shellQuote } from "../shell.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 import type { CloudSettings } from "./cloud.ts";
 import { sshOption } from "./ssh-config.ts";
-import type { LaptopHost } from "./state.ts";
+import type { LaptopHost } from "../host/state.ts";
 
 // Same alias as the Lima wait (lima.ts), which stores the VM's key under it.
 const HOST_KEY_ALIAS = "forge-local-admin";

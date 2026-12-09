@@ -7,8 +7,8 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { createStudioPublish } from "../cli/lib/orchestrator/studio-publish.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { createStudioPublish } from "../src/studio/publish.ts";
 
 type Item = { id: string; key: string; type: string; parentId: string; title: string; status: { id: string; category: string };
   kind?: string; idem: string | null; comments: { id: string; body: string }[] };

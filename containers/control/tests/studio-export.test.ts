@@ -7,8 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { createStudioImport } from "../cli/lib/orchestrator/studio.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { createStudioImport } from "../src/studio/bridge.ts";
 
 const origin = "https://studio.example";
 const backlog = { key: "PLAN", id: randomUUID() };

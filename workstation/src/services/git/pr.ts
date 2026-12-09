@@ -2,8 +2,8 @@
 // Every gh call names its repository: the developer's clone has two remotes
 // (origin and the forge one), and gh guessing between them can prompt or pick
 // the wrong one.
-import { ForgeError, type Context } from "../context.ts";
-import { printable } from "../printable.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { githubRef, resolveRef } from "./ship-plan.ts";
 
 // What a pull request says of its ticket: the sub-task's place in the stack,

@@ -8,11 +8,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createContext } from "../cli/lib/context.ts";
-import { fakeContext } from "./lib/fake-context.ts";
-import { remoteDefaultBranch, type GitRemote } from "../cli/lib/mirror.ts";
-import { learnBase, recordBase, repoBase } from "../cli/lib/repo-base.ts";
-import type { ProjectConfig } from "../cli/lib/project-config.ts";
+import { createContext } from "../../shared/src/system/context.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { remoteDefaultBranch, type GitRemote } from "../src/services/git/mirror.ts";
+import { learnBase, recordBase, repoBase } from "../src/services/git/repo-base.ts";
+import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 
 let dir: string;
 beforeEach(() => {

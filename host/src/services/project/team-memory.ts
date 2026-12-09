@@ -3,8 +3,8 @@
 // add up to more than the RAM leave the host to the kernel's OOM killer, which
 // does not pick containers. Pure arithmetic, plus one read of the reserve.
 import { totalmem } from "node:os";
-import type { Context } from "./context.ts";
-import type { ForgeConfig } from "./config.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import type { ForgeConfig } from "../config/config.ts";
 import { projectMembers } from "./project.ts";
 
 // The slices Ansible protects with MemoryMin (role forge_memory_watchdog): sshd

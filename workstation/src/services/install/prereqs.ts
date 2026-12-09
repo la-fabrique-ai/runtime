@@ -4,8 +4,8 @@
 // sa liste et son refus : il dit quoi installer et laisse l'utilisateur le
 // faire. Aucune sonde n'ouvre de connexion vers GitHub (chacune serait une
 // touche de la clé matérielle) : la clé se voit dans l'agent, pas à l'essai.
-import { ForgeError, type Context } from "../context.ts";
-import { HC_MIN_VERSION, compareVersions, parseHcVersion } from "../hc.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { HC_MIN_VERSION, compareVersions, parseHcVersion } from "../herdr/hc.ts";
 import { githubAgent } from "./keys.ts";
 
 const LIMA_FLOOR = "2.1.2";

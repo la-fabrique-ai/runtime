@@ -6,16 +6,16 @@
 import type { AgentEffort, AgentProfile, AgentsView } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
-import { isBriefPath, isSetName } from "../../../cli/lib/orchestrator/links.ts";
-import type { ProjectMemberStatus } from "../../../cli/lib/protocol/results.ts";
-import { createContext } from "../../../cli/lib/context.ts";
-import type { TicketLine, TicketWhole as ForgeTicket } from "../../../cli/lib/laptop/reading.ts";
-import { loadHosts, validHostName } from "../../../cli/lib/laptop/state.ts";
-import type { Warning } from "../../../cli/lib/protocol/envelope.ts";
-import type { Params, VerbName } from "../../../cli/lib/protocol/verbs.ts";
-import { pilotConversation } from "../../../cli/lib/pilot-reading.ts";
-import { isConversationId } from "../../../cli/lib/pilot-conversation.ts";
-import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../cli/lib/tickets/model.ts";
+import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
+import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
+import { createContext } from "../../../shared/src/system/context.ts";
+import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
+import { loadHosts, validHostName } from "../../src/services/host/state.ts";
+import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
+import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
+import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
+import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
+import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
 import { CommandError, type Project, type Results } from "./contract.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 

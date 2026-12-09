@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ForgeError } from "../cli/lib/context.ts";
-import { fakeContext } from "./lib/fake-context.ts";
-import { FakeIncus } from "./lib/fake-incus.ts";
-import { proxyPlan } from "../cli/lib/ipv4.ts";
-import { egressNames } from "../cli/lib/objects.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { proxyPlan } from "../../shared/src/system/ipv4.ts";
+import { egressNames } from "../src/services/incus/objects.ts";
 import {
   ENV_KEYS, PROXY_FILES, aptConf, applyStrictSettings, clearStrictSettings, dockerDropIn, egressAfterStart,
   egressBeforeStart, egressMode, profileScript, proxyEnv, requireStrictRuntime, strictLaunchArgs,
-} from "../cli/lib/strict.ts";
+} from "../src/services/egress/strict.ts";
 
 // The default config (10.77.0.1/24) applies: no config file in the temp dir.
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "forge-strict-"));

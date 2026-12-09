@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, loadConfig, parseConfig } from "../cli/lib/config.ts";
+import { DEFAULT_CONFIG, loadConfig, parseConfig } from "../src/services/config/config.ts";
 
 const PATH = "/home/u/.config/agent-forge/config.json";
 const parse = (raw: unknown) => parseConfig(PATH, raw);

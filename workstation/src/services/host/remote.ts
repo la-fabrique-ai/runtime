@@ -1,9 +1,9 @@
 // Commands run on the forge host from the laptop, over the SSH alias forge
 // wrote in ~/.ssh/config.d/agent-forge.config; and the admin's, by address,
 // on a machine that has no alias (yet).
-import { ForgeError, type Context, type ExecResult } from "../context.ts";
-import { shellQuote } from "../shell.ts";
-import { sshOption } from "./ssh-config.ts";
+import { ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
+import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
+import { sshOption } from "../install/ssh-config.ts";
 import { knownHostsPath, type LaptopHost } from "./state.ts";
 
 // A host that does not answer (ssh's 255, ansible-playbook's 4): the laptop

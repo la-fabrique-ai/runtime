@@ -11,9 +11,9 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createContext } from "../cli/lib/context.ts";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
-import { execAdapter } from "../cli/lib/tickets/protocol.ts";
+import { createContext } from "../../../shared/src/system/context.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { execAdapter } from "../src/tickets/adapter-protocol.ts";
 import { conformance } from "./lib/connector-conformance.ts";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "forge-conformance-"));
@@ -22,7 +22,7 @@ conformance("Markdown base", () => openMarkdownBase(fresh()));
 
 // One base for the whole run, as an adapter's ticket space would be.
 const served = fresh();
-const ADAPTER = join(import.meta.dirname, "..", "cli", "markdown-adapter.ts");
+const ADAPTER = join(import.meta.dirname, "..", "src", "markdown-adapter.ts");
 conformance("cli/markdown-adapter.ts through execAdapter", () =>
   execAdapter(createContext(), { argv: [process.execPath, ADAPTER, served] }));
 

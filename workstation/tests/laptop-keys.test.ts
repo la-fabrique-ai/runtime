@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
-import { fakeContext } from "./lib/fake-context.ts";
-import { chooseKey, githubAgent, listAgentKeys } from "../cli/lib/laptop/keys.ts";
-import { ForgeError } from "../cli/lib/context.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { chooseKey, githubAgent, listAgentKeys } from "../src/services/install/keys.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
 
 const KEY_A = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA alice@laptop";
 const KEY_B = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB work key";

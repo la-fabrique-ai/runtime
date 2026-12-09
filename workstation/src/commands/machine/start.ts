@@ -5,18 +5,18 @@
 // pont tout de suite, puis ses briefs rapatriés), le Pilote démarré, puis la
 // console ouverte sur lui (macOS). Rien ne s'installe ici : une forge qui n'est
 // pas faite renvoie à forge init.
-import { ForgeError, type Context } from "../context.ts";
-import { limaInstance, LIMA_NAME } from "../laptop/lima.ts";
-import { consoleReady as realConsoleReady, openConsole as realOpenConsole } from "../laptop/console.ts";
-import { machineName } from "../laptop/machines.ts";
-import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { limaInstance, LIMA_NAME } from "../../services/install/lima.ts";
+import { consoleReady as realConsoleReady, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
+import { machineName } from "../../services/herdr/machines.ts";
+import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { stepsFor } from "./install.ts";
 import { startPilot } from "./init.ts";
-import { cmdTeamLaptop } from "./team-laptop/index.ts";
-import { teamReady } from "./team-laptop/up.ts";
-import { cmdBriefs } from "./briefs/index.ts";
-import { remoteExec } from "../laptop/remote.ts";
-import { printableText } from "../printable.ts";
+import { cmdTeamLaptop } from "../team/index.ts";
+import { teamReady } from "../team/up.ts";
+import { cmdBriefs } from "../briefs/index.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 
 // La réponse de forge team studio-sync ; null quand l'hôte ne l'a pas donnée.
 export type StudioSync = { configured: boolean; done: boolean; problems: string[]; set: string | null };

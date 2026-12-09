@@ -1,9 +1,9 @@
 // forge spec request <ticket>: ask for the spec, once the interview is ended and every question answered.
-import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../protocol/envelope.ts";
+import type { Context } from "../../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
 import { byOf, type GestureOptions } from "./options.ts";
-import { said, sendRequest } from "../../../laptop/answered.ts";
-import { isTicketId } from "../../../tickets/model.ts";
+import { said, sendRequest } from "../../../services/host/answered.ts";
+import { isTicketId } from "../../../../../shared/src/ticket/model.ts";
 
 const USAGE = "forge spec request <ticket> [--by <name>] [--json]";
 

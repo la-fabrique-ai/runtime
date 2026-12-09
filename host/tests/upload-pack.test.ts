@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { assertNoHostGitIn } from "./lib/host-git.ts";
-import { cmdUploadPack } from "../cli/lib/commands/upload-pack.ts";
-import { uploadPackArgv } from "../cli/lib/incus.ts";
-import { workspacesDir } from "../cli/lib/paths.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { assertNoHostGitIn } from "../../tests/lib/host-git.ts";
+import { cmdUploadPack } from "../src/commands/internal/upload-pack.ts";
+import { uploadPackArgv } from "../src/services/incus/incus.ts";
+import { workspacesDir } from "../src/services/config/paths.ts";
 
 const P = ["incus", "--project", "agent-forge"];
 const BASE_ARGV = [

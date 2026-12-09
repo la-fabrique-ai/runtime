@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { machineName, syncMachines, viaCommand } from "../cli/lib/laptop/machines.ts";
-import type { LaptopHost } from "../cli/lib/laptop/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { machineName, syncMachines, viaCommand } from "../src/services/herdr/machines.ts";
+import type { LaptopHost } from "../src/services/host/state.ts";
 
 const host = { name: "forge-local" } as LaptopHost;
 const via = (container: string) => viaCommand("forge-local", container);

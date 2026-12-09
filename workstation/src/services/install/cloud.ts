@@ -4,9 +4,9 @@
 // in the checkout.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { parseAddress, parseCidr } from "../ipv4.ts";
-import { forgeKeyPath, hostDir } from "./state.ts";
+import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { parseAddress, parseCidr } from "../../../../shared/src/system/ipv4.ts";
+import { forgeKeyPath, hostDir } from "../host/state.ts";
 
 export type CloudSettings = {
   awsProfile: string;
@@ -218,7 +218,7 @@ export async function checkNestedVirt(ctx: Context, s: CloudSettings): Promise<v
 }
 
 function tofuArgs(infra: Infra, ...args: string[]): string[] {
-  return ["tofu", `-chdir=${infra.checkout}/infra/aws`, ...args];
+  return ["tofu", `-chdir=${infra.checkout}/contributor/infra/aws`, ...args];
 }
 
 function tofuEnv(infra: Infra): Record<string, string> {

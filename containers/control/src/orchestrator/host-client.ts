@@ -1,8 +1,8 @@
 import { connect } from "node:net";
-import type { BriefLink } from "./links.ts";
+import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
-} from "./missions.ts";
+} from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
 // L'hôte l'implémente (plan 1c) sur un socket ; `socketHost` en est le client.

@@ -4,9 +4,9 @@
 // (couche 2) alimentent celles de git avec la sortie d'un *vrai* git, sans
 // Incus ; parseRunningTasks, elle, s'appuie sur la forme de `ps` vérifiée sur
 // un vrai Incus.
-import type { Context } from "./context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
 import { execAsAgent, execAsAgentArgv } from "./incus.ts";
-import { AGENT } from "./agent.ts";
+import { AGENT } from "../../../../shared/src/config/agent.ts";
 
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext } from "./lib/fake-context.ts";
-import { resolveRepo } from "../cli/lib/commands/resolve.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { resolveRepo } from "../src/commands/runtime/resolve.ts";
 
 const LIST = JSON.stringify([
   { name: "agent-alice-project", status: "Running" },

@@ -2,9 +2,9 @@
 // l'hôte écrivent aujourd'hui, sans `version`. Jamais strict : un client ignore un
 // champ qu'il ne connaît pas, et ces schémas le gardent (looseObject).
 import { z } from "zod";
-import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../agent.ts";
-import type { HeldMission, SessionState } from "../orchestrator/missions.ts";
-import type { ProjectMember } from "../project-config.ts";
+import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/agent.ts";
+import type { HeldMission, SessionState } from "../container-api/missions.ts";
+import type { ProjectMember } from "../config/project-config.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();

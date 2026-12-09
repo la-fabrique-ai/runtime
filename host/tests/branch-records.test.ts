@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchRecord, readBranchRecords, recordBranch, setBuiltOn, type BranchRecord } from "../cli/lib/branch-records.ts";
+import { branchRecord, readBranchRecords, recordBranch, setBuiltOn, type BranchRecord } from "../src/services/git/branch-records.ts";
 
 const rec = (over: Partial<BranchRecord> = {}): BranchRecord => ({
   branch: "agent/t1", repository: "org/a", ticket: "T-1", subtask: "S-1", base: "abc123", executor: null, builtOn: null, ...over,

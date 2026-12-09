@@ -3,7 +3,7 @@
 // `text` est la ligne d'aujourd'hui (le journal et `forge team status`
 // l'impriment telle quelle) ; `ticket` et `subtask` null quand elle n'en nomme
 // pas ; `retryAt` : l'instant (ISO) de la prochaine tentative d'une mission refusée.
-import { isTicketId } from "../tickets/model.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 // Le code de chaque problème (#240, lot 3), rangé par ce que l'humain doit
 // faire ; docs/reading.md les décrit. La liste est ouverte : une console lit

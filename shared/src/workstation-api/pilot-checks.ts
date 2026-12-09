@@ -6,10 +6,10 @@
 // Not in pilot-diagnostics.ts: that file imports nothing, because the console's screen reads it
 // through engine/contract.ts and is type-checked with Herdr App's types alone (herdr/console
 // tsconfig), where context.ts, process and node:* do not exist. What needs them lives here.
-import { ForgeError, type ExecResult } from "./context.ts";
+import { ForgeError, type ExecResult } from "../system/context.ts";
 import { isConversationId, isConversationText } from "./pilot-conversation.ts";
 import { PILOT_HOST_UNREACHABLE, PILOT_SEND_REFUSALS, type PilotSendRefusal } from "./pilot-diagnostics.ts";
-import { printableText } from "./printable.ts";
+import { printableText } from "../safe-text/printable.ts";
 
 export class PilotRefusal extends ForgeError {
   // Le code et la phrase, séparés pour le protocole d'un écran (cli/lib/rpc/pilot.ts).

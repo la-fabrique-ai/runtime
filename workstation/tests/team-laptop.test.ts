@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { cmdTeamLaptop } from "../cli/lib/commands/team-laptop/index.ts";
-import { remoteAttachForwarding } from "../cli/lib/laptop/remote.ts";
-import { viaCommand } from "../cli/lib/laptop/machines.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { HC_MIN_VERSION } from "../cli/lib/hc.ts";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { cmdTeamLaptop } from "../src/commands/team/index.ts";
+import { remoteAttachForwarding } from "../src/services/host/remote.ts";
+import { viaCommand } from "../src/services/herdr/machines.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { HC_MIN_VERSION } from "../src/services/herdr/hc.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -173,9 +173,9 @@ test("the Inbox's commands are gone", async () => {
 
 // forge init's team step (relecture finale) : prête quand chaque container est
 // là, l'orchestrateur actif, et chaque machine dans Herdr App.
-import { teamReady } from "../cli/lib/commands/team-laptop/up.ts";
-import { forgeCommand } from "../cli/lib/laptop/paths.ts";
-import { shellQuote } from "../cli/lib/shell.ts";
+import { teamReady } from "../src/commands/team/up.ts";
+import { forgeCommand } from "../src/services/install/paths.ts";
+import { shellQuote } from "../../shared/src/safe-text/shell.ts";
 
 test("teamReady needs every container present, the orchestrator active and each Herdr App machine", async () => {
   const host = { name: "forge-local", kind: "remote" as const, address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public" as const, done: [] };
@@ -192,7 +192,7 @@ test("teamReady needs every container present, the orchestrator active and each 
 });
 
 test("status --json relays the host's diagnostic as the one diagnostic line at the end of stderr", async () => {
-  const { runWithDiagnostic } = await import("../cli/lib/diagnostic.ts");
+  const { runWithDiagnostic } = await import("../src/ui/diagnostic.ts");
   const said = "agent-control is not running: forge team up";
   const diagnostic = JSON.stringify({ version: 1, error: { code: "unreachable", message: said } });
   const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status' '--json'", code: 2, stderr: `${said}\n${diagnostic}\n` }] });

@@ -7,10 +7,10 @@
 // (the folder forge project set, the set's name); each sub-command is in its own file.
 import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { ForgeError, type Context } from "../../context.ts";
-import { printable } from "../../printable.ts";
-import { selectHost } from "../../laptop/state.ts";
-import { USAGE, type BriefsOptions, setName } from "../../laptop/briefs-local.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { selectHost } from "../../services/host/state.ts";
+import { USAGE, type BriefsOptions, setName } from "../../services/briefs/local.ts";
 import { push } from "./push.ts";
 import { pull } from "./pull.ts";
 import { show } from "./show.ts";

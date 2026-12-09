@@ -13,35 +13,35 @@ import {
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ForgeError, type Context } from "../context.ts";
-import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../laptop/paths.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../../services/install/paths.ts";
 import {
   applyInteractive, askCloudSettings, askRelaySettings, checkNestedVirt, currentPublicIp, infraFor, infraOutputs,
   loadCloudSettings, saveCloudSettings,
-} from "../laptop/cloud.ts";
+} from "../../services/install/cloud.ts";
 import {
   ensureClaudeToken, ensureGitIdentity, ensureImage, ensureRelayCredentials, runSetup,
-} from "../laptop/host-steps.ts";
-import { renderInventory, renderRelayInventory, writeInventoryOnce } from "../laptop/inventory.ts";
-import { chooseKey, githubAgent, keyLabel, listAgentKeys } from "../laptop/keys.ts";
+} from "../../services/install/host-steps.ts";
+import { renderInventory, renderRelayInventory, writeInventoryOnce } from "../../services/install/inventory.ts";
+import { chooseKey, githubAgent, keyLabel, listAgentKeys } from "../../services/install/keys.ts";
 import {
   ensureLimaVm, forgetHostKeys, HOST_KEY_ALIAS, LIMA_DEFAULT_PORT, LIMA_NAME, limaInstance, type LimaInstance,
   type LimaOptions,
-} from "../laptop/lima.ts";
-import { anchorForgeBar } from "../laptop/herdr-bar.ts";
-import { checkPrerequisites } from "../laptop/prereqs.ts";
-import { adminExec, adminSsh, HostUnreachable } from "../laptop/remote.ts";
-import { CONTROL, EXECUTOR_MIN, gib, HOST_RESERVE, sizeLines } from "../sizing.ts";
+} from "../../services/install/lima.ts";
+import { anchorForgeBar } from "../../services/herdr/bar.ts";
+import { checkPrerequisites } from "../../services/install/prereqs.ts";
+import { adminExec, adminSsh, HostUnreachable } from "../../services/host/remote.ts";
+import { CONTROL, EXECUTOR_MIN, gib, HOST_RESERVE, sizeLines } from "../../services/install/sizing.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
   overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig, writeKeepingMode,
-} from "../laptop/ssh-config.ts";
+} from "../../services/install/ssh-config.ts";
 import {
   forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, relayClientKeyPath,
   relayInventoryPath, PERSIST, relayLinkPath, saveDeclined, saveHost, selectHost, validHostName, type InstallStep,
   type LaptopHost, type Question,
-} from "../laptop/state.ts";
-import { hasProject } from "./team-laptop/up.ts";
+} from "../../services/host/state.ts";
+import { hasProject } from "../team/up.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
@@ -478,7 +478,7 @@ async function adminKey(ctx: Context, name: string, key: string): Promise<string
 }
 
 async function limaVm(ctx: Context, host: LaptopHost, checkout: string, lima?: LimaOptions): Promise<Outcome> {
-  const vm = await ensureLimaVm(ctx, join(checkout, "ansible", "lima", "forge.yaml"), lima);
+  const vm = await ensureLimaVm(ctx, join(checkout, "host", "ansible", "lima", "forge.yaml"), lima);
   // Lima names its admin after the laptop login, which may be forge.
   if (vm.admin === host.user) {
     throw new ForgeError(`${LIMA_NAME}'s admin account is ${vm.admin}, the name of the forge user it would create: the two must differ`);
@@ -641,11 +641,11 @@ async function requireRoom(ctx: Context, host: LaptopHost, address: string): Pro
 export async function playbook(ctx: Context, host: LaptopHost, checkout: string, popts: { tags?: string[] } = {}): Promise<void> {
   const collections = join(laptopDataDir(), "collections");
   const opts = { env: { ANSIBLE_COLLECTIONS_PATH: collections, ANSIBLE_PIPELINING: "True" }, cwd: checkout };
-  const requirements = join(checkout, "ansible", "requirements.yml");
+  const requirements = join(checkout, "host", "ansible", "requirements.yml");
   const galaxy = await ctx.attach(["ansible-galaxy", "collection", "install", "-r", requirements, "-p", collections], opts);
   if (galaxy !== 0) throw new ForgeError(`ansible-galaxy collection install failed (exit code ${galaxy})`);
   const run = async (inventory: string, file: string, ...extra: string[]): Promise<void> => {
-    const play = await ctx.attach(["ansible-playbook", "-i", inventory, join(checkout, "ansible", file), ...extra], opts);
+    const play = await ctx.attach(["ansible-playbook", "-i", inventory, join(checkout, "host", "ansible", file), ...extra], opts);
     // 4: a host did not answer.
     if (play === 4) throw new HostUnreachable(`${host.name} does not answer: ansible-playbook ${file} could not reach it (exit code 4)`);
     if (play !== 0) throw new ForgeError(`ansible-playbook ${file} failed (exit code ${play})`);
@@ -767,7 +767,7 @@ async function herdrAppTelemetry(ctx: Context, declined: boolean, decline: () =>
 // directory is touched, and keys.json never is: any edit makes that file the
 // person's and stops Herdr App's default updates of it.
 function installForgeMod(): string {
-  const source = join(repoRoot(), "herdr", "mods", "forge");
+  const source = join(repoRoot(), "workstation", "console", "forge-bar");
   const target = join(herdrAppModsDir(), "forge");
   try {
     rmSync(target, { recursive: true, force: true });

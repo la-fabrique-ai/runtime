@@ -6,10 +6,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createContext } from "../../cli/lib/context.ts";
-import { ensureMirror, refreshMirror } from "../../cli/lib/mirror.ts";
-import { mirrorPath } from "../../cli/lib/paths.ts";
-import { makeHostileRepo } from "../lib/hostile-repo.ts";
+import { createContext } from "../../../shared/src/system/context.ts";
+import { ensureMirror, refreshMirror } from "../../src/services/git/mirror.ts";
+import { mirrorPath } from "../../src/services/config/paths.ts";
+import { makeHostileRepo } from "../../../tests/lib/hostile-repo.ts";
 
 const ENV_KEYS = ["FORGE_WORKSPACES", "FORGE_MIRRORS"];
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));

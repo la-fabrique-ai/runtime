@@ -1,6 +1,6 @@
-import type { PilotSendRefusal } from "../../../cli/lib/pilot-diagnostics.ts";
-import type { SubtaskKind, SubtaskStatus } from "../../../cli/lib/tickets/model.ts";
-import type { PilotConversation } from "../../../cli/lib/pilot-conversation.ts";
+import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
+import type { PilotConversation } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 
 export type Stage = "prepare" | "develop" | "test" | "validate";
 

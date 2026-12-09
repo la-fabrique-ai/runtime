@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdBriefs } from "../cli/lib/commands/briefs/index.ts";
-import { hashFile, writeArchive } from "../cli/lib/briefs-archive.ts";
-import { receiveSet } from "../cli/lib/briefs-transfer.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import type { ExecOptions } from "../cli/lib/context.ts";
+import { cmdBriefs } from "../workstation/src/commands/briefs/index.ts";
+import { hashFile, writeArchive } from "../shared/src/workstation-api/briefs-archive.ts";
+import { receiveSet } from "../host/src/services/briefs/receive.ts";
+import { saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
+import type { ExecOptions } from "../shared/src/system/context.ts";
 import { git, hybridContext } from "./lib/git-layout.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];

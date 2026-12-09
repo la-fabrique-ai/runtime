@@ -9,13 +9,13 @@
 // `--watch [<minutes>|<seconds>s]` repeats it (the mirrors at most once a
 // minute, the pull requests at each pass); `--json` prints one line per pass.
 import { homedir } from "node:os";
-import { ForgeError, type Context } from "../context.ts";
-import { VersionMismatch } from "../diagnostic.ts";
-import { printableText } from "../printable.ts";
-import { mergedElsewhere, prState, reachedBase } from "../laptop/pr.ts";
-import { readTicketWhole, readTickets, Unreachable } from "../laptop/reading.ts";
-import { remoteExec, remoteExecForwarding } from "../laptop/remote.ts";
-import { selectHost, type LaptopHost } from "../laptop/state.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { VersionMismatch } from "../../ui/diagnostic.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
+import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
+import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 
 export type SyncOptions = { host?: string; json?: boolean; watch?: boolean };
 

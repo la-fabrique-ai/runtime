@@ -10,20 +10,20 @@
 // rien d'un container n'y arrive.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ForgeError } from "./context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
   AGENT_KINDS, EFFORTS, EFFORTS_OF, isAgentKind, MODEL, modelFits, OPENCODE_MODEL, parseTarget, ROLES, TICKET_ROLES,
   type AgentProfile, type AgentSettings, type Effort, type Role, type Target, type TicketRole,
-} from "./agent.ts";
-import { isTicketId } from "./tickets/model.ts";
-import { configPath } from "./paths.ts";
-import type { Context } from "./context.ts";
-import type { AgentsRead } from "./protocol/results.ts";
-import { AGENT_PROFILE_KEY } from "./hc-session.ts";
-import { execAsAgentArgv, listInstances } from "./incus.ts";
+} from "../../../../shared/src/config/agent.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { configPath } from "../config/paths.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import type { AgentsRead } from "../../../../shared/src/workstation-api/results.ts";
+import { AGENT_PROFILE_KEY } from "../sessions/hc-session.ts";
+import { execAsAgentArgv, listInstances } from "../incus/incus.ts";
 import { CONTROL } from "./project.ts";
-import { MISSION_KEY } from "./api/missions.ts";
-import { hostHasCredential } from "./commands/provision.ts";
+import { MISSION_KEY } from "../../container-api/missions.ts";
+import { hostHasCredential } from "./provision-parts.ts";
 
 export const DEFAULT_PROFILE: AgentProfile = { agent: "claude", model: null, effort: null };
 

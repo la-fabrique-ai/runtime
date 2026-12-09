@@ -3,26 +3,26 @@
 // Sur l'hôte, /usr/local/bin/forge mène aussi ici. Les vérifications d'options sont celles de
 // cli/forge.ts, mot pour mot : une option donnée à la mauvaise commande dit la même chose des deux côtés.
 import { parseArgs } from "node:util";
-import type { Context } from "./lib/context.ts";
-import { createContext, ForgeError } from "./lib/context.ts";
-import { diagnosticLine, readDiagnostic, UsageError, type FailureCode } from "./lib/protocol/envelope.ts";
-import { PilotClockUnreadable } from "./lib/pilot-checks.ts";
-import { cmdSetup } from "./lib/commands/setup.ts";
-import { cmdStop } from "./lib/commands/stop.ts";
-import { cmdDelete } from "./lib/commands/delete.ts";
-import { cmdList } from "./lib/commands/list.ts";
-import { cmdEgress } from "./lib/commands/egress.ts";
-import { cmdImage } from "./lib/commands/image-build.ts";
-import { cmdUploadPack } from "./lib/commands/upload-pack.ts";
-import { cmdCompletion } from "./lib/commands/completion.ts";
-import { cmdRelay } from "./lib/commands/relay.ts";
-import { cmdApi } from "./lib/commands/api.ts";
-import { cmdNotify } from "./lib/commands/notify.ts";
-import { cmdTeam } from "./lib/commands/team/index.ts";
-import { cmdHcExec } from "./lib/commands/hc-exec.ts";
-import { cmdPilot } from "./lib/commands/pilot-host.ts";
-import { cmdRpc } from "./lib/rpc/server.ts";
-import { help } from "./lib/help.ts";
+import type { Context } from "../../shared/src/system/context.ts";
+import { createContext, ForgeError } from "../../shared/src/system/context.ts";
+import { diagnosticLine, readDiagnostic, UsageError, type FailureCode } from "../../shared/src/workstation-api/envelope.ts";
+import { PilotClockUnreadable } from "../../shared/src/workstation-api/pilot-checks.ts";
+import { cmdSetup } from "./commands/runtime/setup.ts";
+import { cmdStop } from "./commands/runtime/stop.ts";
+import { cmdDelete } from "./commands/runtime/delete.ts";
+import { cmdList } from "./commands/runtime/list.ts";
+import { cmdEgress } from "./commands/runtime/egress.ts";
+import { cmdImage } from "./commands/runtime/image-build.ts";
+import { cmdUploadPack } from "./commands/internal/upload-pack.ts";
+import { cmdCompletion } from "./commands/completion.ts";
+import { cmdRelay } from "../../contributor/src/commands/relay.ts";
+import { cmdApi } from "./commands/internal/api-serve.ts";
+import { cmdNotify } from "./commands/internal/notify.ts";
+import { cmdTeam } from "./commands/team/index.ts";
+import { cmdHcExec } from "./commands/internal/hc-exec.ts";
+import { cmdPilot } from "./commands/pilot.ts";
+import { cmdRpc } from "./workstation-api/server.ts";
+import { help } from "./services/help.ts";
 
 // forge pilot send and messages run on the human's machine; on the host, a screen sends pilot.send and
 // pilot.messages to forge rpc.

@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openMarkdownBase } from "../cli/lib/tickets/markdown-base.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 // Ce qui ne tient qu'à la base Markdown : le format de ses fichiers, sa
 // numérotation, ses chemins, ses tailles. Le contrat du connecteur est dans
 // la suite de conformité (tests/tickets-conformance.test.ts).
-import { ConnectorError } from "../cli/lib/tickets/model.ts";
+import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 
 function put(base: string, rel: string, text: string): void {
   const path = join(base, rel);

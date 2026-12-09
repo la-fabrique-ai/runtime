@@ -4,10 +4,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExecResult } from "../cli/lib/context.ts";
-import { cmdRelay } from "../cli/lib/commands/relay.ts";
-import { git, hybridContext } from "./lib/git-layout.ts";
-import type { FakeContext } from "./lib/fake-context.ts";
+import type { ExecResult } from "../../shared/src/system/context.ts";
+import { cmdRelay } from "../src/commands/relay.ts";
+import { git, hybridContext } from "../../tests/lib/git-layout.ts";
+import type { FakeContext } from "../../tests/lib/fake-context.ts";
 
 let root: string;
 let dev: string;
@@ -107,7 +107,7 @@ test("a commit made during the publish is kept, and the message gives commands t
   // container/pre-bash.sh, in the dev VM's mode, lets the agent run it...
   const mode = path.join(root, "forge-mode");
   fs.writeFileSync(mode, "contributor");
-  execFileSync("bash", [path.join(import.meta.dirname, "..", "container", "pre-bash.sh")], {
+  execFileSync("bash", [path.join(import.meta.dirname, "..", "..", "containers", "common", "pre-bash.sh")], {
     input: JSON.stringify({ tool_input: { command } }),
     env: { ...process.env, FORGE_MODE_FILE: mode, FORGE_AUDIT_LOG: path.join(root, "bash-audit.log") },
   });

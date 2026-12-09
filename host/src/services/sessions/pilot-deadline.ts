@@ -1,8 +1,8 @@
 // The host's side of the Pilot's deadline: its own clock, and the deadline a workstation sent in the
 // host's boot clock (cli/lib/laptop/pilot-deadline.ts sends it). Wall clocks may differ.
 import os from "node:os";
-import type { Context } from "./context.ts";
-import { PILOT_CLOCK, PILOT_CLOCK_FAILURE, PilotClockUnreadable, pilotDeadlineFromEnv, readHostClock } from "./pilot-checks.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { PILOT_CLOCK, PILOT_CLOCK_FAILURE, PilotClockUnreadable, pilotDeadlineFromEnv, readHostClock } from "../../../../shared/src/workstation-api/pilot-checks.ts";
 
 const PROBE_MS = 7_000;
 // On the Linux host libuv reads /proc/uptime (or CLOCK_BOOTTIME), including suspend.

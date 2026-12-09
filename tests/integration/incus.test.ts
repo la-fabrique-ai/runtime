@@ -19,9 +19,9 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { createServer, type AddressInfo } from "node:net";
 import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { createContext } from "../../cli/lib/context.ts";
-import { cloneWorkspace, refreshMirror, MIRROR_MOUNT, ORIGIN_DEVICE } from "../../cli/lib/mirror.ts";
-import { mirrorPath } from "../../cli/lib/paths.ts";
+import { createContext } from "../../shared/src/system/context.ts";
+import { cloneWorkspace, refreshMirror, MIRROR_MOUNT, ORIGIN_DEVICE } from "../../host/src/services/git/mirror.ts";
+import { mirrorPath } from "../../host/src/services/config/paths.ts";
 import { HOSTILE_HOOKS, hookScript, hostileConfig } from "../lib/hostile-repo.ts";
 import {
   ENABLED, FORGE, PREFIX, SENTINEL, asAgent, copyImage, forge as forgeIn, incus, launch, must, raw, run, teardownProject,

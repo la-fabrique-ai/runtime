@@ -1,11 +1,11 @@
 // Le client du protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md,
 // §3) : une requête sur l'entrée de `forge rpc` sur l'hôte, par SSH, et sa ligne de
 // réponse. Ce que seul un client peut dire a ses propres codes.
-import { pilotConversation } from "../pilot-reading.ts";
-import { ForgeError, type Context } from "../context.ts";
-import { parseAnswer, PROTOCOL, type ErrorCode } from "../protocol/envelope.ts";
-import { VERBS, type Params, type Result, type VerbName } from "../protocol/verbs.ts";
-import { printableText } from "../printable.ts";
+import { pilotConversation } from "../../../../shared/src/workstation-api/pilot-reading.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/workstation-api/envelope.ts";
+import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { remoteExec, remoteExecForwarding } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 

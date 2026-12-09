@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
-import { cmdRetry } from "../cli/lib/commands/retry.ts";
-import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
-import { fakeContext } from "./lib/fake-context.ts";
-import { requests, rpcAnswers, rpcFails } from "./lib/fake-rpc.ts";
+import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
+import { cmdRetry } from "../src/commands/ticket/workflow/retry.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { requests, rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};

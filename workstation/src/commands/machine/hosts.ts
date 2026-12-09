@@ -3,9 +3,9 @@
 // never connects: a console lists the hosts without probing each in turn.
 // A project has no name of its own: `projectName` is its first repository, as
 // forge project last read or wrote it, null before forge project ran here.
-import type { Context } from "../context.ts";
-import { loadHosts } from "../laptop/state.ts";
-import { columnWidths, formatRow } from "../table.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { loadHosts } from "../../services/host/state.ts";
+import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
 export async function cmdHosts(ctx: Context, opts: { json?: boolean } = {}): Promise<number> {
   const hosts = loadHosts().map((h) => {

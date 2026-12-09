@@ -1,17 +1,17 @@
 // La session d'un exécuteur tourne dans le core hc de son container
 // (DX 5, §5.8) : forge les pilote par `incus exec` avec un argv, jamais par un
 // shell. Le texte d'une consigne arrive comme fichier, jamais dans un argv.
-import type { Context, ExecResult } from "./context.ts";
-import { ForgeError, inTime, mustSucceed } from "./context.ts";
-import { configSet, execAsAgentArgv, incus, writeAsAgent } from "./incus.ts";
-import { profileArgs } from "./agent-settings.ts";
-import type { AgentProfile } from "./agent.ts";
+import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
+import { ForgeError, inTime, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { configSet, execAsAgentArgv, incus, writeAsAgent } from "../incus/incus.ts";
+import { profileArgs } from "../project/agents.ts";
+import type { AgentProfile } from "../../../../shared/src/config/agent.ts";
 
 // Le profil de la session qui tourne (outil, modèle, effort), en JSON.
 export const AGENT_PROFILE_KEY = "user.forge.agent";
-import { egressAfterStart, egressBeforeStart } from "./strict.ts";
-import { acceptsPilotInput, type SessionState } from "./pilot-conversation.ts";
-export type { SessionState } from "./pilot-conversation.ts";
+import { egressAfterStart, egressBeforeStart } from "../egress/strict.ts";
+import { acceptsPilotInput, type SessionState } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
+export type { SessionState } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 
 // Le nom du terminal hc de l'agent, le même dans chaque container.
 export const SESSION = "agent";

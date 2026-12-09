@@ -3,13 +3,13 @@
 // tries again at its next turn. It changes no status. One request of the
 // protocol, `ticket.retry`, through the host and the orchestrator's reserved
 // channel; --by names who asked (decision 98), --json prints the answer line.
-import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
-import { ForgeError, type Context } from "../context.ts";
-import { selectHost } from "../laptop/state.ts";
-import { isTicketId } from "../tickets/model.ts";
-import { UsageError } from "../protocol/envelope.ts";
-import { byOf } from "./ticket/workflow/options.ts";
-import { sendRequest } from "../laptop/answered.ts";
+import { pickTicketOr2 } from "../../../ui/pick-ticket.ts";
+import { ForgeError, type Context } from "../../../../../shared/src/system/context.ts";
+import { selectHost } from "../../../services/host/state.ts";
+import { isTicketId } from "../../../../../shared/src/ticket/model.ts";
+import { UsageError } from "../../../../../shared/src/workstation-api/envelope.ts";
+import { byOf } from "./options.ts";
+import { sendRequest } from "../../../services/host/answered.ts";
 
 export type RetryOptions = { host?: string; json?: boolean; by?: string };
 

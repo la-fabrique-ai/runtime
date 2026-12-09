@@ -8,14 +8,14 @@
 //   forge agents unset <cible> [--json]
 // Une cible : pilot, dev, qa, un ticket (T-3 : son développement et sa QA) ou
 // le rôle d'un ticket (T-3/dev, T-3/qa). Par le protocole : agents.read et agents.write.
-import type { Context } from "../context.ts";
-import { UsageError } from "../protocol/envelope.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
 import {
   AGENT_KINDS, describeProfile, EFFORTS_OF, isAgentKind, MODEL, modelFits, parseTarget, ROLES, type AgentProfile, type Effort,
-} from "../agent.ts";
-import type { AgentsRead } from "../protocol/results.ts";
-import { request } from "../laptop/answered.ts";
-import { selectHost } from "../laptop/state.ts";
+} from "../../../../shared/src/config/agent.ts";
+import type { AgentsRead } from "../../../../shared/src/workstation-api/results.ts";
+import { request } from "../../services/host/answered.ts";
+import { selectHost } from "../../services/host/state.ts";
 
 const USAGE = "forge agents [models] [--json] | forge agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | " +
   "forge agents unset <target>\n  target: pilot, dev, qa, a ticket (T-3) or a ticket's role (T-3/dev, T-3/qa); " +

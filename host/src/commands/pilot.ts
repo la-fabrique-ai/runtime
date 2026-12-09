@@ -1,15 +1,15 @@
 // The host's forge pilot: opens a ticket with the Pilot, or starts its session on none. The
 // workstation's forge pilot runs it over SSH (commands/pilot.ts); each checks its own argv.
-import type { Context } from "../context.ts";
-import { ForgeError } from "../context.ts";
-import { loadConfig } from "../config.ts";
-import { isBriefName } from "../briefs-archive.ts";
-import { configPath } from "../paths.ts";
-import { hostPilotDeadline, hostUptimeMs } from "../pilot-deadline.ts";
-import { PILOT_RUNNING } from "../pilot-diagnostics.ts";
-import { RpcError } from "../protocol/envelope.ts";
-import { openPilot } from "../rpc/pilot.ts";
-import { isTicketId } from "../tickets/model.ts";
+import type { Context } from "../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { loadConfig } from "../services/config/config.ts";
+import { isBriefName } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { configPath } from "../services/config/paths.ts";
+import { hostPilotDeadline, hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
+import { PILOT_RUNNING } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
+import { openPilot } from "../workstation-api/pilot.ts";
+import { isTicketId } from "../../../shared/src/ticket/model.ts";
 
 const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
 

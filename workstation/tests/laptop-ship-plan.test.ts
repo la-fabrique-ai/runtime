@@ -1,8 +1,8 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { ForgeError } from "../cli/lib/context.ts";
-import { chainFor, notShipped, planTask, resolveBase, type Base } from "../cli/lib/laptop/ship-plan.ts";
-import { createLayout, git, hybridContext, type Layout } from "./lib/git-layout.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
+import { chainFor, notShipped, planTask, resolveBase, type Base } from "../src/services/git/ship-plan.ts";
+import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
 const C = "agent-acme-widgets";
 let layout: Layout;
