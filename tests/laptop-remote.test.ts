@@ -54,3 +54,23 @@ test("an older host's usage becomes one line naming forge update, for a forge te
   const r = await remoteExec(ctx, h, ["forge-host", "team", "ticket", "T-3"]);
   assert.equal(r.stderr, "forge-acme runs an older forge, which does not know forge team ticket: forge update --host forge-acme\n");
 });
+
+// A host from before forge-host (plan des sous-projets, tâche 3a.4): its shell finds no forge-host and
+// exits 127. The workstation says to update the host, as for a forge team verb the host does not know.
+const NOT_FOUND = "bash: line 1: forge-host: command not found\n";
+const OUTDATED = "forge-acme runs an older forge, without forge-host: forge update --host forge-acme";
+
+test("a host without forge-host: remoteExec's stderr is the update sentence", async () => {
+  const h: LaptopHost = { ...host, name: "forge-acme" };
+  const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team'", code: 127, stderr: NOT_FOUND }] });
+  const r = await remoteExec(ctx, h, ["forge-host", "team", "ticket", "T-3"]);
+  assert.equal(r.code, 127);
+  assert.equal(r.stderr, OUTDATED + "\n");
+});
+
+test("a host without forge-host: remoteAttach prints the update sentence after the shell's line", async () => {
+  const h: LaptopHost = { ...host, name: "forge-acme" };
+  const ctx = fakeContext({ attachRules: [{ match: "'forge-host' 'setup'", code: 127 }] });
+  assert.equal(await remoteAttach(ctx, h, ["forge-host", "setup"]), 127);
+  assert.deepEqual(ctx.err_lines, [OUTDATED]);
+});

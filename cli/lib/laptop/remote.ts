@@ -28,7 +28,13 @@ const NO_AGENT = ["-o", "ForwardAgent=no"];
 // A host older than this checkout answers a `forge team` verb it does not know
 // with its whole usage (#233): one line instead, naming forge update. A
 // current host prints its bare usage only for an unknown verb.
+// A host from before forge-host (plan des sous-projets, tâche 3a.4): its shell finds no forge-host (127).
+const withoutForgeHost = (host: { name: string }, argv: string[], code: number): string | null =>
+  code === 127 && argv[0] === "forge-host" ? `${host.name} runs an older forge, without forge-host: forge update --host ${host.name}` : null;
+
 function olderHost(host: { name: string }, argv: string[], r: ExecResult): ExecResult {
+  const outdated = withoutForgeHost(host, argv, r.code);
+  if (outdated !== null) return { ...r, stderr: `${outdated}\n` };
   if (r.code === 0 || argv[0] !== "forge-host" || argv[1] !== "team" || !/^(Error: )?Usage: forge(-host)? team /.test(r.stderr.trimStart())) return r;
   return { ...r, stderr: `${host.name} runs an older forge, which does not know forge team ${argv[2] ?? ""}: forge update --host ${host.name}\n` };
 }
@@ -49,9 +55,17 @@ export function remoteExecFiles(ctx: Context, host: LaptopHost, argv: string[], 
   return ctx.exec(["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)], files).then((r) => olderHost(host, argv, r));
 }
 
+// An attached command's output is already on the terminal: a host without forge-host gets the update
+// sentence after the shell's own line.
+function sayOutdated(ctx: Context, host: { name: string }, argv: string[], code: number): number {
+  const outdated = withoutForgeHost(host, argv, code);
+  if (outdated !== null) ctx.err(outdated);
+  return code;
+}
+
 // Inherits the terminal; `tty` for a command that asks the user something.
 export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty = false): Promise<number> {
-  return ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)]);
+  return ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)]).then((code) => sayOutdated(ctx, host, argv, code));
 }
 
 // The agent forwarded, for the host commands that reach GitHub with it (the
@@ -63,7 +77,7 @@ export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty
 // per command, which suits a deliberate gesture.
 export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<number> {
   if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
-  return ctx.attach(["ssh", "-A", "-o", "ControlPath=none", host.name, "--", remoteCommand(argv)]);
+  return ctx.attach(["ssh", "-A", "-o", "ControlPath=none", host.name, "--", remoteCommand(argv)]).then((code) => sayOutdated(ctx, host, argv, code));
 }
 
 // The same, its output captured (forge sync --json keeps stdout for its own
