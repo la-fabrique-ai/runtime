@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { ForgeError } from "./context.ts";
 import { apiDataDir } from "./paths.ts";
+import { validateGitRef } from "./validate.ts";
 
 // `builtOn` : le commit de sa base sur lequel la branche était posée à son
 // dernier rendu (null : jamais enregistré).
@@ -105,5 +106,22 @@ function write(records: BranchRecord[], path: string): void {
     // Un échec ne laisse pas de fichier temporaire (il contient les fiches).
     rmSync(tmp, { force: true });
     throw e;
+  }
+}
+
+// Une ligne `<sous-tâche>\t<base>` par branche `agent/<sous-tâche>` du dépôt,
+// triées, depuis les enregistrements de branches : la forme que lisent fetch et
+// ship (la tâche sans `agent/`, la base `origin/<b>` ou `agent/<x>`). Une base
+// qui n'est pas une ref sûre est écartée (safeRef).
+// Une valeur qui n'est pas une ref sûre se lit comme « inconnue » : le
+// consommateur ne doit jamais recevoir de quoi injecter une option ou un
+// séparateur de commande.
+export function safeRef(value: unknown): string {
+  if (typeof value !== "string") return "";
+  try {
+    validateGitRef(value);
+    return value;
+  } catch {
+    return "";
   }
 }

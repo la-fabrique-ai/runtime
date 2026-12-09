@@ -4,8 +4,10 @@ import type { Context } from "../context.ts";
 import { execAsAgentArgv, incus, listInstances } from "../incus.ts";
 import { ORCH_DIR, ORCH_HOME, ORCH_USER } from "../project-provision.ts";
 import { printableText } from "../printable.ts";
-import { CONTROL } from "../project.ts";
+import { CONTROL, TEAM_USAGE } from "../project.ts";
 import { ERROR_CODES, RpcError, type ErrorCode } from "../protocol/envelope.ts";
+import { ForgeError } from "../context.ts";
+import { isTicketId } from "../tickets/model.ts";
 
 // Le contrôle répond en 15 s, ou c'est control-unreachable.
 export const CONTROL_MS = 15_000;
@@ -83,4 +85,48 @@ export async function humanCall(ctx: Context, req: Record<string, unknown>, time
   }
   const { ok: _ok, ...rest } = reply;
   return rest;
+}
+
+// ---------------------------------------------------------------- forge team (hôte) : le canal réservé, sous forge-orch
+// Le contrôle répond en 15 s, ou c'est un refus qui le dit (sortie 2).
+export const TICKET_MS = 15_000;
+
+export function requireTicketId(id: string | undefined): string {
+  if (!isTicketId(id)) throw new ForgeError(`a ticket id is required, such as T-3\n${TEAM_USAGE}`);
+  return id;
+}
+
+// Un geste de l'humain (`shipped`, `merged`) : le client du canal réservé,
+// lancé dans le contrôle sous l'utilisateur de l'orchestrateur (son uid lu
+// dans le container ; ni aiuser, ni root), la requête sur stdin, jamais dans
+// un argv. Son code de sortie et son message sont relayés.
+export async function humanGesture(ctx: Context, raw: string | undefined, request: (id: string) => Promise<object>): Promise<number> {
+  const id = requireTicketId(raw);
+  return (await humanClient(ctx, await request(id))).code;
+}
+
+// Le client du canal réservé : son code (0, 1, 2) et sa ligne de réponse.
+export async function humanClient(ctx: Context, req: object): Promise<{ code: number; reply: string }> {
+  const ids: string[] = [];
+  for (const flag of ["-u", "-g"]) {
+    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs: TICKET_MS });
+    const n = r.stdout.trim();
+    if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
+      ctx.err(`cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
+      return { code: 2, reply: "" };
+    }
+    ids.push(n);
+  }
+  const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
+    "/usr/bin/node", `${ORCH_DIR}/lib/orchestrator/human-client.ts`), { input: JSON.stringify(req), timeoutMs: TICKET_MS });
+  if (r.timedOut) {
+    ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
+    return { code: 2, reply: "" };
+  }
+  if (r.code !== 0) {
+    ctx.err(printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`));
+    // Un refus : la ligne du canal, qui peut porter un code (lot 4).
+    return { code: r.code === 1 ? 1 : 2, reply: r.code === 1 ? r.stdout.trim() : "" };
+  }
+  return { code: 0, reply: r.stdout.trim() };
 }

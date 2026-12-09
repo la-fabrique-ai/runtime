@@ -6,10 +6,17 @@
 // nouveau hash tout de suite (null pour un fichier retiré). Prévenir
 // l'orchestrateur est l'affaire de l'appelant. forge ne retire jamais un
 // dossier de changement.
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readLinks, ticketsOf, writeAtomic, writeLinks } from "./orchestrator/links.ts";
 import { readStoreFile } from "./briefs.ts";
+import type { Context } from "./context.ts";
+import { ForgeError } from "./context.ts";
+import { noticeReceipt } from "./pilot-notice.ts";
+import type { PilotDelivery } from "./pilot-diagnostics.ts";
+import { tellPilot } from "./pilot.ts";
+import { readable } from "./briefs-host.ts";
+import { humanClient } from "./rpc/control.ts";
 
 export type ChangeRecord = { change: number; tickets: { ticket: string; paths: string[] }[] };
 // `added` : un fichier lié qui avait quitté le jeu, remis par ce dépôt.
@@ -72,4 +79,35 @@ export function recordChange(
     writeLinks(store, ticket, readLinks(store, ticket).map((l) => (now.has(l.path) ? { path: l.path, hash: now.get(l.path)! } : l)));
   }
   return { change: n, tickets: tickets.map((t) => ({ ticket: t.ticket, paths: t.paths.map((x) => x.path) })) };
+}
+
+// Un changement des briefs d'un ticket (briefs-changes.ts), dit à
+// l'orchestrateur ticket par ticket par le canal réservé, puis au Pilote par
+// une ligne : le jeu et un nombre, jamais un chemin ni un texte.
+export async function tellChange(ctx: Context, store: string, n: number): Promise<{ tickets: { ticket: string; outcome: string }[]; pilot: string; pilotDelivery?: PilotDelivery }> {
+  const file = join(store, ".forge", "changes", String(n), "change.json");
+  let record: { set: string; tickets: { ticket: string; paths: { path: string }[] }[] };
+  try {
+    record = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    throw new ForgeError(`change ${n} has no readable change.json in ${store}`);
+  }
+  const tickets: { ticket: string; outcome: string }[] = [];
+  for (const t of record.tickets) {
+    const r = await humanClient(ctx, { op: "brief-changed", id: t.ticket, change: n, paths: t.paths.map((x) => x.path) });
+    let outcome = "not told";
+    if (r.code === 0) {
+      try {
+        const v = JSON.parse(r.reply) as { outcome?: unknown };
+        if (typeof v.outcome === "string") outcome = v.outcome;
+      } catch {}
+    }
+    tickets.push({ ticket: t.ticket, outcome });
+  }
+  const untold = tickets.filter((t) => t.outcome === "not told").map((t) => t.ticket);
+  if (untold.length > 0) ctx.err(`the orchestrator was not told of ${untold.join(", ")}: forge team briefs-changed ${n} sends it again`);
+  const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted").length;
+  if (touched === 0) return { tickets, pilot: "nothing" };
+  const delivery = await tellPilot(ctx, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
+  return { tickets, ...noticeReceipt(delivery) };
 }

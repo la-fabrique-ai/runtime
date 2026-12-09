@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "./lib/fake-context.ts";
-import { cmdTeam } from "../cli/lib/commands/team.ts";
+import { cmdTeam } from "../cli/lib/commands/team/index.ts";
 
 let home: string;
 let cfgFile: string;

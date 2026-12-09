@@ -4,6 +4,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { createPrompt } from "./prompt.ts";
+import { INSTRUCTION_MAX } from "./orchestrator/missions.ts";
 
 // `timedOut` : présent, et vrai, seulement quand `timeoutMs` a coupé la commande.
 export type ExecResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };
@@ -185,4 +186,18 @@ export function createContext(): Context {
     err: (line) => process.stderr.write(line + "\n"),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
+}
+
+// L'entrée standard d'une commande de l'hôte (forge team assign, shipped, peer-comments… ; décision 10).
+export async function readStdin(): Promise<string> {
+  // Un terminal ne donne pas de consigne : le dire plutôt qu'attendre sans rien afficher.
+  if (process.stdin.isTTY) throw new ForgeError("the instruction is read from stdin: forge team assign <executor> <sub-task> < instruction.md");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += (chunk as Buffer).length;
+    if (size > INSTRUCTION_MAX) throw new ForgeError(`the instruction is longer than ${INSTRUCTION_MAX} bytes.`);
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }

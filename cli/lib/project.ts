@@ -14,6 +14,9 @@ import type { ProjectConfig, ProjectMember } from "./project-config.ts";
 // ProjectMember vit avec la config du projet (shared) : team status le décrit à la machine de dev.
 export type { ProjectMember };
 import { validateContainerName } from "./validate.ts";
+import type { HeldMission } from "./orchestrator/missions.ts";
+import { printableText } from "./printable.ts";
+import { columnWidths, formatRow } from "./table.ts";
 
 export const CONTROL = "agent-control";
 
@@ -96,4 +99,57 @@ export async function refreshOriginMirror(
     if (l.code !== 0) throw new ForgeError(`fetching the LFS objects of ${ownerRepo} failed: ${l.stderr.trim() || `exit code ${l.code}`}\n${hint}`);
     if (l.warning) warn({ code: "pilot-mirror-lfs", message: l.warning });
   }
+}
+
+// ---------------------------------------------------------------- forge team (hôte)
+// Son usage et ses options, lus par chaque verbe (commands/team/), et ce que plusieurs verbes partagent.
+export const TEAM_USAGE = `Usage: forge team converge
+       forge team status [--json] [--quick]
+       forge team sync <repository>
+       forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
+       forge team release <executor>
+       forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
+       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
+       forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+       forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
+       forge team repositories   (called by forge sync and forge fetch: one JSON line)
+       forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
+       forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
+       forge team studio-sync   (called by forge start: a pass of the Studio bridge now; one JSON line)
+         (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
+
+// `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
+export type TeamOptions = {
+  json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
+  // Les octets d'une archive de briefs, lus sur stdin ou écrits sur stdout ; les tests les fixent.
+  stdinBytes?: () => Promise<Buffer>; stdoutBytes?: (b: Buffer) => void;
+};
+
+export function requireRepository(p: ProjectConfig, name: string | undefined): string {
+  if (name === undefined || !Object.hasOwn(p.repositories, name)) {
+    throw new ForgeError(`${name === undefined ? "a repository name is required" : `${name} is not a repository of the project`} ` +
+      `(declared: ${Object.keys(p.repositories).join(", ")}).\n${TEAM_USAGE}`);
+  }
+  return name;
+}
+
+export function missionLabel(m: ProjectMember, held: HeldMission | null | "unreadable"): string {
+  if (m.kind === "control") return "-";
+  if (held === "unreadable") return "unreadable";
+  if (held === null) return "free";
+  // Une mission dev se lit comme avant ; une autre dit son genre (une QA, son
+  // ticket ; un correctif, la sous-tâche dont il prend la branche).
+  if (held.kind === "qa") return `qa ${held.ticket} (${held.repository})`;
+  if (held.kind === "dev" && held.branch !== `agent/${held.subtask}`) {
+    return `fix ${held.subtask} of ${held.branch.replace(/^agent\//, "")} (${held.repository})`;
+  }
+  return `${held.kind === "rebase" ? "rebase " : ""}${held.subtask} (${held.repository})`;
+}
+
+export function printTable(ctx: Context, rows: string[][], head = ["NAME", "KIND", "STATUS", "MISSION"]): void {
+  const table = rows.map((r) => r.map(printableText));
+  const widths = columnWidths([head, ...table]);
+  ctx.out(formatRow(head, widths));
+  for (const row of table) ctx.out(formatRow(row, widths));
 }

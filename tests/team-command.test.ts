@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
-import { cmdTeam } from "../cli/lib/commands/team.ts";
+import { cmdTeam } from "../cli/lib/commands/team/index.ts";
 import { recordBranch, setBuiltOn } from "../cli/lib/branch-records.ts";
 import { recordBase } from "../cli/lib/repo-base.ts";
 import { home, inControl, project, PROJECT, RULES, useHome } from "./lib/control-fixture.ts";

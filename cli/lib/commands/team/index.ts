@@ -1,0 +1,90 @@
+// forge team converge | status | sync | assign | release | for-repo |
+// task-base | upload-pack | ticket | shipped | merged | peer-comments, du côté de l'hôte : un projet (forge à tickets),
+// c'est-à-dire un container de contrôle, N exécuteurs, et par dépôt un miroir
+// d'origine et un miroir des agents. Les missions viennent de l'orchestrateur
+// du contrôle, par l'API ; `assign` et `release` sont la main de l'humain sur un
+// exécuteur, sans l'orchestrateur.
+//
+// Ce fichier tient l'aiguillage sur les verbes et les vérifications communes à plusieurs d'entre eux ;
+// chaque verbe est dans son fichier.
+import type { Context } from "../../context.ts";
+import { ForgeError, readStdin } from "../../context.ts";
+import { loadConfig } from "../../config.ts";
+import { configPath } from "../../paths.ts";
+import { TEAM_USAGE, type TeamOptions } from "../../project.ts";
+import { converge } from "./converge.ts";
+import { status } from "./status.ts";
+import { assignCommand } from "./assign.ts";
+import { releaseCommand } from "./release.ts";
+import { sync } from "./sync.ts";
+import { forRepo } from "./for-repo.ts";
+import { taskBase } from "./task-base.ts";
+import { uploadPack } from "./upload-pack.ts";
+import { ticketCommand } from "./ticket.ts";
+import { repositories } from "./repositories.ts";
+import { studioSyncCommand } from "./studio-sync.ts";
+import { prStatesCommand } from "./pr-states.ts";
+import { peerCommentsCommand } from "./peer-comments.ts";
+import { briefsReceive, stdinBytes } from "./briefs-receive.ts";
+import { briefsSend } from "./briefs-send.ts";
+import { briefsSent } from "./briefs-sent.ts";
+import { briefsChangedCommand } from "./briefs-changed.ts";
+import { projectReadCommand } from "./project-read.ts";
+import { projectWriteCommand } from "./project-write.ts";
+import { studioWriteCommand } from "./studio-write.ts";
+import { repoCheckCommand } from "./repo-check.ts";
+import { shippedCommand } from "./shipped.ts";
+import { mergedCommand } from "./merged.ts";
+import { briefsListCommand } from "./briefs-list.ts";
+
+const SUBCOMMANDS = [
+  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
+  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "repositories",
+  "project-read", "project-write", "repo-check", "studio-write", "studio-sync",
+];
+
+export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
+  const [sub, a, b] = args;
+  if (!SUBCOMMANDS.includes(sub ?? "")) throw new ForgeError(TEAM_USAGE);
+  if (opts.json && sub !== "status") throw new ForgeError(`--json only goes with status: forge team status --json\n${TEAM_USAGE}`);
+  if (opts.quick && sub !== "status") throw new ForgeError(`--quick only goes with status: forge team status --quick\n${TEAM_USAGE}`);
+  if ((opts.repository !== undefined || opts.base !== undefined) && sub !== "assign") {
+    throw new ForgeError(`--repository and --base only go with assign\n${TEAM_USAGE}`);
+  }
+  // forge project : avec ou sans projet, une ligne JSON.
+  if (sub === "project-read") return projectReadCommand(ctx);
+  if (sub === "project-write") return projectWriteCommand(ctx, opts);
+  // forge connect studio : le jeton arrive sur stdin, jamais en argument.
+  if (sub === "studio-write") return studioWriteCommand(ctx, opts);
+  // Plusieurs dépôts en un appel : une seule connexion transmise (relecture de la #234).
+  if (sub === "repo-check") return repoCheckCommand(ctx, args.slice(1));
+  const cfg = loadConfig(configPath());
+  // Lu par une machine (forge fetch) : sans projet, pas de message sur stdout.
+  if (cfg.project === null) {
+    if (sub === "for-repo") return 1;
+    throw new ForgeError(`no project in ${configPath()}: declare "project" there first (see docs/project.md).`);
+  }
+  const p = cfg.project;
+  switch (sub) {
+    case "converge": return converge(ctx, p, cfg, a, opts);
+    case "status": return status(ctx, p, opts.json === true, opts.quick === true);
+    case "sync": return sync(ctx, p, a);
+    case "assign": return assignCommand(ctx, p, a, b, opts);
+    case "release": return releaseCommand(ctx, p, a);
+    case "for-repo": return forRepo(ctx, p, a);
+    case "task-base": return taskBase(ctx, p, a);
+    case "ticket": return ticketCommand(ctx, p, a);
+    case "shipped": return shippedCommand(ctx, a, opts);
+    case "merged": return mergedCommand(ctx, a);
+    case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
+    case "studio-sync": return studioSyncCommand(ctx, p);
+    case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
+    case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
+    case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
+    case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
+    case "briefs-list": return briefsListCommand(ctx, p);
+    case "briefs-changed": return briefsChangedCommand(ctx, p, a);
+    case "repositories": return repositories(ctx, p);
+    default: return uploadPack(ctx, p, a);
+  }
+}
