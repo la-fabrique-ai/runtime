@@ -4,7 +4,7 @@
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
-import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
 import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
@@ -115,6 +115,16 @@ export function awaitingMerge(prs: readonly PullRequestState[] | undefined): str
   return `Reste à fusionner dans ${left[0]!.base} : ${named.join(", ")} · ${prs.length - left.length} sur ${prs.length} fusionnée${prs.length - left.length > 1 ? "s" : ""}`;
 }
 
+/**
+ * A row of cards that scrolls sideways, with its bar always shown under it: a wheel over a card scrolls the card's
+ * text, so the bar is the way to the cards past the edge.
+ */
+export function scrolledRow(id: string, row: NativeElement): NativeElement {
+  return v_flex().relative().flex_1().min_h_0().min_w_0()
+    .child(row.id(id).size_full().min_w_0().overflow_x_scroll().pb(16))
+    .child(Scrollbar.horizontal(id).mode("always").absolute().left(0).right(0).bottom(0).h(12));
+}
+
 /** The colour of a pull request's state: done green, to do grey, a problem amber. */
 export const toneColor = (tone: "done" | "todo" | "problem"): `#${string}` => tone === "done" ? "#4DD4AE" : tone === "problem" ? "#F1C25B" : "#9AA2AD";
 
@@ -127,7 +137,10 @@ export function pullRequestSaid(pr: PullRequestState | undefined, recorded?: { n
   const name = number ? `PR #${number}` : "La PR";
   if (!pr) return { text: recorded ? `PR #${recorded.number}` : "à livrer", tone: "todo" };
   switch (pr.state) {
-    case "open": return { text: `${name} · ouverte, à fusionner`, tone: "todo" };
+    // Still stacked on the branch below it: merged now, it would land there, not in the base.
+    case "open": return pr.openInto && pr.openInto !== pr.base
+      ? { text: `${name} · ouverte vers ${pr.openInto} : attendez qu’elle vise ${pr.base} avant de la fusionner`, tone: "problem" }
+      : { text: `${name} · ouverte, à fusionner`, tone: "todo" };
     case "merged": return { text: `${name} · fusionnée dans ${pr.base}`, tone: "done" };
     case "elsewhere": return { text: `${name} · fusionnée dans ${pr.mergedInto.join(", ") || "une autre branche"}, pas dans ${pr.base}`, tone: "problem" };
     case "closed": return { text: `${name} · fermée sans fusion`, tone: "problem" };
@@ -7365,8 +7378,8 @@ export default class Console extends View {
     const teamRow = h_flex().h(32).flex_none().items_center().gap(8)
       .child(div().mr(4).text_size(17).font_semibold().child("Plan"))
       .children(atWork.map((one) => this.executorChip(one.executor)));
-    const board = h_flex().id("plan-board").flex_1().min_h_0().w_full().min_w_0().overflow_x_scrollbar().items_stretch().gap(12)
-      .children([...tickets.map((ticket) => this.ticketCard(ticket, plan)), ...this.closings(detail)]);
+    const board = scrolledRow("plan-board", h_flex().items_stretch().gap(12)
+      .children([...tickets.map((ticket) => this.ticketCard(ticket, plan)), ...this.closings(detail)]));
 
     const chosen = launched ? undefined : tickets.find((ticket) => ticket.id === this.ticket);
     const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
@@ -7567,8 +7580,8 @@ export default class Console extends View {
           .when(ticket.covers.length > 0, (el) => el.child(section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6).text_size(12.5).text_color("#B3BAC4")
             .child(div().flex_none().text_size(10).text_color("#4DD4AE").child("✓")).child(div().flex_1().min_w_0().child(line)))))));
     };
-    const board = () => h_flex().id("develop-board").flex_1().min_h_0().w_full().min_w_0().overflow_x_scrollbar().items_stretch().gap(12)
-      .children([...tickets.map(card), ...this.closings(detail)]);
+    const board = () => scrolledRow("develop-board", h_flex().items_stretch().gap(12)
+      .children([...tickets.map(card), ...this.closings(detail)]));
 
     const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
     const sent = shown !== undefined && writeState(writes(), this.answerKey({ kind: "request", id: shown.id }), Date.now()) === "sending";
@@ -7743,6 +7756,11 @@ export default class Console extends View {
     // Each sub-task's pull request: at the top while the ticket waits for the merge, at the bottom otherwise.
     const prList = () => [
       this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
+      // Stacked PRs: each one goes into the branch below it, and GitHub retargets it only once that branch is gone.
+      ...(implementations.length > 1 && detail.delivery === "pr-review" ? [div().px(10).py(4).text_size(12.5).text_color("#F1C25B").child(
+        "PR empilées : fusionnez-les dans l’ordre, chacune seulement quand GitHub la montre vers la branche principale. "
+        + "Fusionnée avant, elle part dans la branche du dessous et son travail n’arrive pas. Pour que GitHub les recible seul, "
+        + "activez « Automatically delete head branches » dans les réglages du dépôt.")] : []),
       ...implementations.map((ticket) => {
         // forge sync's reading of GitHub first: the runtime only knows the pull request it opened.
         const read = detail.pullRequests?.find((pr) => pr.subtask === ticket.id);
@@ -7866,7 +7884,7 @@ export default class Console extends View {
     }
     return h_flex().flex_none().items_center().gap(10)
       .when(this.closeError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.closeError)))
-      .child(button("ticket-close", "Close", false, (cx) => {
+      .child(button("ticket-close", "Clôturer le ticket", false, (cx) => {
         const project = this.ticketProject();
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();

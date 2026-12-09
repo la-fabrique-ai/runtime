@@ -12,6 +12,8 @@ import { laptopStateDir } from "../install/paths.ts";
 export const PR_STATES = ["open", "merged", "elsewhere", "closed", "none"] as const;
 export type PrLine = {
   subtask: string; branch: string; state: typeof PR_STATES[number]; url: string | null; mergedInto: string[]; base: string;
+  // The branch an open PR goes into: the base, or the branch below it in a stack.
+  openInto?: string;
 };
 type Notes = { version: 1; at: string; tickets: Record<string, PrLine[]> };
 
@@ -37,6 +39,7 @@ const prLine = (v: unknown): v is PrLine => {
   const o = v as Partial<PrLine> | null;
   return typeof o === "object" && o !== null && typeof o.subtask === "string" && typeof o.branch === "string" &&
     typeof o.base === "string" && strings(o.mergedInto) && PR_STATES.includes(o.state as PrLine["state"]) &&
+    (o.openInto === undefined || typeof o.openInto === "string") &&
     (o.url === null || (typeof o.url === "string" && /^https:\/\/[^\s]+$/.test(o.url)));
 };
 

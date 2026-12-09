@@ -240,6 +240,8 @@ export interface PullRequestState {
   url: string | null;
   mergedInto: string[];
   base: string;
+  /** The branch an open PR goes into: the base, or the branch below it in a stack, until GitHub retargets it. */
+  openInto?: string;
 }
 
 interface OfMission extends OnHost {

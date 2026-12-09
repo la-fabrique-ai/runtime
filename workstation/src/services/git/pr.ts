@@ -43,7 +43,8 @@ export async function requireGh(ctx: Context, root: string): Promise<void> {
 // commits. A stacked PR merged before GitHub retargeted it lands in the branch
 // below, not in the repository's base: merged for GitHub, yet its work reaches
 // the base only if that merge commit does (reachedBase).
-export type PrState = { open?: string; merged: boolean; mergedUrl?: string; mergedInto: string[]; mergeCommits: string[] };
+// `openInto`: the branch the open PR goes into (a stacked one: the branch below it, until GitHub retargets it).
+export type PrState = { open?: string; openInto?: string; merged: boolean; mergedUrl?: string; mergedInto: string[]; mergeCommits: string[] };
 export async function prState(
   ctx: Context, root: string, ownerRepo: string, branch: string,
 ): Promise<PrState> {
@@ -58,7 +59,8 @@ export async function prState(
   const mergedInto = prs.filter((p) => p.state === "MERGED" && typeof p.baseRefName === "string").map((p) => p.baseRefName as string);
   const mergeCommits = prs.filter((p) => p.state === "MERGED").map((p) => p.mergeCommit?.oid)
     .filter((o): o is string => typeof o === "string" && /^[0-9a-f]{40}$/.test(o));
-  return { open: prs.find((p) => p.state === "OPEN")?.url, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits };
+  const open = prs.find((p) => p.state === "OPEN");
+  return { open: open?.url, openInto: open?.baseRefName, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits };
 }
 
 // Whether a merged PR of the branch reached the repository's base: merged into

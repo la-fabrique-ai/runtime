@@ -122,7 +122,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
       if (team === undefined) mission.team = "unavailable";
       if (whole.ticket.status === "pr-review" && notes?.length) {
-        mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base }) => ({ subtask, state, url, mergedInto, base }));
+        mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base, openInto }) =>
+          ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
       }
       if (mission.delivery) {
         mission.deliveryCommands = {

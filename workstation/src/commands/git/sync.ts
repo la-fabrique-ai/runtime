@@ -128,8 +128,8 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     const lines: PrLine[] = (notes[t.id] = []);
     for (const s of live) {
       const branch = s.branch ?? `agent/${s.id}`;
-      const note = (state: PrLine["state"], url: string | null, mergedInto: string[] = []) =>
-        lines.push({ subtask: s.id, branch, state, url, mergedInto, base });
+      const note = (state: PrLine["state"], url: string | null, mergedInto: string[] = [], openInto?: string) =>
+        lines.push({ subtask: s.id, branch, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) });
       if (s.pr === null) {
         note("none", null);
         continue;
@@ -138,7 +138,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
         // forge ship's rule: merged, and no newer pull request open on the branch;
         // merged into the repository's base, not into the branch below it.
         const pr = await prState(ctx, homedir(), t.repository, branch);
-        if (pr.open !== undefined) note("open", pr.open);
+        if (pr.open !== undefined) note("open", pr.open, [], pr.openInto);
         else if (!pr.merged) note("closed", s.pr);
         else if (await reachedBase(ctx, homedir(), t.repository, pr, base)) {
           merged.push(s.id);

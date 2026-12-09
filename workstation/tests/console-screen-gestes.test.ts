@@ -25,7 +25,7 @@ import { test } from "node:test";
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
   + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => true;"
-  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = {}, ScrollHandle = {}, Popover = { new: (...args) => none('popover')(...args) };";
+  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = {}, ScrollHandle = {}, Scrollbar = { horizontal: (...args) => none('div')(...args) }, Popover = { new: (...args) => none('popover')(...args) };";
 registerHooks({
   resolve(specifier, context, next) {
     if (["gpui-kit", "gpui-base", "herdr"].includes(specifier)) return { url: `data:text/javascript,${encodeURIComponent(STAND_IN)}`, shortCircuit: true };
@@ -1042,4 +1042,11 @@ test("the banner of a ticket in pr-review names the pull requests left to merge"
   const pr = (subtask: string, state: string, n: number) => ({ subtask, state, url: `https://github.com/o/web/pull/${n}`, mergedInto: [], base: "main" });
   assert.equal(lib.awaitingMerge([pr("T-1.1", "merged", 27), pr("T-1.2", "open", 29)]), "Reste à fusionner dans main : PR #29 · 1 sur 2 fusionnée");
   assert.match(lib.awaitingMerge(undefined), /quand toutes les PR sont fusionnées/);
+});
+
+test("an open pull request still stacked on the branch below it is a problem: merged now, it would land there", () => {
+  const pr = { subtask: "T-1.2", state: "open", url: "https://github.com/o/web/pull/31", mergedInto: [], base: "main", openInto: "agent/T-1.1" };
+  assert.equal(lib.pullRequestSaid(pr).tone, "problem");
+  assert.match(lib.pullRequestSaid(pr).text, /^PR #31 · ouverte vers agent\/T-1\.1 : attendez qu’elle vise main/);
+  assert.equal(lib.pullRequestSaid({ ...pr, openInto: "main" }).text, "PR #31 · ouverte, à fusionner");
 });
