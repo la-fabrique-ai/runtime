@@ -58,6 +58,8 @@ test("a typed text carries a fresh gesture", async () => {
   const sent = requests(ctx).find((r) => r.verb === "ticket.note")!;
   assert.equal(sent.params.id, "T-1");
   assert.equal(sent.params.text, "Check the totals");
+  // The text is asked under the action's label, not its key.
+  assert.ok(ctx.err_lines.includes("Add a note> "), ctx.err_lines.join("\n"));
   assert.match(String(sent.params.gesture), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.equal(sent.by, undefined);
 });

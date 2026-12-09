@@ -20,9 +20,10 @@ async function typed(ctx: Context, label: string): Promise<string | null> {
   return t === null || t.trim() === "" ? null : t;
 }
 
-// The answer to one question, or undefined when nothing was answered.
-async function answer(ctx: Context, q: Question): Promise<unknown> {
-  if (q.kind === "text") return (await typed(ctx, q.key)) ?? undefined;
+// The answer to one question, or undefined when nothing was answered. A text is asked under the
+// action's label (its key added when the action asks for more than one text).
+async function answer(ctx: Context, q: Question, label: string, texts: number): Promise<unknown> {
+  if (q.kind === "text") return (await typed(ctx, texts > 1 ? `${label} (${q.key})` : label)) ?? undefined;
   if (q.kind === "boolean") return (await ctx.prompt.confirm(q.key)) ?? undefined;
   const choices = q.choices ?? [];
   const n = await ctx.prompt.pick(q.key, choices);
@@ -47,8 +48,9 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
     if (asked === null) return nothing(ctx);
     Object.assign(params, asked);
   } else {
+    const texts = plan.questions.filter((q) => q.kind === "text").length;
     for (const q of plan.questions) {
-      const v = await answer(ctx, q);
+      const v = await answer(ctx, q, label, texts);
       if (v === undefined) return nothing(ctx);
       params[q.key] = v;
     }
