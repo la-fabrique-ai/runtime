@@ -1,7 +1,7 @@
 # Contributing to Runtime
 
 Thanks for helping. For setup and daily use, see [README.md](README.md); for
-the host playbook, see [ansible/README.md](ansible/README.md). Security
+the host playbook, see [host/ansible/README.md](host/ansible/README.md). Security
 issues go through [SECURITY.md](SECURITY.md), not public issues.
 
 ## Pull requests
@@ -40,9 +40,9 @@ pinned to an exact version. pnpm refuses a version younger than a week, a
 package whose publishing trust dropped, and every install script: see
 [pnpm-workspace.yaml](pnpm-workspace.yaml).
 
-`ansible-lint ansible/` is also run in CI. The integration tests
+`ansible-lint host/ansible/` is also run in CI. The integration tests
 (`FORGE_INTEGRATION=1 pnpm run test:integration`) and
-`ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
+`host/ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
 see "Contributing" in [README.en.md](README.en.md).
 
 ## Secret scanning hook
@@ -128,8 +128,8 @@ An agent can also develop Runtime on its own AWS VM, as a contributor: see
 Its pull requests come from a bot's fork, through a relay that holds the bot's
 credentials. A pull request that changes the files below changes that
 boundary once merged and deployed, so they get extra scrutiny in review:
-`cli/lib/relay/`, `cli/forge-relay*`, `ansible/roles/forge_relay/`,
-`ansible/relay.yml`, `container/pre-bash.sh`, `CLAUDE.md` and
+`contributor/src/relay/`, `contributor/forge-relay`, `host/ansible/roles/forge_relay/`,
+`host/ansible/relay.yml`, `containers/common/pre-bash.sh`, `CLAUDE.md` and
 `.github/workflows/`. In the repository's settings, Actions, General, set
 "Require approval for all outside collaborators", so that every workflow run
 of such a pull request waits for the maintainer.

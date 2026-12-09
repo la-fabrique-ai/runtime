@@ -31,7 +31,7 @@ lines of its summary:
 
 - when the release changes a part of the playbook it does not deploy (a role
   such as the firewall, the hardening or Incus; for a cloud host, its
-  `infra/aws` or the relay), compared with the commit the whole playbook last
+  `contributor/infra/aws` or the relay), compared with the commit the whole playbook last
   deployed; or when it cannot tell;
 - when `agent-base` is older than what builds it in this release, or was
   built from a commit this checkout does not know;

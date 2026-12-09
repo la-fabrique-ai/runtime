@@ -100,16 +100,16 @@ request. The file belongs to the orchestrator's user, mode `0600`.
 
 ### The example
 
-`cli/markdown-adapter.ts` serves the Markdown base as an adapter:
+`containers/control/src/markdown-adapter.ts` serves the Markdown base as an adapter:
 
 ```bash
 mkdir -p /tmp/tickets
 echo '{"op":"createTicket","args":{"title":"Try it","description":"","repositories":[{"name":"api","base":"main"}]}}' \
-  | node cli/markdown-adapter.ts /tmp/tickets
+  | node containers/control/src/markdown-adapter.ts /tmp/tickets
 # {"ok":true,"result":{"id":"T-1","title":"Try it","description":"","status":"todo","priority":0,"repositories":[{"name":"api","base":"main"}],"updatedAt":"2026-12-03T08:43:15.425Z","gesture":null,"createdBy":null}}
 ```
 
-It reads one line, calls `serveLine` (`cli/lib/tickets/protocol.ts`) on the
+It reads one line, calls `serveLine` (`containers/control/src/tickets/adapter-protocol.ts`) on the
 base, prints the one line `serveLine` returns, and exits 0.
 
 ## The records
@@ -385,7 +385,7 @@ orchestrator.
 
 The conformance suite is `tests/lib/connector-conformance.ts`, and
 `tests/tickets-conformance.test.ts` runs it three times: on the Markdown base,
-on the same base through `cli/markdown-adapter.ts`, and on your adapter. From a
+on the same base through `containers/control/src/markdown-adapter.ts`, and on your adapter. From a
 clone of this repository (Node 24):
 
 ```bash

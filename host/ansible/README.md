@@ -13,7 +13,7 @@ profiles, image) is `forge-host setup`'s job. Design:
 
 The forge user also gets a systemd user service, `forge-api.service` (`forge api
 serve`, the API the team containers call, see
-[Executors and the host](../docs/executors.md#executors-and-the-host)), with lingering
+[Executors and the host](../../docs/executors.md#executors-and-the-host)), with lingering
 on so that it runs without a login and after a reboot. A new release restarts
 it, and so does `forge-host team converge`: the unit is the forge user's, not
 root's, for that reason.
@@ -24,9 +24,9 @@ On the controller (your machine), from a git checkout of this repository.
 `forge` is deployed from the checkout's HEAD.
 
 ```bash
-ansible-galaxy collection install -r ansible/requirements.yml
-cp ansible/inventory.example.yml ~/forge-inventory.yml   # then edit it
-ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-inventory.yml ansible/site.yml
+ansible-galaxy collection install -r host/ansible/requirements.yml
+cp host/ansible/inventory.example.yml ~/forge-inventory.yml   # then edit it
+ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-inventory.yml host/ansible/site.yml
 ```
 
 `ANSIBLE_PIPELINING=True` is optional and makes the run much faster on a remote host
@@ -75,12 +75,12 @@ Local mode is the same playbook on a Lima VM, on a Mac or a Linux machine:
   - `forge_exposure` is `local`;
   - sshd stays on 22, the port Lima forwards to.
 
-[Quick start: local](../docs/install.md#quick-start-local) runs the whole setup with
+[Quick start: local](../../docs/install.md#quick-start-local) runs the whole setup with
 `forge install`; the next section is the same setup by hand.
 
 ## Installing by hand
 
-`forge install` (see [Installing Runtime](../docs/install.md)) does everything below. Do it by hand to
+`forge install` (see [Installing Runtime](../../docs/install.md)) does everything below. Do it by hand to
 run the playbook yourself: other options, a machine forge does not manage, or
 to see what `forge install` runs.
 
@@ -89,7 +89,7 @@ to see what `forge install` runs.
 ```bash
 git clone https://github.com/la-fabrique-ai/runtime.git
 cd runtime
-limactl create --tty=false --name forge-local ansible/lima/forge.yaml
+limactl create --tty=false --name forge-local host/ansible/lima/forge.yaml
 limactl start forge-local
 ```
 
@@ -99,13 +99,13 @@ is. If port 60022 is taken, create the VM with another one, then use that port
 as `ansible_port` in the inventory and as `Port` in the SSH block below:
 
 ```bash
-limactl create --tty=false --name forge-local --set '.ssh.localPort = 60122' ansible/lima/forge.yaml
+limactl create --tty=false --name forge-local --set '.ssh.localPort = 60122' host/ansible/lima/forge.yaml
 ```
 
 Copy the matching inventory and edit it:
 
 ```bash
-cp ansible/inventory.lima.example.yml ~/forge-local-inventory.yml
+cp host/ansible/inventory.lima.example.yml ~/forge-local-inventory.yml
 ```
 
 - `ansible_user`: your login name on this machine (`whoami`); Lima created
@@ -135,8 +135,8 @@ From the checkout (it deploys `forge` from its HEAD). For a remote VM, pass
 your copy of `inventory.example.yml` to `-i` instead:
 
 ```bash
-ansible-galaxy collection install -r ansible/requirements.yml
-ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-local-inventory.yml ansible/site.yml
+ansible-galaxy collection install -r host/ansible/requirements.yml
+ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-local-inventory.yml host/ansible/site.yml
 ```
 
 A second run must report `changed=0`.
@@ -205,14 +205,14 @@ Then `herdr --remote forge-local --remote-keybindings server` (for a remote
 host, your alias: `herdr --remote forge-vm --remote-keybindings server`).
 
 Declare a team in `~/.config/agent-forge/config.json` on the host and run
-`forge-host team converge` there ([3. Set up a project](../docs/project.md#set-up-a-project)). To see its agents in Herdr App
+`forge-host team converge` there ([3. Set up a project](../../docs/project.md#set-up-a-project)). To see its agents in Herdr App
 without `forge team up`, add each container yourself, on your machine, with
 your `hc` at the version forge pins:
 `hc machine add --name <alias>-<container without agent-> --via '<path to forge> hc-via <alias> <container>'`.
 
 ### Fetch the agents' branches by hand
 
-`forge fetch` ([Get the work back](../docs/tickets.md#get-the-work-back)) does this for you. By hand, in
+`forge fetch` ([Get the work back](../../docs/tickets.md#get-the-work-back)) does this for you. By hand, in
 your clone of the repository, with your SSH alias in place of `forge-local`:
 
 ```bash
@@ -246,7 +246,7 @@ and push it yourself.
 
 ```bash
 pnpm run test:ansible    # controller-only unit tests, no target machine
-ansible-lint ansible/    # profile production (.ansible-lint)
+ansible-lint host/ansible/    # profile production (.ansible-lint)
 ```
 
 ## VM test
@@ -276,7 +276,7 @@ VMs cannot run VMs themselves, so this is the usual way.
    with that key (the playbook refuses to run as root):
 
    ```bash
-   ansible/tests/vm-test.sh --user-data ~/.ssh/forge-host-test.pub > user-data.yml
+   host/ansible/tests/vm-test.sh --user-data ~/.ssh/forge-host-test.pub > user-data.yml
    ```
 
 3. Create an Ubuntu 26.04 VM with that user data: at least 2 vCPU, 4 GB of
@@ -285,7 +285,7 @@ VMs cannot run VMs themselves, so this is the usual way.
 4. Run the test against it:
 
    ```bash
-   ansible/tests/vm-test.sh --host 203.0.113.10 --admin-key ~/.ssh/forge-host-test
+   host/ansible/tests/vm-test.sh --host 203.0.113.10 --admin-key ~/.ssh/forge-host-test
    ```
 
 The VM is provisioned afterwards. Rebuild it from a fresh image before the next
@@ -298,8 +298,8 @@ Without `--host`, the script creates a throwaway VM on the LXD or Incus host it
 runs on, and deletes it at the end:
 
 ```bash
-ansible/tests/vm-test.sh                    # --exposure public (default)
-ansible/tests/vm-test.sh --exposure local   # fail2ban off
+host/ansible/tests/vm-test.sh                    # --exposure public (default)
+host/ansible/tests/vm-test.sh --exposure local   # fail2ban off
 ```
 
 ### On a Lima VM (`--lima`)
@@ -311,7 +311,7 @@ and restarts it with `limactl stop` / `limactl start`. The host key must
 survive the restart. The script deletes the VM at the end.
 
 ```bash
-ansible/tests/vm-test.sh --lima
+host/ansible/tests/vm-test.sh --lima
 ```
 
 It needs Lima 2.1.2 or newer and about 6 GiB of free disk while it runs. On

@@ -179,13 +179,13 @@ relay.
 
 The relay's SSH connections to GitHub accept only GitHub's host keys as the
 relay's role pins them (`forge_relay_github_known_hosts` in
-`ansible/roles/forge_relay/defaults/main.yml`), never a key learned on the
+`host/ansible/roles/forge_relay/defaults/main.yml`), never a key learned on the
 way. If GitHub rotates one, a publish or the setup fails with
 `Host key verification failed`. Take the new keys from GitHub's published
 ones (`ssh_keys` in https://api.github.com/meta), check their fingerprints
 against GitHub's documentation ("GitHub's SSH key fingerprints"), update
 `forge_relay_github_known_hosts` and the fingerprints its unit test checks
-(`ansible/tests/unit/forge_relay.yml`), then run
+(`host/ansible/tests/unit/forge_relay.yml`), then run
 `forge cloud create --host <name>`: its playbook rewrites the relay's pinned
 keys.
 
@@ -324,7 +324,7 @@ in the clone, and continues the last conversation if there is one.
 
 Start and stop act on both instances, the dev VM and the relay; the relay has
 no idle alarm. They only start and stop the VMs and set the SSH address. When
-your checkout's `infra/aws` would change anything else (after a `git pull`,
+your checkout's `contributor/infra/aws` would change anything else (after a `git pull`,
 say), they refuse: run `forge cloud create --host <name>`, which shows
 OpenTofu's plan and applies it after your `yes`, then installs the VM again.
 
@@ -433,7 +433,7 @@ forge has no command that deletes the VM. From the Runtime checkout:
 
 ```bash
 D="${XDG_CONFIG_HOME:-$HOME/.config}/agent-forge/hosts/<name>"
-TF_DATA_DIR="$D/tofu" tofu -chdir=infra/aws destroy -var-file="$D/tofu.tfvars.json"
+TF_DATA_DIR="$D/tofu" tofu -chdir=contributor/infra/aws destroy -var-file="$D/tofu.tfvars.json"
 ```
 
 OpenTofu lists what it will destroy and asks for `yes`. This deletes the

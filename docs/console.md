@@ -19,7 +19,7 @@ the console. To open only the console, from
 the root of this checkout:
 
 ```sh
-./herdr/console/launch.sh
+./workstation/console/launch.sh
 ```
 
 For another location, export `CONSOLE_INSTALL` before running `forge init`
@@ -35,12 +35,12 @@ installation (`sync.pid`): launching a console that is already open starts it
 if none runs. The watch survives Herdr restarting itself after an update, and
 stops once no Herdr of the installation runs.
 
-At each start, the launcher runs the installer (`herdr/console/install.ts`)
+At each start, the launcher runs the installer (`workstation/console/install.ts`)
 first, so the screens follow this checkout. The installer strips the
 TypeScript from the screen and its terminal bar. It writes `main.js` and
 `mod.json` into each of `mods/console/` and `mods/console-bar/` under the app
 home. It also writes `layouts/console.json`, whose theme is set (dark,
-whatever the system's appearance), and points to `herdr/console/engine.sh` in
+whatever the system's appearance), and points to `workstation/console/engine.sh` in
 this checkout: keep the checkout in place. It then makes `console` the layout
 Herdr opens on (`layout` in the home's `shared.json`, the other keys kept) and
 asks the console to open on the Pilot's page (`console.start`, cleared once the
@@ -184,8 +184,8 @@ The browser comes when you ask for it and goes when you close it.
   root of this checkout:
 
   ```sh
-  ./herdr/console/browse.sh 3000
-  ./herdr/console/browse.sh ~/mockups/checkout/index.html
+  ./workstation/console/browse.sh 3000
+  ./workstation/console/browse.sh ~/mockups/checkout/index.html
   ```
 
   With no browser open, one starts on that page. Otherwise the page opens in
@@ -213,13 +213,13 @@ command targets the browser of the terminal tab it runs in.
 ## Work on the console
 
 The screen calls the local engine through `engine.sh`. Their shared action
-and reply types live in [the engine contract](../herdr/console/engine/contract.ts).
+and reply types live in [the engine contract](../workstation/console/engine/contract.ts).
 The engine reaches a host only through the protocol
 (`docs/superpowers/specs/2026-12-06-host-rpc-design.md`): one request per
 call, `forge rpc` on the host over its SSH alias, through the same client as
-`forge call` (`cli/lib/laptop/rpc-client.ts`), and one answer line. Each
+`forge call` (`workstation/src/services/host/rpc-client.ts`), and one answer line. Each
 answer says `ok` with its data, or a code. The engine turns each code into
-a fixed French sentence (`herdr/console/engine/rpc.ts`) and never reads an
+a fixed French sentence (`workstation/console/engine/rpc.ts`) and never reads an
 exit code or a stderr text to guess what happened. `briefs.push` alone
 still runs the console's `forge` (`forge briefs push`).
 

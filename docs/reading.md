@@ -9,7 +9,7 @@ on it over the SSH connection `forge install` set up. The commands that read
 or write a ticket, a brief, the agents' settings or the Pilot's conversation
 send one request of the protocol, `forge rpc` on the host
 ([the design](superpowers/specs/2026-12-06-host-rpc-design.md)); each verb is
-described once, in `cli/lib/protocol/verbs.ts`, and `forge call <verb>`
+described once, in `shared/src/workstation-api/verbs.ts`, and `forge call <verb>`
 sends any of them by hand.
 
 ## The commands
