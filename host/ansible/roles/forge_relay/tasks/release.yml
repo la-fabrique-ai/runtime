@@ -86,14 +86,31 @@
       run_once: true
       register: forge_relay_scratch
 
-    # The git module has no archive action. The archive of HEAD holds cli/
-    # whole, so everything cli/forge-relay.ts imports. tar.umask=0022: git's
-    # default (0002) would leave the root-owned release group-writable.
+    # The git module has no archive action. The relay's release holds
+    # contributor/ (its program) and shared/ (the launcher, and what the program
+    # may import), with the workspace's root files (plan des sous-projets,
+    # étape 5). No pnpm install: contributor declares no dependency.
+    # tar.umask=0022: git's default (0002) would leave the root-owned release
+    # group-writable.
     - name: Archive HEAD on the controller  # noqa: command-instead-of-module
       ansible.builtin.command:
-        cmd: >-
-          git -C "{{ forge_relay_repo_root }}" -c tar.umask=0022 archive
-          --format=tar.gz -o "{{ forge_relay_scratch.path }}/forge-relay.tar.gz" HEAD
+        argv:
+          - git
+          - -C
+          - "{{ forge_relay_repo_root }}"
+          - -c
+          - tar.umask=0022
+          - archive
+          - --format=tar.gz
+          - -o
+          - "{{ forge_relay_scratch.path }}/forge-relay.tar.gz"
+          - HEAD
+          - --
+          - package.json
+          - pnpm-workspace.yaml
+          - pnpm-lock.yaml
+          - contributor
+          - shared
       delegate_to: localhost
       become: false
       run_once: true
