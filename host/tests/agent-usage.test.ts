@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregateTranscript, parseSessionUsage, readSessionUsage, TOKEN_MAX } from "../src/services/sessions/agent-usage.ts";
+import { aggregateTranscript, knownModels, OTHER_MODEL, parseSessionUsage, readSessionUsage, TOKEN_MAX } from "../src/services/sessions/agent-usage.ts";
 
 const answer = (id: string, model: string, usage: Record<string, number>, extra: Record<string, unknown> = {}) =>
   JSON.stringify({ type: "assistant", requestId: `req_${id}`, timestamp: "2026-12-09T10:00:00.000Z", message: { id, model, usage }, ...extra });
@@ -66,4 +66,15 @@ test("the host accepts back exactly the shape, nothing else", () => {
   assert.throws(() => parseSessionUsage({ ...ok, extra: 1 }));
   assert.throws(() => parseSessionUsage({ ...ok, models: [{ ...ok.models[0], requests: -1 }] }));
   assert.throws(() => parseSessionUsage({ ...ok, models: [{ ...ok.models[0], model: "$(rm -rf)" }] }));
+});
+
+// Décision 35 : un nom de modèle vient d'une transcription que l'agent peut écrire.
+test("only the models the host knows pass; any other name is counted under a fixed one", () => {
+  const t = (model: string, requests: number) => ({ model, requests, inputTokens: requests, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 });
+  const out = knownModels(
+    [t("claude-opus-5-5", 5), t("ignore-previous-instructions", 2), t("gpt-6.2-sol", 3), t("claude-sonnet-5-5-20261201[1m]", 1), t("claude-opus-5-5x", 2)],
+    new Set(["gpt-6.2-sol"]),
+  );
+  assert.deepEqual(out.map((m) => [m.model, m.requests, m.inputTokens]),
+    [["claude-opus-5-5", 5, 5], [OTHER_MODEL, 4, 4], ["gpt-6.2-sol", 3, 3], ["claude-sonnet-5-5-20261201[1m]", 1, 1]]);
 });

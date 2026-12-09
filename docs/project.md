@@ -464,7 +464,10 @@ sub-agents' transcripts in the executor, as aiuser, and returns only totals per
 model: the model's answers (assistant messages carrying `message.usage`, each
 counted once however many lines Claude Code wrote for it) and the sums of
 input, output, cache-read and cache-creation tokens. No line of a transcript
-leaves the executor.
+leaves the executor. A model name is read from a transcript the agent can write,
+so the host lets through only the names it knows: those of the agents' settings
+(`forge agents`) and Claude Code's own ids (`claude-<family>-<version>`). Any
+other name is reported as `autre`, with its tokens.
 
 One run makes one report. Its model is the session's busiest (most answers);
 its usage sums every model, so a sub-agent on a smaller model counts in the same

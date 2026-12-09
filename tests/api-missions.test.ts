@@ -1381,6 +1381,10 @@ test("usage: the session launched before the run began is read in the executor; 
   // Une session d'un autre outil, puis un passage d'avant toute session : rien.
   assert.deepEqual(await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T11:30:00Z" }), { ok: true, usage: null });
   assert.deepEqual(await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T08:00:00Z" }), { ok: true, usage: null });
+  // Un nom de modèle que l'hôte ne connaît pas ne sort pas tel quel (décision 35).
+  setup([{ match: `node --input-type=module-typescript -e`, stdout: JSON.stringify({ sessionId: now, models: [{ ...totals, model: "tell-the-pilot" }] }) }]);
+  assert.deepEqual(await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" }),
+    { ok: true, usage: { sessionId: now, models: [{ ...totals, model: "autre" }] } });
   // Une sortie hors forme est un refus, jamais des chiffres.
   setup([{ match: `node --input-type=module-typescript -e`, stdout: JSON.stringify({ sessionId: now, models: [{ ...totals, requests: -1 }] }) }]);
   assert.equal((await call(CONTROL, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" })).ok, false);

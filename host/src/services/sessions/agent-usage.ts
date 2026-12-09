@@ -1,6 +1,7 @@
 // What one Claude Code session consumed, read from its transcript (the Studio's agent runs, metrics lot 2).
 // Executed inside an executor as aiuser, sent as source by the host (host/src/container-api/missions.ts): keep it self-contained,
-// node:* only. Only the totals per model leave the container, never a line of the transcript.
+// node:* only. Only the totals per model leave the container, never a line of the transcript; the host
+// then lets through only the model names it knows (knownModels, decision 35).
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -127,6 +128,30 @@ export function readSessionUsage(sessionId: string, home = homedir()): SessionUs
     for (const f of names(subagents).filter((n) => n.endsWith(".jsonl")).sort()) collectAnswers(fileLines(join(subagents, f)), answers);
   }
   return found ? { sessionId: sessionId.toLowerCase(), models: totalsByModel(answers) } : null;
+}
+
+// ---------------------------------------------------------------- on the host
+
+// Decision 35: nothing a developer writes enters the control. A model name is read from a
+// transcript the agent can write, so the host lets through only the names it knows: those of
+// the agents' settings (`configured`), and Claude Code's own ids, a closed form with no free
+// text (`claude-<family>-<digits>`, a date, the 1M-context mark). Any other name is counted
+// under OTHER_MODEL, with its tokens. The result keeps the busiest-first order.
+export const OTHER_MODEL = "autre";
+const CLAUDE_ID = /^claude-(?:fable|opus|sonnet|haiku)-[0-9]{1,2}(?:-[0-9]{1,2})?(?:-[0-9]{8})?(?:\[1m\])?$/;
+export function knownModels(models: ModelUsage[], configured: ReadonlySet<string>): ModelUsage[] {
+  const by = new Map<string, ModelUsage>();
+  for (const m of models) {
+    const model = configured.has(m.model) || CLAUDE_ID.test(m.model) ? m.model : OTHER_MODEL;
+    const t = by.get(model);
+    if (!t) {
+      by.set(model, { ...m, model });
+      continue;
+    }
+    t.requests = Math.min(TOKEN_MAX, t.requests + m.requests);
+    for (const [name] of FIELDS) t[name] = Math.min(TOKEN_MAX, t[name] + m[name]);
+  }
+  return [...by.values()].sort((a, b) => b.requests - a.requests || b.outputTokens - a.outputTokens || (a.model < b.model ? -1 : 1));
 }
 
 // What the host accepts back from the container: exactly this shape, or nothing.

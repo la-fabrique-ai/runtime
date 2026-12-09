@@ -47,7 +47,7 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
-import { parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
+import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
 
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
@@ -980,10 +980,24 @@ async function sessionUsage(ctx: Context, executor: string, since: string): Prom
   const script = reader + "\nconsole.log(JSON.stringify(readSessionUsage(process.argv[1])));";
   const r = await execAsAgentArgv(ctx, executor, ["node", "--input-type=module-typescript", "-e", script, mark.id], { timeoutMs: USAGE_MS });
   if (r.timedOut || r.code !== 0) throw new ForgeError(`${executor}: could not read the session's transcript`);
+  let usage: SessionUsage | null;
   try {
-    return parseSessionUsage(JSON.parse(r.stdout));
+    usage = parseSessionUsage(JSON.parse(r.stdout));
   } catch {
     throw new ForgeError(`${executor}: unreadable session usage`);
+  }
+  // Décision 35 : seuls les noms de modèle que l'hôte connaît passent (knownModels).
+  return usage && { ...usage, models: knownModels(usage.models, configuredModels()) };
+}
+
+// Les modèles que les réglages des agents nomment ; illisibles, aucun (les ids de Claude Code passent encore).
+function configuredModels(): Set<string> {
+  try {
+    const s = readAgentSettings();
+    const profiles = [...Object.values(s.roles), ...Object.values(s.tickets).flatMap((t) => Object.values(t))];
+    return new Set(profiles.flatMap((p) => (p?.model ? [p.model] : [])));
+  } catch {
+    return new Set();
   }
 }
 
