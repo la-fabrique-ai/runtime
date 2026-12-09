@@ -1,23 +1,18 @@
 # containers/executor
 
-The executor role, in each `agent-executor-<n>`: its instruction, `executor-prompt.md`.
+- **What it does:** the executor role's instruction, `executor-prompt.md`.
+- **Where it runs:** in each `agent-executor-<n>`, as `aiuser`, in a session in `bypassPermissions`.
+- **What it may import:** nothing. No TypeScript here.
+- **Critical files to review:** none here; see `containers/common/`.
 
-## What it does
+## What is here
 
 `executor-prompt.md` is added after `containers/common/agent-instructions.md` in the executor's
 instructions. The executor's kit (skills, sub-agents) is the `executor` role of
 `containers/common/roles.json`.
 
-## Where it runs, and whom it trusts
+## Whom it trusts, what crosses its boundary
 
-In each executor container, as `aiuser`, in a session in `bypassPermissions`. The boundary is the
-container itself: no GitHub credential, the network's egress rules, and the host's API, which checks
-every request.
-
-## What crosses its boundary
-
-Nothing of its own: the executor reaches the host through `forge-team` (`containers/common/`).
-
-## Critical files
-
-None here; see `containers/common/`.
+The boundary is the container itself: no GitHub credential, the network's egress rules, and the
+host's API, which checks every request. The executor reaches the host only through `forge-team`
+(`containers/common/`).
