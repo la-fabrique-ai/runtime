@@ -1,6 +1,6 @@
 // forge ticket note <ticket>: add a precision to the ticket, the text read from --body-file.
 import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../diagnostic.ts";
+import { UsageError } from "../../../protocol/envelope.ts";
 import { bodyOf, byOf, gestureOf, type GestureOptions } from "./options.ts";
 import { said, sendRequest } from "../../../laptop/answered.ts";
 import { isTicketId } from "../../../tickets/model.ts";

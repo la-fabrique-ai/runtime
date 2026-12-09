@@ -9,7 +9,7 @@
 // Une cible : pilot, dev, qa, un ticket (T-3 : son développement et sa QA) ou
 // le rôle d'un ticket (T-3/dev, T-3/qa). Par le protocole : agents.read et agents.write.
 import type { Context } from "../context.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import {
   AGENT_KINDS, describeProfile, EFFORTS_OF, isAgentKind, MODEL, modelFits, parseTarget, ROLES, type AgentProfile, type Effort,
 } from "../agent.ts";

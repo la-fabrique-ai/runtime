@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../context.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import { localUrl, packageManager, webRun } from "../laptop/preview.ts";
 import { laptopDataDir, repoRoot } from "../laptop/paths.ts";
 import { isTicketId } from "../tickets/model.ts";

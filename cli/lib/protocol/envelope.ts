@@ -2,6 +2,7 @@
 // une requête en JSON sur l'entrée de `forge rpc`, une ligne de réponse. Ce dossier
 // n'importe que `node:*` et zod : il pourra devenir un paquet à lui seul.
 import { z } from "zod";
+import { ForgeError } from "../context.ts";
 
 export const PROTOCOL = 1;
 // Le plafond d'une requête, celui de human-client.ts.
@@ -90,4 +91,34 @@ export function parseAnswer(line: string): Answer | null {
   if (e.current !== undefined && typeof e.current !== "number") return null;
   const current = e.current === undefined ? {} : { current: e.current };
   return { v: 1, ...id, ok: false, error: { code: e.code as ErrorCode, message: e.message, ...current } };
+}
+
+// ---------------------------------------------------------------- the diagnostic line (decision 3)
+// With --json, a failure ends standard error with one line a console reads (#240, lot 3):
+// {"version": 1, "error": {"code", "message"}}, plus `expected` and `received` for a version
+// mismatch. Each program's runner writes it (cli/lib/diagnostic.ts on the workstation).
+
+// The command line itself is wrong: an unknown option, an option with the wrong
+// command, a missing argument caught before the command runs.
+export class UsageError extends ForgeError {}
+
+// The codes, a closed list here; docs/reading.md tells a console to read an
+// unknown one as `failed`.
+export type FailureCode = "usage" | "unreachable" | "version-mismatch" | "failed" | "internal";
+
+export const diagnosticLine = (error: object): string => JSON.stringify({ version: 1, error });
+
+// A line that is already a diagnostic: a host's, relayed by the dev machine
+// (forge team status --json), which ends its stderr with its own.
+export const isDiagnostic = (l: string): boolean => readDiagnostic(l) !== undefined;
+
+export function readDiagnostic(l: string): { code: string; message: string } | undefined {
+  try {
+    const v = JSON.parse(l) as { version?: unknown; error?: { code?: unknown; message?: unknown } };
+    if (v.version === 1 && typeof v.error?.code === "string" && typeof v.error.message === "string") {
+      return { code: v.error.code, message: v.error.message };
+    }
+  } catch {
+    return undefined;
+  }
 }

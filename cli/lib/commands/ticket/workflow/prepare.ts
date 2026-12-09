@@ -1,6 +1,6 @@
 // forge prepare <ticket>: open a todo ticket for a screen, the Pilot interviews the human (lot 4).
 import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../diagnostic.ts";
+import { UsageError } from "../../../protocol/envelope.ts";
 import { byOf, type GestureOptions } from "./options.ts";
 import { said, sendRequest } from "../../../laptop/answered.ts";
 import { isTicketId } from "../../../tickets/model.ts";

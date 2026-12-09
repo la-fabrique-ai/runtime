@@ -1,7 +1,7 @@
 // forge ticket new: create a todo ticket from a screen (decisions 96 and 97). No ticket id in the
 // request; the answer names the ticket created.
 import type { Context } from "../../../context.ts";
-import { UsageError } from "../../../diagnostic.ts";
+import { UsageError } from "../../../protocol/envelope.ts";
 import { bodyOf, byOf, gestureOf, type GestureOptions } from "./options.ts";
 import { HostAnswered, said, sendRequest } from "../../../laptop/answered.ts";
 import { isBranchBase, isRepoName } from "../../../tickets/model.ts";

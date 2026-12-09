@@ -7,7 +7,7 @@ import { pickTicketOr2 } from "../laptop/pick-ticket.ts";
 import { ForgeError, type Context } from "../context.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import { byOf } from "./ticket/workflow/options.ts";
 import { sendRequest } from "../laptop/answered.ts";
 

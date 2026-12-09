@@ -16,7 +16,7 @@
 // claude : un token de `claude setup-token`, demandé comme à forge install, qui
 // remplace celui de l'hôte ; converge le recopie dans chaque container.
 import type { Context } from "../context.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import { hostLine } from "../laptop/host-line.ts";
 import { localCodexAuthPath, localOpencodeAuthPath, storeClaudeToken, storeCodexAuth, storeOpencodeAuth } from "../laptop/host-steps.ts";
 import { agentLabel } from "../agent.ts";

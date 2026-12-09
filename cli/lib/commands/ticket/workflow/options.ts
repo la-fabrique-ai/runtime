@@ -3,7 +3,7 @@
 // way for every command that takes it.
 import { readFileSync } from "node:fs";
 import { ForgeError } from "../../../context.ts";
-import { UsageError } from "../../../diagnostic.ts";
+import { UsageError } from "../../../protocol/envelope.ts";
 import { isGesture, isLabel } from "../../../tickets/model.ts";
 
 export type GestureOptions = {

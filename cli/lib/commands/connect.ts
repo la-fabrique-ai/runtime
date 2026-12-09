@@ -5,7 +5,7 @@
 // config (forge team studio-write, le jeton sur stdin), et l'équipe converge.
 // Relancée, la commande change le jeton ou l'epic, ou débranche le pont.
 import { ForgeError, type Context } from "../context.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import { printableText } from "../printable.ts";
 import { REPO_NAME } from "../project-config.ts";
 import { StudioError, studioRequest, object, type Obj } from "../orchestrator/studio-http.ts";

@@ -3,7 +3,8 @@
 import { parseArgs } from "node:util";
 import type { Context } from "./lib/context.ts";
 import { createContext, ForgeError } from "./lib/context.ts";
-import { runWithDiagnostic, UsageError } from "./lib/diagnostic.ts";
+import { runWithDiagnostic } from "./lib/diagnostic.ts";
+import { UsageError } from "./lib/protocol/envelope.ts";
 import { cmdSetup } from "./lib/commands/setup.ts";
 import { cmdStop } from "./lib/commands/stop.ts";
 import { cmdDelete } from "./lib/commands/delete.ts";

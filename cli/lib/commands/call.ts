@@ -2,7 +2,7 @@
 // de réponse sur la sortie. Pour un client, et pour essayer un verbe à la main.
 import { readFileSync } from "node:fs";
 import type { Context } from "../context.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import { isVerb, VERBS, type Params, type VerbName } from "../protocol/verbs.ts";
 import { answerLine, exitOf } from "../laptop/answered.ts";
 import { callHost } from "../laptop/rpc-client.ts";

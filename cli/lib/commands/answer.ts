@@ -13,7 +13,7 @@ import { printableText } from "../printable.ts";
 import { readTicketWhole, Unreachable } from "../laptop/reading.ts";
 import { selectHost } from "../laptop/state.ts";
 import { isTicketId } from "../tickets/model.ts";
-import { UsageError } from "../diagnostic.ts";
+import { UsageError } from "../protocol/envelope.ts";
 import { bodyOf, byOf, revisionOf } from "./ticket/workflow/options.ts";
 import { said, sendRequest } from "../laptop/answered.ts";
 
