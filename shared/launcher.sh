@@ -37,9 +37,26 @@ if ! [ "$major" -ge 24 ] 2>/dev/null; then
   exit 1
 fi
 # forge a des dépendances (zod) : un checkout sans elles dit quoi lancer, au lieu d'une erreur de
-# module introuvable. Une release les porte (le contrôleur les ajoute).
+# module introuvable. Une release les porte (le contrôleur les ajoute). Node résout chaque dépendance
+# que déclare un projet dont le programme exécute le code, depuis ce projet : sous
+# shared/node_modules dans un checkout (pnpm isolé), sous node_modules à la racine dans une release
+# (node-linker=hoisted). forge et forge-host exécutent shared, qui déclare zod ; forge-relay
+# n'exécute que contributor, qui ne déclare rien (plan des sous-projets, étape 5).
 root="$(cd "$(dirname "$next")/.." && pwd)"
-if [ ! -d "$root/node_modules/zod" ]; then
+case "$name" in
+  forge-relay) projects="" ;;
+  *) projects="shared" ;;
+esac
+# shellcheck disable=SC2086 # la liste des projets, un mot chacun
+if [ -n "$projects" ] && ! node -e '
+  const { createRequire } = require("node:module");
+  const { readFileSync } = require("node:fs");
+  const [root, ...projects] = process.argv.slice(1);
+  for (const project of projects) {
+    const manifest = `${root}/${project}/package.json`;
+    const resolve = createRequire(manifest).resolve;
+    for (const name of Object.keys(JSON.parse(readFileSync(manifest, "utf8")).dependencies ?? {})) resolve(name);
+  }' "$root" $projects 2>/dev/null; then
   echo "forge needs its dependencies: run 'pnpm install' in $root" >&2
   exit 1
 fi

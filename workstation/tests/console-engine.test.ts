@@ -68,12 +68,30 @@ test("a Pilot refusal keeps its sentence and its screen code; the Pilot's login 
   assert.match((await r.action("agents.read", {})).error.message, /réglages des agents.*agents\.json/);
 });
 
-test("without its dependencies, the engine says to run pnpm install in the checkout", () => {
-  const root = mkdtempSync(join(tmpdir(), "forge-checkout-"));
+// shared declares zod; Node finds it under shared/node_modules (a checkout, pnpm's isolated layout) or
+// under the root's node_modules (a release, node-linker=hoisted). A stand-in package in each place, one
+// folder per case (Node keeps the resolutions it made).
+test("the engine finds zod in a checkout or a release; without it, it says to run pnpm install", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-checkout-"));
+  const checkout = (name: string, zod: "shared" | "root" | null): string => {
+    const root = join(dir, name);
+    mkdirSync(join(root, "shared"), { recursive: true });
+    writeFileSync(join(root, "shared", "package.json"), '{"dependencies": {"zod": "4.6.7"}}');
+    if (zod !== null) {
+      const at = join(zod === "shared" ? join(root, "shared") : root, "node_modules", "zod");
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, "package.json"), '{"name": "zod", "main": "index.js"}');
+      writeFileSync(join(at, "index.js"), "module.exports = {};");
+    }
+    return root;
+  };
   try {
-    assert.match(missingDependencies(root) ?? "", new RegExp(`pnpm install dans ${root}`));
+    assert.equal(missingDependencies(checkout("checkout", "shared")), null);
+    assert.equal(missingDependencies(checkout("release", "root")), null);
+    const bare = checkout("bare", null);
+    assert.match(missingDependencies(bare) ?? "", new RegExp(`pnpm install dans ${bare}`));
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

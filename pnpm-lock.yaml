@@ -184,10 +184,6 @@ settings:
 importers:
 
   .:
-    dependencies:
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
