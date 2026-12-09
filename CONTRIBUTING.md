@@ -122,33 +122,45 @@ code projects also have a short `CLAUDE.md` for agents.
 | [`shared/`](shared/README.md) | everywhere: the contracts, the ticket vocabulary, safe text, the launcher |
 | [`contributor/`](contributor/README.md) | on the relay VM and the dev VM: the relay and its client, OpenTofu |
 
-The rules that keep it that way:
+The rules for the project's life. Where a test holds a rule, it is named; the
+others are checked in review.
 
-1. **One folder per place the code runs.** Each is a project, with its own
-   `package.json`, `README.md` and, for code, `CLAUDE.md`.
-2. **TypeScript lives under `src/`** in its project. What is not TypeScript
-   (Ansible, scripts, prompts) sits beside `src/`.
+1. **One folder per place the code runs.** Code that runs somewhere new is a new
+   project, with its own `package.json`, `README.md` and, for code, `CLAUDE.md`
+   and `AGENTS.md`; `pnpm-workspace.yaml` lists it. No test: checked in review.
+2. **TypeScript lives under `src/`** in its project; what is not TypeScript
+   (Ansible, scripts, prompts) sits beside `src/`. Held by `tsconfig.json`,
+   whose `include` names each project's `src/` and `tests/`: a file elsewhere
+   is not type-checked by `pnpm run check`.
 3. **A CLI has one entry, then `commands/`: one file per sub-command**, in a
-   sub-folder per subject. The path reads like the command: `forge briefs
-   push` is `workstation/src/commands/briefs/push.ts`.
-4. **What commands share is in `services/`**, one sub-folder per thing they
-   talk to (the host, GitHub, Herdr App, Incus…). Never a catch-all.
+   sub-folder per subject, so that the path reads like the command: `forge
+   briefs push` is `workstation/src/commands/briefs/push.ts`. A new sub-command
+   is a new file. No test: checked in review.
+4. **What commands share goes in `services/`**, in the sub-folder of the thing
+   they talk to (the host, GitHub, Herdr App, Incus…). Never a catch-all. No
+   test: checked in review.
 5. **`shared/` keeps the technical apart from the domain**: the contracts on
    the wire and safe text on one side; a ticket and a project's configuration
-   on the other.
-6. **A project imports only `shared/`**, never another project. `shared/`
-   imports only `node:*` and zod, and zod only under `workstation-api/`: the
-   rest of `shared/` is copied into the control container, which has no
-   `node_modules`. `containers/common/` imports nothing. One exception:
-   `forge-host` loads the relay's command from `contributor/`.
-   `tests/import-rule.test.ts` checks it.
+   on the other. No test: checked in review.
+6. **A project imports only itself and `shared/`**, never another project.
+   `shared/` imports only `node:*` and zod, and zod only under
+   `workstation-api/`: the rest of `shared/` is copied into the control
+   container, which has no `node_modules`, and what the control receives
+   imports only what is copied. `containers/common/` imports nothing. One
+   exception: `forge-host` loads the relay's command from `contributor/`.
+   Held by `tests/import-rule.test.ts`.
 7. **A folder is named by what it is for, not by its technique**:
-   `container-api` and `workstation-api`, not `api` and `rpc`.
+   `container-api` and `workstation-api`, not `api` and `rpc`. The protocol
+   may change; the folder stays. No test: checked in review.
 8. **A launcher is not copied.** `forge`, `forge-host` and `forge-relay` are
    links to one script, `shared/launcher.sh`, which checks Node 24 and the
-   dependencies, then runs `src/<its own name>.ts`.
-9. **Files stay digestible.** A file that holds several commands or several
-   subjects is cut.
+   dependencies, then runs `src/<its own name>.ts`; a new program is a new
+   link. Held by `shared/tests/test-forge-shim.sh` (the chains of the three
+   programs, with and without their dependencies) and by the Ansible unit
+   tests of the roles `forge_users` and `forge_relay` (a release's entry
+   points lead to the launcher).
+9. **Files stay digestible.** A file that grows several commands or several
+   subjects is cut. No line limit is enforced: checked in review.
 
 A change to a critical file (each project's README lists them) is said in the
 pull request and needs a human review. Tests follow their code into
