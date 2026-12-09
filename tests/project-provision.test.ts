@@ -346,6 +346,34 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   assert.ok(calls.findIndex((c) => c.includes("config device add agent-control forge-api")) < restart, calls.join("\n"));
 });
 
+// Plan des sous-projets, tâche 3b.2 : the control's copy follows the repository's paths (/opt/forge/cli/…).
+// Whatever layout an older release left (lib/… and orchestrator.ts before, cli/… after), a changed
+// manifest clears /opt/forge before any push, then pushes the copied set, studio.json with the Studio,
+// and the manifest last.
+test("a control left by an older layout is cleared, then gets exactly the copied set and the manifest last", async () => {
+  const layouts = [["/opt/forge/orchestrator.ts", "/opt/forge/lib/orchestrator/tick.ts"], ["/opt/forge/cli/orchestrator.ts", "/opt/forge/cli/lib/orchestrator/tick.ts"]];
+  for (const [withStudio, old] of [[false, layouts[0]!], [true, layouts[1]!]] as const) {
+    if (withStudio) writeFileSync(join(home, "studio-token"), "test-value", { mode: 0o600 });
+    const cfg = withStudio ? studioConfig() : controlConfig("T");
+    const { fake, ctx } = setup(NO_CLONE);
+    await provisionControl(ctx, cfg, member(cfg, CONTROL));
+    for (const p of [...old, MANIFEST]) fake.files.set(`agent-forge/${CONTROL}${p}`, { content: "old\n", uid: "0", gid: "0", mode: "644" });
+    const again = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY, NO_OLD_ADAPTER] });
+    await convergeControl(again, cfg, member(cfg, CONTROL));
+    const calls = flat(again);
+    const pushes = calls.map((c, i) => ({ i, dest: /file push \S+ agent-control(\/opt\/forge\/\S+)/.exec(c)?.[1] })).filter((x) => x.dest !== undefined);
+    const clear = calls.findIndex((c) => c.endsWith("-- rm -rf /opt/forge"));
+    assert.ok(clear >= 0 && pushes.length > 0 && clear < pushes[0]!.i, calls.join("\n"));
+    const expected = ["/opt/forge/cli/orchestrator.ts",
+      ...sources("orchestrator").map((f) => `/opt/forge/cli/lib/orchestrator/${f}`),
+      ...sources("tickets").map((f) => `/opt/forge/cli/lib/tickets/${f}`),
+      ...(withStudio ? ["/opt/forge/studio.json"] : []), MANIFEST];
+    assert.deepEqual(pushes.map((x) => x.dest).sort(), expected.sort());
+    assert.equal(pushes.at(-1)!.dest, MANIFEST);
+    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes("ExecStart=/usr/bin/node /opt/forge/cli/orchestrator.ts "));
+  }
+});
+
 test("converging an unchanged control restarts nothing; a stopped service is only started", async () => {
   const cfg = controlConfig("T");
   const { fake, ctx } = setup();
