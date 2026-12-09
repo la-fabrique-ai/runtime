@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
+import { cmdBriefs } from "../cli/lib/commands/briefs/index.ts";
 import { hashFile, writeArchive } from "../cli/lib/briefs-archive.ts";
 import { receiveSet } from "../cli/lib/briefs-transfer.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";

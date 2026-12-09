@@ -13,7 +13,7 @@ import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { stepsFor } from "./install.ts";
 import { startPilot } from "./init.ts";
 import { cmdTeamLaptop, teamReady } from "./team-laptop.ts";
-import { cmdBriefs } from "./briefs.ts";
+import { cmdBriefs } from "./briefs/index.ts";
 import { remoteExec } from "../laptop/remote.ts";
 import { printableText } from "../printable.ts";
 

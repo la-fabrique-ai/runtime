@@ -21,7 +21,7 @@ import { installMissing as realInstallMissing, printPrerequisites } from "../lap
 import { allPrerequisites, type HostKind, type Prerequisite } from "../laptop/prereqs.ts";
 import { answered, HostUnreachable, remoteExec } from "../laptop/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../laptop/state.ts";
-import { cmdBriefs } from "./briefs.ts";
+import { cmdBriefs } from "./briefs/index.ts";
 import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
 import { pilotStartupCommand } from "./pilot.ts";
 import { PILOT_RUNNING } from "../pilot-diagnostics.ts";

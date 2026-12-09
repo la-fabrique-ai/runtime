@@ -21,7 +21,7 @@ import { isTicketId } from "./lib/tickets/model.ts";
 import { cmdFetch } from "./lib/commands/fetch.ts";
 import { cmdPreview } from "./lib/commands/preview.ts";
 import { cmdComments } from "./lib/commands/comments.ts";
-import { cmdBriefs } from "./lib/commands/briefs.ts";
+import { cmdBriefs } from "./lib/commands/briefs/index.ts";
 import { cmdProject } from "./lib/commands/project.ts";
 import { cmdInit } from "./lib/commands/init.ts";
 import { cmdStart } from "./lib/commands/start.ts";

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTickets } from "../cli/lib/commands/ticket/list.ts";
 import { cmdTicket } from "../cli/lib/commands/ticket/show.ts";
-import { cmdBriefs } from "../cli/lib/commands/briefs.ts";
+import { cmdBriefs } from "../cli/lib/commands/briefs/index.ts";
 import { runWithDiagnostic } from "../cli/lib/diagnostic.ts";
 import { laptopPilotMessages } from "../cli/lib/commands/pilot-messages.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";

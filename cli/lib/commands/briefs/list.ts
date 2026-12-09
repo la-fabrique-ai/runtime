@@ -1,0 +1,18 @@
+// forge briefs: the brief sets on the host.
+import { ForgeError, type Context } from "../../context.ts";
+import { remoteExec } from "../../laptop/remote.ts";
+import { selectHost } from "../../laptop/state.ts";
+import { MIB, type BriefsOptions } from "../../laptop/briefs-local.ts";
+
+export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<number> {
+  const host = await selectHost(ctx, opts.host);
+  const r = await remoteExec(ctx, host, ["forge", "team", "briefs-list"]);
+  if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  const sets = JSON.parse(r.stdout.trim() || "[]") as { set: string; files: number; bytes: number; modified: string; pilot: number }[];
+  if (sets.length === 0) ctx.out(`No brief set on ${host.name}: forge briefs push <folder>`);
+  for (const s of sets) {
+    const size = s.bytes >= MIB ? `${(s.bytes / MIB).toFixed(1)} MiB` : `${Math.ceil(s.bytes / 1024)} KiB`;
+    ctx.out(`${s.set}  ${s.files} files  ${size}  ${s.modified.slice(0, 10)}${s.pilot > 0 ? `  (${s.pilot} written by the Pilot, not pulled)` : ""}`);
+  }
+  return 0;
+}
