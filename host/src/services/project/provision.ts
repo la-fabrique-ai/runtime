@@ -628,7 +628,7 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
 // ---------------------------------------------------------------- l'orchestrateur
 
 // Le code de l'orchestrateur dans le contrôle : chaque fichier .ts de CONTROL_SOURCES, à son chemin du
-// dépôt sous ORCH_DIR (/opt/forge/cli/lib/orchestrator/tick.ts), pour que ses imports relatifs tiennent
+// dépôt sous ORCH_DIR (/opt/forge/containers/control/src/orchestrator/tick.ts), pour que ses imports relatifs tiennent
 // (il n'importe que node:* et ce qui est copié : tests/import-rule.test.ts le lit ici). Plan des
 // sous-projets, décision 11.
 export const ORCH_DIR = "/opt/forge";
