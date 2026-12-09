@@ -232,10 +232,10 @@ test("imageDecision rebuilds a stale image", async () => {
   } finally { r.clean(); }
 });
 
-// The image is built by image-build.ts and stamped by containers.ts (plan des sous-projets, 2b): a change
-// to either after the image's commit rebuilds it.
-test("imageDecision rebuilds after a change to image-build.ts or containers.ts", async () => {
-  for (const file of ["cli/lib/commands/image-build.ts", "cli/lib/containers.ts"]) {
+// The image is built by image-build.ts (plan des sous-projets, 2b): a change to it after the image's
+// commit rebuilds it.
+test("imageDecision rebuilds after a change to image-build.ts", async () => {
+  for (const file of ["cli/lib/commands/image-build.ts"]) {
     const r = repo();
     try {
       mkdirSync(join(r.dir, dirname(file)), { recursive: true });
