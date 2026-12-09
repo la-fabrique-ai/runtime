@@ -49,7 +49,7 @@ export async function cmdDestroy(ctx: Context, opts: DestroyOptions = {}): Promi
     if (include) ctx.out(`  the line \`${INCLUDE_LINE}\` in ${config} (that line only)`);
     if (ours) ctx.out(`  the link ${link} (to ${join(checkout, "cli", "forge")})`);
     const yes = await ctx.prompt.confirm("Remove all of this from this computer?");
-    if (yes === null) throw new ForgeError(`nothing was removed: forge destroy asks before deleting, at a terminal.\n${DESTROY_USAGE}`);
+    if (yes === null) throw new ForgeError(`nothing was removed: forge destroy asks before deleting, and got no answer.\n${DESTROY_USAGE}`);
     if (!yes) {
       ctx.out("Nothing of forge's own files was removed.");
       return 1;

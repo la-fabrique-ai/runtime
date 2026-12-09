@@ -143,7 +143,8 @@ test("a host without a project has no work left: removed after yes", async () =>
 test("without a terminal nothing is removed", async () => {
   installed(LOCAL);
   const ctx = fakeContext({ rules: [NOTHING, LIMA_VM, MACHINES("forge-local")], tty: false });
-  await assert.rejects(cmdRemove(ctx, { host: "forge-local" }), /Usage: forge remove/);
+  await assert.rejects(cmdRemove(ctx, { host: "forge-local" }), (e: Error) =>
+    /nothing was removed: forge asks before deleting, and got no answer/.test(e.message) && /Usage: forge remove/.test(e.message));
   assert.ok(!called(ctx).some((c) => c.startsWith("limactl delete") || c.startsWith("hc machine rm") || c.startsWith("ssh-keygen -R")));
   assert.ok(existsSync(hostDir("forge-local")));
 });
