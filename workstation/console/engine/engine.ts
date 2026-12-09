@@ -111,7 +111,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
     };
     const show = async (key: string): Promise<MissionDetail> => {
       const read = await ticket(forge, id(key));
-      const whole = withElsewhere({ ...read, status: read.ticket.status }, readSyncNotes(host)[key]);
+      const notes = readSyncNotes(host)[key];
+      const whole = withElsewhere({ ...read, status: read.ticket.status }, notes);
       const was = kept(key);
       const stage = stageOf(whole.ticket.status, was.opened);
       if (!stage) throw new CommandError("Mission introuvable.");
@@ -120,6 +121,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       const team = await members(forge).catch(() => undefined);
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
       if (team === undefined) mission.team = "unavailable";
+      if (whole.ticket.status === "pr-review" && notes?.length) {
+        mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base }) => ({ subtask, state, url, mergedInto, base }));
+      }
       if (mission.delivery) {
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],

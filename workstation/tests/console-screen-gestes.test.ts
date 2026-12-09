@@ -1025,3 +1025,15 @@ else test(`exploration : ${SEQUENCES} suites de ${LENGTH} gestes, graines ${FIRS
   }
   console.log(`exploration : ${SEQUENCES} suites sans échec en ${Math.round((Date.now() - started) / 1000)} s (graines ${FIRST} à ${FIRST + SEQUENCES - 1})`);
 });
+
+// The PR list of the validate column: forge sync's reading of GitHub first, else the PR the runtime recorded.
+test("each pull request of a ticket in pr-review says its state on GitHub, a merge outside the base as a problem", () => {
+  const pr = (state: string, url: string | null, mergedInto: string[] = []) => ({ subtask: "T-1.2", state, url, mergedInto, base: "main" });
+  const said = lib.pullRequestSaid;
+  assert.deepEqual(said(pr("open", "https://github.com/o/web/pull/29"), { number: 28 }), { text: "PR #29 · ouverte, à fusionner", tone: "todo" });
+  assert.deepEqual(said(pr("merged", "https://github.com/o/web/pull/27")), { text: "PR #27 · fusionnée dans main", tone: "done" });
+  assert.deepEqual(said(pr("elsewhere", "https://github.com/o/web/pull/28", ["agent/T-1.1"])),
+    { text: "PR #28 · fusionnée dans agent/T-1.1, pas dans main", tone: "problem" });
+  assert.deepEqual(said(undefined, { number: 28 }), { text: "PR #28", tone: "todo" });
+  assert.deepEqual(said(undefined), { text: "à livrer", tone: "todo" });
+});

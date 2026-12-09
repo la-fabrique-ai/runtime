@@ -107,11 +107,13 @@ test("the issues are the runtime's tickets, each at the stage its status gives",
   assert.deepEqual(r.calls().find((c) => c.verb === "tickets.list"), { host: "forge-dev", verb: "tickets.list", params: {}, forward: false });
 });
 
-// forge sync saw a stacked pull request merged into the branch below it: the ticket stays in pr-review, and says why.
+// forge sync saw a stacked pull request merged into the branch below it: the ticket stays in pr-review, says why,
+// and its mission lists each pull request as forge sync read it.
 test("a pull request merged into another branch than the base shows as a problem of its ticket in pr-review only", async (t) => {
   const r = runtime(t);
   r.put("tickets", { problems: [], tickets: [line("T-3", "dev"), line("T-5", "pr-review")] });
-  const note = (subtask: string) => ({ subtask, branch: `agent/${subtask}`, mergedInto: ["agent/T-5.1"], base: "main" });
+  const note = (subtask: string) => ({ subtask, branch: `agent/${subtask}`, state: "elsewhere", url: "https://github.com/o/web/pull/2",
+    mergedInto: ["agent/T-5.1"], base: "main" });
   mkdirSync(r.path("config/agent-forge/sync"), { recursive: true });
   writeFileSync(r.path("config/agent-forge/sync/forge-dev.json"),
     JSON.stringify({ version: 1, at: new Date().toISOString(), tickets: { "T-3": [note("T-3.2")], "T-5": [note("T-5.2")] } }));
@@ -119,6 +121,12 @@ test("a pull request merged into another branch than the base shows as a problem
   assert.deepEqual(data.find((i: any) => i.key === "T-3").problems, []);
   const [problem] = data.find((i: any) => i.key === "T-5").problems;
   assert.match(problem.text, /^T-5\.2 : .*fusionnée dans agent\/T-5\.1, pas dans main.*agent\/T-5\.2 vers main/);
+  const pending = whole("pr-review");
+  r.put("ticket-T-5", { ...pending, ticket: { ...pending.ticket, id: "T-5" } });
+  const shown = await r.action("missions.show", { issueKey: "T-5" });
+  assert.equal(shown.error, undefined, JSON.stringify(shown.error));
+  const mission = shown.data;
+  assert.deepEqual(mission.pullRequests, [{ subtask: "T-5.2", state: "elsewhere", url: "https://github.com/o/web/pull/2", mergedInto: ["agent/T-5.1"], base: "main" }]);
   // A note no watch has rewritten for ten minutes is no longer shown.
   writeFileSync(r.path("config/agent-forge/sync/forge-dev.json"),
     JSON.stringify({ version: 1, at: new Date(Date.now() - 11 * 60_000).toISOString(), tickets: { "T-5": [note("T-5.2")] } }));

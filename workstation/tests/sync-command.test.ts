@@ -160,12 +160,15 @@ test("a pull request merged into the branch below it is not merged: the ticket i
   assert.ok(sent !== undefined);
   assert.ok(ctx.out_lines.some((l) => l.includes("T-4.2: merged into agent/T-4.1, not into main")), ctx.out_lines.join("\n"));
   assert.equal(ctx.out_lines.at(-1), "T-4: 1 of 2 merged");
-  // Kept for the console, which shows it on the ticket; the next pass that finds nothing clears it.
-  assert.deepEqual(readSyncNotes("forge-local"), { "T-4": [{ subtask: "T-4.2", branch: "agent/T-4.2", mergedInto: ["agent/T-4.1"], base: "main" }] });
+  // Kept for the console, which shows each pull request's state on the ticket; the next pass rewrites it.
+  assert.deepEqual(readSyncNotes("forge-local"), { "T-4": [
+    { subtask: "T-4.1", branch: "agent/T-4.1", state: "merged", url: "https://github.com/o/web/pull/x", mergedInto: [], base: "main" },
+    { subtask: "T-4.2", branch: "agent/T-4.2", state: "elsewhere", url: "https://github.com/o/web/pull/2", mergedInto: ["agent/T-4.1"], base: "main" },
+  ] });
   const clean = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
     ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });
   assert.equal(await cmdSync(clean, [], { host: "forge-local" }), 0);
-  assert.deepEqual(readSyncNotes("forge-local"), {});
+  assert.deepEqual(readSyncNotes("forge-local")["T-4"]!.map((n) => n.state), ["merged", "merged"]);
 });
 
 // Relecture finale, 4 : --json ne dit rien qu'il n'a pas lu.

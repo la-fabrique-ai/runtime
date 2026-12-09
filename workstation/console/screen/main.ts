@@ -6,7 +6,7 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "agents";
 type Spawner = Pick<Context, "spawn">;
@@ -102,6 +102,23 @@ export function canPreview(detail: Pick<MissionDetail, "delivery" | "deliveryCom
   return canRead(detail, stage) && detail.deliveryCommands?.preview !== undefined;
 }
 
+
+/**
+ * What the PR list says of a sub-task's pull request: forge sync's reading when there is one (its state on GitHub),
+ * else the pull request the runtime recorded, else none yet. The tone colours it: done, to do, or a problem.
+ */
+export function pullRequestSaid(pr: PullRequestState | undefined, recorded?: { number: number }): { text: string; tone: "done" | "todo" | "problem" } {
+  const number = Number(/\/pull\/([1-9][0-9]*)$/.exec(pr?.url ?? "")?.[1]) || recorded?.number;
+  const name = number ? `PR #${number}` : "La PR";
+  if (!pr) return { text: recorded ? `PR #${recorded.number}` : "à livrer", tone: "todo" };
+  switch (pr.state) {
+    case "open": return { text: `${name} · ouverte, à fusionner`, tone: "todo" };
+    case "merged": return { text: `${name} · fusionnée dans ${pr.base}`, tone: "done" };
+    case "elsewhere": return { text: `${name} · fusionnée dans ${pr.mergedInto.join(", ") || "une autre branche"}, pas dans ${pr.base}`, tone: "problem" };
+    case "closed": return { text: `${name} · fermée sans fusion`, tone: "problem" };
+    case "none": return { text: "à livrer", tone: "todo" };
+  }
+}
 /** The delivery gestures, each run in a terminal the operator sees. */
 type Gesture = "fetch" | "preview" | "ship";
 
@@ -7737,11 +7754,16 @@ export default class Console extends View {
       ] : []),
       this.label(implementations.length === 1 ? "LA PR" : `LES ${implementations.length} PR`),
       ...implementations.map((ticket) => {
-        const pr = runOf(ticket)?.pr;
-        return h_flex().items_center().gap(10).px(10).py(7).text_size(13.5).text_color("#C0C6CF")
-          .child(div().flex_none().font_semibold().text_color("#ffffff").child(name(ticket)))
-          .child(div().flex_1().min_w_0().truncate().child(ticket.title))
-          .child(div().flex_none().text_size(12).text_color("#9AA2AD").child(pr ? `PR #${pr.number}` : "à livrer"));
+        // forge sync's reading of GitHub first: the runtime only knows the pull request it opened.
+        const read = detail.pullRequests?.find((pr) => pr.subtask === ticket.id);
+        const said = pullRequestSaid(read, runOf(ticket)?.pr);
+        const url = read?.url ?? runOf(ticket)?.pr?.url;
+        return v_flex().px(10).py(7).gap(2)
+          .child(h_flex().items_center().gap(10).text_size(13.5).text_color("#C0C6CF")
+            .child(div().flex_none().font_semibold().text_color("#ffffff").child(name(ticket)))
+            .child(div().flex_1().min_w_0().truncate().child(ticket.title)))
+          .child(div().text_size(12.5).text_color(said.tone === "done" ? "#4DD4AE" : said.tone === "problem" ? "#F1C25B" : "#9AA2AD").child(said.text))
+          .children(url ? [div().font_family("JetBrains Mono").text_size(11.5).text_color("#6F7883").truncate().child(url)] : []);
       }),
     ]);
     const column = () => chosen ? side() : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();

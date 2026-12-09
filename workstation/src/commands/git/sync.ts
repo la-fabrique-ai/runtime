@@ -16,7 +16,7 @@ import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts"
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { writeSyncNotes, type Elsewhere } from "../../services/git/sync-notes.ts";
+import { writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
 
 export type SyncOptions = { host?: string; json?: boolean; watch?: boolean };
 
@@ -113,8 +113,8 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     return { version: 1, at, repositories, tickets: null, ticketsError: gh };
   }
   const { reply } = await readTickets(ctx, host, ["pr-review"]);
-  // The sub-tasks merged into another branch than the base, kept for the console.
-  const notes: Record<string, Elsewhere[]> = {};
+  // The state of each sub-task's pull request, kept for the console.
+  const notes: Record<string, PrLine[]> = {};
   for (const t of reply.tickets) {
     if (t.status !== "pr-review") continue;
     if (typeof t.repository !== "string") {
@@ -125,18 +125,27 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     const live = whole.subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
     const base = whole.ticket.repositories.find((r) => r.name === t.repository)?.base ?? t.baseBranch ?? "main";
     const merged: string[] = [];
+    const lines: PrLine[] = (notes[t.id] = []);
     for (const s of live) {
-      if (s.pr === null) continue;
+      const branch = s.branch ?? `agent/${s.id}`;
+      const note = (state: PrLine["state"], url: string | null, mergedInto: string[] = []) =>
+        lines.push({ subtask: s.id, branch, state, url, mergedInto, base });
+      if (s.pr === null) {
+        note("none", null);
+        continue;
+      }
       try {
         // forge ship's rule: merged, and no newer pull request open on the branch;
         // merged into the repository's base, not into the branch below it.
-        const pr = await prState(ctx, homedir(), t.repository, s.branch ?? `agent/${s.id}`);
-        if (pr.open === undefined && pr.merged) {
-          if (await reachedBase(ctx, homedir(), t.repository, pr, base)) merged.push(s.id);
-          else {
-            say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
-            (notes[t.id] ??= []).push({ subtask: s.id, branch: s.branch ?? `agent/${s.id}`, mergedInto: pr.mergedInto, base });
-          }
+        const pr = await prState(ctx, homedir(), t.repository, branch);
+        if (pr.open !== undefined) note("open", pr.open);
+        else if (!pr.merged) note("closed", s.pr);
+        else if (await reachedBase(ctx, homedir(), t.repository, pr, base)) {
+          merged.push(s.id);
+          note("merged", pr.mergedUrl ?? s.pr);
+        } else {
+          say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
+          note("elsewhere", pr.mergedUrl ?? s.pr, pr.mergedInto);
         }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
@@ -151,7 +160,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
   try {
     writeSyncNotes(host.name, notes);
   } catch (e) {
-    say(`the console will not show why a ticket waits: ${p((e as Error).message)}`);
+    say(`the console will not show the state of the pull requests: ${p((e as Error).message)}`);
   }
   return { version: 1, at, repositories, tickets, ticketsError: null };
 }
