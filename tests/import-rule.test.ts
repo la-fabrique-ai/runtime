@@ -64,6 +64,7 @@ const FUTURE: Record<string, string | null> = {
   "cli/lib/commands/pilot-host.ts": "host/src/commands/pilot.ts",
   "cli/lib/commands/pilot-messages.ts": "workstation/src/commands/pilot/messages.ts",
   "cli/lib/commands/pilot.ts": "workstation/src/commands/pilot/open.ts",
+  "cli/lib/commands/pilot/send.ts": "workstation/src/commands/pilot/send.ts",
   "cli/lib/commands/preview.ts": "workstation/src/commands/git/preview.ts",
   "cli/lib/commands/project.ts": "workstation/src/commands/project/project.ts",
   "cli/lib/commands/provision.ts": "host/src/services/project/provision-parts.ts",

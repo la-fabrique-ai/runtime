@@ -50,7 +50,8 @@ import { cmdTeam } from "./lib/commands/team.ts";
 import { cmdTeamLaptop } from "./lib/commands/team-laptop/index.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdCall } from "./lib/commands/call.ts";
-import { cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts";
+import { cmdPilotLaptop } from "./lib/commands/pilot.ts";
+import { cmdPilotSend } from "./lib/commands/pilot/send.ts";
 import { cmdPilot } from "./lib/commands/pilot-host.ts";
 import { laptopPilotMessages } from "./lib/commands/pilot-messages.ts";
 

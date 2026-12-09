@@ -11,7 +11,8 @@ import { ensurePilot, PILOT_INSTRUCTION } from "../cli/lib/pilot.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdPilotLaptop, cmdPilotSend } from "../cli/lib/commands/pilot.ts";
+import { cmdPilotLaptop } from "../cli/lib/commands/pilot.ts";
+import { cmdPilotSend } from "../cli/lib/commands/pilot/send.ts";
 import { cmdPilot } from "../cli/lib/commands/pilot-host.ts";
 import { saveHost } from "../cli/lib/laptop/state.ts";
 import { pilotSend } from "../cli/lib/rpc/pilot.ts";
@@ -196,7 +197,7 @@ test("an existing Pilot whose send lost its acknowledgement reports an unknown o
 }));
 
 test("pilot send rejects an invisible prompt and types chat input", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
+  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const ctx = setup([state("done"), { match: " hc send --json t7", stdout: '{"turn":2}' }]);
   for (const text of ["", "<system-reminder>command output</system-reminder>", "/help"]) {
@@ -212,7 +213,7 @@ test("pilot send rejects an invisible prompt and types chat input", withProject(
 // Step 3 of forge rpc: from the laptop, pilot.send within its budget (300 s); at the limit, one sentence
 // says whether the message left, did not, or is unknown, by the code the host or the client gave.
 test("from the laptop, pilot send is pilot.send, and says whether the message left, did not, or is unknown", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
+  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const sent = setup([rpcAnswers("pilot.send", { warnings: [] })]);
   assert.equal(await cmdPilotSend(sent, "forge-local", "texte", conversation), 0);
@@ -232,7 +233,7 @@ test("from the laptop, pilot send is pilot.send, and says whether the message le
 }));
 
 test("pilot send identifies the refused input before either host access or delivery", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
+  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
   const ctx = setup([]);
   for (const [text, code] of [
     ["  ", "pilot_message_empty"], ["é".repeat(4097), "pilot_message_too_long"],
@@ -255,7 +256,7 @@ test("pilot send identifies the refused input before either host access or deliv
 }));
 
 test("pilot send names the session refusal", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
+  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
   for (const [status, code] of [["none", "pilot_session_absent"], ["exited", "pilot_session_absent"], ["blocked", "pilot_session_blocked"], ["unknown", "pilot_session_unavailable"]]) {
     const ctx = setup([state(status)]);
     assert.equal(await hostSend(ctx, "Bonjour"), 1);
@@ -265,7 +266,7 @@ test("pilot send names the session refusal", withProject(async () => {
 }));
 
 test("pilot send keeps a refusal at delivery distinct from a missing acknowledgement", withProject(async () => {
-  const { cmdPilotSend } = await import("../cli/lib/commands/pilot.ts");
+  const { cmdPilotSend } = await import("../cli/lib/commands/pilot/send.ts");
   for (const [rule, exit, reason] of [
     [{ match: " hc send", code: 9 }, 1, "pilot_session_blocked:"],
     [{ match: " hc send", code: 11 }, 1, "pilot_session_absent:"],
