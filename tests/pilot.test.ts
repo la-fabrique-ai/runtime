@@ -2,7 +2,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { requests, rpcAnswers, rpcFails, rpcRefuses } from "./lib/fake-rpc.ts";
+import { rpcRefuses } from "./lib/fake-rpc.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
@@ -12,7 +12,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdPilotLaptop } from "../workstation/src/commands/pilot/open.ts";
-import { cmdPilotSend } from "../workstation/src/commands/pilot/send.ts";
 import { cmdPilot } from "../host/src/commands/pilot.ts";
 import { saveHost } from "../workstation/src/services/host/state.ts";
 import { pilotSend } from "../host/src/workstation-api/pilot.ts";
@@ -197,7 +196,6 @@ test("an existing Pilot whose send lost its acknowledgement reports an unknown o
 }));
 
 test("pilot send rejects an invisible prompt and types chat input", withProject(async () => {
-  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const ctx = setup([state("done"), { match: " hc send --json t7", stdout: '{"turn":2}' }]);
   for (const text of ["", "<system-reminder>command output</system-reminder>", "/help"]) {
@@ -210,30 +208,7 @@ test("pilot send rejects an invisible prompt and types chat input", withProject(
   assert.equal(ctx.calls.at(-1)?.at(-1), text);
 }));
 
-// Step 3 of forge rpc: from the laptop, pilot.send within its budget (300 s); at the limit, one sentence
-// says whether the message left, did not, or is unknown, by the code the host or the client gave.
-test("from the laptop, pilot send is pilot.send, and says whether the message left, did not, or is unknown", withProject(async () => {
-  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
-  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
-  const sent = setup([rpcAnswers("pilot.send", { warnings: [] })]);
-  assert.equal(await cmdPilotSend(sent, "forge-local", "texte", conversation), 0);
-  assert.deepEqual(requests(sent)[0], { v: 1, verb: "pilot.send", params: { text: "texte", conversation } });
-  assert.deepEqual(sent.out_lines, ["The message was sent to the Pilot."]);
-  for (const [rule, exit, said] of [
-    [rpcRefuses("pilot.send", "pilot-send-timeout", "the console deadline expired"), 1, /^The message was not sent/],
-    [rpcRefuses("pilot.send", "pilot-send-unconfirmed", "Message delivery unconfirmed."), 2, /^Whether the message reached the Pilot is unknown/],
-    [rpcFails("pilot.send", 124), 2, /^Whether the message reached the Pilot is unknown/],
-    [rpcRefuses("pilot.send", "pilot-session-blocked", "the Pilot's terminal waits on a dialog"), 1, /^pilot_session_blocked: /],
-  ] as const) {
-    const ctx = setup([rule]);
-    assert.equal(await cmdPilotSend(ctx, "forge-local", "texte"), exit);
-    assert.match(ctx.err_lines.join("\n"), said);
-    assert.deepEqual(ctx.out_lines, []);
-  }
-}));
-
 test("pilot send identifies the refused input before either host access or delivery", withProject(async () => {
-  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   const ctx = setup([]);
   for (const [text, code] of [
     ["  ", "pilot_message_empty"], ["é".repeat(4097), "pilot_message_too_long"],
@@ -243,8 +218,7 @@ test("pilot send identifies the refused input before either host access or deliv
     ["<system-reminder>text</system-reminder>", "pilot_message_markup"],
     ["if x<y and z>w then stop", "pilot_message_markup"],
   ] as const) {
-    // The laptop refuses before any call; the handler, before any delivery.
-    await assert.rejects(cmdPilotSend(ctx, undefined, text), new RegExp("^Error: " + code + ":"));
+    // The handler refuses before any delivery.
     assert.equal(await hostSend(ctx, text), 1);
     assert.ok(ctx.err_lines.at(-1)!.startsWith(code + ":"), String(ctx.err_lines.at(-1)));
   }
@@ -256,7 +230,6 @@ test("pilot send identifies the refused input before either host access or deliv
 }));
 
 test("pilot send names the session refusal", withProject(async () => {
-  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   for (const [status, code] of [["none", "pilot_session_absent"], ["exited", "pilot_session_absent"], ["blocked", "pilot_session_blocked"], ["unknown", "pilot_session_unavailable"]]) {
     const ctx = setup([state(status)]);
     assert.equal(await hostSend(ctx, "Bonjour"), 1);
@@ -266,7 +239,6 @@ test("pilot send names the session refusal", withProject(async () => {
 }));
 
 test("pilot send keeps a refusal at delivery distinct from a missing acknowledgement", withProject(async () => {
-  const { cmdPilotSend } = await import("../workstation/src/commands/pilot/send.ts");
   for (const [rule, exit, reason] of [
     [{ match: " hc send", code: 9 }, 1, "pilot_session_blocked:"],
     [{ match: " hc send", code: 11 }, 1, "pilot_session_absent:"],
@@ -431,20 +403,6 @@ test("a fresh Pilot cannot replace the recipient while hc holds a checked send b
   assert.match(String(restart), /busy|in progress/i);
   assert.ok(!fresh.calls.some(argv => argv.includes("kill") || argv.includes("run")));
   assert.equal(await ensurePilot(fresh, { fresh: true }), "started");
-});
-
-test("forge accepts the conversation option only on pilot send and rejects a malformed UUID before delivery", () => {
-  for (const [args, diagnostic] of [
-    [["pilot", "send", "--conversation", ""], /pilot_conversation_invalid:/],
-    [["pilot", "send", "--conversation", conversation + "\n"], /pilot_conversation_invalid:/],
-    [["pilot", "messages", "--conversation", conversation], /only goes with pilot send/],
-    [["pilot", "send", "--conversation", conversation], /pilot_message_empty:/],
-  ] as const) {
-    const run = spawnSync(process.execPath, ["workstation/src/forge.ts", ...args], { input: "", encoding: "utf8", env: { ...process.env } });
-    assert.equal(run.status, 1);
-    assert.equal(run.stdout, "");
-    assert.match(run.stderr, diagnostic);
-  }
 });
 
 test("a conditional send refused during --fresh can be retried after the restart", async () => {

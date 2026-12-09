@@ -244,7 +244,7 @@ export async function readBrief(ctx: Context, host: LaptopHost, target: string):
 // ---------------------------------------------------------------- forge tickets, forge ticket
 // What both print (moved from commands/tickets.ts, plan des sous-projets, PR 2a).
 
-export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split"; revision?: { file: string; n: string } };
+export type ReadingOptions = { host?: string; json?: boolean; file?: "spec" | "answers" | "split" };
 
 const p = (s: string) => printableText(s);
 

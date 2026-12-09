@@ -80,17 +80,9 @@ Work
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
                                     One ticket whole: briefs, sub-tasks, requests, comments
-  answer <ticket> <n> [--host <name>]
-                                    Answer a request (the answer on stdin, or typed at the terminal)
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine
-  retry <ticket> [--by <name>] [--json] [--host <name>]
-                                    The orchestrator tries a stuck ticket again at its next turn (forge tickets
-                                    says why it is stuck)
-  cancel <ticket> [--yes] [--by <name>] [--json] [--host <name>]
-                                    Cancel a ticket (asks first; --yes: confirmed elsewhere, no question): its
-                                    executor is released, its branches stay; --json needs --yes
   team status [--json] [--host <name>]
                                     Each container: its mission, its session, the orchestrator's state
   team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]
@@ -145,31 +137,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     The computer's end of a Herdr App machine (Herdr App runs it)
   call <verb> [--params-file <file|->] [--by <name>] [--host <name>]
                                     One request of the protocol to a host, its answer line (forge call hello)
-  team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)
-
-The gestures of a screen (each takes --by <name>, --json and --host <name>; --json prints the protocol's
-answer line, as forge call)
-  ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>]
-                                    Create a todo ticket; --repository when the project declares several
-  prepare <ticket>                  Open a todo ticket for the screen: the Pilot interviews you by questions
-  ticket note <ticket> --body-file <file> --gesture <id>
-                                    Add a precision to the ticket
-  tell <ticket> --body-file <file> --gesture <id>
-                                    Tell the Pilot something
-  spec request <ticket>             Ask for the spec, once the interview is ended and every question answered
-  request-change <ticket> <spec|split> --revision <r> --body-file <file> --gesture <id>
-                                    Ask for a change on the last version
-  approve <ticket> <spec|split> --revision <r>
-                                    Approve the last version; the split's approval launches the ticket
-  answer <ticket> <n> (--accept | --body-file <file>) --revision <r>
-                                    Answer a question of the Pilot on a ticket prepared on a screen
-  ticket <id> revision <spec|split> <n> [--json] [--host <name>]
-                                    One version of the spec or the split, whole
-  pilot send [--conversation <uuid>] [--host <name>]
-                                    Send chat text from stdin to the Pilot (pilot.send, within 300 s), optionally
-                                    only to the named conversation; says whether it left, did not, or is unknown
-  pilot messages [--json] [--host <name>]
-                                    Read the current Pilot session and its recent messages`;
+  team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)`;
 
 export type HelpList = "all" | "host" | "internal";
 

@@ -1,11 +1,11 @@
-// `forge ticket <id>` and `forge ticket <id> revision`, on the human's machine (briefs spec, §6.6):
+// `forge ticket <id>`, on the human's machine (briefs spec, §6.6):
 // read the ticket from the host, never from a session on it. `--json` prints the host's line as it
 // is (docs/reading.md); otherwise a readable form, every text from the ticket base passed through
 // printableText.
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { guarded, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
@@ -20,29 +20,6 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     const picked = await pickTicketOr2(ctx, host, { statuses: [], verb: "show", usage: TICKET_USAGE });
     if (picked === null) return 2;
     id = picked;
-  }
-  const version = opts.revision;
-  if (version !== undefined) {
-    if ((version.file !== "spec" && version.file !== "split") || !/^[1-9][0-9]{0,8}$/.test(version.n)) {
-      throw new ForgeError("forge ticket <id> revision takes spec or split and a revision number: forge ticket T-3 revision spec 2");
-    }
-    return guarded(ctx, opts.json, async () => {
-      const { raw, reply: v } = await readRevision(ctx, host, id!, version.file, version.n);
-      if (opts.json) {
-        ctx.out(raw);
-        return 0;
-      }
-      ctx.out(`${id}, ${v.file} revision ${v.revision}${v.approvedAt === null ? "" : ` (approved${v.approvedBy === null ? "" : ` by ${p(v.approvedBy)}`})`}`);
-      ctx.out(`  ${p(v.note)}`);
-      ctx.out("");
-      if (v.text !== null) for (const l of p(v.text).replace(/\n$/, "").split("\n")) ctx.out(l);
-      for (const [i, it] of (v.items ?? []).entries()) {
-        ctx.out(`${i + 1}. ${p(it.title)} (${p(it.repository)})`);
-        for (const c of it.covers) ctx.out(`   covers: ${p(c)}`);
-        for (const l of p(it.text).replace(/\n$/, "").split("\n")) ctx.out(`   ${l}`);
-      }
-      return 0;
-    });
   }
   return guarded(ctx, opts.json, async () => {
     const { raw, reply } = await readTicketWhole(ctx, host, id);
@@ -83,12 +60,12 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     for (const q of prep.questions) {
       ctx.out(`  question ${p(q.id)} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
       ctx.out(q.answer === null
-        ? `    proposed: ${p(q.recommended ?? "")}  (forge answer ${t.id} ${p(q.id)} --accept --revision ${q.revision})`
+        ? `    proposed: ${p(q.recommended ?? "")}  (answer it: open the ticket in forge)`
         : `    answer: ${p(q.answer.split("\n", 1)[0] ?? "")}`);
     }
     for (const file of ["spec", "split"] as const) {
       for (const v of prep[file].revisions) {
-        ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}  (forge ticket ${t.id} revision ${file} ${v.revision})`);
+        ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}`);
       }
     }
   }
@@ -115,7 +92,7 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
       ctx.out(`  request ${p(r.id)} on ${p(r.subtask)}:`);
       for (const l of p(r.text).replace(/\n$/, "").split("\n")) ctx.out(`    ${l}`);
       if (r.recommended !== null) ctx.out(`    recommended: ${p(r.recommended)}`);
-      ctx.out(`    answer it: forge answer ${t.id} ${p(r.id)}`);
+      ctx.out("    answer it: open the ticket in forge");
     }
   }
   if (reply.comments.length > 0) {

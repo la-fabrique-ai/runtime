@@ -94,8 +94,9 @@ test("each program's help names the other machine's in one line", () => {
 test("forge help internal lists the commands forge itself calls on that machine", () => {
   const laptop = forge(["help", "internal"], "laptop");
   assert.equal(laptop.status, 0);
-  // The commands written for a screen are here.
-  for (const cmd of ["hc-via", "call", "team summary", "prepare", "ticket new", "tell", "approve", "pilot send", "pilot messages"]) assert.ok(lists(laptop.stdout, cmd), `laptop: ${cmd}`);
+  for (const cmd of ["hc-via", "call", "team summary"]) assert.ok(lists(laptop.stdout, cmd), `laptop: ${cmd}`);
+  // The gestures of a screen are gone (plan de la petite CLI, tâche 6): entries of the loop, or forge call.
+  for (const cmd of ["prepare", "ticket new", "tell", "approve", "pilot send", "pilot messages"]) assert.ok(!lists(laptop.stdout, cmd), `laptop: ${cmd}`);
   for (const cmd of ["api serve", "hc-exec", "image commit", "setup"]) assert.ok(!lists(laptop.stdout, cmd), `laptop: ${cmd}`);
   const host = forge(["help", "internal"], "host");
   assert.equal(host.status, 0);
@@ -138,12 +139,12 @@ test("a host command typed on the human's machine says where it runs and what do
   assert.match(r.stderr, /^Error: forge setup runs on the host \(.*forge install.*\)$/m);
 });
 
-// #240, lot 2 : forge hosts, --yes de forge cancel, --json de forge fetch.
-test("forge hosts is a laptop command; --yes goes with cancel and preview only; fetch --json needs a ticket", () => {
+// #240, lot 2 : forge hosts, --yes de forge preview, --json de forge fetch.
+test("forge hosts is a laptop command; --yes goes with preview only; fetch --json needs a ticket", () => {
   assert.ok(lists(forge([], "laptop").stdout, "hosts"));
   const yes = forge(["tickets", "--yes"], "laptop");
   assert.equal(yes.status, 1);
-  assert.match(yes.stderr, /^Error: --yes only goes with cancel and preview: forge cancel <ticket> --yes, forge preview <ticket> --yes$/m);
+  assert.match(yes.stderr, /^Error: --yes only goes with preview: forge preview <ticket> --yes$/m);
   const fetch = forge(["fetch", "--json"], "laptop");
   assert.equal(fetch.status, 1);
   // With --json, the diagnostic line (#240, lot 3).
@@ -154,10 +155,10 @@ test("forge hosts is a laptop command; --yes goes with cancel and preview only; 
 // Step 3 of forge rpc: with --json, a command on the protocol answers a wrong command line with a line of
 // the protocol too, on stdout, and nothing on stderr; one that is not on the protocol keeps its diagnostic.
 test("with --json, a command on the protocol refuses its command line by a protocol line, code usage", () => {
-  const cancel = forge(["cancel", "T-3", "--json"], "laptop");
-  assert.equal(cancel.status, 1);
-  assert.deepEqual(JSON.parse(cancel.stdout), { v: 1, ok: false, error: { code: "usage", message: "forge cancel --json needs --yes: forge cancel <ticket> --yes --json" } });
-  assert.equal(cancel.stderr, "");
+  const tickets = forge(["tickets", "--json", "--yes"], "laptop");
+  assert.equal(tickets.status, 1);
+  assert.deepEqual(JSON.parse(tickets.stdout), { v: 1, ok: false, error: { code: "usage", message: "--yes only goes with preview: forge preview <ticket> --yes" } });
+  assert.equal(tickets.stderr, "");
   const fetch = forge(["fetch", "--json"], "laptop");
   assert.equal(JSON.parse(fetch.stderr.trim().split("\n").at(-1)!).version, 1);
 });

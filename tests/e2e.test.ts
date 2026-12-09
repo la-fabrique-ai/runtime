@@ -83,7 +83,7 @@ test("--remote and --host are refused outside the laptop commands that take them
     assert.match(remote.stderr, /^Error: --remote only goes with install/m, cmd);
     const host = forge([cmd, "--host", "forge-acme"]);
     assert.equal(host.status, 1, `${cmd}: ${host.stderr}`);
-    assert.match(host.stderr, /^Error: --host only goes with install, update, remove, init, project, fetch, preview, ship, comments, briefs, cancel, tickets, ticket, answer, sync, retry, cloud, team and pilot: .*forge ship <ticket> --host <name>, forge cloud start --host <name>$/m, cmd);
+    assert.match(host.stderr, /^Error: --host only goes with forge alone \(the loop\), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, cloud, team and pilot: .*forge ship <ticket> --host <name>, forge cloud start --host <name>$/m, cmd);
   }
   const open = forge(["fetch", "--remote", "203.0.113.10"], "", {}, LAPTOP_ENTRY);
   assert.equal(open.status, 1);
