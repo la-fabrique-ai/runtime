@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
-import type { Request, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
@@ -39,6 +39,11 @@ export type TickReport = {
   problems: Problem[];
   // Les QA de ce tour : lancées (`started`) ou rendues (`ok`, `ko`).
   qa: { ticket: string; verdict: "ok" | "ko" | "started" }[];
+  // Les passages fermés ce tour, pour le Studio (agent-runs.ts) ; `lost` : sa session
+  // était perdue (exited, lost) quand l'orchestrateur l'a libérée.
+  closedRuns: { run: Run; lost: boolean }[];
+  // Les exécuteurs dont la session tenue est perdue, vus à la photographie du tour.
+  lost: string[];
 };
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
@@ -146,7 +151,8 @@ async function closeRuns(
     for (const r of await tickets.listRuns({ ticket })) {
       if (r.endedAt !== null) continue;
       if (!matches(r) && !(match.orSubtask !== undefined && r.subtask === match.orSubtask)) continue;
-      await tickets.closeRun({ ticket, id: r.id, outcome });
+      const closed = await tickets.closeRun({ ticket, id: r.id, outcome });
+      report.closedRuns.push({ run: closed, lost: outcome === "released" && report.lost.includes(r.executor) });
     }
   } catch (e) {
     if (!(e instanceof ConnectorError)) throw e;
@@ -212,7 +218,7 @@ type TickDeps = {
 };
 
 export async function tick(d: TickDeps): Promise<TickReport> {
-  const report: TickReport = { completed: [], assigned: [], recovered: [], problems: [], qa: [] };
+  const report: TickReport = { completed: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
   try {
     await run(d, report);
   } catch (e) {
@@ -310,6 +316,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // 2. Photographie.
   const executors = await host.status();
+  report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
   for (const p of listed.problems) say(report, "base-error", `${p.id}: ${p.message}`);
   const picture: Picture[] = [];

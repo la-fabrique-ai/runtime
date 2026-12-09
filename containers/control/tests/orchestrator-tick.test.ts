@@ -104,6 +104,10 @@ class FakeHost implements HostApi {
   async syncBrief(): Promise<BriefSynced> {
     return { outcome: "same", hash: null, change: null };
   }
+  // Aucune session lue, par défaut (les passages d'agents du Studio).
+  async usage(): Promise<null> {
+    return null;
+  }
   // Aucune branche vue, par défaut (cancel-subtasks).
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
     return branches.map((b) => ({ branch: b.branch, seen: false }));
@@ -1390,6 +1394,21 @@ test("a lost session taken back: its run closes released, and the new one opens"
   host.executors[1].session = "lost"; // b tient T-1.1
   await turn({ tickets, host, cursor });
   assert.deepEqual(await runsOf(tickets, "T-1"), [["T-1.1", "b", "dev", "released"], ["T-1.1", "b", "dev", null]]);
+});
+
+// Les passages fermés d'un tour sortent dans son compte rendu, pour le Studio (agent-runs.ts).
+test("the runs a turn closes are in its report; one released for a lost session says so", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  assert.deepEqual((await turn({ tickets, host, cursor })).closedRuns, []);
+  host.finish("a");
+  const done = await turn({ tickets, host, cursor });
+  assert.deepEqual(done.closedRuns.map(({ run, lost }) => [run.ticket, run.subtask, run.outcome, run.endedAt !== null, lost]),
+    [["T-2", "T-2.1", "done", true, false]]);
+  host.executors[1].session = "lost"; // b tient T-1.1
+  const taken = await turn({ tickets, host, cursor });
+  assert.deepEqual(taken.closedRuns.map(({ run, lost }) => [run.subtask, run.executor, run.outcome, lost]), [["T-1.1", "b", "released", true]]);
 });
 
 test("a QA run: opened with the QA on the top of the stack, closed done with its verdict", async () => {

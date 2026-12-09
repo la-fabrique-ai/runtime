@@ -1,7 +1,7 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -14,6 +14,7 @@ import type {
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
 //   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…}…]}
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
+//   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
 //   tout refus                                       -> {"ok":false,"error":"…"}
 //
 // `events` : les évènements d'id > `after`, par id croissant ; `last` est le
@@ -64,6 +65,20 @@ export interface HostApi {
   // Ce qu'un document du Studio met dans un jeu, ou retire (text null), si le
   // fichier a encore le hash `expect` (spec de la synchro des briefs, §5.4).
   syncBrief(set: string, path: string, text: string | null, expect: string | null): Promise<BriefSynced>;
+  // Ce qu'a consommé la session Claude Code lancée sur `executor` avant `since` (le début
+  // d'un passage) ; null : aucune (une autre session, un autre outil, pas de transcription).
+  usage(executor: string, since: string): Promise<SessionUsage | null>;
+}
+
+const USAGE_FIELDS = ["requests", "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const;
+function parseUsage(v: unknown): SessionUsage | null {
+  if (v === null) return null;
+  if (!exact(v, ["sessionId", "models"]) || !isStr(v.sessionId) || !Array.isArray(v.models)) throw new Error("usage invalide");
+  const models = v.models.map((m: unknown): ModelUsage => {
+    if (!exact(m, ["model", ...USAGE_FIELDS]) || !isStr(m.model) || !USAGE_FIELDS.every((k) => isId(m[k]))) throw new Error("usage invalide");
+    return m as unknown as ModelUsage;
+  });
+  return { sessionId: v.sessionId, models };
 }
 
 export type BriefSynced = {
@@ -300,5 +315,6 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
+    usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
   };
 }
