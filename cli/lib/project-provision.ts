@@ -627,10 +627,14 @@ async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): P
 
 // ---------------------------------------------------------------- l'orchestrateur
 
-// Le code de l'orchestrateur dans le contrôle : orchestrator.ts et ses deux
-// dossiers, dans la même disposition que cli/, pour que ses imports relatifs
-// tiennent (il n'importe que node:* et ces dossiers, tests/import-rule.test.ts).
+// Le code de l'orchestrateur dans le contrôle : chaque fichier .ts de CONTROL_SOURCES, à son chemin du
+// dépôt sous ORCH_DIR (/opt/forge/cli/lib/orchestrator/tick.ts), pour que ses imports relatifs tiennent
+// (il n'importe que node:* et ce qui est copié : tests/import-rule.test.ts le lit ici). Plan des
+// sous-projets, décision 11.
 export const ORCH_DIR = "/opt/forge";
+export const CONTROL_SOURCES: readonly string[] = ["cli/orchestrator.ts", "cli/lib/orchestrator/", "cli/lib/tickets/"];
+// Ce que l'hôte lance, en forge-orch dans le contrôle, pour le canal réservé (rpc/control.ts).
+export const HUMAN_CLIENT = `${ORCH_DIR}/cli/lib/orchestrator/human-client.ts`;
 export const ORCH_UNIT = "/etc/systemd/system/forge-orchestrator.service";
 export const ORCH_SERVICE = "forge-orchestrator";
 // Le canal local de l'orchestrateur (plan 2c), dans le dossier d'exécution que
@@ -701,7 +705,6 @@ async function ensureOrchestratorState(ctx: Context, name: string): Promise<void
     ctx.out(`The orchestrator's state of ${name} now lives on the host, in ${dir}.`);
   }
 }
-const ORCH_LIBS = ["orchestrator", "tickets"];
 
 // L'unité : forge-orch, que systemd lance avec ses groupes supplémentaires
 // (initgroups), dont 1001, qui lui ouvre la base des tickets ; la ligne
@@ -726,7 +729,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     // vers la socket, qui seule est ouverte à son groupe).
     "RuntimeDirectory=forge-orch",
     "RuntimeDirectoryMode=0755",
-    `ExecStart=/usr/bin/node ${ORCH_DIR}/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : ""} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
+    `ExecStart=/usr/bin/node ${ORCH_DIR}/cli/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : ""} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
       ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
     "Restart=always",
     "RestartSec=5",
@@ -741,22 +744,29 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
 type OrchFile = { dest: string; content: string };
 
 function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectConfig["briefs"]): OrchFile[] {
-  const cli = join(repoRoot(), "cli");
+  const root = repoRoot();
   const read = (rel: string): OrchFile => {
     try {
-      return { dest: `${ORCH_DIR}/${rel}`, content: readFileSync(join(cli, rel), "utf8") };
+      return { dest: `${ORCH_DIR}/${rel}`, content: readFileSync(join(root, rel), "utf8") };
     } catch (e) {
-      throw new ForgeError(`cannot read cli/${rel}: ${(e as Error).message}`);
+      throw new ForgeError(`cannot read ${rel}: ${(e as Error).message}`);
     }
   };
-  const libs = ORCH_LIBS.flatMap((d) => readdirSync(join(cli, "lib", d)).filter((f) => f.endsWith(".ts")).sort()
-    .map((f) => read(`lib/${d}/${f}`)));
+  // Un dossier : ses fichiers .ts, sans descendre ; un fichier : lui-même.
+  const code = CONTROL_SOURCES.flatMap((src) => src.endsWith("/")
+    ? readdirSync(join(root, src)).filter((f) => f.endsWith(".ts")).sort().map((f) => read(`${src}${f}`))
+    : [read(src)]);
   const studio = tickets.studio ? [{ dest: `${ORCH_DIR}/studio.json`, content: JSON.stringify({
     ...tickets.studio, credential: studioCredentialPath(tickets.studio.origin),
     // Le dossier des spécifications tenu au pas d'un jeu (synchro des briefs).
     ...(briefs?.studio && { briefs: briefs.studio }),
   }) }] : [];
-  return [read("orchestrator.ts"), ...libs, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
+  return [...code, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
+}
+
+// Les dossiers du code copié, chacun une fois : ceux des fichiers sous ORCH_DIR.
+function codeFolders(files: OrchFile[]): string[] {
+  return [...new Set(files.filter((f) => f.dest.startsWith(`${ORCH_DIR}/`) && f.dest.endsWith(".ts")).map((f) => dirname(f.dest)))].sort();
 }
 
 // Pose l'orchestrateur et son unité quand le manifeste (sha256 des fichiers et
@@ -782,7 +792,7 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: Pro
   // d'abord, en root 0755 (--create-dirs ne fixe pas leur mode).
   await mustSucceed(`remove the old ${ORCH_DIR}`, execArgv(ctx, m.name, ["rm", "-rf", ORCH_DIR]));
   await mustSucceed(`create ${ORCH_DIR}`, execArgv(ctx, m.name,
-    ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", ...ORCH_LIBS.map((d) => `${ORCH_DIR}/lib/${d}`)]));
+    ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", ...codeFolders(files)]));
   for (const f of files) {
     await mustSucceed(`push ${f.dest}`, pushText(ctx, m.name, f.dest, f.content, { uid: 0, gid: 0, mode: "644" }));
   }

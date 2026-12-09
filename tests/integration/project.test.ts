@@ -108,7 +108,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   const groups = (/^Groups:\s*(.*)$/m.exec(proc)?.[1] ?? "").trim().split(/\s+/);
   assert.ok(groups.includes("1001"), `Groups: ${groups.join(" ")}`);
   assert.equal(must("the orchestrator's command line", inControl(["cat", `/proc/${pid}/cmdline`])).stdout.split("\0").slice(0, 2).join(" "),
-    "/usr/bin/node /opt/forge/orchestrator.ts");
+    "/usr/bin/node /opt/forge/cli/orchestrator.ts");
   const statusJson = JSON.parse(must("team status --json", forge(["team", "status", "--json"])).stdout) as { members: { name: string; orchestrator?: string }[] };
   assert.equal(statusJson.members.find((m) => m.name === CONTROL)?.orchestrator, "active");
   // Un second converge sans changement ne le relance pas.
@@ -117,7 +117,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   assert.equal(mainPid(), pid, "the second converge restarted the orchestrator");
   // Le canal réservé (plan 3d) : forge-orch l'atteint (le refus d'un ticket
   // inconnu vient du canal lui-même), aiuser non (le client sort en 2).
-  const CLIENT = "/opt/forge/lib/orchestrator/human-client.ts";
+  const CLIENT = "/opt/forge/cli/lib/orchestrator/human-client.ts";
   const MERGED = JSON.stringify({ op: "merged", id: "T-404" });
   assert.match(must("the reserved socket's mode", inControl(["stat", "-c", "%a %U", "/run/forge-orch/human.sock"])).stdout, /^600 forge-orch$/m);
   const byOrch = await asOrch(["node", CLIENT], MERGED);

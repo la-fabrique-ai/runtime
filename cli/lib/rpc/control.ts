@@ -2,7 +2,7 @@
 // est une RpcError, son code dit ce qui s'est passé.
 import type { Context } from "../context.ts";
 import { execAsAgentArgv, incus, listInstances } from "../incus.ts";
-import { ORCH_DIR, ORCH_HOME, ORCH_USER } from "../project-provision.ts";
+import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../project-provision.ts";
 import { printableText } from "../printable.ts";
 import { CONTROL, TEAM_USAGE } from "../project.ts";
 import { ERROR_CODES, RpcError, type ErrorCode } from "../protocol/envelope.ts";
@@ -67,7 +67,7 @@ export async function humanCall(ctx: Context, req: Record<string, unknown>, time
     ids.push(n);
   }
   const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
-    "/usr/bin/node", `${ORCH_DIR}/lib/orchestrator/human-client.ts`), { input: JSON.stringify(req), timeoutMs });
+    "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs });
   if (r.timedOut) throw new RpcError("control-unreachable", `${CONTROL} did not answer in ${timeoutMs / 1000} s`);
   const said = printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`);
   if (r.code !== 0 && r.code !== 1) throw new RpcError("control-unreachable", said);
@@ -118,7 +118,7 @@ export async function humanClient(ctx: Context, req: object): Promise<{ code: nu
     ids.push(n);
   }
   const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
-    "/usr/bin/node", `${ORCH_DIR}/lib/orchestrator/human-client.ts`), { input: JSON.stringify(req), timeoutMs: TICKET_MS });
+    "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs: TICKET_MS });
   if (r.timedOut) {
     ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
     return { code: 2, reply: "" };

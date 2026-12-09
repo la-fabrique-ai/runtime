@@ -424,7 +424,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
 
 test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
   const prs = [{ subtask: "T-1.1", url: "https://github.com/o/web/pull/1" }];
-  const client = "/opt/forge/lib/orchestrator/human-client.ts";
+  const client = "/opt/forge/cli/lib/orchestrator/human-client.ts";
   const { ctx } = project(inControl(), [
     { match: "id -u forge-orch", stdout: "1002\n" },
     { match: "id -g forge-orch", stdout: "1002\n" },
@@ -449,7 +449,7 @@ test("team shipped runs the reserved channel's client as the orchestrator's user
 // ------------------------------------------- les commentaires des pairs, côté hôte (plan 3e, tâche 2)
 
 const ORCH_IDS: ExecRule[] = [{ match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }];
-const CLIENT_RULE = (added: number): ExecRule => ({ match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: `{"ok":true,"added":${added}}\n` });
+const CLIENT_RULE = (added: number): ExecRule => ({ match: "/opt/forge/cli/lib/orchestrator/human-client.ts", stdout: `{"ok":true,"added":${added}}\n` });
 const PEER_INPUT = async () => JSON.stringify([{ key: "https://github.com/o/web/pull/1#comment-1", author: "alice", subtask: "T-1.1", where: null, text: "Rename it." }]);
 const typed = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes(" hc send "));
 const IDENTITY: ExecRule = { match: "--input-type=module-typescript", stdout: JSON.stringify("00000000-0000-4000-8000-000000000001") };
@@ -515,7 +515,7 @@ test("team peer-comments with the Pilot's session exited types nothing, starts n
 
 // Lot 4 : les gestes d'un écran, par le canal réservé, puis la ligne qui réveille le Pilote (décision 90).
 const GESTURE_CLIENT = (reply: object, code = 0): ExecRule => ({
-  match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: `${JSON.stringify(reply)}\n`, code,
+  match: "/opt/forge/cli/lib/orchestrator/human-client.ts", stdout: `${JSON.stringify(reply)}\n`, code,
   ...(code === 1 ? { stderr: `${(reply as { error?: string }).error}\n` } : {}),
 });
 const WAKE = "[forge] T-1: the human acted; read it with forge-team inbox T-1";
@@ -613,7 +613,7 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
   writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
   writeFileSync(join(src, "story.md"), "v2");
   writeArchive(tar, src, ["story.md"]);
-  const client: ExecRule = { match: "/opt/forge/lib/orchestrator/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
+  const client: ExecRule = { match: "/opt/forge/cli/lib/orchestrator/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
   const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, IDENTITY, SENT]);
   assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);

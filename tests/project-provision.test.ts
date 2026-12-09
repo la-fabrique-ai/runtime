@@ -318,10 +318,10 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
 
   const file = (p: string) => fake.files.get(`agent-forge/${CONTROL}${p}`);
-  const pushed = ["/opt/forge/orchestrator.ts",
-    ...sources("orchestrator").map((f) => `/opt/forge/lib/orchestrator/${f}`),
-    ...sources("tickets").map((f) => `/opt/forge/lib/tickets/${f}`)];
-  assert.ok(pushed.includes("/opt/forge/lib/orchestrator/tick.ts") && pushed.includes("/opt/forge/lib/tickets/markdown-base.ts"));
+  const pushed = ["/opt/forge/cli/orchestrator.ts",
+    ...sources("orchestrator").map((f) => `/opt/forge/cli/lib/orchestrator/${f}`),
+    ...sources("tickets").map((f) => `/opt/forge/cli/lib/tickets/${f}`)];
+  assert.ok(pushed.includes("/opt/forge/cli/lib/orchestrator/tick.ts") && pushed.includes("/opt/forge/cli/lib/tickets/markdown-base.ts"));
   for (const p of [...pushed, UNIT, MANIFEST]) {
     const f = file(p);
     assert.ok(f, `${p} pushed`);
@@ -330,7 +330,7 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   const unit = file(UNIT)!.content;
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
     "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
-    "ExecStart=/usr/bin/node /opt/forge/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
+    "ExecStart=/usr/bin/node /opt/forge/cli/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
       " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock --briefs /var/lib/forge-orch/briefs"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
@@ -378,7 +378,7 @@ test("a changed orchestrator source, or a changed prefix, restarts the service a
     const changed = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
     await convergeControl(changed, cfg, member(cfg, CONTROL));
     assert.equal(restarts(changed).length, 1);
-    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/lib/orchestrator/tick.ts`)!.content.endsWith("// changé\n"));
+    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/cli/lib/orchestrator/tick.ts`)!.content.endsWith("// changé\n"));
 
     const renamed = controlConfig("R");
     const prefixed = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });

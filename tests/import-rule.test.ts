@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { CONTROL_SOURCES } from "../cli/lib/project-provision.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -272,8 +273,9 @@ const FUTURE: Record<string, string | null> = {
 // L'exception de la règle 6 (design §7.4) : le programme de l'hôte garde la commande du relais.
 const EXCEPTIONS: [string, string][] = [["cli/forge-host.ts", "cli/lib/commands/relay.ts"]];
 
-// Ce que l'hôte copie dans le contrôle, sans node_modules : ces fichiers n'importent que node:* et eux-mêmes.
-const CONTROL_COPY = ["cli/orchestrator.ts", "cli/lib/orchestrator/", "cli/lib/tickets/"];
+// Ce que l'hôte copie dans le contrôle, sans node_modules (CONTROL_SOURCES, lu là où la copie le lit) :
+// ces fichiers n'importent que node:* et eux-mêmes.
+const CONTROL_COPY = CONTROL_SOURCES;
 
 // Les dossiers où vivent les fichiers que la table doit couvrir.
 const SCANNED = ["cli", "herdr/console", "ansible/roles/forge_memory_watchdog/files"];
