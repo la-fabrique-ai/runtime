@@ -129,9 +129,9 @@ others are checked in review.
    project, with its own `package.json`, `README.md` and, for code, `CLAUDE.md`
    and `AGENTS.md`; `pnpm-workspace.yaml` lists it. No test: checked in review.
 2. **TypeScript lives under `src/`** in its project; what is not TypeScript
-   (Ansible, scripts, prompts) sits beside `src/`. Held by `tsconfig.json`,
-   whose `include` names each project's `src/` and `tests/`: a file elsewhere
-   is not type-checked by `pnpm run check`.
+   (Ansible, scripts, prompts) sits beside `src/`. No test: checked in review;
+   `tsconfig.json`'s `include` names each project's `src/` and `tests/`, so a
+   TypeScript file elsewhere is not type-checked by `pnpm run check`.
 3. **A CLI has one entry, then `commands/`: one file per sub-command**, in a
    sub-folder per subject, so that the path reads like the command: `forge
    briefs push` is `workstation/src/commands/briefs/push.ts`. A new sub-command
