@@ -19,13 +19,9 @@ sends any of them by hand.
 | `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human | `tickets.list` |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole | `ticket.read` |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file | `brief.read` |
-| `forge pilot messages [--json] [--host <name>]` | the current Pilot session and recent conversation | `pilot.messages` |
-| `forge answer <ticket> <n> [--host <name>]` | writes the human's answer to request `n` (on stdin) | `request.answer` |
-| `forge cancel <ticket> [--yes] [--host <name>]` | cancels a ticket; `--yes` for a confirmation the screen asked itself | `ticket.read`, then `ticket.cancel` |
-| `forge retry <ticket> [--json] [--host <name>]` | the orchestrator tries a stuck ticket again | `ticket.retry` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
-| `forge ticket <id> revision <spec\|split> <n> [--json] [--host <name>]` | one version of a prepared ticket's spec or split, whole | `ticket.revision` |
-| `forge prepare`, `forge ticket new`, `forge ticket note`, `forge answer --revision`, `forge tell`, `forge spec request`, `forge request-change`, `forge approve` | the gestures of a screen on a ticket it prepares ([below](#the-gestures-of-a-screen)) | `ticket.prepare`, `ticket.new`, … |
+| `forge` (the loop, at a terminal) | what waits for the human, a ticket and the gestures it accepts now, the Pilot's conversation, the briefs | `tickets.list`, `ticket.read`, `ticket.revision`, `pilot.messages`, `brief.read`; then the verb of each gesture ([below](#the-gestures-of-a-screen)) |
+| `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting | none |
 | `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed | none |
 | `forge ticket <id> prs [--json] [--host <name>]` | the state of each pull request of a ticket, read with `gh` on this machine ([below](#forge-ticket-id-prs---json)) | `ticket.read` |
@@ -105,7 +101,7 @@ descriptions, comments, briefs) are carried as they are, JSON-escaped; they
 may hold anything, escape sequences included, so a screen must not write them
 raw to a terminal.
 
-### `forge pilot messages --json` (`pilot.messages`)
+### `pilot.messages`
 
 `data`:
 
@@ -121,7 +117,7 @@ Pilot gives it a new UUID even if hc reuses its terminal address. Typing
 there switches to the UUID of the conversation you resume.
 `forge` omits the field when it cannot identify the session. Older v1 readers
 can also omit it. Keep the UUID with the host and the draft, then pass that
-same value to `forge pilot send --conversation <uuid>`.
+same value as `pilot.send`'s `conversation`.
 
 `session` uses the team status vocabulary. `accepts` is true only for an
 `idle`, `working` or `done` Pilot whose Claude session and live launcher PID were
@@ -234,11 +230,11 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket prepared in the terminal, and once launched |
 | `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket prepared in the terminal |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
-| `createdBy` | string or `null` | the name a screen gave when it created the ticket (`forge ticket new --by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
+| `createdBy` | string or `null` | the name a screen gave when it created the ticket (`ticket.new`'s `by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
 | `sprint` | `{name, state}` or `null` | the sprint its ticket manager put it in (the Studio bridge): `state` `active`, `planned`, or a newer word to show as it is; `null` outside any sprint, or when the manager says nothing of sprints; absent from an older host |
 | `rank` | string or `null` | its rank in its manager's backlog order: sort by it byte by byte (`<` in JavaScript), and only between tickets of one host; `null` when the manager gives none; absent from an older host |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
-| `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; `forge retry` tries at once |
+| `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
@@ -260,11 +256,11 @@ the rest. A problem's `code` is absent from an older host's answer.
 | `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
 | `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |
 | `session-silent` | a session announces nothing for minutes: read its screen |
-| `agent-crashing` | an agent's session ended three times in a row on the same sub-task: forge no longer restarts it, the executor keeps the mission; read its screen (`hc read <machine>/agent`), then `forge retry <ticket>` restarts it, three more times at most |
+| `agent-crashing` | an agent's session ended three times in a row on the same sub-task: forge no longer restarts it, the executor keeps the mission; read its screen (`hc read <machine>/agent`), then **Retry what is stuck** (`ticket.retry`, in the ticket's menu of `forge`) restarts it, three more times at most |
 | `ticket-invalid` | the ticket breaks a rule of its stack (a fix of a merged sub-task, every sub-task cancelled, several repositories, a sub-task whose rank comes before the one below it in the stack): fix it with the Pilot |
-| `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then `forge retry` |
+| `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then **Retry what is stuck** (`ticket.retry`) |
 | `studio-import` | the Studio bridge reports an import or publication problem. Read the affected ticket or the line at the end of `forge tickets` for the permission, task identity, receipt or retry delay |
-| `mission-refused` | the host refused a mission; it is tried again at `retryAt`, or at once with `forge retry` |
+| `mission-refused` | the host refused a mission; it is tried again at `retryAt`, or at once with **Retry what is stuck** (`ticket.retry`) |
 | `host-error` | the host's API failed: `forge team status` |
 | `internal` | a bug of forge: report it |
 | `notice` | nothing to do: an event ignored, an executor released |
@@ -482,7 +478,7 @@ the terminal (absent from an older host's answer), else:
 
 - `phase`: `interview`, `spec-writing`, `spec-review`, `splitting`,
   `split-review` or `launched`; `since`: when it entered it. `openedBy`: the
-  name given to `forge prepare`. `interviewEnded`: the Pilot said it has no
+  name given with `ticket.prepare` (its `by`). `interviewEnded`: the Pilot said it has no
   more questions.
 - `pilot`: who owes the next step, computed from the ticket, never told by a
   session. `state` is `working` when the Pilot owes it (the human wrote since
@@ -498,8 +494,8 @@ the terminal (absent from an older host's answer), else:
   is asked for. A name is a label the screen gave, never checked.
 - `spec` and `split`: every version of each, oldest first, and the `text` of
   the last spec, the `items` of the last split (`{repository, title, text,
-  covers}` each, in the order of the stack). `forge ticket <id> revision
-  <spec|split> <n> --json` (`ticket.revision`) reads another one whole; its `data`:
+  covers}` each, in the order of the stack). `ticket.revision`
+  (`{id, file, revision}`) reads another one whole; its `data`:
 
 ```json
 {"ticket": "T-3", "file": "split", "revision": 1, "text": null,
@@ -509,28 +505,26 @@ the terminal (absent from an older host's answer), else:
 
 ### The gestures of a screen
 
-On a ticket prepared on a screen, the human acts by these commands. Each
-takes `--by <name>` (one line, 64 bytes at most, kept with what it writes
-and never checked), `--json` and `--host <name>`; a text is read from
-`--body-file`, never from an argument.
+On a ticket, the human acts by these verbs: an entry of a ticket's menu in
+the loop of `forge`, a button of a screen, or `forge call <verb>` from a
+script. Each takes `by` (one line, 64 bytes at most, kept with what it writes
+and never checked; the loop sends none).
 
-| Command | Phase | What it does |
+| Verb and its parameters | Phase | What it does |
 |---|---|---|
-| `forge ticket new --title <t> --body-file <f> --gesture <id> [--repository <name>] [--base <branch>]` | none: no ticket yet | creates a `todo` ticket, priority 0, on the repository's default branch or `--base`; `--repository` is required when the project declares several. The base is checked by the host first: a repository the project does not declare, an empty one, or a branch the origin mirror does not have is refused with the sentence that says what to do, and nothing is created |
-| `forge prepare <ticket>` | ticket `todo` | sets it `spec` and opens its preparation in `interview`; brings the Pilot's clones up to date from the host's mirrors, without your key |
-| `forge ticket note <ticket> --body-file <f> --gesture <id>` | ticket `todo`, or before `launched` | adds a precision (`detail`) |
-| `forge answer <ticket> <n> (--accept \| --body-file <f>) --revision <r>` | `interview` | answers a question of the Pilot: its proposal, or a text; `--revision` is the question's `revision` the screen saw |
-| `forge tell <ticket> --body-file <f> --gesture <id>` | before `launched` | tells the Pilot something (`message`) |
-| `forge spec request <ticket>` | `interview` | asks for the spec, once the interview is ended and every question answered; the answers are then fixed |
-| `forge request-change <ticket> <spec\|split> --revision <r> --body-file <f> --gesture <id>` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
-| `forge approve <ticket> <spec\|split> --revision <r>` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
-| `forge cancel <ticket> --yes --json` | any status but `done` | cancels the ticket; `--yes` is required with `--json`: the screen asked its own question. A `done` ticket is refused with `phase` |
-| `forge retry <ticket> --json` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
+| `ticket.new` `{title, text, gesture, repository?, base?}` | none: no ticket yet | creates a `todo` ticket, priority 0, on the repository's default branch or `base`; `repository` is required when the project declares several. The base is checked by the host first: a repository the project does not declare, an empty one, or a branch the origin mirror does not have is refused with the sentence that says what to do, and nothing is created |
+| `ticket.prepare` `{id}` | ticket `todo` | sets it `spec` and opens its preparation in `interview`; brings the Pilot's clones up to date from the host's mirrors, without your key |
+| `ticket.note` `{id, text, gesture}` | ticket `todo`, or before `launched` | adds a precision (`detail`) |
+| `request.answer` `{id, request, accept? \| text?, revision?}` | `interview` for a question of the Pilot | answers a question of the Pilot (its proposal with `accept`, or a `text`; `revision` is the question's `revision` the screen saw), or a developer's request (a `text`, no `revision`) |
+| `ticket.tell` `{id, text, gesture}` | before `launched` | tells the Pilot something (`message`) |
+| `ticket.spec-request` `{id}` | `interview` | asks for the spec, once the interview is ended and every question answered; the answers are then fixed |
+| `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
+| `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
+| `ticket.cancel` `{id}` | any status but `done` | cancels the ticket; whoever sends it asked the human first. A `done` ticket is refused with `phase` |
+| `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 
-Each is one request of the protocol (`ticket.new`, `ticket.prepare`,
-`ticket.note`, `request.answer`, `ticket.tell`, `ticket.spec-request`,
-`ticket.request-change`, `ticket.approve`, `ticket.cancel`, `ticket.retry`),
-`--by` its `by`. With `--json`, a gesture prints the answer line; its `data`:
+`ticket.read` lists, in `actions`, the gestures a ticket accepts now, their
+known parameters filled in. Each answers a gesture's `data`:
 
 ```json
 {"ticket": "T-3", "already": false, "phase": "splitting", "wake": true, "pilot": "told", "warnings": []}
@@ -541,31 +535,30 @@ does no harm. A gesture that names a version or a revision is refused with
 `stale` when it is not the current one, an approval of a version that is no
 longer the last included; one in the wrong phase with `phase`
 ([the answer line](#the-protocols-answer-line)). A gesture that adds
-(`ticket note`, `tell`, `request-change`) carries `--gesture <id>`, 1 to 64
+(`ticket.note`, `ticket.tell`, `ticket.request-change`) carries `gesture`, 1 to 64
 characters of `[A-Za-z0-9._-]` the screen chooses: a comment that already
 carries it is not added again. `wake`: the Pilot owes the next step, and
 `pilot` says what forge did: `told` (one line typed in its session, the
 ticket's id and nothing you wrote), `started` (its session was not running:
 started, then told), or `null`; `warnings` says what did not follow
 (`pilot-not-told`: the gesture is applied, the Pilot was not told). The answer adds `request` (`{id, revision}`)
-to `forge answer`, `comment` to a gesture that adds one, `subtasks` to the
+to `request.answer`, `comment` to a gesture that adds one, `subtasks` to the
 split's approval.
 
-`forge ticket new` carries `--gesture <id>` too, kept on the ticket: a
+`ticket.new` carries `gesture` too, kept on the ticket: a
 ticket that already carries it, whatever its status, is answered with
 `"already": true` and its id, and nothing is created. Its line names the
-ticket created, and nobody is woken (a `todo` ticket waits for `forge
-prepare` or `forge pilot`):
+ticket created, and nobody is woken (a `todo` ticket waits for its
+preparation or `forge pilot`):
 
 ```json
 {"ticket": "T-7", "already": false, "phase": null, "wake": false, "pilot": null, "warnings": []}
 ```
 
-`forge cancel` and `forge retry` answer the same `data` with `--json`
-(`--by` is taken and not kept), and never wake the Pilot: `already`
-is `true` for a ticket already cancelled, or when nothing was waiting;
-`forge retry` adds `cleared`, the number of waits forgotten. Without
-`--json`, both keep their words.
+`ticket.cancel` and `ticket.retry` answer the same `data` (`by` is taken
+and not kept), and never wake the Pilot: `already` is `true` for a ticket
+already cancelled, or when nothing was waiting; `ticket.retry` adds
+`cleared`, the number of waits forgotten.
 
 ### `forge briefs show <set> --json` and `<set>/<path> --json` (`brief.read`)
 
@@ -676,7 +669,7 @@ precedence, the first that holds:
    question answered (`spec-request`); a version of the spec or of the split
    waits for approval (`spec-approval`, `split-approval`).
 3. `waiting` is more than 0: a developer's question waits for an answer
-   (`forge answer`, or the Pilot; `awaits`: `answer`).
+   (in the loop of `forge`, on a screen, or through the Pilot; `awaits`: `answer`).
 4. `status` is `human-review`: the ticket waits for the human's review
    (`awaits`: `review`).
 5. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
@@ -713,14 +706,13 @@ should not ask more often than every few seconds.
 
 ## The only writes
 
-`forge answer` (a request's answer, through the orchestrator's reserved
-channel), the gestures of a screen (the same channel; `forge ticket new` the only one that creates a ticket), `forge cancel` (a whole ticket; `--yes` skips its question, for a
-screen that asked the human itself) and `forge sync` (the merged pull
-requests, through the same channel) are the only commands of the machine
-that change a ticket. No status is set from the machine. A gesture types one
+The gestures above (through the orchestrator's reserved channel; `ticket.new`
+the only one that creates a ticket), sent by the loop of `forge`, a screen or
+`forge call`, and `forge sync` (the merged pull requests, through the same
+channel) are the only writes of the machine to a ticket. No status is set from the machine. A gesture types one
 fixed line in the Pilot's session, which names the ticket and nothing the
-human wrote. To talk to the Pilot, send plain text on stdin with
-`forge pilot send --conversation <uuid>` using the UUID from the latest
-`forge pilot messages --json` reading. The message goes to that conversation.
-Use `forge answer` to record an answer in the ticket.
+human wrote. To talk to the Pilot, send plain text with `pilot.send` and the
+`conversation` of the latest `pilot.messages` reading (the loop's **Pilot**
+entry does both). The message goes to that conversation. Answer a request with
+`request.answer` to record the answer in the ticket.
 `forge project` writes the host's configuration, never a ticket.

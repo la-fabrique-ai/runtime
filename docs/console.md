@@ -129,7 +129,7 @@ the preceding verdict. A report awaiting a verdict is visible on its own.
 
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
-protocol, as `forge cancel <ticket> --yes` does). The ticket becomes `cancelled` (« Annulé »), its branches stay in
+protocol, as the ticket's **Cancel the ticket** in the loop of `forge` does). The ticket becomes `cancelled` (« Annulé »), its branches stay in
 the team mirror, and a ticket linked to Le Studio has its task closed at
 the next publication. The button is not shown for a ticket already done or
 cancelled. If forge does not confirm, the console says so and reads the

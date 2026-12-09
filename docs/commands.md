@@ -1,5 +1,34 @@
 # Commands and daily use
 
+## `forge`: the loop
+
+`forge`, typed alone at a terminal, opens a loop of menus on your host (with
+several hosts installed, it asks which one first; `--host <name>` picks it):
+
+- **What waits for you**, first: the tickets waiting for your answer, your
+  review, your approval or the merge, then the stuck ones, the oldest first,
+  each with what it waits for and since when. Picking one opens it. The
+  orchestrator's own problems are printed above.
+- **All tickets**, **New ticket** (a title, a text, the repository when the
+  project has several), **Briefs** (the sets, a file, push a folder, pull what
+  the Pilot wrote), **Pilot** (its last ten messages, then write to it; start
+  it when its session is not running), **Quit**.
+
+A ticket's menu reads the ticket, then offers what the host says the ticket
+accepts now (answer a request or a question, approve or ask for a change of
+the spec or the split, ask for the spec, tell the Pilot something, add a note,
+retry what is stuck, cancel the ticket…), then what runs on this machine
+(fetch, preview, ship for a ticket in `human-review`; the pull requests'
+comments and ship in `pr-review`). It asks for what each action lacks, asks
+yes or no before a change where nothing was typed, and reads the ticket
+again after each action. A gesture the host learns appears there with no new
+command; one this checkout does not know yet says to run `forge update`.
+
+Without a terminal on stdin (a script, CI), `forge` alone prints the short
+help and asks nothing. A script sends a gesture with `forge call <verb>` (the
+verbs and their parameters are in [Reading from your machine](reading.md)).
+`forge --help` is the short help; `forge help all` lists every command.
+
 ## See the project, take a hand
 
 ```bash
@@ -98,32 +127,18 @@ link):
 | `forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]` | Open the ticket with the Pilot. With `--fresh --bypass-permissions`, the new session runs in `bypassPermissions`, like an executor: nothing checks its commands any more, the container stays the boundary. Use it when auto mode's checker gives no verdict; the next restart (`forge pilot --fresh`, `forge team up`) puts it back in `auto`. If a conversation change or conditional send holds the lock, `--fresh` exits 1 with `pilot_busy` before replacing the Pilot. Retry in a moment. After an attempted opening, exit 2 means the session or ticket notice could already have changed. Check the Pilot terminal before retrying, especially with `--fresh`. An SSH disconnect can return 255 |
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
-| `forge answer <ticket> <n> [--host <name>]` | Answer a request, the answer on stdin (or typed at the terminal) |
 | `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
 | `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60 minutes, or 10s to 3600s; the mirrors at most once a minute, the pull requests at every pass); needs `gh auth login` for the pull requests |
-| `forge cancel <ticket> [--yes] [--by <name>] [--json] [--host <name>]` | Cancel a ticket (it asks first): the executor working on it is released, its branches stay; `--yes` cancels without the question, for a confirmation given elsewhere (a console), even without a terminal; `--json` needs `--yes` and answers as a gesture of a screen |
-| `forge retry <ticket> [--by <name>] [--json] [--host <name>]` | Try a stuck ticket again at the orchestrator's next turn: it forgets its waits for that ticket; changes no status; `--json` answers as a gesture of a screen |
 
-With `--json`, the commands that read or write a ticket (`tickets`, `ticket`, `briefs show`, `answer`, `cancel`, `retry`, `agents` and the commands of a screen below) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
+With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
 
-The commands written for a screen (a console) are listed by `forge help internal`, no longer by `forge --help`. Each sends one request of the protocol and takes `--by <name>`, `--json` and `--host <name>`:
+Answering, cancelling, retrying and the gestures of a screen (preparing a
+ticket, a note, telling the Pilot, asking for the spec, a change or an
+approval, a new ticket, writing to the Pilot or reading it) are entries of
+the loop: no command of their own. A script sends them with `forge call
+<verb>`, `--by <name>` naming who acted.
 
-| Command | What it does |
-|---|---|
-| `forge pilot send [--conversation <uuid>] [--host <name>]` | Send plain chat text on stdin to the Pilot, by `pilot.send` within its 300 s. The optional UUID from the reading conditions delivery on that conversation (a different one: `pilot_conversation_changed`; an invalid one: `pilot_conversation_invalid`). One sentence says whether the message was sent (exit 0), was not (exit 1: the reason, `pilot_busy`, `pilot_lock_error`…, or the 300 s ran out before the Pilot took it), or whether that is unknown (exit 2: read the conversation before you send it again) |
-| `forge pilot messages [--json] [--host <name>]` | Read up to 100 recent Pilot messages, oldest first (`pilot.messages`). JSON includes the session state, its verified `conversation` UUID when available, `accepts` for sending, `truncated` for earlier history and, when the host provides them, `actions`: the kinds of the Pilot's tool calls after each message |
-| `forge answer <ticket> <n> (--accept\|--body-file <file>) --revision <r> [--by <name>] [--json]` | Answer a question of the Pilot on a ticket prepared on a screen |
-| `forge ticket new --title <title> --body-file <file> --gesture <id> [--repository <name>] [--base <branch>] [--by <name>] [--json]` | Create a `todo` ticket from a screen, without the Pilot; the same `--gesture` sent twice creates one ticket; `--repository` when the project declares several |
-| `forge prepare <ticket> [--by <name>] [--json]` | Open a `todo` ticket for a screen: the Pilot interviews you by questions, then proposes a spec and a split you approve ([tickets](tickets.md#prepare-a-ticket-on-a-screen)) |
-| `forge ticket note <ticket> --body-file <file> --gesture <id>` | Add a precision to a ticket, `todo` or in preparation |
-| `forge tell <ticket> --body-file <file> --gesture <id>` | Tell the Pilot something about a ticket in preparation |
-| `forge spec request <ticket>` | Ask for the spec, once the interview is ended and every question answered |
-| `forge request-change <ticket> <spec\|split> --revision <r> --body-file <file> --gesture <id>` | Ask for a change on the last version of the spec or the split |
-| `forge approve <ticket> <spec\|split> --revision <r>` | Approve the last version; the split's approval creates the stack and launches the ticket |
-| `forge ticket <id> revision <spec\|split> <n> [--json]` | One version of a prepared ticket's spec or split |
-
-`forge ship`, `forge comments`, `forge pilot`, `forge ticket`, `forge cancel`
-and `forge retry` take a ticket, which can be left out: at a terminal, the
+`forge ship`, `forge comments`, `forge pilot` and `forge ticket` take a ticket, which can be left out: at a terminal, the
 command offers the tickets it applies to (for `ship`, those in
 `human-review`), the only one directly; in a script, it prints its usage with
 those tickets. `forge pilot` without a ticket first starts the Pilot on none

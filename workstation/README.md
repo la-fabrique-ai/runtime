@@ -16,14 +16,15 @@ A change to a critical file is said in the report and needs a human review.
 - `src/forge.ts`: the program, run through `forge` → `../shared/launcher.sh` (`cli/forge` at the
   root is a link to it). It installs and updates a host (`forge init`, `install`, `update`, `remove`,
   `destroy`, `cloud`), writes the project's configuration on the host (`forge project`,
-  `connect studio`, `add`, `agents`), and works on tickets from the human's side: reading (`tickets`,
-  `ticket`), the gestures of a screen (`ticket new`, `prepare`, `tell`, `approve`…), briefs
-  (`briefs push`, `pull`), the Pilot (`pilot`), and getting the work back (`fetch`, `ship`,
-  `comments`).
+  `connect studio`, `add`, `agents`), and works on tickets from the human's side: `forge` alone, the loop of menus (what waits
+  for the human, then the gestures the host offers for a ticket, the Pilot, briefs, a new
+  ticket), reading (`tickets`, `ticket`), briefs (`briefs push`, `pull`), the Pilot (`pilot`),
+  and getting the work back (`fetch`, `ship`, `comments`).
 - `src/commands/`: one file per sub-command, in a folder per subject (`machine/`, `project/`,
-  `team/`, `briefs/`, `ticket/` and `ticket/workflow/`, `pilot/`, `git/`). `src/services/`: what
+  `team/`, `briefs/`, `ticket/`, `pilot/`, `git/`), and the loop in `guide/`. `src/services/`: what
   they share, by what they talk to (`host/`, `install/`, `herdr/`, `git/`, `briefs/`). `src/ui/`:
-  help, diagnostics, the ticket picker.
+  help, diagnostics, the ticket picker, and the questions on `@clack/prompts`
+  (`clack-prompt.ts`).
 - `console/`: Herdr App's console. `screen/` (the screens), `engine/` (a local engine the screens
   call), `forge-bar/` (the forge bar mod), `install.ts` and `launch.sh`.
 

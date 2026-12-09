@@ -68,8 +68,8 @@ spec, cancels the sub-tasks that have not started and no longer hold, creates
 fixes for what is built and new sub-tasks for what is missing, and answers
 the request with your decision; the ticket starts again. What is built is
 never cancelled: it is fixed. To drop a whole ticket, from your machine:
-`forge cancel <ticket>` (it asks first; the executor working on it is
-released, its branches stay in the team mirror).
+open it in `forge` and choose **Cancel the ticket** (it asks first; the
+executor working on it is released, its branches stay in the team mirror).
 
 **In a mission.** A developer and a QA get their ticket's brief files,
 attachments included, read-only under `/etc/forge/mission/briefs/` (at most

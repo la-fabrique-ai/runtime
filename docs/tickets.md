@@ -128,23 +128,23 @@ budget checked between tickets.
 From your machine, with no session on the host:
 
 ```bash
+forge                          # the loop: what waits for you, then every ticket, briefs and the Pilot
 forge tickets                  # the tickets under way, and what waits for you
 forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
 forge ticket T-3 --spec        # one of its mission files (--answers, --split)
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
-forge answer T-3 2 < answer.md # answer request 2 of T-3, without the Pilot
 ```
 
 What waits for you, in this order: a ticket held after two failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
-`forge ticket` prints each open request with the command that answers it;
-`forge answer` at a terminal shows the request, reads your answer until a
-line holding only a dot (`.`), and asks before sending it (end it with Ctrl-D
-instead, and it is sent without asking). Each reading command has `--json`, one
-line whose fields are described in [docs/reading.md](reading.md): the
-contract the Herdr App screens are built on. Nothing is cached: each call
-reads the host as it is. `forge answer` and `forge cancel` are the only ones
-that change a ticket.
+`forge ticket` prints each open request, and where to answer it. At a
+terminal, handling a ticket is the loop: `forge` opens on what waits for you,
+and a ticket's menu offers what the host says it accepts now (answer a
+request, retry what is stuck, cancel the ticket…), then reads it again
+(see [Commands](commands.md#forge-the-loop)). Each reading command has
+`--json`, one line whose fields are described in [docs/reading.md](reading.md):
+the contract the Herdr App screens are built on. Nothing is cached: each call
+reads the host as it is. A script changes a ticket with `forge call <verb>`.
 
 ## Open a ticket with the Pilot
 
@@ -205,44 +205,45 @@ files, create its stack, answer a request), never the files themselves.
 
 A ticket can also be prepared from a screen (a console), without reading a
 terminal. You choose the way when you open it: `forge pilot T-1` opens it in
-the Pilot's terminal, as above; `forge prepare T-1` opens it for the screen.
+the Pilot's terminal, as above; **Prepare the ticket**, in its menu in the
+loop of `forge` (or on a screen), opens it for the screen.
 Nothing below applies to a ticket opened in the terminal, and a ticket
 opened for the screen refuses `forge pilot` until it is launched.
 
-A screen can create the ticket too, without a brief and without the Pilot:
-`forge ticket new --title "Export the cart" --body-file request.md --gesture
-<id>` creates a `todo` ticket, priority 0, on the repository's default
-branch (`--base` for another, `--repository` when the project declares
-several). The host checks the base first, as for an import. The screen
-chooses the gesture id: sent twice, the gesture creates one ticket. Nobody is
-woken: `forge prepare` or `forge pilot` opens it next.
+A screen can create the ticket too, without a brief and without the Pilot
+(**New ticket**, in the loop of `forge`: a title and a text; `ticket.new` for
+a script): a `todo` ticket, priority 0, on the repository's default branch
+(`base` for another, `repository` when the project declares several). The
+host checks the base first, as for an import. The screen chooses the gesture
+id: sent twice, the gesture creates one ticket. Nobody is woken: preparing it
+or `forge pilot` opens it next.
 
-`forge prepare T-1` sets the ticket `spec`, gives it a **preparation** in its
+Preparing the ticket (`ticket.prepare`) sets it `spec`, gives it a **preparation** in its
 first phase, `interview`, brings the Pilot's clones up to date from the
 host's mirrors (without your key: keep them fresh with a deploy key or
 `forge sync`) and wakes the Pilot. From there, the runtime holds the order of
-the steps, and each of your gestures is a command (the screen runs them):
+the steps, and each of your gestures is an entry of the ticket's menu in the
+loop of `forge`, or a button of a screen (each a verb of the protocol):
 
 1. **interview**: the Pilot asks its questions, each with a line of context
    and the answer it proposes. You answer each one, its proposal as it
-   stands (`forge answer T-1 2 --accept --revision 0`) or a text
-   (`--body-file`); an answer can be changed until you ask for the spec.
-   Once the Pilot says it has no more questions, you ask for the spec:
-   `forge spec request T-1`. Your answers go into the ticket's `answers.md`.
+   stands or a text (**Answer question 2**); an answer can be changed until
+   you ask for the spec. Once the Pilot says it has no more questions, you ask
+   for the spec (**Ask for the spec**). Your answers go into the ticket's
+   `answers.md`.
 2. **spec-writing**, then **spec-review**: the Pilot proposes a version of
    the spec, with a note on what it is written from. You approve it
-   (`forge approve T-1 spec --revision 1`: it becomes `spec.md`) or ask for a
-   change (`forge request-change T-1 spec --revision 1 --body-file c.md
-   --gesture <id>`), which brings a new version.
+   (**Approve the spec, version 1**: it becomes `spec.md`) or ask for a change
+   (**Ask for a change of the spec, version 1**, with its text), which brings a
+   new version.
 3. **splitting**, then **split-review**: the same for the split, each
    sub-task with the points of the spec it covers. Approving it is launching:
    the runtime creates the stack from the version you saw, writes `split.md`
    and sets the ticket `dev` (phase **launched**). From then on, it is a ticket
    like any other: the review goes through the Pilot's terminal.
 
-At any phase before the launch, `forge tell T-1 --body-file m.md --gesture
-<id>` tells the Pilot something, and `forge ticket note` adds a precision to
-the ticket. After each gesture the Pilot owes something on, forge types one
+At any phase before the launch, **Tell the Pilot something** sends it a text,
+and **Add a note** adds a precision to the ticket. After each gesture the Pilot owes something on, forge types one
 line in its session, the ticket's id and nothing you wrote; the Pilot reads
 what you wrote through its channel. You can also talk with it in its terminal,
 which a screen may show beside the ticket: that talk is not recorded, and what
@@ -261,8 +262,8 @@ Pilot's questions as requests without a `subtask` (their `context` in the
 header, the time and name of the last answer in `requests/<n>.answered.md`),
 and your texts as comments of author `human` (kind `detail`, `message` or
 `change-request`, with their `gesture` and `by`). A ticket created by
-`forge ticket new` has two more header lines in `ticket.md`, `gesture` and
-`created-by` (the name given by `--by`); a ticket created otherwise has
+**New ticket** (`ticket.new`) has two more header lines in `ticket.md`, `gesture` and
+`created-by` (the name a screen gave); a ticket created otherwise has
 neither.
 
 ## Questions

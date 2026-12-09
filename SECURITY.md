@@ -86,7 +86,7 @@ What the shipping of a ticket is meant to guarantee:
   `forge ticket` and `forge briefs show` run one host command over the human's
   SSH connection: the host reads the tickets through the Pilot's channel, as
   the Pilot's user (the way `forge team status` does), and reads the brief
-  store itself, without following a link. `forge answer` is the one write: it
+  store itself, without following a link. An answer (`request.answer`) is the one write: it
   goes through the orchestrator's reserved channel (`answer`), which the
   Pilot's user cannot reach, the answer on standard input, never in an argv.
 - **Briefs enter the execution containers**, as the mission files do: the
