@@ -26,7 +26,8 @@ import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
 import { pilotStartupCommand } from "./pilot.ts";
 import { PILOT_RUNNING } from "../pilot-diagnostics.ts";
 import { askSize, cmdProject, type ProjectOptions } from "./project.ts";
-import { cmdTeamLaptop, teamReady } from "./team-laptop.ts";
+import { cmdTeamLaptop } from "./team-laptop/index.ts";
+import { teamReady } from "./team-laptop/up.ts";
 
 // Les étapes, remplaçables par les tests.
 export type InitDeps = {

@@ -1,0 +1,93 @@
+// forge team up: converge the project on the host, then add each container as a machine of
+// Herdr App. forge update, forge init, forge start, forge add and forge connect run it too.
+import type { Context } from "../../context.ts";
+import { ForgeError } from "../../context.ts";
+import { checkLocalHc } from "../../hc.ts";
+import { missingMachines, syncMachines } from "../../laptop/machines.ts";
+import { answered, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
+import { selectHost, type LaptopHost } from "../../laptop/state.ts";
+
+export const STATUS = ["forge", "team", "status", "--json", "--quick"];
+
+// Whether the host has a project: its team status answers (forge install's
+// last line). A host that cannot say counts as one without.
+export async function hasProject(ctx: Context, host: LaptopHost): Promise<boolean> {
+  return (await remoteExec(ctx, host, STATUS)).code === 0;
+}
+
+// Every container of the project is there (forge init's team step): read by
+// the status line, without a session or a GitHub connection.
+export async function teamReady(ctx: Context, host: LaptopHost): Promise<boolean> {
+  const r = answered(host, await remoteExec(ctx, host, STATUS));
+  if (r.code !== 0) return false;
+  const members = parseMembers(r.stdout);
+  if (members === null || members.length === 0 || !members.every((m) => m.present === true)) return false;
+  // The orchestrator runs only in a running control container.
+  if (members.find((m) => m.kind === "control")?.orchestrator !== "active") return false;
+  // Each container is a machine of Herdr App (a team up stopped before it adds them is not done).
+  try {
+    return (await missingMachines(ctx, host, members.map((m) => m.name))).length === 0;
+  } catch (e) {
+    if (e instanceof ForgeError) return false;
+    throw e;
+  }
+}
+
+type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string };
+
+// The host's status is an object with `members`; an older host printed the
+// members as a bare array, which still gives the names (and no `present`).
+function parseMembers(stdout: string): StatusRow[] | null {
+  try {
+    const parsed = JSON.parse(stdout) as unknown;
+    const rows = Array.isArray(parsed) ? parsed : (parsed as { members?: unknown }).members;
+    return Array.isArray(rows) ? (rows as StatusRow[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+// hc first: a Mac whose hc is not the pinned version converges nothing, so that
+// the host is never changed for machines that cannot be added. forge update
+// runs it too, after deploying forge.
+export async function up(ctx: Context, host: LaptopHost): Promise<number> {
+  await checkLocalHc(ctx);
+  // Which containers exist before the host converges: the ones that appear were
+  // created by this `team up`, and their machines (if any) hold an old core.
+  const before = await presentContainers(ctx, host);
+  const converged = await remoteAttachForwarding(ctx, host, ["forge", "team", "converge"]);
+  if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  if (converged !== 0) return converged;
+  const status = await remoteExec(ctx, host, STATUS);
+  if (status.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  if (status.code !== 0) {
+    throw new ForgeError(`forge team status failed on ${host.name}: ${status.stderr.trim() || `exit code ${status.code}`}`);
+  }
+  const rows = parseMembers(status.stdout);
+  if (rows === null) throw new ForgeError(`forge team status on ${host.name} printed something unreadable`);
+  const recreated = before === null ? [] : rows.filter((r) => r.present === true && !before.has(r.name)).map((r) => r.name);
+  const { added, removed, replaced, stale } = await syncMachines(ctx, host, rows.map((m) => m.name), recreated);
+  for (const name of added) ctx.out(`Added Herdr App machine ${name}.`);
+  for (const name of replaced) ctx.out(`Replaced Herdr App machine ${name}: its container was recreated.`);
+  for (const name of removed) ctx.out(`Removed Herdr App machine ${name}.`);
+  for (const name of stale) {
+    ctx.err(`NOTE: Herdr App's machine ${name} still points at the container's previous core: click "Connect" on it in Herdr App.`);
+  }
+  if (added.length + replaced.length + removed.length + stale.length === 0) ctx.out("Herdr App's machines are up to date.");
+  return 0;
+}
+
+// The containers that exist on the host, or null when it cannot say (nothing is
+// then assumed about what `converge` creates).
+async function presentContainers(ctx: Context, host: LaptopHost): Promise<Set<string> | null> {
+  const r = await remoteExec(ctx, host, STATUS);
+  if (r.code !== 0) return null;
+  const rows = parseMembers(r.stdout);
+  return rows === null || rows.some((x) => x.present === undefined) ? null : new Set(rows.filter((x) => x.present).map((x) => x.name));
+}
+
+// forge team up: a project converges as a whole, without a name.
+export async function upCommand(ctx: Context, args: string[], opts: TeamLaptopOptions): Promise<number> {
+  if (args[0] !== undefined) throw new ForgeError(`a project converges as a whole: forge team up, without a name.\n${TEAM_USAGE}`);
+  return up(ctx, await selectHost(ctx, opts.host));
+}

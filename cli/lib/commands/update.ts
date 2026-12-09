@@ -9,7 +9,7 @@ import { imageDecision, runSetup } from "../laptop/host-steps.ts";
 import { HostUnreachable } from "../laptop/remote.ts";
 import { saveHost, selectHost, type LaptopHost } from "../laptop/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
-import { up } from "./team-laptop.ts";
+import { up } from "./team-laptop/up.ts";
 
 export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date };
 

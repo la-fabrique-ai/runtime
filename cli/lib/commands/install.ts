@@ -41,7 +41,7 @@ import {
   relayInventoryPath, PERSIST, relayLinkPath, saveDeclined, saveHost, selectHost, validHostName, type InstallStep,
   type LaptopHost, type Question,
 } from "../laptop/state.ts";
-import { hasProject } from "./team-laptop.ts";
+import { hasProject } from "./team-laptop/up.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).

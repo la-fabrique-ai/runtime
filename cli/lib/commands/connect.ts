@@ -12,7 +12,7 @@ import { StudioError, studioRequest, object, type Obj } from "../orchestrator/st
 import { studioKey, studioOrigin } from "../tickets/studio-source.ts";
 import { hostLine } from "../laptop/host-line.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
-import { cmdTeamLaptop } from "./team-laptop.ts";
+import { cmdTeamLaptop } from "./team-laptop/index.ts";
 
 export type StudioLink = { origin: string; backlog: string; epic: string; repository: string };
 export type ConnectOptions = {

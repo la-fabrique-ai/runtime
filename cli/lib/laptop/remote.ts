@@ -97,3 +97,23 @@ export function adminExec(ctx: Context, host: LaptopHost, address: string, argv:
 export function adminAttach(ctx: Context, host: LaptopHost, address: string, argv: string[]): Promise<number> {
   return ctx.attach(adminSsh(host, address, [], ["--", remoteCommand(argv)]));
 }
+
+// ---------------------------------------------------------------- forge team, from the human's machine
+// Its usage, its options and a relayed host answer: read by each sub-command (commands/team-laptop/).
+export const TEAM_USAGE = `Usage: forge team up [--host <name>]
+       forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]   (the instruction is read from stdin)
+       forge team release <executor> [--host <name>]
+       forge team status [--json] [--host <name>]
+       forge team sync <repository> [--host <name>]
+       forge team summary --json   (every installed host's executors, one line of JSON: read by the Herdr App bar)`;
+
+export type TeamLaptopOptions = {
+  host?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>;
+};
+
+// The host command's own output and status, as they are.
+export function relayed(ctx: Context, r: ExecResult): number {
+  if (r.stdout !== "") ctx.out(r.stdout.replace(/\n$/, ""));
+  if (r.stderr !== "") ctx.err(r.stderr.replace(/\n$/, ""));
+  return r.code;
+}

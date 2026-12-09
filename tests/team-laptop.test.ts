@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
-import { cmdTeamLaptop } from "../cli/lib/commands/team-laptop.ts";
+import { cmdTeamLaptop } from "../cli/lib/commands/team-laptop/index.ts";
 import { remoteAttachForwarding } from "../cli/lib/laptop/remote.ts";
 import { viaCommand } from "../cli/lib/laptop/machines.ts";
 import { saveHost, type LaptopHost } from "../cli/lib/laptop/state.ts";
@@ -173,7 +173,7 @@ test("the Inbox's commands are gone", async () => {
 
 // forge init's team step (relecture finale) : prête quand chaque container est
 // là, l'orchestrateur actif, et chaque machine dans Herdr App.
-import { teamReady } from "../cli/lib/commands/team-laptop.ts";
+import { teamReady } from "../cli/lib/commands/team-laptop/up.ts";
 import { forgeCommand } from "../cli/lib/laptop/paths.ts";
 import { shellQuote } from "../cli/lib/shell.ts";
 

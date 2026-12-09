@@ -21,7 +21,7 @@ import { hostLine } from "../laptop/host-line.ts";
 import { localCodexAuthPath, localOpencodeAuthPath, storeClaudeToken, storeCodexAuth, storeOpencodeAuth } from "../laptop/host-steps.ts";
 import { agentLabel } from "../agent.ts";
 import { selectHost, type LaptopHost } from "../laptop/state.ts";
-import { cmdTeamLaptop } from "./team-laptop.ts";
+import { cmdTeamLaptop } from "./team-laptop/index.ts";
 
 export type AddOptions = {
   host?: string;

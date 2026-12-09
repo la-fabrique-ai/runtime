@@ -1,0 +1,35 @@
+// forge team up | assign | release | status | sync | summary, on the Mac: each
+// runs the host's own `forge team …` over SSH; `up` then registers every
+// container of the project as a machine in Herdr App.
+//
+// This file holds the switch over the sub-commands and the option checks shared by several of them;
+// each sub-command is in its own file.
+import type { Context } from "../../context.ts";
+import { ForgeError } from "../../context.ts";
+import { TEAM_USAGE, type TeamLaptopOptions } from "../../laptop/remote.ts";
+import { upCommand } from "./up.ts";
+import { assign } from "./assign.ts";
+import { release } from "./release.ts";
+import { status } from "./status.ts";
+import { summary } from "./summary.ts";
+import { sync } from "./sync.ts";
+
+export async function cmdTeamLaptop(ctx: Context, args: string[], opts: TeamLaptopOptions = {}): Promise<number> {
+  const [sub] = args;
+  if (opts.json && !["status", "summary"].includes(sub ?? "")) {
+    throw new ForgeError(`--json only goes with status and summary: forge team status --json\n${TEAM_USAGE}`);
+  }
+  if (opts.quick && sub !== "status") throw new ForgeError(`--quick only goes with status: forge team status --quick\n${TEAM_USAGE}`);
+  if ((opts.repository !== undefined || opts.base !== undefined) && sub !== "assign") {
+    throw new ForgeError(`--repository and --base only go with assign\n${TEAM_USAGE}`);
+  }
+  switch (sub) {
+    case "up": return upCommand(ctx, args.slice(1), opts);
+    case "assign": return assign(ctx, args.slice(1), opts);
+    case "release": return release(ctx, args.slice(1), opts);
+    case "status": return status(ctx, opts);
+    case "summary": return summary(ctx, opts);
+    case "sync": return sync(ctx, args.slice(1), opts);
+    default: throw new ForgeError(TEAM_USAGE);
+  }
+}

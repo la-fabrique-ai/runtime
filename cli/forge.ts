@@ -47,7 +47,7 @@ import { cmdRelay } from "./lib/commands/relay.ts";
 import { cmdApi } from "./lib/commands/api.ts";
 import { cmdNotify } from "./lib/commands/notify.ts";
 import { cmdTeam } from "./lib/commands/team.ts";
-import { cmdTeamLaptop } from "./lib/commands/team-laptop.ts";
+import { cmdTeamLaptop } from "./lib/commands/team-laptop/index.ts";
 import { cmdHcVia } from "./lib/commands/hc-via.ts";
 import { cmdCall } from "./lib/commands/call.ts";
 import { cmdPilotLaptop, cmdPilotSend } from "./lib/commands/pilot.ts";
