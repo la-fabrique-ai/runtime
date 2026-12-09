@@ -1037,3 +1037,9 @@ test("each pull request of a ticket in pr-review says its state on GitHub, a mer
   assert.deepEqual(said(undefined, { number: 28 }), { text: "PR #28", tone: "todo" });
   assert.deepEqual(said(undefined), { text: "à livrer", tone: "todo" });
 });
+
+test("the banner of a ticket in pr-review names the pull requests left to merge", () => {
+  const pr = (subtask: string, state: string, n: number) => ({ subtask, state, url: `https://github.com/o/web/pull/${n}`, mergedInto: [], base: "main" });
+  assert.equal(lib.awaitingMerge([pr("T-1.1", "merged", 27), pr("T-1.2", "open", 29)]), "Reste à fusionner dans main : PR #29 · 1 sur 2 fusionnée");
+  assert.match(lib.awaitingMerge(undefined), /quand toutes les PR sont fusionnées/);
+});
