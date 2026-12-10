@@ -120,7 +120,7 @@ Tests
 ```
 
 ### Dans un container forge
-Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite, une à une, `pnpm run test:unit`, `pnpm run test:contract` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). `pnpm run test:bash` échoue par construction dans un container forge (`containers/common/tests/test-pre-bash.sh` lit le vrai mode de la machine, #178) : ne lance pas `pnpm test` complet, qui l'inclut. Ne tournent pas non plus : `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` : ils se lancent sur la VM de dev ou chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné.
+Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite `pnpm test`, ou, une à une, `pnpm run test:unit`, `pnpm run test:contract`, `pnpm run test:bash` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). Ne tournent pas : `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` : ils se lancent sur la VM de dev ou chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné.
 
 ### Sécurité
 - Ne jamais hardcoder de credentials, clés, tokens

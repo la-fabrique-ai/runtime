@@ -10,9 +10,16 @@ HOOK="$(cd "$(dirname "$0")/.." && pwd)/pre-bash.sh"
 PASS=0
 FAIL=0
 
+# Le mode vient toujours d'un fichier de la suite, jamais du marqueur de la
+# machine (~/.claude/forge-mode, /home/aiuser/.claude/forge-mode) : les
+# résultats ne dépendent pas de l'endroit où la suite tourne (#178). Un cas
+# sans mode dans ses arguments tourne en autonomous, comme en CI.
+DEFAULT_MODE_FILE=$(mktemp)
+printf 'autonomous' > "$DEFAULT_MODE_FILE"
+
 run_hook() {
   printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$1" '$c')" \
-    | bash "$HOOK" > /dev/null 2>&1
+    | FORGE_MODE_FILE="${FORGE_MODE_FILE:-$DEFAULT_MODE_FILE}" bash "$HOOK" > /dev/null 2>&1
 }
 
 expect_allow() {
@@ -42,7 +49,7 @@ MODE_FILE=$(mktemp)
 # centaines de fausses commandes dans le vrai ~/.claude/bash-audit.log.
 FORGE_AUDIT_LOG=$(mktemp)
 export FORGE_AUDIT_LOG
-trap 'rm -f "$MODE_FILE" "$FORGE_AUDIT_LOG"' EXIT
+trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG"' EXIT
 
 run_hook_as() {
   local mode="$1" cmd="$2"
@@ -78,7 +85,7 @@ expect_block_as() {
 expect_block_raw() {
   local label="$1" input="$2" rc=0
   shift 2
-  printf '%s' "$input" | env "$@" bash "$HOOK" > /dev/null 2>&1 || rc=$?
+  printf '%s' "$input" | env FORGE_MODE_FILE="$DEFAULT_MODE_FILE" "$@" bash "$HOOK" > /dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then
     PASS=$((PASS + 1))
   else
@@ -218,7 +225,8 @@ expect_allow_as contributor 'git merge origin/main'
 expect_block_as contributor 'git rebase origin/main'
 
 # --- outside a container, the audit log goes to the user's ~/.claude ---
-# Only holds on a machine without /workspace (the Mac, CI).
+# Only holds on a machine without /workspace (the Mac, CI). The mode is
+# pinned to a fixture path that does not exist (autonomous), not the machine's.
 if [ ! -d /workspace ]; then
   AUDIT_HOME=$(mktemp -d)
   # Without the harness's FORGE_AUDIT_LOG: the fallback is what is tested.
