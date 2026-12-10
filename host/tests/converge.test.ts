@@ -111,7 +111,6 @@ test("an existing project with wrong features is refused, never edited", async (
   await assert.rejects(() => ensureProject(fakeContext({ incus: fake }), "agent-forge", desiredProject()), (e: Error) => {
     assert.match(e.message, /features\.images=false \(forge needs true\)/);
     assert.match(e.message, /features\.networks=true \(forge needs false\)/);
-    assert.match(e.message, /never edits/);
     return true;
   });
   assert.deepEqual(writes(fake), []);

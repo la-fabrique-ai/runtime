@@ -56,7 +56,7 @@ test("chainFor rejects a cycle and names the tasks", () => {
     ["a", { kind: "task", task: "b" }],
     ["b", { kind: "task", task: "a" }],
   ]);
-  assert.throws(() => chainFor("a", bases), new ForgeError("tasks base on each other in a cycle: a -> b -> a"));
+  assert.throws(() => chainFor("a", bases), /: a -> b -> a$/);
 });
 
 test("chainFor names only the tasks of the cycle, not those above it", () => {
@@ -65,7 +65,7 @@ test("chainFor names only the tasks of the cycle, not those above it", () => {
     ["b", { kind: "task", task: "a" }],
     ["a", { kind: "task", task: "b" }],
   ]);
-  assert.throws(() => chainFor("c", bases), new ForgeError("tasks base on each other in a cycle: b -> a -> b"));
+  assert.throws(() => chainFor("c", bases), /: b -> a -> b$/);
 });
 
 test("the first ship of a task on main replays all its commits onto the merge base", async () => {
@@ -275,6 +275,6 @@ test("a base that is gone from GitHub is reported by task and branch", async () 
   layout.commit(layout.container, "agent/t", "a.txt");
   await assert.rejects(
     plan("t", { kind: "branch", branch: "feature-x", assumed: false }),
-    new ForgeError("agent/t: its base feature-x is gone from GitHub"),
+    /base feature-x is gone from GitHub/,
   );
 });

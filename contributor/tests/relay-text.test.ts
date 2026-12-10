@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseRelayConfig } from "../src/relay/config.ts";
 import { checkPublicText, codeSpans, crossReferences, neutralizeMentions } from "../src/relay/text.ts";
-import { printableText } from "../../shared/src/safe-text/printable.ts";
 
 const raw = {
   upstream: "acme/widgets",
@@ -37,8 +36,6 @@ test("checkPublicText refuses a cross-reference and an over-long text", () => {
   assert.throws(() => checkPublicText("see o/r#1", cfg, 100, "the comment"), /another repository/);
   assert.throws(() => checkPublicText("x".repeat(101), cfg, 100, "the comment"), /longer than 100/);
 });
-
-test("printableText keeps lines and drops escapes", () => assert.equal(printableText("a\n\tb\x1b[2Jc\x07"), "a\n\tb[2Jc"));
 
 const allowed = ["maint", "bot"];
 

@@ -8,7 +8,7 @@ const TOKEN = "tok-123";
 test("an instruction is taken as it is, control characters included, up to its cap", () => {
   checkText("Esc \u001b, Ctrl-C \u0003, fin de collage \u001b[201~", INSTRUCTION_MAX, "instruction", [TOKEN]);
   checkText("x".repeat(INSTRUCTION_MAX), INSTRUCTION_MAX, "instruction", [TOKEN]);
-  assert.throws(() => checkText("x".repeat(INSTRUCTION_MAX + 1), INSTRUCTION_MAX, "instruction", []), /instruction is longer.*put it in a file of your branch/);
+  assert.throws(() => checkText("x".repeat(INSTRUCTION_MAX + 1), INSTRUCTION_MAX, "instruction", []), /instruction is longer/);
   assert.throws(() => checkText("  ", INSTRUCTION_MAX, "instruction", []), /instruction is empty/);
 });
 

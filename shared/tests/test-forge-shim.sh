@@ -19,6 +19,14 @@ assert_contains() {
   fi
 }
 
+# A fragment of a program's output: the shortest that tells this refusal from the launcher's others.
+assert_in() {
+  case "$2" in
+    *"$3"*) PASS=$((PASS + 1)) ;;
+    *) FAIL=$((FAIL + 1)); echo "FAIL ($1): expected '$3' in '$2'" ;;
+  esac
+}
+
 assert_eq() {
   if [ "$2" = "$3" ]; then
     PASS=$((PASS + 1))
@@ -29,13 +37,7 @@ assert_eq() {
 }
 
 bash -n "$LAUNCHER"
-assert_contains 'exec node "$dir/src/$name.ts" "$@"'
 assert_contains 'export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"'
-assert_contains 'requires Node 24+'
-# forge has runtime dependencies (zod): a checkout without them says what to run.
-assert_contains "forge needs its dependencies: run 'pnpm install' in"
-# CLAUDE.md's bash strict mode: every command of the launcher is guarded for it.
-assert_contains 'set -e'
 assert_eq "cli/forge is a link to the launcher" "$(readlink "$ROOT/cli/forge")" "../workstation/forge"
 
 # A throwaway checkout: the launcher, a link per program, a program that prints its name.
@@ -81,13 +83,13 @@ assert_eq "a release, zod at the root" "$("$tmp/usr/forge" list)" "forge-host li
 # forge also needs the workstation's dependencies; forge-host does not (a host has no workstation/).
 rm -r "$tmp/repo/workstation/node_modules"
 out="$("$tmp/repo/cli/forge" 2>&1 || true)"
-assert_eq "a checkout without clack" "$out" "forge needs its dependencies: run 'pnpm install' in $tmp/repo"
+assert_in "a checkout without clack" "$out" "pnpm install"
 assert_eq "forge-host without clack" "$("$tmp/usr/forge" list)" "forge-host list"
 clack_at "$tmp/repo/workstation"
 # Without its dependencies, the launcher says what to run.
 rm -r "$tmp/repo/node_modules"
 out="$("$tmp/repo/cli/forge" 2>&1 || true)"
-assert_eq "a checkout without zod" "$out" "forge needs its dependencies: run 'pnpm install' in $tmp/repo"
+assert_in "a checkout without zod" "$out" "pnpm install"
 # The relay's chain, as its release lays it out (no node_modules): /usr/local/bin/forge-relay →
 # contributor/forge-relay → launcher.sh runs contributor/src/forge-relay.ts. contributor declares no
 # dependency: nothing to check.

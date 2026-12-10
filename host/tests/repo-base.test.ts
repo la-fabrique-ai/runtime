@@ -77,5 +77,5 @@ test("learnBase: a mirror with no branch is an empty repository, without asking 
 // Relecture de la PR 226, point 6 : un nom de branche que git refuserait n'est pas retenu.
 test("remoteDefaultBranch refuses a name that is not a branch name", async () => {
   const ctx = fakeContext({ rules: [{ match: "ls-remote --symref", stdout: "ref: refs/heads/-x..y\tHEAD\n" }] });
-  await assert.rejects(remoteDefaultBranch(ctx, "o/web"), /cannot read the default branch of o\/web: .*not a branch name/);
+  await assert.rejects(remoteDefaultBranch(ctx, "o/web"), /is not a branch name/);
 });

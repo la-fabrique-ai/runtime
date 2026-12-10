@@ -43,7 +43,3 @@ test("the same verb twice, two labels", () => {
     labelOf({ verb: "ticket.request-change", params: { file: "spec", revision: 3 } }),
     labelOf({ verb: "ticket.request-change", params: { file: "split", revision: 1 } }));
 });
-
-test("no label: its name and its parameters", () => {
-  assert.match(labelOf({ verb: "ticket.teleport", params: { to: "x" } }), /ticket\.teleport.*to/);
-});

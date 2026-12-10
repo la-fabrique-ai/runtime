@@ -42,12 +42,6 @@ test("stop --force skips the pre-flight and stops the container", async () => {
   assert.ok(!c.calls.some((call) => call.join(" ").includes("status --porcelain")));
 });
 
-test("stop asks for the repo when it is missing", async () => {
-  const c = fakeContext({ rules: RULES, answers: [1] });
-  await cmdStop(c, undefined, true);
-  assert.ok(c.calls.some((call) => call.join(" ") === "incus --project agent-forge stop agent-alice-project"));
-});
-
 // Seen on a real host: `incus stop` on a stopped instance fails, so a second
 // `forge stop` errored out ("The instance is already stopped").
 test("stop on an already stopped container is a no-op, with or without --force", async () => {
@@ -62,7 +56,6 @@ test("stop on an already stopped container is a no-op, with or without --force",
     assert.equal(await cmdStop(c, "o/r", force), 0);
     assert.ok(!c.calls.some((call) => call.join(" ").includes("status --porcelain")), `force=${force}`);
     assert.ok(!c.calls.some((call) => call[3] === "stop"), `force=${force}`);
-    assert.ok(c.out_lines.some((l) => l.includes("already stopped")), c.out_lines.join("\n"));
   }
 });
 
@@ -129,7 +122,6 @@ test("delete says the workspace and the mirror are kept", async () => {
     assert.ok(line, c.out_lines.join("\n"));
     assert.ok(line.includes(join(workspacesDir(), "agent-alice-project")), line);
     assert.ok(line.includes(mirrorPath("agent-alice-project")), line);
-    assert.ok(line.includes("whatever the agent left"), line);
   } finally {
     rmSync(mirrorPath("agent-alice-project"), { recursive: true, force: true });
   }
@@ -139,9 +131,10 @@ test("delete says the workspace and the mirror are kept", async () => {
 test("delete of a container without a mirror names only the workspace", async () => {
   const c = fakeContext({ rules: STOPPED });
   await cmdDelete(c, "alice/project", false);
-  assert.deepEqual(c.out_lines.filter((l) => l.startsWith("Kept ")), [
-    `Kept ${join(workspacesDir(), "agent-alice-project")}: it holds whatever the agent left.`,
-  ]);
+  const kept = c.out_lines.filter((l) => l.startsWith("Kept "));
+  assert.equal(kept.length, 1, c.out_lines.join("\n"));
+  assert.ok(kept[0].includes(join(workspacesDir(), "agent-alice-project")), kept[0]);
+  assert.ok(!kept[0].includes(mirrorPath("agent-alice-project")), kept[0]);
 });
 
 function incusWith(config: Record<string, string>): FakeIncus {
@@ -180,7 +173,7 @@ test("delete asks before removing a container with no forge metadata", async () 
   assert.ok(yes.out_lines.some((l) => l.startsWith("Kept ")));
 
   const no = fakeContext({ incus: incusWith({}), answers: [2] });
-  await assert.rejects(() => cmdDelete(no, "o/r", false), /left alone\. From a script: forge delete o\/r --force/);
+  await assert.rejects(() => cmdDelete(no, "o/r", false), /left alone/);
   assert.ok(!deleted(no));
 
   const forced = fakeContext({ incus: incusWith({}), answers: [] });

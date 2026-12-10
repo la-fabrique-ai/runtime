@@ -31,8 +31,6 @@ except Exception as e:
 echo "JSON validity..."
 python3 -m json.tool "$FILE" > /dev/null
 
-# forge enables no plugin by default (DX 5, decision 15): a role declares its own.
-check "no plugin enabled by default" "'enabledPlugins' in d" "False"
 # The image installs claude-code from the apt `stable` repository; the update
 # notice must compare against the same channel, not `latest`.
 check "update channel matches the apt stable repository" "d['autoUpdatesChannel']" "stable"

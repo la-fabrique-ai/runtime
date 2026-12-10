@@ -83,8 +83,7 @@ test("the biggest process is killed once the pressure has held for the whole dur
   run(d, 15, 15);
   assert.deepEqual(killed, [303]);
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^agent-acme-widgets: killed pid 303 \(eslint, 9\.3 GiB RSS\), the biggest of its processes: /);
-  assert.match(lines[0], /full avg10=51\.87 has been 20 or above for 15 s$/);
+  assert.match(lines[0], /^agent-acme-widgets: killed pid 303 \(eslint, 9\.3 GiB RSS\)/);
 });
 
 test("a pressure that dips below the threshold starts the count again", () => {

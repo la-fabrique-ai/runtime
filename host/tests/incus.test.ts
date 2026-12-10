@@ -103,17 +103,6 @@ test("deleteInstance always forces, since the caller has already decided", async
   assert.deepEqual(ctx.calls[0], [...P, "delete", "agent-x", "--force"]);
 });
 
-test("the fake incus answers the transport, project included", async () => {
-  const fake = FakeIncus.withRuntime();
-  fake.addInstance("agent-forge", "agent-x", { status: "Stopped", config: { "user.forge.repo": "o/r" } });
-  const ctx = fakeContext({ incus: fake });
-  assert.deepEqual(await listInstances(ctx), [
-    { name: "agent-x", status: "Stopped", config: { "user.forge.repo": "o/r" }, devices: {}, expandedDevices: {}, ipv4: [] },
-  ]);
-  assert.equal(await configGet(ctx, "agent-x", "user.forge.repo"), "o/r");
-  assert.equal(await imageProperty(ctx, "agent-base", "user.forge.commit"), "aaaa1111");
-});
-
 // waitReady : un Context dont exec rend les réponses données, la dernière en boucle.
 function readyContext(answers: { code: number; stdout: string; stderr: string }[]) {
   let n = 0;

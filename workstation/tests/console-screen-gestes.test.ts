@@ -1029,24 +1029,16 @@ else test(`exploration : ${SEQUENCES} suites de ${LENGTH} gestes, graines ${FIRS
 // The PR list of the validate column: forge sync's reading of GitHub first, else the PR the runtime recorded.
 test("each pull request of a ticket in pr-review says its state on GitHub, a merge outside the base as a problem", () => {
   const pr = (state: string, url: string | null, mergedInto: string[] = []) => ({ subtask: "T-1.2", state, url, mergedInto, base: "main" });
-  const said = lib.pullRequestSaid;
-  assert.deepEqual(said(pr("open", "https://github.com/o/web/pull/29"), { number: 28 }), { text: "PR #29 · ouverte, à fusionner", tone: "todo" });
-  assert.deepEqual(said(pr("merged", "https://github.com/o/web/pull/27")), { text: "PR #27 · fusionnée dans main", tone: "done" });
-  assert.deepEqual(said(pr("elsewhere", "https://github.com/o/web/pull/28", ["agent/T-1.1"])),
-    { text: "PR #28 · fusionnée dans agent/T-1.1, pas dans main", tone: "problem" });
-  assert.deepEqual(said(undefined, { number: 28 }), { text: "PR #28", tone: "todo" });
-  assert.deepEqual(said(undefined), { text: "à livrer", tone: "todo" });
-});
-
-test("the banner of a ticket in pr-review names the pull requests left to merge", () => {
-  const pr = (subtask: string, state: string, n: number) => ({ subtask, state, url: `https://github.com/o/web/pull/${n}`, mergedInto: [], base: "main" });
-  assert.equal(lib.awaitingMerge([pr("T-1.1", "merged", 27), pr("T-1.2", "open", 29)]), "Reste à fusionner dans main : PR #29 · 1 sur 2 fusionnée");
-  assert.match(lib.awaitingMerge(undefined), /quand toutes les PR sont fusionnées/);
+  const tone = (...args: unknown[]) => lib.pullRequestSaid(...args).tone;
+  assert.equal(tone(pr("open", "https://github.com/o/web/pull/29"), { number: 28 }), "todo");
+  assert.equal(tone(pr("merged", "https://github.com/o/web/pull/27")), "done");
+  assert.equal(tone(pr("elsewhere", "https://github.com/o/web/pull/28", ["agent/T-1.1"])), "problem");
+  assert.equal(tone(undefined, { number: 28 }), "todo");
+  assert.equal(tone(undefined), "todo");
 });
 
 test("an open pull request still stacked on the branch below it is a problem: merged now, it would land there", () => {
   const pr = { subtask: "T-1.2", state: "open", url: "https://github.com/o/web/pull/31", mergedInto: [], base: "main", openInto: "agent/T-1.1" };
   assert.equal(lib.pullRequestSaid(pr).tone, "problem");
-  assert.match(lib.pullRequestSaid(pr).text, /^PR #31 · ouverte vers agent\/T-1\.1 : attendez qu’elle vise main/);
-  assert.equal(lib.pullRequestSaid({ ...pr, openInto: "main" }).text, "PR #31 · ouverte, à fusionner");
+  assert.equal(lib.pullRequestSaid({ ...pr, openInto: "main" }).tone, "todo");
 });

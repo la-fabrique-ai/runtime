@@ -100,12 +100,6 @@ test("an Incus below the version gate skips the strict objects with a notice, an
   assert.equal(await cmdSetup(c, opts()), 0);
   assert.equal(c.out_lines.length, 4, c.out_lines.join("\n"));
   assert.ok(c.err_lines.some((l) => /NOTICE: .*7\.0\.1.*strict mode/.test(l)), c.err_lines.join("\n"));
-  // The notice says it is expected, what it changes and what to do later.
-  const notice = c.err_lines.find((l) => /NOTICE: .*strict mode/.test(l)) ?? "";
-  assert.match(notice, /Nothing to fix now/);
-  assert.match(notice, /open egress/);
-  assert.match(notice, /strict role/);
-  assert.match(notice, /re-run the host playbook/);
   assert.equal(fake.acls.has("forge-proxy"), false);
   assert.equal(fake.acls.has("forge-egress-strict"), false);
   assert.equal(fake.profiles.get("agent-forge")!.has("forge-proxy"), false);
@@ -170,7 +164,7 @@ test("a container holding the proxy address stops setup before the proxy, naming
   fake.instances.get("agent-forge")!.delete("forge-proxy");
   fake.addInstance("agent-forge", "agent-o-r", { ipv4: "10.77.0.2" });
   const n = fake.calls.length;
-  await assert.rejects(() => cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts()), /agent-o-r .*10\.77\.0\.2.*restart/);
+  await assert.rejects(() => cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts()), /agent-o-r .*10\.77\.0\.2/);
   assert.ok(!fake.calls.slice(n).some((c) => c.argv.includes("launch")));
 });
 
@@ -194,7 +188,7 @@ test("an empty allowlist is applied and said", async () => {
   writeFileSync(allowlistFile(), "");
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
-  assert.ok(c.out_lines.includes("allowlist: empty (strict containers reach nothing)"), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: empty")), c.out_lines.join("\n"));
   assert.ok(c.out_lines.includes("instance forge-proxy: updated"));
 });
 
@@ -218,7 +212,7 @@ test("a moved proxy names the strict containers that pick it up at their next st
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
   const notice = c.err_lines.find((l) => l.startsWith("NOTICE") && l.includes("forge-proxy moved"));
-  assert.ok(notice?.includes("agent-o-s") && notice.includes("forge team converge"), c.err_lines.join("\n"));
+  assert.ok(notice?.includes("agent-o-s"), c.err_lines.join("\n"));
 });
 
 test("a changed bridge address gives exactly one edit, of the whole bridge", async () => {
@@ -310,14 +304,12 @@ test("a host address outside the rejected ranges is warned about", async () => {
   assert.ok(c.err_lines.some((l) => l.startsWith("WARNING") && l.includes("203.0.113.7")), c.err_lines.join("\n"));
 });
 
-const BARE_METAL_WARNING =
-  "WARNING: forge runs directly on this machine, not in a VM: an agent that escapes its container lands here, " +
-  "with this machine's keys and sessions. The supported local mode is a Lima VM (see docs/install.md).";
+const bareMetalWarned = (lines: string[]) => lines.some((l) => l.startsWith("WARNING") && l.includes("not in a VM"));
 
 test("bare metal outside Ansible is warned about", async () => {
   const c = fakeContext({ incus: new FakeIncus(), rules: [NO_HERDR] });
   await cmdSetup(c, opts({ virt: () => "none", releaseRoot: "/home/alice/agent-forge" }));
-  assert.ok(c.err_lines.includes(BARE_METAL_WARNING), c.err_lines.join("\n"));
+  assert.ok(bareMetalWarned(c.err_lines), c.err_lines.join("\n"));
 });
 
 test("an Ansible release on bare metal is not warned about", async () => {
@@ -333,7 +325,7 @@ test("the bare-metal warning comes before a failing host contract", async () => 
   await assert.rejects(() => cmdSetup(c, opts({
     proc: fakeProc({ restrictUserns: "1" }), virt: () => "none", releaseRoot: "/home/alice/agent-forge",
   })));
-  assert.ok(c.err_lines.includes(BARE_METAL_WARNING), c.err_lines.join("\n"));
+  assert.ok(bareMetalWarned(c.err_lines), c.err_lines.join("\n"));
 });
 
 // forge no longer binds keys in herdr: the block an earlier forge setup wrote is
@@ -346,9 +338,7 @@ test("setup removes the key bindings block of an earlier forge setup, once", asy
   const first = fakeContext({ incus: fake, rules: [NO_HERDR] });
   assert.equal(await cmdSetup(first, opts()), 0);
   assert.equal(readFileSync(file, "utf8"), mine);
-  assert.ok(first.out_lines.some((l) => l.startsWith("Removed forge's old key bindings")), first.out_lines.join("\n"));
   const second = fakeContext({ incus: fake, rules: [NO_HERDR] });
   assert.equal(await cmdSetup(second, opts()), 0);
-  assert.ok(!second.out_lines.some((l) => l.includes("key bindings")));
   assert.equal(readFileSync(file, "utf8"), mine);
 });

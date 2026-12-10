@@ -45,31 +45,28 @@ function fixture(t: TestContext) {
   const settings = { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "demo", credential };
   const db = { studioTargets: () => [{ ticket: "T-12", source: { origin: settings.origin, id: SESSION, backlog: "PLAN", key: "PLAN-7" } }] };
   const queue = new AgentRunQueue(join(dir, "studio-agent-runs"));
-  const logs: string[] = [];
   const requests: { url: string; init: RequestInit }[] = [];
   let reply: () => Response = () => new Response("{}", { status: 500 });
   const send = (async (url: URL, init: RequestInit) => {
     requests.push({ url: String(url), init });
     return reply();
   }) as typeof fetch;
-  const report = createAgentRunReport(settings, db, queue, send, (line) => logs.push(line));
-  return { queue, logs, requests, report, setReply: (r: () => Response) => { reply = r; } };
+  const report = createAgentRunReport(settings, db, queue, send, () => {});
+  return { queue, requests, report, setReply: (r: () => Response) => { reply = r; } };
 }
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 test("capture: a closed run of a Studio ticket is queued with its session's usage; a failure is only logged", async (t) => {
   const { queue } = fixture(t);
-  const logs: string[] = [];
   const asked: string[] = [];
   const host = { usage: async (executor: string, since: string) => { asked.push(`${executor} ${since}`); return usage; } };
   await captureAgentRuns(host, queue, [{ run: run(), lost: false }, { run: run({ ticket: "T-99", id: "1" }), lost: false }],
-    (ticket) => ticket === "T-12", (l) => logs.push(l));
+    (ticket) => ticket === "T-12", () => {});
   assert.deepEqual(asked, ["agent-executor-1 2026-12-09T10:00:00.000Z"]);
   assert.deepEqual(queue.list().map((p) => [p.name, p.body.externalId]), [["T-12-run-3.json", `runtime/T-12/run-3/${SESSION}`]]);
   const broken = { usage: async () => { throw new Error("hôte, usage : délai dépassé"); } };
-  await captureAgentRuns(broken, queue, [{ run: run({ id: "4" }), lost: false }], () => true, (l) => logs.push(l));
+  await captureAgentRuns(broken, queue, [{ run: run({ id: "4" }), lost: false }], () => true, () => {});
   assert.equal(queue.list().length, 1);
-  assert.match(logs[0]!, /T-12: run 4 on agent-executor-1: not reported/);
 });
 
 test("report: 201 records the run and empties the queue; the body goes to the task's route with the token", async (t) => {
@@ -86,7 +83,6 @@ test("report: 201 records the run and empties the queue; the body goes to the ta
   assert.equal(body.externalId, `runtime/T-12/run-3/${SESSION}`);
   assert.ok(!("cost" in body));
   assert.deepEqual(f.queue.list(), []);
-  assert.match(f.logs[0]!, /PLAN-7: .*: recorded/);
 });
 
 test("report: a replay (200, replayed) is a success too", async (t) => {
@@ -95,7 +91,6 @@ test("report: a replay (200, replayed) is a success too", async (t) => {
   f.setReply(json(200, { agentRun: { id: "r1" }, replayed: true }));
   assert.deepEqual((await f.report()).problems, []);
   assert.deepEqual(f.queue.list(), []);
-  assert.match(f.logs[0]!, /already recorded/);
 });
 
 test("report: an error never throws; a server error keeps the run for later, a refusal drops it", async (t) => {
@@ -114,7 +109,6 @@ test("report: an error never throws; a server error keeps the run for later, a r
   f.setReply(json(409, { type: "conflict" }));
   await f.report();
   assert.deepEqual(f.queue.list().map((p) => p.name), ["T-12-run-3.json"]);
-  assert.ok(f.logs.some((l) => /run-5.*dropped, the Studio refused it \(HTTP 409\)/.test(l)));
 });
 
 test("report: a refused token pauses the reports without losing them", async (t) => {

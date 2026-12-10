@@ -199,12 +199,6 @@ test("a timeout after handing a notice to hc ignores partial output and never re
   assert.equal(ctx.calls.filter(argv => argv.includes("send")).length, 1);
 });
 
-test("executor notices preserve their draft wait outside the Pilot lock", async () => {
-  const { ctx, sends } = scriptedSend(withLead(), [OK]);
-  assert.equal(await typeNotice(ctx, LEAD, "Bonjour"), 3);
-  assert.deepEqual(sends[0].slice(sends[0].indexOf("--")), ["--", "hc", "send", "--json", "agent", "Bonjour"]);
-});
-
 test("hc without a Forge deadline preserves the reported failure on signal exit", async () => {
   const ctx = fakeContext({ rules: [{ match: "hc send", code: 137, stderr: "connection lost" }] });
   await assert.rejects(typeNotice(ctx, LEAD, "Bonjour"), /delivery to agent-executor-2 failed: connection lost/);

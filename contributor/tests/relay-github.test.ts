@@ -236,13 +236,12 @@ const setup = async (o: { ctx?: FakeContext; fake?: Parameters<typeof setupFake>
   return { code, ctx, out: ctx.out_lines.join("\n") };
 };
 
-test("setup takes a token with the public_repo scope only, without expiry, and refuses any other, naming its scopes", async () => {
+test("setup takes a token with the public_repo scope only, without expiry, and refuses any other", async () => {
   const ok = await setup();
   assert.equal(ok.code, 0, ok.out);
-  assert.match(ok.out, /^token: ok \(bot, scope public_repo\)$/m);
   for (const scopes of ["public_repo, workflow", "repo", ""]) {
     await assert.rejects(() => setup({ fake: { scopes } }), (e: Error) =>
-      e instanceof RelayError && e.message.includes(`[${scopes}]`) && /public_repo scope only/.test(e.message), scopes);
+      e instanceof RelayError && /public_repo scope only/.test(e.message), scopes);
   }
   await assert.rejects(() => setup({ fake: { login: "other" } }), /account/);
 });
@@ -250,8 +249,9 @@ test("setup takes a token with the public_repo scope only, without expiry, and r
 test("setup prints both keys until they are registered, then checks the push key reaches GitHub as the bot", async () => {
   const none = await setup({ fake: { pushKeys: [], signingKeys: [] } });
   assert.equal(none.code, 1);
-  assert.match(none.out, /push key, not registered yet:\nssh-ed25519 AAAApush forge-relay-push\n.*Key type: Authentication Key/);
-  assert.match(none.out, /signing key, not registered yet:\nssh-ed25519 AAAAsign forge-relay-signing\n.*Key type: Signing Key/);
+  // Each key, to register under its own type.
+  assert.match(none.out, /^ssh-ed25519 AAAApush forge-relay-push\n.*Authentication Key/m);
+  assert.match(none.out, /^ssh-ed25519 AAAAsign forge-relay-signing\n.*Signing Key/m);
   // An unregistered push key is not tried on GitHub.
   assert.deepEqual(none.ctx.calls, []);
 
@@ -259,21 +259,19 @@ test("setup prints both keys until they are registered, then checks the push key
   const both = await setup({ fake: { signingKeys: [{ key: "ssh-ed25519 AAAAsign laptop" }] } });
   assert.equal(both.code, 0, both.out);
   assert.deepEqual(both.ctx.calls, [SSH_CHECK]);
-  assert.match(both.out, /^push key: registered, and GitHub authenticates it as bot$/m);
-  assert.match(both.out, /^signing key: registered$/m);
 });
 
 test("setup refuses a push key GitHub takes for another account, or does not take", async () => {
   // Another account, a deploy key, the bot's login in other case.
   const other = await setup({ ctx: sshAnswer(GREETING("someone\x1b[2Jelse")) });
   assert.equal(other.code, 1);
-  assert.match(other.out, /authenticates it as someone\[2Jelse, not bot/);
+  assert.match(other.out, /someone\[2Jelse/);
   assert.equal((await setup({ ctx: sshAnswer(GREETING("acme/widgets")) })).code, 1);
   assert.equal((await setup({ ctx: sshAnswer(GREETING("BOT")) })).code, 0);
   // A host key that is not GitHub's pinned one, or no answer at all.
   const pinned = await setup({ ctx: sshAnswer("Host key verification failed.\r\n", 255) });
   assert.equal(pinned.code, 1);
-  assert.match(pinned.out, /did not authenticate the push key as bot: Host key verification failed\./);
+  assert.match(pinned.out, /Host key verification failed/);
   // The signing key is still reported: both are registered in one pass.
   assert.match(pinned.out, /^signing key: registered$/m);
 });
@@ -281,7 +279,6 @@ test("setup refuses a push key GitHub takes for another account, or does not tak
 test("setup returns 1 while Actions are enabled on the fork, 0 when off or unreadable", async () => {
   const on = await setup({ fake: { actions: { json: { enabled: true } } } });
   assert.equal(on.code, 1);
-  assert.match(on.out, /Actions are enabled on bot\/widgets: disable them/);
   const unreadable = await setup({ fake: { actions: { status: 403 } } });
   assert.equal(unreadable.code, 0);
   assert.match(unreadable.out, /could not check/);

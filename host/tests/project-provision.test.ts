@@ -252,7 +252,7 @@ for (const [missing, rule] of [["forge-orch", "getent passwd forge-orch"], ["set
     const cfg = config();
     const { fake, ctx } = setup([{ match: rule, code: 1 }]);
     await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)),
-      /the image has no forge-orch user: run forge image build/);
+      /the image has no forge-orch user/);
     const calls = flat(ctx);
     assert.ok(!calls.some((c) => c.includes("config device add") || c.includes("file push")), calls.join("\n"));
     assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);

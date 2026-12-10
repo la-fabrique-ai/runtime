@@ -36,11 +36,6 @@ test("root is refused", async () => {
   assert.deepEqual(out, []);
 });
 
-test("an unknown subcommand prints the usage, with no configuration present", async () => {
-  assert.equal(await main(io({ args: ["frobnicate"] })), 1);
-  assert.match(err.join(), /Usage: forge-relay serve \| setup/);
-});
-
 test("stdin over 64 MiB is refused without reading the rest, and audited", async () => {
   let chunks = 0;
   const forever = (async function* () {

@@ -34,10 +34,10 @@ Les règles de la carte :
   - le mainteneur récupère ton travail depuis sa machine avec `forge fetch <ticket>` dans son clone, le relit, puis `forge ship <ticket>` re-signe la pile du ticket, la pousse et ouvre une PR par sous-tâche.
 - **Sur la machine de dev** (une session Claude Code dans ce repo, dont `.claude/settings.json` applique `containers/common/pre-bash.sh`) :
   - push uniquement vers `agent/<tâche>` : `git push -u origin agent/<tâche>` ;
-  - puis une PR vers `main` : `gh pr create --base main` ;
+  - puis une PR vers `main` : `gh pr create --base main`, avec le bloc Tests de la section « Tests » dans sa description ;
   - en mode `auto`, sans demander ; en session interactive, après confirmation, même vers `agent/<tâche>`.
 - **Sur la VM de dev (modèle contributeur)**, quand `~/.claude/forge-mode` contient `contributor` (une VM AWS où un agent développe agent-forge avec son propre compte GitHub, spec `docs/superpowers/specs/2026-11-07-dev-vm-contributor-design.md`) :
-  - le relais (une seconde VM, qui seule détient les identifiants du bot) publie tes branches sur le fork du bot et ouvre les PR. Tu publies et tu réponds uniquement par `forge relay` : `forge relay publish [<tâche>]` (le relais signe les commits, puis ta branche locale s'aligne sur les commits signés, qui ont les mêmes arbres ; si tu as commité entre-temps, le message donne les commandes qui replacent tes nouveaux commits sur `fork/agent/<tâche>`, `git reset --keep fork/agent/<tâche> && git cherry-pick <envoyé>..<actuel>` avec les vrais commits, jamais de rebase, que le hook bloque), `forge relay pr <tâche> --title <texte> --body-file <fichier|->`, `forge relay comment <pr> --body-file …`, `forge relay reply <pr> <id-du-commentaire> --body-file …` (l'id du premier commentaire du fil : GitHub refuse une réponse à une réponse, que `forge relay read` signale par `in reply to <id>`), `forge relay read <numéro>` pour lire les commentaires du mainteneur, et `forge relay ci <pr> [<job>]` pour l'état de la CI ;
+  - le relais (une seconde VM, qui seule détient les identifiants du bot) publie tes branches sur le fork du bot et ouvre les PR. Tu publies et tu réponds uniquement par `forge relay` : `forge relay publish [<tâche>]` (le relais signe les commits, puis ta branche locale s'aligne sur les commits signés, qui ont les mêmes arbres ; si tu as commité entre-temps, le message donne les commandes qui replacent tes nouveaux commits sur `fork/agent/<tâche>`, `git reset --keep fork/agent/<tâche> && git cherry-pick <envoyé>..<actuel>` avec les vrais commits, jamais de rebase, que le hook bloque), `forge relay pr <tâche> --title <texte> --body-file <fichier|->` (le corps porte le bloc Tests de la section « Tests »), `forge relay comment <pr> --body-file …`, `forge relay reply <pr> <id-du-commentaire> --body-file …` (l'id du premier commentaire du fil : GitHub refuse une réponse à une réponse, que `forge relay read` signale par `in reply to <id>`), `forge relay read <numéro>` pour lire les commentaires du mainteneur, et `forge relay ci <pr> [<job>]` pour l'état de la CI ;
   - tu commites sur `agent/<tâche>`, partie de `origin/main`, jamais d'une autre branche de tâche : le relais refuse les tâches empilées. Tes commits portent l'identité git du bot et ne sont pas signés : le relais les signe en publiant ;
   - le relais est le seul chemin vers GitHub : jamais `git push`, jamais `gh` (`containers/common/pre-bash.sh` les bloque). Tu lis le dépôt et le fork en anonyme (`git fetch`) ;
   - le relais refuse, entre autres, les tâches empilées, les commits d'un autre auteur, les références à d'autres dépôts et les secrets (dans les commits comme dans les titres, corps et commentaires). Un refus se signale au mainteneur, avec le message du relais ; tu ne le contournes jamais (pas de réécriture qui maquille la cause, pas d'autre chemin vers GitHub) ;
@@ -80,12 +80,47 @@ profil `agent-super`) n'existe que dans la v1, sur `main`.
 - Tester les préconditions en début de script (ex: vérifier qu'un container existe avant d'y entrer)
 
 ### Tests
-Les suites restent légères.
-- Pas de tests sur le contenu de la documentation : `README.md`, `CLAUDE.md`, `containers/common/agent-instructions.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`…
-- Pour un script (hook git, `pre-bash.sh`, scripts shell), seulement les quelques cas qui protègent un choix important : les garde-fous de sécurité, un cas nominal, un cas d'échec. Pas de balayage de cas limites : ceux-là se vérifient à la main en relecture.
+Un test s'écrit pour :
+1. **Une frontière de sécurité** : ce qu'un container, un agent, un dépôt ou un texte distant ne doit pas pouvoir faire (un refus, une évasion, un secret, une permission, un chemin). Un test par voie d'entrée.
+2. **Un contrat entre deux côtés** : les verbes et codes d'erreur du protocole, ce que l'hôte copie dans le contrôle, un format de fichier qu'un autre programme lit, une ligne qu'une machine analyse.
+3. **Une machine à états** : les transitions du ticket et de la préparation, le tick de l'orchestrateur, un verrou, une reprise. Les transitions, pas leurs messages.
+4. **Un geste irréversible** : supprimer, livrer, signer, écraser. Qu'il demande, et qu'un non ne fasse rien.
+5. **Un cas nominal et un échec par commande**, quand rien de ce qui précède ne les lance déjà.
+6. **Un bug qui est arrivé** : un test qui échoue sans le correctif.
+7. **Une logique dont plusieurs appelants dépendent** (un analyseur, un modèle, un ordre, un calcul) : ses cas nominaux et les bords qu'un appelant peut atteindre. Cela couvre une fonction de bibliothèque de `shared/` ou de `services/` qu'aucun test de commande ne lance seule.
+
+Pas de test pour :
+- la formulation d'un message, d'une aide, d'un usage, d'un libellé, d'une ligne de journal, sauf si un programme l'analyse (c'est alors un contrat, et le test dit qui la lit) ;
+- quelle option va avec quelle commande, et la phrase qui le dit ;
+- l'aspect d'un tableau ou d'un écran ;
+- le contenu d'un document ;
+- le comportement propre d'un faux, hors du fichier qui teste ce faux ;
+- ce que le vérificateur de types prouve déjà ;
+- une seconde preuve de la même chose à un autre niveau (un test unitaire et un test racine du même refus : celui le plus proche du code reste) ;
+- un balayage des cas limites d'une fonction pure, au-delà des bords qu'un appelant peut atteindre.
+
+**Quand une raison et une exclusion s'appliquent toutes deux**, les raisons 1 à 4 l'emportent : le test reste. Les raisons 5 à 7 ne l'emportent pas : un bug dont le correctif était une formulation, ou un cas nominal qui ne prouve qu'une phrase, s'en va.
+
+**L'unité est le test, puis le cas.** Un test gardé peut perdre les cas et les assertions qu'une exclusion couvre ; ce qu'il prouve sous sa raison reste entier.
+
+**Comment un test vérifie** : sur un code, un état, un appel fait ou non, une valeur structurée. Quand le code testé ne donne qu'une phrase (une `ForgeError` ne porte que son message), sur le plus court fragment qui distingue ce refus de ses voisins, jamais sur la phrase entière. On ne change pas le code du produit pour ajouter un code.
+
+**L'écran de la console** : ses tests (`tests/console-screen.test.ts`, `workstation/tests/console-*.test.ts`) testent un modèle de vue. L'état de l'écran après un événement est une machine à états (raison 3) et reste ; les mots, l'ordre des libellés et la mise en page relèvent de l'aspect d'un écran et s'en vont.
+
+**Les tests bash** (hooks git, `pre-bash.sh`, scripts shell) suivent la même règle. `containers/common/tests/test-pre-bash.sh` tient une frontière de sécurité : chaque voie d'entrée garde son cas ; seuls s'en vont les cas qui répètent la même voie.
+
+**Dans le doute** : au nettoyage, on garde ; dans un travail neuf, on n'écrit pas le test, et le compte rendu le dit.
+
+Toute pull request de ce dépôt porte dans sa description ce bloc, en anglais, tel quel :
+
+```
+Tests
+- protects: <what, in one line each, with the rule's number>
+- not tested, on purpose: <what, and which exclusion>
+```
 
 ### Dans un container forge
-Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite, une à une, `pnpm run test:unit`, `pnpm run test:contract` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). `pnpm run test:bash` échoue par construction dans un container forge (`containers/common/tests/test-pre-bash.sh` lit le vrai mode de la machine, #178) : ne lance pas `pnpm test` complet, qui l'inclut. Ne tournent pas non plus : `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` : ils se lancent sur la VM de dev ou chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné.
+Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite `pnpm test`, ou, une à une, `pnpm run test:unit`, `pnpm run test:contract`, `pnpm run test:bash` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). Ne tournent pas : `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` : ils se lancent sur la VM de dev ou chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné.
 
 ### Sécurité
 - Ne jamais hardcoder de credentials, clés, tokens

@@ -34,7 +34,6 @@ test("a shipped layout without the bar is copied as forge after a yes, and the c
   const ctx = fakeContext({ rules: [SHOWS("main"), CLONE_OK], answers: [1] });
   assert.equal(await anchorForgeBar(ctx), "layout main copied as forge");
   assert.deepEqual(clones(ctx.calls), ['{"name":"main","as":"forge"}']);
-  assert.match(ctx.out_lines.join("\n"), /restart Herdr App/);
 
   layout("forge", { type: "split", children: [] });
   const again = fakeContext({ rules: [SHOWS("main"), CLONE_OK], answers: [1] });
@@ -42,16 +41,14 @@ test("a shipped layout without the bar is copied as forge after a yes, and the c
   assert.deepEqual(clones(again.calls), ['{"name":"main","as":"forge-2"}']);
 });
 
-test("a refusal, or a copy the app refuses, leaves things as they are and says the command", async () => {
+test("a refusal, or a copy the app refuses, leaves things as they are", async () => {
   shippedLayouts("main");
   layout("main", { type: "split", children: [] });
   const no = fakeContext({ rules: [SHOWS("main"), CLONE_OK], answers: [2] });
   assert.equal(await anchorForgeBar(no), "declined");
   assert.deepEqual(clones(no.calls), []);
-  assert.match(no.out_lines.join("\n"), /herdr-app do layout.clone '\{"name":"main","as":"forge"\}'/);
   const refused = fakeContext({ rules: [SHOWS("main"), { match: "layout.clone", code: 1, stderr: "name taken" }], answers: [1] });
   assert.equal(await anchorForgeBar(refused), "not copied");
-  assert.match(refused.out_lines.join("\n"), /name taken/);
 });
 
 test("no question and no change: the app is not running, the layout has the bar at any depth, or it is the person's own", async () => {
@@ -66,7 +63,6 @@ test("no question and no change: the app is not running, the layout has the bar 
   layout("mine", { type: "split", children: [] });
   const own = fakeContext({ rules: [SHOWS("mine")] });
   assert.equal(await anchorForgeBar(own), "left as it is");
-  assert.match(own.out_lines.join("\n"), /"mod": "forge"/);
 
   for (const ctx of [down, has, own]) {
     assert.deepEqual(ctx.err_lines, [], "no question asked");

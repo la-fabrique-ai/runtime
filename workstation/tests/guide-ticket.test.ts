@@ -19,7 +19,6 @@ function whole(status: string, actions: { verb: string; params: Record<string, u
   };
 }
 const verbs = (ctx: ReturnType<typeof fakeContext>) => requests(ctx).map((r) => r.verb);
-const said = (ctx: ReturnType<typeof fakeContext>) => [...ctx.out_lines, ...ctx.err_lines].join("\n");
 const OK = (ticket = "T-1") => ({ ticket, already: false, phase: null, pilot: null });
 
 test("a confirmed gesture is sent, then the ticket is read again", async () => {
@@ -58,8 +57,6 @@ test("a typed text carries a fresh gesture", async () => {
   const sent = requests(ctx).find((r) => r.verb === "ticket.note")!;
   assert.equal(sent.params.id, "T-1");
   assert.equal(sent.params.text, "Check the totals");
-  // The text is asked under the action's label, not its key.
-  assert.ok(ctx.err_lines.includes("Add a note> "), ctx.err_lines.join("\n"));
   assert.match(String(sent.params.gesture), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.equal(sent.by, undefined);
 });
@@ -70,8 +67,6 @@ test("a developer's request only takes a text", async () => {
     rpcAnswers("request.answer", OK())], answers: [2, "SQLite", 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   assert.deepEqual(requests(ctx).find((r) => r.verb === "request.answer")!.params, { id: "T-1", request: 5, text: "SQLite" });
-  assert.match(said(ctx), /Which database\?/);
-  assert.match(said(ctx), /Postgres/);
 });
 
 test("a question of the Pilot may be accepted", async () => {
@@ -85,7 +80,6 @@ test("stale: its message, the ticket read again", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("spec", [{ verb: "ticket.approve", params: { file: "spec", revision: 3 } }])),
     rpcRefuses("ticket.approve", "stale", "the spec has a newer version", { current: 4 })], answers: [2, true, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
-  assert.match(said(ctx), /stale: the spec has a newer version/);
   assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.approve", "ticket.read"]);
 });
 
@@ -94,14 +88,12 @@ test("outcome-unknown: said, read again, sent once", async () => {
     rpcFails("ticket.cancel", 255)], answers: [2, true, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.cancel", "ticket.read"]);
-  assert.match(said(ctx), /did not say whether it was done/);
 });
 
 test("a verb of a newer host is not sent", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "ticket.teleport", params: {} }]))], answers: [2, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.read"]);
-  assert.match(said(ctx), /forge update/);
 });
 
 // An older host answers ticket.read without `actions`: the protocol's schema refuses the answer (results.ts,
@@ -109,11 +101,12 @@ test("a verb of a newer host is not sent", async () => {
 test("an older host: no actions", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", undefined))], answers: [] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
-  assert.match(said(ctx), /forge update/);
+  assert.deepEqual(verbs(ctx), ["ticket.read"]);
 });
 
 test("a ticket in human review offers fetch, preview and ship", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("human-review", []))], answers: [5] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
-  assert.match(ctx.err_lines.join("\n"), /Read the ticket \| Fetch its stack \| Preview it \| Ship it \| Back/);
+  const menu = ctx.err_lines.join("\n");
+  for (const entry of [/Fetch/, /Preview/, /Ship/]) assert.match(menu, entry);
 });

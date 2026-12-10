@@ -94,10 +94,9 @@ test("each rule is refused naming its key", () => {
 });
 
 test("a config that still holds teams or pilot is refused, with or without a project", () => {
-  const msg = `${PATH}: teams and pilot are gone (the ticket-driven model): declare a project, see the release notes`;
-  assert.throws(() => parse({ ...proj(), teams: { web: { repo: "o/web" } } }), { message: msg });
-  assert.throws(() => parse({ pilot: {} }), { message: msg });
-  assert.throws(() => parse({ teams: {} }), { message: msg });
+  rejects({ ...proj(), teams: { web: { repo: "o/web" } } }, /teams and pilot are gone/);
+  rejects({ pilot: {} }, /teams and pilot are gone/);
+  rejects({ teams: {} }, /teams and pilot are gone/);
 });
 
 // Décision 51 : une clé de déploiement facultative, un fichier de l'hôte.

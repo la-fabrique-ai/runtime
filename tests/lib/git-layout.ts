@@ -8,7 +8,8 @@
 // Importing this file isolates every git call of the test process from the
 // developer's own configuration (signing, hooks, aliases): an empty global
 // config, no system config, and no GIT_AUTHOR_*/GIT_COMMITTER_* identity from
-// the environment (CI sets one; it would override each repository's own).
+// the environment (tests/lib/run-node-tests.sh sets one; it would override each
+// repository's own).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

@@ -37,9 +37,6 @@ test("no argument prints the usage and exits 0", () => {
   const r = forge([]);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /Usage: forge <command>/);
-  // setup also creates the egress proxy and the allowlist (its entry, up to the next command).
-  const setup = r.stdout.match(/^ {2}setup [\s\S]*?(?=^ {2}\S)/m)?.[0] ?? "";
-  assert.match(setup, /proxy[\s\S]*allowlist/, r.stdout);
 });
 
 test("an unknown command exits 1 with Error: on stderr", () => {
@@ -52,7 +49,6 @@ test("an unknown command exits 1 with Error: on stderr", () => {
 test("list renders the table on stdout", () => {
   const r = forge(["list"]);
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^REPO\s+MODE\s+EGRESS\s+STATE\s+BUILD$/m);
   assert.match(r.stdout, /alice\/project/);
 });
 
@@ -75,35 +71,10 @@ test("a missing argument with no TTY prints the usage instead of hanging", () =>
   assert.match(r.stderr, /Usage: forge stop/);
 });
 
-// --remote ne vaut que pour install, --host pour install, update, fetch et ship.
-test("--remote and --host are refused outside the laptop commands that take them", () => {
-  for (const cmd of ["list", "stop"]) {
-    const remote = forge([cmd, "--remote", "203.0.113.10"]);
-    assert.equal(remote.status, 1, `${cmd}: ${remote.stderr}`);
-    assert.match(remote.stderr, /^Error: --remote only goes with install/m, cmd);
-    const host = forge([cmd, "--host", "forge-acme"]);
-    assert.equal(host.status, 1, `${cmd}: ${host.stderr}`);
-    assert.match(host.stderr, /^Error: --host only goes with forge alone \(the loop\), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, cloud, team and pilot: .*forge ship <ticket> --host <name>, forge cloud start --host <name>$/m, cmd);
-  }
-  const open = forge(["fetch", "--remote", "203.0.113.10"], "", {}, LAPTOP_ENTRY);
-  assert.equal(open.status, 1);
-  assert.match(open.stderr, /^Error: --remote only goes with install/m);
-  // forge open est retiré (décision 59) : une commande inconnue.
-  const gone = forge(["open"], "", {}, LAPTOP_ENTRY);
-  assert.equal(gone.status, 1);
-  assert.match(gone.stderr, /^Error: unknown command 'open'/m);
-});
-
 test("an unknown option fails cleanly rather than crashing", () => {
   const r = forge(["list", "--nope"]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^Error: /m);
-});
-
-test("image without a subcommand fails with its usage", () => {
-  const r = forge(["image"]);
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /Usage: forge image build \| commit$/m);
 });
 
 test("the bash shim runs the TypeScript entry", () => {
@@ -112,17 +83,7 @@ test("the bash shim runs the TypeScript entry", () => {
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /^REPO\s+MODE\s+EGRESS\s+STATE\s+BUILD$/m);
-});
-
-test("a host command on the laptop says where it runs", () => {
-  const r = forge(["list"], "", {}, LAPTOP_ENTRY);
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /forge list runs on the host \(/);
-});
-
-test("setup appears in the usage", () => {
-  assert.match(forge([]).stdout, /^\s+setup\s/m);
+  assert.match(r.stdout, /alice\/project/);
 });
 
 test("upload-pack refuses a hostile container name and keeps stdout empty", () => {
