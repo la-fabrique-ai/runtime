@@ -45,6 +45,79 @@ package whose publishing trust dropped, and every install script: see
 `host/ansible/tests/vm-test.sh` need a disposable Incus host and are not run in CI;
 see "Contributing" in [README.en.md](README.en.md).
 
+## What deserves a test
+
+A test is written for:
+
+1. **A boundary of security**: what a container, an agent, a repository or
+   a remote text must not be able to do (a refusal, an escape, a secret, a
+   permission, a path). One test per way in.
+2. **A contract between two sides**: the protocol's verbs and error codes,
+   what the host copies into the control, a file format another program
+   reads, a line a machine parses.
+3. **A machine of states**: the ticket's and the preparation's transitions,
+   the orchestrator's tick, a lock, a retry. The transitions, not their
+   messages.
+4. **A gesture that cannot be undone**: deleting, shipping, signing,
+   overwriting. That it asks, and that a no does nothing.
+5. **One nominal case and one failure per command**, when nothing above
+   already runs it.
+6. **A bug that happened**: one test that fails without the fix.
+7. **Logic that several callers rely on** (a parser, a model, an ordering,
+   a computation): its nominal cases and the edges a caller can reach. This
+   covers a library function of `shared/` or of `services/` that no command
+   test runs by itself.
+
+No test for:
+
+- the wording of a message, a help, a usage, a label, a log line, unless a
+  program parses it (then it is a contract, and the test says who reads it);
+- which option goes with which command, and the sentence that says so;
+- how a table or a screen looks;
+- the content of a document;
+- a fake's own behaviour, beyond the one file that tests the fake;
+- what the type checker already proves;
+- a second proof of the same thing at another level (a unit test and a
+  root test of the same refusal: the one closest to the code stays);
+- a sweep of edge cases of a pure function, beyond the edges a caller can
+  reach.
+
+**When a reason and an exclusion both apply**, reasons 1 to 4 win: the test
+stays. Reasons 5 to 7 do not win over an exclusion: a bug whose fix was a
+wording, or a nominal case that only proves a sentence, goes.
+
+**The unit is the test, then the case.** A kept test may lose the cases and
+the assertions an exclusion covers; what it proves under its reason stays
+whole.
+
+**How a test asserts**: on a code, a state, a call made or not made, a
+structured value. Where the code under test gives nothing but a sentence (a
+`ForgeError` carries only its message), on the shortest fragment that tells
+this refusal from its neighbours, never on the whole sentence. No product
+code is changed to add a code.
+
+**The console's screen**: its tests (`tests/console-screen.test.ts`,
+`workstation/tests/console-*.test.ts`) test a view-model. What state the
+screen is in after an event is a machine of states (reason 3) and stays;
+which words, which order of labels and which layout it shows are how a
+screen looks, and go.
+
+**Bash tests** (git hooks, `pre-bash.sh`, shell scripts) follow the same
+rule. `containers/common/tests/test-pre-bash.sh` holds a security boundary:
+each way in keeps its case; only cases that repeat the same way in go.
+
+**When in doubt**: in a clean-up, keep; in new work, do not write the test,
+and say so in the pull request.
+
+Every pull request to this repository carries this block in its
+description, as it is:
+
+```
+Tests
+- protects: <what, in one line each, with the rule's number>
+- not tested, on purpose: <what, and which exclusion>
+```
+
 ## Secret scanning hook
 
 Install [Betterleaks](https://github.com/betterleaks/betterleaks) 1.x with
