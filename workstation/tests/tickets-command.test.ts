@@ -49,7 +49,17 @@ const VERB: Record<string, string> = { "tickets-read": "tickets.list", "ticket-r
 const hostSays = (cmd: string, data: string, code = 0, stderr = ""): ExecRule =>
   code === 0 ? { match: RPC, input: `"verb":"${VERB[cmd]}"`, stdout: `${answer(data)}\n` } : rpcFails(VERB[cmd]!, code, stderr);
 
-test("forge tickets --json is the host's line alone", async () => {
+test("forge tickets says what each ticket waits for, held first, then a count; --json is the host's line alone", async () => {
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", TICKETS)] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  // The reason shown: held over the answers awaited; a ticket waiting for nothing says nothing.
+  const [held, asks, review, merge, busy, count] = ctx.out_lines;
+  assert.match(held!, /^T-1 .*two failed QAs/);
+  assert.match(asks!, /^T-2 .*2 answers/);
+  assert.match(review!, /^T-3 .*review/);
+  assert.match(merge!, /^T-4 .*merge/);
+  assert.doesNotMatch(busy!, /wait/);
+  assert.match(count!, /^4 tickets wait/);
   const json = fakeContext({ rules: [hostSays("tickets-read", TICKETS)] });
   assert.equal(await cmdTickets(json, [], { host: "forge-local", json: true }), 0);
   assert.deepEqual(json.out_lines, [answer(TICKETS)]);
@@ -87,7 +97,7 @@ test("forge ticket filters a request's id and sub-task and a comment's kind", as
 // Step 3 of forge rpc: the reads go through the protocol, whose answer line --json prints, as forge call.
 test("a host without forge rpc says to update it; with --json a host's no is the protocol's line and forge call's exit code", async () => {
   const old = fakeContext({ rules: [{ match: RPC, code: 1, stderr: "Error: unknown command 'rpc'\n" }] });
-  await assert.rejects(cmdTickets(old, [], { host: "forge-local" }));
+  await assert.rejects(cmdTickets(old, [], { host: "forge-local" }), /forge update/);
   const down = fakeContext({ rules: [hostSays("tickets-read", "", 255, "ssh: connect to host: Connection refused\n")] });
   assert.equal(await cmdTickets(down, [], { host: "forge-local" }), 2);
   assert.deepEqual(down.out_lines, []);

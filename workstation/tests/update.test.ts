@@ -78,6 +78,7 @@ test("an older checkout asks before going back, and stops on no", async () => {
   host({ deployed: OLD });
   const ctx = fakeContext({ rules: rules(NEW, 0), answers: [2] });
   assert.equal(await run(ctx), 1);
+  assert.equal(ctx.err_lines.filter((l) => /> \[.*\]$/.test(l)).length, 1, ctx.err_lines.join("\n"));
   assert.deepEqual(ctx.attachCalls, []);
 });
 
@@ -110,6 +111,7 @@ test("a host running a commit this checkout does not know asks too", async () =>
     { match: `merge-base --is-ancestor`, code: 128, stderr: "fatal: Not a valid commit name" }, ...rules(NEW),
   ], answers: [2] });
   assert.equal(await run(ctx), 1);
+  assert.equal(ctx.err_lines.filter((l) => /> \[.*\]$/.test(l)).length, 1, ctx.err_lines.join("\n"));
   assert.deepEqual(ctx.attachCalls, []);
 });
 

@@ -86,6 +86,16 @@ for (const finalTold of [true, false]) test(`comments keeps per-batch results wh
   };
   assert.equal(await comments(ctx), 0);
   assert.equal(batches, 2);
+  // The batches' counts summed; the notice of an earlier batch told apart from the last one's.
+  const output = ctx.out_lines.join("\n");
+  assert.match(output, /101 new comments stored/);
+  if (finalTold) {
+    assert.match(output, /earlier batch/i);
+    assert.doesNotMatch(output, /not notified/i);
+  } else {
+    assert.match(output, /ask.*read the ticket's comments/i);
+    assert.doesNotMatch(output, /101 new comments handed/);
+  }
 });
 
 test("comments reads the detailed receipt of a full batch and explains older host notices", async () => {

@@ -160,6 +160,11 @@ test("a token already on the relay can be replaced: the new one goes on stdin, n
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(fresh) || c.join(" ").includes("cat /etc/forge-relay")));
   assert.ok(![...ctx.out_lines, ...ctx.err_lines].some((l) => l.includes(fresh)));
   assert.match(ctx.attachCalls[0].argv.join(" "), /'\/usr\/local\/bin\/forge-relay' 'setup'$/);
+  // The least privilege forge cannot enforce: asked for in the steps.
+  const steps = ctx.out_lines.join("\n");
+  assert.match(steps, /only the public_repo scope/);
+  assert.match(steps, /no expiration/);
+  assert.doesNotMatch(steps, /workflow/);
 });
 
 test("runSetup attaches forge setup and fails on a non-zero code", async () => {

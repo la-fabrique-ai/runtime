@@ -51,6 +51,17 @@ test("the first fetch adds the forge remote and fetches the tasks", async () => 
   assert.equal(git(layout.clone, "rev-parse", `refs/remotes/${C}/agent/login`), git(layout.container, "rev-parse", "agent/login"));
 });
 
+test("a task with a shipped commit and a new one says 1 not shipped", async () => {
+  saveHost(host("forge-local"));
+  const first = layout.commit(layout.container, "agent/login", "a.txt");
+  layout.commit(layout.container, "agent/login", "b.txt");
+  // The first commit reached GitHub as origin/agent/login.
+  git(layout.container, "push", "-q", layout.github, `${first}:refs/heads/agent/login`);
+  const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
+  assert.deepEqual(listing(ctx), ["agent/login  2 commits on origin/main, 1 not shipped"]);
+});
+
 test("a single-branch clone still gets GitHub's agent branches", async () => {
   saveHost(host("forge-local"));
   git(layout.clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
@@ -60,6 +71,7 @@ test("a single-branch clone still gets GitHub's agent branches", async () => {
   const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "rev-parse", "refs/remotes/origin/agent/login"), first);
+  assert.deepEqual(listing(ctx), ["agent/login  2 commits on origin/main, 1 not shipped"]);
   // Deleted on GitHub (merged, say), it is pruned like any other.
   git(layout.github, "update-ref", "-d", "refs/heads/agent/login");
   assert.equal(await cmdFetch(teamContext({ rules: [taskBase("login\torigin/main\n")] }), { cwd: layout.clone }), 0);
@@ -243,6 +255,24 @@ const ticketReply = (over: Record<string, unknown> = {}) => ({
     ] }],
     fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...over,
   }),
+});
+
+// The ticket's stack counts its commits not shipped with its own git cherry, apart from the task listing.
+test("forge fetch T-3 counts, per sub-task of the stack, the commits not shipped", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt", "b.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.2", "agent/T-3.1");
+  for (const f of ["c.txt", "d.txt", "e.txt"]) {
+    writeFileSync(join(layout.container, f), `${f}\n`);
+    git(layout.container, "add", f);
+    git(layout.container, "commit", "-q", "-m", f);
+  }
+  git(layout.container, "checkout", "-q", "main");
+  // agent/T-3.2's first commit reached GitHub.
+  git(layout.container, "push", "-q", layout.github, "agent/T-3.2~2:refs/heads/agent/T-3.2");
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), 0);
+  assert.ok(listing(ctx).some((l) => l.includes("agent/T-3.2  3 commits on agent/T-3.1, 2 not shipped")), listing(ctx).join("\n"));
 });
 
 // #240, lot 2 : --json, une ligne après un succès : le clone et les deux commits

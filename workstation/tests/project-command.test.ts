@@ -127,6 +127,7 @@ test("a deploy key: its public half and the keys page are shown, and check calls
   const t = text(ctx);
   assert.match(t, /ssh-ed25519 AAAAPUB forge-deploy-web/);
   assert.match(t, /https:\/\/github\.com\/o\/web\/settings\/keys\/new/);
+  assert.match(t, /read-only/);
   const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
   assert.ok(!check.includes("-A"), check.join(" "));
 });
