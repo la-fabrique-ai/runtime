@@ -1573,3 +1573,21 @@ test("a resume the host keeps refusing stays a refusal: it opens no run, never c
   assert.equal(await status(tickets, "T-1.1"), "in-dev");
   assert.equal(restarts.get("T-1.1"), undefined);
 });
+
+test("squad paused in Le Studio: a new ticket waits, a started one goes on; resumed, the new one starts", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  // T-2 started: its first sub-task given to a, then done; a second executor comes.
+  await turn({ tickets, host, cursor });
+  host.finish("a"); // T-2.1
+  host.executors.push({ name: "b", mission: null, session: "none" as SessionState });
+  let paused = true;
+  const r = await turn({ tickets, host, cursor, paused: () => paused });
+  assert.deepEqual(r.assigned, [{ subtask: "T-2.2", executor: "a" }]);
+  assert.ok(texts(r).includes("T-1: waits: the squad is paused in Le Studio"));
+  assert.equal(await status(tickets, "T-1.1"), "ready");
+  paused = false;
+  const r2 = await turn({ tickets, host, cursor, paused: () => paused });
+  assert.deepEqual(r2.assigned, [{ subtask: "T-1.1", executor: "b" }]);
+});

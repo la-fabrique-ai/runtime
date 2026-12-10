@@ -3,6 +3,8 @@
 // n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
 import { pollStudio, StudioDemand } from "./studio/bridge.ts";
 import { AgentRunQueue, captureAgentRuns } from "./studio/agent-runs.ts";
+import { JourneyStore } from "./studio/journey.ts";
+import { SquadPause } from "./studio/squad-pause.ts";
 import { parseStudioSettings } from "../../../shared/src/ticket/studio-source.ts";
 import { asProblem, problemText, type Problem } from "./orchestrator/problems.ts";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
@@ -129,13 +131,18 @@ async function main(): Promise<number> {
     const studioDemand = args.studio && markdown ? new StudioDemand() : null;
     // Les passages d'agents à déclarer au Studio (agent-runs.ts), gardés dans l'état.
     const agentRuns = args.studio && markdown ? new AgentRunQueue(join(args.state, "studio-agent-runs")) : null;
+    // Le trajet de chaque tâche du Studio (journey.ts), gardé dans l'état.
+    const journey = args.studio && markdown ? new JourneyStore(join(args.state, "studio-journey")) : null;
+    // La pause de la squad dans le Studio (squad-pause.ts) : aucun nouveau ticket ne démarre.
+    const pause = args.studio && markdown ? new SquadPause(join(args.state, "studio-squad.json")) : null;
+    const begun = new Set<string>();
     const studio = args.studio && markdown
       ? pollStudio(args.studio, markdown, host.base, stopChannel.signal, lines => {
           const previous = new Set(studioProblems.map(problemText));
           studioProblems = lines.map(line => asProblem(line, "studio-import"));
           for (const line of lines) if (!previous.has(line)) console.log(`[orchestrator] problem: ${line}`);
         }, fetch, args.briefs === null ? undefined : { store: args.briefs, stateFile: join(args.state, "studio-briefs.json"), host }, studioDemand!,
-        agentRuns!)
+        agentRuns!, journey!, pause!)
       : Promise.resolve();
     // Les sous-tâches refusées par l'hôte, l'instant où les retenter, et pourquoi
     // (redit à chaque tour) ; ticket.retry les oublie par le canal réservé.
@@ -186,7 +193,7 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);
