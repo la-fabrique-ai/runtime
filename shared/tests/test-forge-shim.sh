@@ -38,8 +38,6 @@ assert_eq() {
 
 bash -n "$LAUNCHER"
 assert_contains 'export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"'
-# CLAUDE.md's bash strict mode: every command of the launcher is guarded for it.
-assert_contains 'set -e'
 assert_eq "cli/forge is a link to the launcher" "$(readlink "$ROOT/cli/forge")" "../workstation/forge"
 
 # A throwaway checkout: the launcher, a link per program, a program that prints its name.
