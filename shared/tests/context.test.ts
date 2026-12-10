@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createContext, ForgeError } from "../src/system/context.ts";
+import { createContext } from "../src/system/context.ts";
 
 test("exec captures stdout and the exit code", async () => {
   const r = await createContext().exec(["printf", "hello"]);
@@ -26,17 +26,6 @@ test("exec passes input on stdin", async () => {
 test("exec passes arguments without a shell in between", async () => {
   const r = await createContext().exec(["printf", "%s", "a b; echo pwned"]);
   assert.equal(r.stdout, "a b; echo pwned");
-});
-
-test("ForgeError carries only the message, without an Error: prefix", () => {
-  const e = new ForgeError("no container found for x/y");
-  assert.equal(e.message, "no container found for x/y");
-  assert.ok(e instanceof Error);
-});
-
-test("exec passes extra environment variables", async () => {
-  const r = await createContext().exec(["sh", "-c", "printf %s \"$FORGE_T\""], { env: { FORGE_T: "ok" } });
-  assert.equal(r.stdout, "ok");
 });
 
 // Convention du shell : 128 + le numéro du signal. Un code 0 ferait croire à

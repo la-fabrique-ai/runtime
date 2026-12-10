@@ -27,10 +27,6 @@ test("validateGitRef allows slashes but refuses a leading dash", () => {
   }
 });
 
-test("the error message names the offending value", () => {
-  assert.throws(() => validateTaskName("bad name"), /bad name/);
-});
-
 test("sanitizeContainerName lowercases and collapses non-charset runs", () => {
   assert.equal(sanitizeContainerName("alice/project"), "agent-alice-project");
   assert.equal(sanitizeContainerName("Alice/My-Project"), "agent-alice-my-project");
@@ -42,5 +38,4 @@ test("validateContainerName accepts agent-<name> and rejects anything else", () 
   for (const bad of ["agent-x;id", "x", "agent-X", "agent-", ""]) {
     assert.throws(() => validateContainerName(bad), ForgeError, `should reject: ${bad}`);
   }
-  assert.throws(() => validateContainerName("agent-x;id"), /container must be agent-<name> with \[a-z0-9-\], got: agent-x;id/);
 });

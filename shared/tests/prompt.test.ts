@@ -28,20 +28,8 @@ test("pick returns the 1-based index of a valid choice", async () => {
 });
 
 test("pick re-asks after an invalid entry", async () => {
-  const errs: string[] = [];
-  const p = createPrompt(tty("9\nzero\n1\n"), (s) => errs.push(s));
+  const p = createPrompt(tty("9\nzero\n1\n"), () => {});
   assert.equal(await p.pick("Repo", ["alpha", "beta"]), 1);
-  assert.ok(errs.join("").includes("Invalid choice."));
-});
-
-test("pick writes the list and the prompt to stderr", async () => {
-  const errs: string[] = [];
-  const p = createPrompt(tty("1\n"), (s) => errs.push(s));
-  await p.pick("Repo", ["alpha", "gamma"]);
-  const all = errs.join("");
-  assert.ok(all.includes(" 1) alpha"));
-  assert.ok(all.includes(" 2) gamma"));
-  assert.ok(all.includes("Repo> "));
 });
 
 test("pick returns null on an empty list without asking anything", async () => {

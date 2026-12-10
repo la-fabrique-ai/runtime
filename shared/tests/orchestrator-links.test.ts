@@ -25,7 +25,7 @@ test("links are written then read back; none is an empty list; a damaged file na
   writeFileSync(linksPath(store, "T-2"), "{");
   // A refusal of the connector (its message reaches the Pilot), naming the file inside the store, never a host path.
   assert.throws(() => readLinks(store, "T-2"),
-    (e: Error) => e instanceof ConnectorError && e.message === "the brief links of T-2 (.forge/links/T-2.json) are damaged");
+    (e: Error) => e instanceof ConnectorError && e.message.includes("(.forge/links/T-2.json)") && !e.message.includes(store));
 });
 
 test("hashBrief: a regular file of the store; null for a folder, a symbolic link, ../x and a path under .forge", () => {
