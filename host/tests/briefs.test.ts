@@ -1,16 +1,20 @@
 // Le dossier des briefs et ses règles (plan a des briefs, tâche 1).
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseConfig } from "../src/services/config/config.ts";
 import { briefsDir, isBriefPath, isSetName, readPilotMarks, writePilotMarks } from "../src/services/briefs/store.ts";
 import { hashFile, listSet } from "../../shared/src/workstation-api/briefs-archive.ts";
 
+// readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
+// ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
+const NEEDS_PROC = process.platform === "linux" ? false : "readStoreFile reads /proc/self/fd, which only Linux has";
+
 let home: string;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "forge-briefs-"));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "forge-briefs-")));
   delete process.env.XDG_DATA_HOME;
   process.env.FORGE_HOME = home;
   process.env.FORGE_MIRRORS = join(home, "mirrors");
@@ -83,7 +87,7 @@ test("briefsDir creates the store 0750 (its group reads it) and refuses one insi
 
 // Relecture finale de la PR 215 : l'hôte ne suit jamais un lien planté dans le
 // dossier des briefs (le contrôle peut l'écrire).
-test("readStoreFile reads a file of the store; a link, or a link among its folders, is refused", async () => {
+test("readStoreFile reads a file of the store; a link, or a link among its folders, is refused", { skip: NEEDS_PROC }, async () => {
   const { readStoreFile } = await import("../src/services/briefs/store.ts");
   const store = join(home, "store");
   mkdirSync(join(store, "s", "d"), { recursive: true });

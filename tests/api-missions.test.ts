@@ -24,6 +24,10 @@ import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
 import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 
+// readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
+// ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
+const NEEDS_PROC = process.platform === "linux" ? false : "readStoreFile reads /proc/self/fd, which only Linux has";
+
 const cfg = parseConfig("/c.json", {
   project: {
     repositories: { web: { repo: "o/web" }, api: { repo: "o/api" } },
@@ -1041,7 +1045,7 @@ const pushedBriefs = (to: string) => [...fake.files.entries()]
   .filter(([k]) => k.startsWith(`agent-forge/${to}${MISSION_FILES_DIR}/briefs/`))
   .map(([k, f]) => [k.slice(`agent-forge/${to}${MISSION_FILES_DIR}/briefs/`.length), f.mode, f.uid, f.content]);
 
-test("assign copies the mission's briefs from the host's store, read-only, under the mission folder; the next assign without briefs leaves none", async () => {
+test("assign copies the mission's briefs from the host's store, read-only, under the mission folder; the next assign without briefs leaves none", { skip: NEEDS_PROC }, async () => {
   brief("shop/story.md", "a story");
   brief("shop/mocks/cart page.pdf", "%PDF");
   setup(FRESH);
