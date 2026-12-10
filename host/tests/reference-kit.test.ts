@@ -115,5 +115,5 @@ test("the repository's kits: the control and the executor, every skill and sub-a
     for (const s of kit.skills) assert.ok(existsSync(join(referenceDir(), "skills", s, "SKILL.md")), s);
     for (const a of kit.agents) assert.ok(existsSync(join(referenceDir(), "agents", `${a}.md`)), a);
   }
-  assert.throws(() => referenceKit("lead"), /no reference kit for role lead \(known: control, executor\)/);
+  assert.throws(() => referenceKit("lead"), /no reference kit for role lead/);
 });

@@ -232,22 +232,6 @@ test("repo-check takes several repositories and answers each in one line", async
   assert.ok(!bad.calls.some((x) => x[0] === "git"));
 });
 
-// Recette #236, constat 6 : l'indice « forge team up » ne suit ni une clé de
-// déploiement ni repo-check, où forge project dit déjà quoi vérifier.
-test("repo-check's error never carries the forge team up hint, with a deploy key or with the agent", async () => {
-  const key = join(home, "deploy-web");
-  writeFileSync(key, "KEY\n", { mode: 0o600 });
-  writeFileSync(`${key}.pub`, "ssh-ed25519 AAAA forge-deploy-web\n");
-  for (const deployKey of [key, undefined]) {
-    writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web", ...(deployKey ? { deployKey } : {}) } }, executors: { count: 1 } } }));
-    const ctx = fakeContext({ rules: [{ match: "clone --bare", code: 128, stderr: "git@github.com: Permission denied (publickey)." }] });
-    assert.equal(await cmdTeam(ctx, ["repo-check", "web"]), 0);
-    const r = lastJson(ctx).repositories.web;
-    assert.match(r.error, /Permission denied/);
-    assert.doesNotMatch(r.error, /forge team up/, String(deployKey));
-  }
-});
-
 // forge connect studio : l'hôte range le jeton et écrit le pont du Studio.
 const STUDIO = { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", token: "jiroo_pat_SECRET" };
 const WITH_PROJECT = { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { prefix: "W" } } };

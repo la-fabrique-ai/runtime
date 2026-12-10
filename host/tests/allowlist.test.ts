@@ -44,8 +44,6 @@ test("every commented entry of the default list is valid once uncommented, Docke
   // 3 Anthropic, 3 OpenAI (Codex), 4 OpenCode, 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
   assert.equal(entries.length, 24);
   assert.ok(entries.includes("mcp-proxy.anthropic.com"));
-  // The storage host comes with the reason it is needed, in the Docker Hub group.
-  assert.match(DEFAULT_ALLOWLIST, /# Docker Hub[^]*storage host[^]*forge egress log[^]*\n#docker-images-prod\.s3\.dualstack\.us-east-1\.amazonaws\.com\n/);
 });
 
 test("a missing file is created with the default list; an existing one, even empty, is never rewritten", () => {

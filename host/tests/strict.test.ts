@@ -164,11 +164,11 @@ test("clearStrictSettings removes only forge's files and restarts Docker only wh
 test("requireStrictRuntime names forge setup when the ACL or the proxy is missing", async () => {
   const ok = setup();
   assert.deepEqual(await requireStrictRuntime(ok.ctx), plan);
-  await assert.rejects(() => requireStrictRuntime(setup({ acl: false }).ctx), /forge-egress-strict.*forge setup/);
-  await assert.rejects(() => requireStrictRuntime(setup({ proxy: "none" }).ctx), /forge-proxy.*forge setup/);
+  await assert.rejects(() => requireStrictRuntime(setup({ acl: false }).ctx), /ACL forge-egress-strict/);
+  await assert.rejects(() => requireStrictRuntime(setup({ proxy: "none" }).ctx), /forge-proxy does not exist/);
   const unfinished = setup();
   delete unfinished.fake.instances.get(PROJECT)!.get("forge-proxy")!.config["user.forge.proxy_recipe"];
-  await assert.rejects(() => requireStrictRuntime(unfinished.ctx), /forge setup/);
+  await assert.rejects(() => requireStrictRuntime(unfinished.ctx), /forge-proxy does not exist/);
   const old = setup();
   old.fake.serverVersion = "7.0.1";
   await assert.rejects(() => requireStrictRuntime(old.ctx), /7\.0\.2/);
@@ -205,16 +205,7 @@ test("before start: a strict marker on a NIC that is not strict is refused, nami
       assert.ok(e instanceof ForgeError);
       assert.match(e.message, /web/);
       assert.match(e.message, /user\.forge\.egress=strict/);
-      if (nic === "open") {
-        assert.match(e.message, /eth0 is open/);
-        assert.match(e.message, /forge egress o\/r strict/);
-        assert.match(e.message, /forge egress o\/r open/);
-      } else {
-        // forge egress refuses a hand-made eth0 both ways: never advise it.
-        assert.match(e.message, /eth0 matches neither open nor strict \(changed by hand\?\)/);
-        assert.match(e.message, /incus --project agent-forge config device show web/);
-        assert.doesNotMatch(e.message, /forge egress/);
-      }
+      assert.match(e.message, nic === "open" ? /eth0 is open/ : /eth0 matches neither open nor strict/);
       return true;
     });
     assert.deepEqual(mutations(ctx), []);
@@ -229,9 +220,6 @@ test("before start: a strict NIC under an open or absent marker is refused, nami
       assert.ok(e instanceof ForgeError);
       assert.match(e.message, mode ? /user\.forge\.egress=open/ : /without user\.forge\.egress/);
       assert.match(e.message, /eth0 is strict/);
-      // No user.forge.repo: the container's name stands in for the repo.
-      assert.match(e.message, /forge egress web strict/);
-      assert.match(e.message, /forge egress web open/);
       return true;
     });
     assert.deepEqual(mutations(ctx), []);

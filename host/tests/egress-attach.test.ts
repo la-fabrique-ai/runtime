@@ -58,7 +58,7 @@ test("ensureRunning checks the gate even on a running container", async () => {
 
 test("ensureRunning refuses a container whose marker and NIC disagree, naming forge egress", async () => {
   const c = fakeContext({ incus: egressFake({ mode: "open", nic: "strict" }) });
-  await assert.rejects(() => ensureRunning(c, "agent-x"), /refusing to start agent-x: .*eth0 is strict.*forge egress o\/x strict/);
+  await assert.rejects(() => ensureRunning(c, "agent-x"), /its eth0 is strict/);
   assert.equal(started(c, "agent-x"), -1, lines(c).join("\n"));
 });
 

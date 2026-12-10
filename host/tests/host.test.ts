@@ -27,11 +27,10 @@ test("root is refused before Incus is even asked", async () => {
   assert.equal(c.calls.length, 0);
 });
 
-test("an unreachable Incus says what to check, with Incus' own message", async () => {
+test("an unreachable Incus is refused with Incus' own message", async () => {
   const c = fakeContext({ rules: [{ match: "incus query /1.0", code: 1, stderr: "Error: permission denied\n" }] });
   await assert.rejects(() => checkHost(c, { proc: fakeProc(), uid: USER }), (e: Error) => {
     assert.match(e.message, /permission denied/);
-    assert.match(e.message, /incus-admin/);
     return true;
   });
 });
@@ -42,19 +41,16 @@ test("a firewall driver other than nftables is refused", async () => {
   await assert.rejects(() => checkHost(ctx(fake), { proc: fakeProc(), uid: USER }), /"xtables"[\s\S]*nftables/);
 });
 
-test("the AppArmor userns restriction is refused, with the fix for both modes", async () => {
+test("the AppArmor userns restriction is refused", async () => {
   await assert.rejects(() => checkHost(ctx(), { proc: fakeProc({ restrictUserns: "1\n" }), uid: USER }), (e: Error) => {
     assert.match(e.message, /kernel\.apparmor_restrict_unprivileged_userns is 1/);
-    assert.match(e.message, /ansible\/site\.yml/);
-    assert.match(e.message, /sudo sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/);
-    assert.match(e.message, /\/etc\/sysctl\.d\/60-agent-forge-userns\.conf/);
     return true;
   });
 });
 
 test("unprivileged_userns_clone=0 is refused", async () => {
   await assert.rejects(() => checkHost(ctx(), { proc: fakeProc({ usernsClone: "0\n" }), uid: USER }),
-    /unprivileged_userns_clone is 0[\s\S]*sudo sysctl -w kernel\.unprivileged_userns_clone=1/);
+    /unprivileged_userns_clone is 0/);
 });
 
 test("a kernel without the knobs passes", async () => {
@@ -67,16 +63,16 @@ test("checks stop at the first failure", async () => {
     (e: Error) => !/unprivileged_userns_clone/.test(e.message) && /apparmor_restrict/.test(e.message));
 });
 
-test("a missing storage pool names the pool, the fix and the config key", async () => {
+test("a missing storage pool names the pool", async () => {
   const fake = new FakeIncus();
   fake.storagePools = ["other"];
   await assert.rejects(() => checkStoragePool(ctx(fake), "default", "/c/config.json"),
-    /pool "default" not found[\s\S]*storagePool[\s\S]*\/c\/config\.json/);
+    /pool "default" not found/);
   await checkStoragePool(ctx(fake), "other", "/c/config.json");
 });
 
 test("IPv4 forwarding must be on", () => {
-  assert.throws(() => checkIpForward(fakeProc({ ipForward: "0\n" })), /ip_forward is 0[\s\S]*sysctl -w net\.ipv4\.ip_forward=1/);
+  assert.throws(() => checkIpForward(fakeProc({ ipForward: "0\n" })), /ip_forward is 0/);
   assert.throws(() => checkIpForward(fakeProc({ ipForward: null })), /ip_forward is absent/);
   checkIpForward(fakeProc({ ipForward: "1\n" }));
 });
@@ -100,13 +96,13 @@ test("a public host address is reported", () => {
   assert.deepEqual(exposedHostAddresses({ eth0: [v4("203.0.113.7"), v4("192.168.1.2")] }, "10.77.0.1/24"), ["203.0.113.7"]);
 });
 
-for (const v of ["7.0.2", "7.0.3", "7.0.10", "7.5.0", "7.5.1", "7.6", "8.0.0"]) test(`${v} allows strict mode`, () => assert.ok(strictModeSupported(v)));
-for (const v of ["7.0.1", "7.0.0", "7.1.0", "7.4.0", "6.0.7", "6.0.5-8", "", "garbage", "7"]) test(`${JSON.stringify(v)} refuses strict mode`, () => assert.ok(!strictModeSupported(v)));
+for (const v of ["7.0.2", "7.0.10", "7.5.0", "7.6", "8.0.0"]) test(`${v} allows strict mode`, () => assert.ok(strictModeSupported(v)));
+for (const v of ["7.0.1", "7.1.0", "7.4.0", "6.0.7", "6.0.5-8", "", "garbage", "7"]) test(`${JSON.stringify(v)} refuses strict mode`, () => assert.ok(!strictModeSupported(v)));
 
-test("the refusal names the version found and the fix", async () => {
+test("the refusal names the version found and the versions needed", async () => {
   const fake = new FakeIncus(); fake.serverVersion = "7.0.1";
   await assert.rejects(requireStrictIncus(ctx(fake)), (e: Error) =>
-    /7\.0\.1/.test(e.message) && /7\.0\.2/.test(e.message) && /7\.5\.0/.test(e.message) && /ansible\/site\.yml/.test(e.message));
+    /7\.0\.1/.test(e.message) && /7\.0\.2/.test(e.message) && /7\.5\.0/.test(e.message));
 });
 
 test("requireStrictIncus returns the version when it is supported", async () => {

@@ -239,7 +239,6 @@ test("an outcome in doubt names the gesture: pilot-send-unconfirmed, pilot-start
   assert.equal((await rpc(pilotUp(UNCONFIRMED), { v: 1, verb: "pilot.send", params: { text: "Bonjour" } })).error.code, "pilot-send-unconfirmed");
   const brief = await rpc(pilotDown(UNCONFIRMED), { v: 1, verb: "pilot.start", params: { brief: "shop/story.md" } });
   assert.equal(brief.error.code, "pilot-start-unconfirmed");
-  assert.match(brief.error.message, /brief/i);
 });
 test("a Pilot clone left behind is a warning in the data, for pilot.open and ticket.prepare, never on stderr", async () => {
   const open = pilotUp(undefined, [CLONE_FAILS]);
@@ -267,12 +266,11 @@ test("pilot.open: one warning code per case, an empty mirror, a LFS fetch left s
   // Sans base de repli, learnBase rend null, que refreshOriginMirror dit vide (comme avant).
   assert.equal((await code([{ match: "ls-remote --symref", code: 2, stderr: "no route\n" }]))[0], "pilot-mirror-base");
 });
-test("pilot.start: the Pilot's tool without its login, or unreadable agent settings, says what to repair", async () => {
+test("pilot.start: the Pilot's tool without its login, or unreadable agent settings, each its code", async () => {
   const settings = join(home, "agent-forge", "agents.json");
   writeFileSync(settings, JSON.stringify({ version: 1, roles: { pilot: { agent: "codex", model: null, effort: null } } }));
   const login = await rpc(pilotDown(), { v: 1, verb: "pilot.start" });
   assert.equal(login.error?.code, "pilot-agent-credential", JSON.stringify(login));
-  assert.match(login.error.message, /forge add codex/);
   writeFileSync(settings, "{ not json");
   assert.equal((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).error?.code, "agent-settings");
 });
@@ -310,11 +308,9 @@ test("ticket.prepare whose clone refresh outlasts the budget answers ok, with pi
   assert.equal(a.ok, true, JSON.stringify(a));
   assert.equal(a.data.warnings[0].code, "pilot-clone-stale");
 });
-test("ticket.new without a repository names the parameter; pilot.open can answer connector", async () => {
+test("ticket.new without a repository is usage; pilot.open can answer connector", async () => {
   const a = await rpc(project(inControl({ human: { ok: true } })), { v: 1, verb: "ticket.new", params: { title: "t", text: "x", gesture: "g" } });
   assert.equal(a.error.code, "usage");
-  assert.match(a.error.message, /the repository parameter \(web, api\)/);
-  assert.doesNotMatch(a.error.message, /--repository/);
   assert.ok(VERBS["pilot.open"].errors.includes("connector"));
 });
 

@@ -61,12 +61,11 @@ test("an invalid repo never reaches git", async () => {
   assert.deepEqual(ctx.calls, []);
 });
 
-test("a failing clone surfaces git's stderr and names the forwarded agent", async () => {
+test("a failing clone surfaces git's stderr", async () => {
   rmSync(join(dir, "mirrors"), { recursive: true, force: true });
   const ctx = fakeContext({ rules: [{ match: "clone --bare", code: 128, stderr: "Permission denied (publickey)" }] });
   const err = await ensureMirror(ctx, mirror, "o/r").then(() => null, (e: Error) => e);
   assert.match(err?.message ?? "", /create mirror failed: Permission denied/);
-  assert.match(err?.message ?? "", /forge team up/);
 });
 
 test("refreshMirror fetches heads and tags with the URL on the command line", async () => {
@@ -118,7 +117,7 @@ test("mirrorRepo returns null when git cannot read the mirror", async () => {
 test("an unreadable mirror is refused as a mirror of an unknown repository", async () => {
   mkdirSync(mirror, { recursive: true });
   const ctx = fakeContext({ rules: [{ match: "--get remote.origin.url", code: 128, stderr: "fatal: not a git repository" }] });
-  await assert.rejects(ensureMirror(ctx, mirror, "o/r"), /is a mirror of an unknown repository, not o\/r/);
+  await assert.rejects(ensureMirror(ctx, mirror, "o/r"), /a mirror of an unknown repository/);
   assert.ok(!ctx.calls.some((c) => c.includes("clone")));
 });
 

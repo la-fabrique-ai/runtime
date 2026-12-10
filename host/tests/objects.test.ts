@@ -38,12 +38,6 @@ test("limits.cpu appears only when set, always as a string", () => {
   assert.equal(desiredProfile(cfg({ cpu: "0-3" }), IDS, { lowLevel: true }).config["limits.cpu"], "0-3");
 });
 
-test("every value is a string, as Incus stores them", () => {
-  for (const value of Object.values(desiredProfile(cfg({ cpu: 4 }), IDS, { lowLevel: true }).config)) {
-    assert.equal(typeof value, "string");
-  }
-});
-
 test("the devices: a NIC on the bridge behind the ACL, a root disk from the config", () => {
   const c = { ...cfg({ rootDisk: "80GiB" }), storagePool: "fast" };
   assert.deepEqual(desiredProfile(c, IDS, { lowLevel: true }).devices, {

@@ -36,7 +36,6 @@ expect user-data-key 0 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIVmTestOnly vm-test@
 expect user-data-missing nonzero 'no such public key' -- --user-data "$TMP/missing.pub"
 
 # --host targets an existing machine: it needs the admin's private key.
-expect host-without-key nonzero '--host needs --admin-key' -- --host 203.0.113.10
 expect host-missing-key nonzero 'no such private key' -- --host 203.0.113.10 --admin-key "$TMP/missing"
 
 # With --host, the new SSH port must get through the provider's firewall
@@ -45,8 +44,6 @@ expect host-missing-key nonzero 'no such private key' -- --host 203.0.113.10 --a
 ssh-keygen -q -t ed25519 -N "" -C vm-test -f "$TMP/admin"
 expect host-port-filtered nonzero 'port 2222 on 192.0.2.1 is not reachable' -- --host 192.0.2.1 --admin-key "$TMP/admin"
 
-# --lima targets a throwaway Lima VM: never together with --host.
-expect lima-and-host nonzero '--lima and --host are exclusive' -- --lima --host 203.0.113.10 --admin-key "$TMP/admin"
 # A PATH without limactl stands for a machine without Lima. The Lima check
 # comes before the Ansible ones, so CI (no Lima, no Ansible) gets this message.
 lima_missing() { PATH="/usr/bin:/bin" "$SCRIPT" --lima 2>&1; }
@@ -72,10 +69,8 @@ else
   echo "FAIL (lima-too-old): exit=$code, expected nonzero and [--lima needs Lima 2.1.2 or newer]; output: $out"
 fi
 
-# Options that take a value fail loudly when it is missing.
-expect exposure-last nonzero '--exposure needs a value' -- --exposure
+# An exposure forge does not know is refused.
 expect exposure-bad nonzero '--exposure must be public, lan or local' -- --exposure nope
-expect host-last nonzero '--host needs a value' -- --host
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

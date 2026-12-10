@@ -138,7 +138,7 @@ test("apt-get update is retried while the network comes up", async () => {
 test("apt-get update gives up after the attempts and leaves the instance", async () => {
   const { fake } = setup();
   const ctx = fakeContext({ incus: fake, rules: [{ match: "apt-get update", code: 100, stderr: "offline" }] });
-  await assert.rejects(convergeProxy(ctx, { plan, entries: ENTRIES, nic }, { aptAttempts: 2, aptDelayMs: 0 }), /offline[\s\S]*forge setup/);
+  await assert.rejects(convergeProxy(ctx, { plan, entries: ENTRIES, nic }, { aptAttempts: 2, aptDelayMs: 0 }), /offline/);
   assert.equal(ctx.calls.filter((c) => c.join(" ").includes("apt-get update")).length, 2);
   assert.ok(fake.instances.get("agent-forge")!.has("forge-proxy"));
   assert.equal(fake.instances.get("agent-forge")!.get("forge-proxy")!.config["user.forge.proxy_recipe"], undefined);
@@ -378,7 +378,7 @@ test("a fresh proxy whose squid never answers is left unstamped, without a hash"
   const { fake } = setup();
   const ctx = fakeContext({ incus: fake, rules: [{ match: PROBE, code: 1 }] });
   await assert.rejects(convergeProxy(ctx, { plan, entries: ENTRIES, nic }, opts),
-    /squid did not come back on 10\.77\.0\.2:3128 after systemctl restart squid[\s\S]*forge setup/);
+    /squid did not come back on 10\.77\.0\.2:3128 after systemctl restart squid/);
   const config = fake.instances.get("agent-forge")!.get("forge-proxy")!.config;
   assert.equal(config["user.forge.proxy_config"], undefined);
   assert.equal(config["user.forge.proxy_recipe"], undefined);

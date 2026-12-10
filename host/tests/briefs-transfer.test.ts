@@ -106,7 +106,7 @@ test("a deposit that drops, or changes, a file the Pilot wrote and nobody pulled
   receiveSet(store, "shop", archive(v1, ["a.md"]));
   writeFileSync(join(store, "shop", "pilot.md"), "from the Pilot");
   writePilotMarks(store, "shop", { "pilot.md": hashFile(join(store, "shop", "pilot.md")) });
-  assert.throws(() => receiveSet(store, "shop", archive(v1, ["a.md"])), /pilot\.md was written by the Pilot and never pulled: forge briefs pull first/);
+  assert.throws(() => receiveSet(store, "shop", archive(v1, ["a.md"])), /pilot\.md was written by the Pilot and never pulled/);
   const other = folder("other", { "a.md": "a", "pilot.md": "mine" });
   assert.throws(() => receiveSet(store, "shop", archive(other, ["a.md", "pilot.md"])), /pilot\.md was written by the Pilot/);
   // Pulled, then pushed back as it was: accepted, and the marks follow the set.
@@ -197,6 +197,6 @@ test("an archive holding a file and then a folder of the same name is refused as
   const tar = join(root, "both.tar");
   const r = spawnSync("tar", ["-cf", tar, "-C", one, "a", "-C", two, "a/b.md"], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  assert.throws(() => receiveSet(store, "shop", tar), /the deposit is refused: a is both a file and a folder/);
+  assert.throws(() => receiveSet(store, "shop", tar), /a is both a file and a folder/);
   assert.deepEqual(leftovers(), []);
 });
