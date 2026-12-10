@@ -3,17 +3,21 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readPilotMarks, writePilotMarks } from "../src/services/briefs/store.ts";
 import { hashFile, writeArchive } from "../../shared/src/workstation-api/briefs-archive.ts";
 import { confirmSent, listSets, receiveSet, sendSet } from "../src/services/briefs/receive.ts";
 
+// readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
+// ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
+const NEEDS_PROC = process.platform === "linux" ? false : "readStoreFile reads /proc/self/fd, which only Linux has";
+
 let root: string;
 let store: string;
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "forge-briefs-xfer-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "forge-briefs-xfer-")));
   store = join(root, "store");
   mkdirSync(store, { mode: 0o700 });
 });
@@ -36,7 +40,8 @@ function archive(dir: string, paths: string[]): string {
 // Une archive du vrai tar, pour ce que forge n'écrirait jamais.
 function gnuTar(cwd: string, args: string[]): string {
   const out = join(root, `${Math.random()}.tar`);
-  const r = spawnSync("tar", ["-cf", out, ...args], { cwd, encoding: "utf8" });
+  // COPYFILE_DISABLE : sans lui, le tar de macOS ajoute un fichier ._<nom> à côté de chaque entrée.
+  const r = spawnSync("tar", ["-cf", out, ...args], { cwd, encoding: "utf8", env: { ...process.env, COPYFILE_DISABLE: "1" } });
   assert.equal(r.status, 0, r.stderr);
   return out;
 }
@@ -110,7 +115,7 @@ test("a deposit that drops, or changes, a file the Pilot wrote and nobody pulled
   assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["pilot.md"]);
 });
 
-test("briefs-send archives only the Pilot's files; briefs-sent clears a mark only when its hash matches", () => {
+test("briefs-send archives only the Pilot's files; briefs-sent clears a mark only when its hash matches", { skip: NEEDS_PROC }, () => {
   const v1 = folder("v1", { "a.md": "a" });
   receiveSet(store, "shop", archive(v1, ["a.md"]));
   for (const [p, t] of [["n/one.md", "1"], ["two.md", "2"]]) {

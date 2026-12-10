@@ -2,7 +2,7 @@
 // faux hôte (ssh scripté), git réel.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdBriefs } from "../workstation/src/commands/briefs/index.ts";
@@ -17,7 +17,7 @@ const saved: Record<string, string | undefined> = {};
 let tmp: string;
 beforeEach(() => {
   for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
-  tmp = mkdtempSync(join(tmpdir(), "forge-briefs-cmd-"));
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "forge-briefs-cmd-")));
   process.env.FORGE_HOME = tmp;
   saveHost(host);
 });

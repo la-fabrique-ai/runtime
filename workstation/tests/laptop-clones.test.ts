@@ -4,7 +4,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../shared/src/system/context.ts";
@@ -16,7 +16,8 @@ const saved: Record<string, string | undefined> = {};
 let dir: string;
 beforeEach(() => {
   for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
-  dir = mkdtempSync(join(tmpdir(), "forge-clones-"));
+  // Le chemin réel : git rend le sien, et le dossier temporaire de macOS est un lien.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "forge-clones-")));
   process.env.FORGE_HOME = join(dir, "home");
   mkdirSync(process.env.FORGE_HOME);
 });

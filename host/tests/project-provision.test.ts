@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdtempSync, realpathSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ const REPO = join(import.meta.dirname, "..", "..");
 
 let home: string;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "forge-project-prov-"));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "forge-project-prov-")));
   mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-test\n");
   // Les XDG_* de la machine (la CI définit XDG_CONFIG_HOME) l'emporteraient sur FORGE_HOME.

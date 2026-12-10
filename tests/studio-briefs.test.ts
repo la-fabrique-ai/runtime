@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setLinksOnHost, studioNotice, syncBriefOnHost } from "../host/src/services/briefs/write.ts";
 import { readPilotMarks } from "../shared/src/ticket/brief-links.ts";
 import { createBriefSync, SETTLE_MS } from "../containers/control/src/studio/briefs.ts";
+
+// readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
+// ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
+const NEEDS_PROC = process.platform === "linux" ? false : "readStoreFile reads /proc/self/fd, which only Linux has";
 
 const origin = "https://studio.example";
 type SpecNode = { id: string; parentId: string | null; kind: "folder" | "document"; title: string; content: string | null; revision: string; updatedAt: string; trashed: boolean };
@@ -84,7 +88,7 @@ class FakeStudio {
 }
 
 function fixture(t: TestContext, opts: { lag?: number; dated?: boolean } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "studio-briefs-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "studio-briefs-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const credential = join(dir, ".credential");
   writeFileSync(credential, randomUUID(), { mode: 0o600 });
@@ -113,7 +117,7 @@ function fixture(t: TestContext, opts: { lag?: number; dated?: boolean } = {}) {
   return { studio, brief, run, store, file, read, notified };
 }
 
-test("a Studio document crosses once it has settled, stops the tickets holding it, and a set change goes back", async (t) => {
+test("a Studio document crosses once it has settled, stops the tickets holding it, and a set change goes back", { skip: NEEDS_PROC }, async (t) => {
   const { studio, brief, run, store, file, read, notified } = fixture(t);
   const prd = studio.add("document", "PRD", brief.id, "# PRD\n\nv1\n");
   assert.deepEqual((await run()).problems, []);
@@ -178,7 +182,7 @@ test("a new file of the set is created in a Studio folder, replayed after a lost
 });
 
 test("brief-sync writes only over the hash the caller read", (t) => {
-  const store = mkdtempSync(join(tmpdir(), "brief-sync-"));
+  const store = realpathSync(mkdtempSync(join(tmpdir(), "brief-sync-")));
   t.after(() => rmSync(store, { recursive: true, force: true }));
   const first = syncBriefOnHost(store, "checkout", "PRD.md", "v1\n", null);
   assert.equal(first.outcome, "written");
