@@ -16,6 +16,8 @@ FAIL=0
 # sans mode dans ses arguments tourne en autonomous, comme en CI.
 DEFAULT_MODE_FILE=$(mktemp)
 printf 'autonomous' > "$DEFAULT_MODE_FILE"
+# Un FORGE_MODE_FILE exporté par l'appelant ne décide pas des cas sans mode.
+unset FORGE_MODE_FILE
 
 run_hook() {
   printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$1" '$c')" \

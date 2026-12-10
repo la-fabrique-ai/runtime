@@ -19,7 +19,11 @@ check() {
 
 # A home whose git config requires signing with a signer that always fails.
 mkdir -p "$TMP/home"
+# It names a user, so that only the signing can make a commit fail.
 cat > "$TMP/home/.gitconfig" <<'CFG'
+[user]
+	name = x
+	email = x@example.com
 [commit]
 	gpgsign = true
 [gpg]
