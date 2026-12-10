@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseRelayConfig, RelayError } from "../src/relay/config.ts";
 import { checkAuthorship, checkCommits, validTask } from "../src/relay/policy.ts";
-import { readCommit, replaySigned } from "../src/relay/replay.ts";
+import { readCommit, replaySigned, type CommitMeta } from "../src/relay/replay.ts";
 import { git, hybridContext } from "../../tests/lib/git-layout.ts";
 
 const cfg = parseRelayConfig({
@@ -167,4 +167,16 @@ test("refuses a tip that does not descend from the published head", async () => 
   const published = commit("agent", { from: main0 });
   await refused(check(commit("rewritten", { from: main0 }), { base: published }), /not a fast-forward/);
   await check(commit("agent"), { base: published });
+});
+
+// The second barrier: publish.ts refuses more than 200 commits first, so this
+// cap of checkCommits is never reached through a publish. Called directly, it
+// refuses before reading a single commit.
+test("checkCommits refuses 201 commits without reading any of them", async () => {
+  let reads = 0;
+  const spy = { ...ctx, exec: async () => { reads++; throw new Error("read a commit"); } } as typeof ctx;
+  const many = Array.from({ length: 201 }, (_, i) => ({ sha: String(i).padStart(40, "0"), parents: [], message: "x" }) as unknown as CommitMeta);
+  await assert.rejects(checkCommits(spy, "/nowhere", { commits: many, tip: "t", upstreamMain: "m", base: null, cfg }),
+    (e) => e instanceof RelayError && /more than 200/.test(e.message));
+  assert.equal(reads, 0);
 });
