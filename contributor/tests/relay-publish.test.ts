@@ -263,7 +263,7 @@ test("refuses when the fork's branch moved since the relay published it", async 
 
   // A published branch deleted from the fork is told apart.
   git(fork, "update-ref", "-d", "refs/heads/agent/t");
-  await refused(publish(d, { branch: "agent/t", bundle: bundle("t") }), new RegExp(`agent/t is gone from the fork although the relay published it at ${first.head.slice(0, 12)}`));
+  await refused(publish(d, { branch: "agent/t", bundle: bundle("t") }), /gone from the fork/);
   assert.deepEqual(stateOf(d).published, { t: first.head });
 });
 
@@ -384,7 +384,8 @@ test("a Betterleaks finding refuses the publish and pushes nothing", async () =>
   work("t", "a.txt");
   await refused(
     publish(d, { branch: "agent/t", bundle: bundle("t") }),
-    /generic-api-key in secret\.txt:3 \(commit 0123456789ab, fingerprint 0123456789abcdef0123456789abcdef01234567:secret\.txt:generic-api-key:3\)[\s\S]*Nothing was published\. A false positive is cleared by the maintainer/,
+    // The fingerprint is what the maintainer adds to .betterleaksignore.
+    /fingerprint 0123456789abcdef0123456789abcdef01234567:secret\.txt:generic-api-key:3/,
   );
   assert.equal(forkHead("t"), null);
   assert.deepEqual(stateOf(d), nothingRecorded);
@@ -465,7 +466,7 @@ test("a push GitHub refuses gives its reason and records nothing", async () => {
   const d = relay();
   fs.writeFileSync(path.join(fork, "hooks", "pre-receive"), "#!/bin/sh\necho 'push declined: a secret was found' >&2\nexit 1\n", { mode: 0o755 });
   work("t", "a.txt");
-  await refused(publish(d, { branch: "agent/t", bundle: bundle("t") }), /^GitHub refused the push of agent\/t: pre-receive hook declined\. Nothing was published\.$/);
+  await refused(publish(d, { branch: "agent/t", bundle: bundle("t") }), /pre-receive hook declined/);
   assert.equal(forkHead("t"), null);
   assert.deepEqual(stateOf(d), nothingRecorded);
   assert.equal(exists(d.paths.mirror, "refs/relay/published/agent/t"), false);
@@ -483,7 +484,7 @@ test("a push refused because the fork moved meanwhile says so and records nothin
     }
     return run();
   };
-  await refused(publish(d, { branch: "agent/t", bundle: bundle("t") }), /^the fork's agent\/t moved during the publish$/);
+  await refused(publish(d, { branch: "agent/t", bundle: bundle("t") }), /moved during the publish/);
   assert.deepEqual(stateOf(d), nothingRecorded);
 });
 

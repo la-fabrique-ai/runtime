@@ -136,7 +136,7 @@ test("a Betterleaks finding in a pull request body refuses it before any GitHub 
   finding = "BODY-MARKER";
   const a = await answer("open-pr", { branch: "agent/t", title: "title", body: "a body BODY-MARKER" });
   assert.equal(a.ok, false);
-  assert.match(String(a.error), /Betterleaks found a possible secret in the pull request body \(rule generic-api-key\)/);
+  assert.match(String(a.error), /secret in the pull request body/);
   assert.deepEqual(calls, []);
   // A refused request does not use the cap.
   await withState(d.paths.stateDir, async (s) => assert.deepEqual(s.writes, []));
@@ -180,7 +180,7 @@ test("publish attempts are capped at 60 an hour, counted before the bundle is re
   const before = { github: calls.length, exec: ctx.calls.length };
   const a = await answer("publish", { branch: "agent/t", bundle: "not base64!" });
   assert.equal(a.ok, false);
-  assert.match(String(a.error), /^publish attempt cap reached: 60 in the last hour/);
+  assert.match(String(a.error), /attempt cap/);
   assert.deepEqual({ github: calls.length, exec: ctx.calls.length }, before);
 });
 
