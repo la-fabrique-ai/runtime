@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdFetch } from "../src/commands/git/fetch.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import type { ExecRule, FakeContext } from "../../tests/lib/fake-context.ts";
 import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
@@ -273,6 +274,26 @@ test("forge fetch T-3 counts, per sub-task of the stack, the commits not shipped
   const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), 0);
   assert.ok(listing(ctx).some((l) => l.includes("agent/T-3.2  3 commits on agent/T-3.1, 2 not shipped")), listing(ctx).join("\n"));
+});
+
+// The team's mirror is fetched before the ticket is read (its own branches,
+// under forge-web/): the clone's branches, HEAD and working tree stay as they were.
+test("forge fetch T-3 in a clone of another repository refuses and changes nothing of the clone", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt");
+  const local = () => [
+    git(layout.clone, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"),
+    git(layout.clone, "rev-parse", "HEAD"),
+    git(layout.clone, "status", "--porcelain"),
+  ];
+  const before = local();
+  const other = { ...ticketReply(), stdout: ticketReply().stdout.replace(`"repository":"${T}"`, '"repository":"api"') };
+  const ctx = teamContext({ rules: [taskBase(""), other] });
+  // The fragment tells it from the stack's other refusal, "has no sub-task yet".
+  await assert.rejects(cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }),
+    (e) => e instanceof ForgeError && /its stack is in/.test(e.message));
+  assert.deepEqual(local(), before);
+  assert.ok(!git(layout.clone, "for-each-ref", "--format=%(refname)").includes("api"));
 });
 
 // #240, lot 2 : --json, une ligne après un succès : le clone et les deux commits
