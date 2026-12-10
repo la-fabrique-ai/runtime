@@ -111,9 +111,10 @@ if [ "$rc" -eq 0 ]; then
   FAIL=1
 fi
 rc=0
-PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/token" bash "$LAUNCHER" --forge-agent claude --forge-model --dangerous > /dev/null 2>&1 || rc=$?
-if [ "$rc" -eq 0 ]; then
-  echo "FAIL: un modèle qui commence par un tiret doit être refusé"
+# Le faux claude sort en 7 : le refus se prouve par un claude jamais appelé (il afficherait le token).
+out=$(PATH="$TMP/bin:$PATH" FORGE_TOKEN_FILE="$TMP/token" bash "$LAUNCHER" --forge-agent claude --forge-model --dangerous 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || printf '%s' "$out" | grep -q 'tok-123'; then
+  echo "FAIL: un modèle qui commence par un tiret doit être refusé avant claude (rc=$rc)"
   FAIL=1
 fi
 
@@ -137,6 +138,14 @@ rc=0
 out=$(PATH="$TMP/bin3:$PATH" FORGE_TOKEN_FILE="$TMP/token" FORGE_ENV_FILE="$TMP/badenv" bash "$LAUNCHER" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'ligne 2' || printf '%s' "$out" | grep -q 'top-secret'; then
   echo "FAIL: un .env mal formé doit arrêter le lanceur en nommant la ligne (rc=$rc, sortie='$out')"
+  FAIL=1
+fi
+# Une variable réservée à forge (FORGE_*, le token, PATH…) arrête le lanceur avant claude.
+printf 'FORGE_TOKEN_FILE=/tmp/x\n' > "$TMP/reservedenv"
+rc=0
+out=$(PATH="$TMP/bin3:$PATH" FORGE_TOKEN_FILE="$TMP/token" FORGE_ENV_FILE="$TMP/reservedenv" bash "$LAUNCHER" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || printf '%s' "$out" | grep -q 'X='; then
+  echo "FAIL: une variable réservée du .env doit arrêter le lanceur avant claude (rc=$rc, sortie='$out')"
   FAIL=1
 fi
 

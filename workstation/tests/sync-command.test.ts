@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdSync } from "../src/commands/git/sync.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
-import { readSyncNotes } from "../src/services/git/sync-notes.ts";
+import { readSyncNotes, syncNotesPath } from "../src/services/git/sync-notes.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
 
@@ -148,4 +148,10 @@ test("--json: tickets is null with the reason when gh could not read them; a dep
   assert.equal(pass.tickets, null);
   assert.match(pass.ticketsError, /gh auth status failed: error connecting to api\.github\.com/);
   assert.deepEqual(pass.repositories[1], { name: "api", refreshed: null, by: "deploy-key", error: null });
+});
+
+// The second barrier: hosts.json's schema refuses such a name first. Called
+// alone, the notes' path never leaves the state folder.
+test("syncNotesPath refuses a host name that is a path", () => {
+  assert.throws(() => syncNotesPath("../evil"), /not a host name/);
 });

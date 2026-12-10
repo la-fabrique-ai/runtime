@@ -162,6 +162,8 @@ expect_block 'git merge origin/next'
 expect_block 'git merge --no-edit origin/next'
 expect_block 'git merge origin/next-feature'
 expect_block 'git merge main'
+# Une fusion interdite ne se cache pas derrière la fusion permise : le hook juge chaque segment.
+expect_block 'git merge origin/main && git merge feature'
 expect_block 'git merge -X theirs origin/main'
 expect_block 'git merge origin/main && git push origin main'
 expect_block 'git merge origin/main; git checkout main'
