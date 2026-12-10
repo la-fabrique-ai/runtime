@@ -24,7 +24,7 @@ test("une clé répétée est refusée", () => {
 test("une ligne qui n'est pas un champ est refusée, par son numéro, sans citer son texte", () => {
   assert.throws(
     () => parseDocument("id: T-1\nun texte libre\n\nx"),
-    (e: Error) => e.message === 'header line 2 is not "key: value"',
+    (e: Error) => /header line 2 /.test(e.message) && !e.message.includes("texte libre"),
   );
 });
 

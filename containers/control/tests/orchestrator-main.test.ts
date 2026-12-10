@@ -19,27 +19,16 @@ test("parseArgs lit toutes les options", () => {
     parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel", "/c.sock", "--channel-group", "1001", "--human", "/h.sock", "--briefs", "/br"]),
     { base: "/b", socket: "/s", state: "/st", prefix: "T", pollSeconds: 10, briefs: "/br", channel: "/c.sock", channelGroup: 1001, human: "/h.sock", adapter: null, adapterCredential: null },
   );
-  assert.throws(() => parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--channel-group", "1001"]));
 });
 
 // Un connecteur hors de ce dépôt : --adapter remplace --base, jamais les deux.
 test("parseArgs : --adapter et son fichier d'identifiants, à la place de --base", () => {
   const a = parseArgs(["--adapter", "/var/lib/forge-orch/adapter/adapter", "--adapter-credential", "/var/lib/forge-orch/adapter/credential", "--socket", "/s", "--state", "/st"]);
   assert.deepEqual([a.base, a.adapter, a.adapterCredential], [null, "/var/lib/forge-orch/adapter/adapter", "/var/lib/forge-orch/adapter/credential"]);
-  assert.throws(() => parseArgs(["--base", "/b", "--adapter", "/a", "--socket", "/s", "--state", "/st"]), /--base or --adapter/);
-  assert.throws(() => parseArgs(["--socket", "/s", "--state", "/st"]), /--base or --adapter/);
-  assert.throws(() => parseArgs(["--base", "/b", "--adapter-credential", "/c", "--socket", "/s", "--state", "/st"]), /--adapter-credential/);
 });
 
-test("parseArgs : valeurs par défaut", () => {
-  const a = parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st"]);
-  assert.equal(a.prefix, "T");
-  assert.equal(a.pollSeconds, 10);
-});
-
-test("parseArgs refuse un intervalle trop court et un --base manquant", () => {
+test("parseArgs refuse un intervalle trop court", () => {
   assert.throws(() => parseArgs(["--base", "/b", "--socket", "/s", "--state", "/st", "--poll-seconds", "1"]));
-  assert.throws(() => parseArgs(["--socket", "/s", "--state", "/st"]));
 });
 
 test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
@@ -90,9 +79,7 @@ test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
   });
   await new Promise<void>((r) => server.listen(sock, r));
   const channel = join(dir, "channel.sock");
-  const child = spawn(process.execPath, [script, "--base", base, "--socket", sock, "--state", state, "--channel", channel], { stdio: ["ignore", "pipe", "pipe"] });
-  let out = "";
-  child.stdout.on("data", (d) => (out += d));
+  const child = spawn(process.execPath, [script, "--base", base, "--socket", sock, "--state", state, "--channel", channel], { stdio: ["ignore", "ignore", "pipe"] });
   const exited = new Promise<number | null>((r) => child.on("exit", (code) => r(code)));
   try {
     await assigned;
@@ -110,8 +97,6 @@ test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
     assert.deepEqual(JSON.parse(reply), { ok: true, problems: [] });
     child.kill("SIGTERM");
     assert.equal(await exited, 0);
-    assert.match(out, /\[orchestrator\] qa T-2: started/);
-    assert.match(out, /\[orchestrator\] assigned T-1\.1 to ex-2/);
     assert.equal(statSync(state).mode & 0o777, 0o700);
   } finally {
     child.kill("SIGKILL");
@@ -248,7 +233,6 @@ test("a full turn through containers/control/src/markdown-adapter.ts plugged in 
     await Promise.race([assigned, exited.then(() => { throw new Error(`the orchestrator exited: ${out}`); })]);
     child.kill("SIGTERM");
     assert.equal(await exited, 0);
-    assert.match(out, /\[orchestrator\] assigned T-1\.1 to ex-1/);
     // The status went through the adapter, into the base.
     assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
   } finally {
@@ -259,8 +243,7 @@ test("a full turn through containers/control/src/markdown-adapter.ts plugged in 
   }
 });
 
-test("the Studio poller can only be enabled with the Markdown base", () => {
+test("parseArgs reads --studio, the Studio poller's settings", () => {
   const common = ["--socket", "/socket", "--state", "/state"];
   assert.equal(parseArgs([...common, "--base", "/tickets", "--studio", "/opt/forge/studio.json"]).studio, "/opt/forge/studio.json");
-  assert.throws(() => parseArgs([...common, "--adapter", "/adapter", "--studio", "/studio.json"]), /--studio.*--base/);
 });

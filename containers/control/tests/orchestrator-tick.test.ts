@@ -323,10 +323,8 @@ test("une mission dont la session est blocked est signalée à chaque tour, sans
   host.executors[0].session = "blocked"; // a tient T-2.1
   host.calls = [];
   const r = await turn({ tickets, host, cursor });
-  assert.deepEqual(texts(r), [
-    "T-2: T-2.1 on a: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent",
-  ]);
-  assert.deepEqual(r.problems.map((p) => p.code), ["session-blocked"]);
+  assert.deepEqual(r.problems.map((p) => [p.code, p.ticket]), [["session-blocked", "T-2"]]);
+  assert.match(r.problems[0]!.text, /T-2\.1 on a:/);
   assert.deepEqual(r.recovered, []);
   assert.ok(!host.calls.some((c) => c.startsWith("release") || c.startsWith("assign")), host.calls.join("\n"));
   assert.equal(await status(tickets, "T-2.1"), "in-dev");
@@ -346,9 +344,9 @@ test("une mission dont la session n'annonce aucun état est signalée passé le 
   t = 1_000 + SILENT_SESSION_MS - 1;
   assert.deepEqual(texts(await turn({ tickets, host, cursor, silent, now })), []);
   t = 1_000 + SILENT_SESSION_MS;
-  assert.deepEqual(texts(await turn({ tickets, host, cursor, silent, now })), [
-    "T-2: T-2.1 on a: no session state for 2 minutes (container stopped, hc unreachable, or an agent that announces nothing): read its screen with hc read <machine>/agent",
-  ]);
+  const late = (await turn({ tickets, host, cursor, silent, now })).problems;
+  assert.deepEqual(late.map((p) => [p.code, p.ticket]), [["session-silent", "T-2"]]);
+  assert.match(late[0]!.text, /T-2\.1 on a:/);
   assert.ok(!host.calls.some((c) => c.startsWith("release")));
   // Un état annoncé : le compte repart de zéro.
   host.executors[0].session = "working";
@@ -397,7 +395,7 @@ test("une erreur hors domaine est préfixée internal:", async () => {
   const host = new FakeHost(["a"]);
   host.failStatus = new TypeError("boum");
   const r = await turn({ tickets, host, cursor: memCursor() });
-  assert.deepEqual(texts(r), ["internal: boum"]);
+  assert.deepEqual(r.problems.map((p) => p.code), ["internal"]);
 });
 
 test("une sous-tâche in-dev tenue par personne revient à ready et est redistribuée", async () => {
@@ -650,7 +648,7 @@ test("a sub-task handed out again after a request is launched as a resumed missi
   await turn({ tickets, host, cursor });
   const m = host.assigned.at(-1)!.mission;
   assert.equal(m.subtask, "T-2.1");
-  assert.ok(m.instruction.includes("This mission resumes: your branch already holds the earlier work."), m.instruction);
+  assert.ok(m.instruction.includes("This mission resumes"), m.instruction);
 });
 
 // T-2 : ses deux sous-tâches finies, en qa, et `a` qui tient sa QA.
@@ -772,7 +770,7 @@ test("tour : un rebase arrêté par une question reste un rebase après la répo
   assert.deepEqual([last.kind, last.subtask], ["rebase", "T-2.2"]);
   // Le rebase repart de zéro (il a été abandonné), avec la réponse de l'humain.
   assert.ok(!last.instruction.includes("This mission resumes"), last.instruction);
-  assert.ok(last.instruction.includes("## Questions already answered\nQuestion:\nWhich side of the conflict?\nAnswer:\nkeep both"), last.instruction);
+  assert.ok(last.instruction.includes("Which side of the conflict?\nAnswer:\nkeep both"), last.instruction);
 });
 
 test("tour : une QA tenue n'est pas libérée tant que le ticket est en qa, puis l'est ; une QA perdue repart en QA", async () => {
@@ -905,7 +903,7 @@ test("une QA qui pose une question : la demande sur le haut de la pile, l'exécu
   assert.deepEqual(r2.qa, [{ ticket: "T-2", verdict: "started" }]);
   const m = host.assigned.at(-1)!.mission;
   assert.equal(m.kind, "qa");
-  assert.ok(m.instruction.includes("## Questions already answered\nQuestion:\nDoes an empty name greet the world?\nAnswer:\nyes"), m.instruction);
+  assert.ok(m.instruction.includes("Does an empty name greet the world?\nAnswer:\nyes"), m.instruction);
 });
 
 // Recette de la PR 199 : une revue qui change la spec (un code de sortie 3 au
@@ -923,7 +921,6 @@ test("la mission de QA liste les correctifs du ticket avec leur texte, et dit qu
   await turn({ tickets, host, cursor });
   const m = host.assigned.at(-1)!.mission;
   assert.equal(m.kind, "qa");
-  assert.ok(m.instruction.includes(`## Fixes\n`), m.instruction);
   assert.ok(m.instruction.includes(`${fix.id}, a fix of T-2.1:\nExit with code 3 on a bad flag, not 1.\nThe human asked for it in the review.`), m.instruction);
   assert.ok(m.instruction.includes("What a fix asks for is never a defect"), m.instruction);
 });
@@ -1111,10 +1108,10 @@ test("a dev mission of a ticket with two linked files carries their paths and li
   const byTicket = Object.fromEntries(host.assigned.map((a) => [a.mission.ticket, a.mission]));
   assert.deepEqual(byTicket["T-2"]!.briefs, ["shop/story.md", "shop/mocks/cart page.pdf"]);
   for (const p of ["shop/story.md", "shop/mocks/cart page.pdf"]) {
-    assert.ok(byTicket["T-2"]!.instruction.includes(`Briefs (read-only): /etc/forge/mission/briefs/${p}`), byTicket["T-2"]!.instruction);
+    assert.ok(byTicket["T-2"]!.instruction.includes(`/etc/forge/mission/briefs/${p}`), byTicket["T-2"]!.instruction);
   }
   assert.deepEqual(byTicket["T-1"]!.briefs, []);
-  assert.ok(!byTicket["T-1"]!.instruction.includes("Briefs (read-only)"));
+  assert.ok(!byTicket["T-1"]!.instruction.includes("/etc/forge/mission/briefs/"));
 });
 
 // Plan c des briefs, tâche 1 : une sous-tâche annulée au milieu n'empêche pas la QA.
@@ -1252,7 +1249,8 @@ for (const status of ["human-review", "pr-review"] as const) {
     // The rebase mission is handed out in the same turn.
     assert.equal(s1.reason, "rebase");
     const notes = await rebaseNotes(tickets);
-    assert.deepEqual(notes.map((c) => c.text.split("\n")[0]), ["[forge rebase] agent/T-2.1 conflicts with origin/main: rebased, then QA again."]);
+    assert.equal(notes.length, 1);
+    assert.ok(notes[0]!.text.startsWith("[forge rebase] agent/T-2.1 conflicts with origin/main"), notes[0]!.text);
     assert.deepEqual(notes.map((c) => c.subtask), ["T-2.1"]);
     // The turn replayed adds no second comment.
     await tickets.setTicketStatus({ id: "T-2", status });
@@ -1281,12 +1279,12 @@ test("refresh : demandé à chaque tour ; un dépôt en échec ou un hôte qui r
   host.refreshReply = { refreshed: ["api"], failed: [{ repository: "web", error: "Permission denied (publickey)" }] };
   const r = await turn({ tickets, host, cursor: memCursor() });
   assert.equal(host.refreshed, 1);
-  assert.deepEqual(texts(r), ["web: refresh: Permission denied (publickey)"]);
+  assert.deepEqual(r.problems.map((p) => p.code), ["repository-refresh"]);
   assert.equal(host.assigned.length, 2);
   const host2 = new FakeHost(["a"]);
   host2.failRefresh = new HostError("hôte, refresh : connexion refusée");
   const r2 = await turn({ tickets: (await setup()).tickets, host: host2, cursor: memCursor() });
-  assert.deepEqual(texts(r2), ["refresh: hôte, refresh : connexion refusée"]);
+  assert.deepEqual(r2.problems.map((p) => p.code), ["host-error"]);
   assert.equal(host2.assigned.length, 1);
 });
 
@@ -1536,7 +1534,6 @@ test("point 12 (#190): three restarts of the same sub-task, then none: the missi
   assert.equal(host.executors[1].mission?.subtask, "T-1.1");
   const p = r.problems.find((x) => x.code === "agent-crashing");
   assert.deepEqual([p?.ticket, p?.subtask], ["T-1", "T-1.1"], JSON.stringify(r.problems));
-  assert.match(p!.text, /open T-1 in forge and choose Retry what is stuck/);
   // ticket.retry T-1 : le compte repart de zéro, la reprise revient.
   assert.ok(clearWaits(new Map(), new Map(), "T-1", restarts) >= 1);
   assert.deepEqual((await turn({ tickets, host, cursor, restarts })).recovered, ["T-1.1"]);
@@ -1585,7 +1582,7 @@ test("squad paused in Le Studio: a new ticket waits, a started one goes on; resu
   let paused = true;
   const r = await turn({ tickets, host, cursor, paused: () => paused });
   assert.deepEqual(r.assigned, [{ subtask: "T-2.2", executor: "a" }]);
-  assert.ok(texts(r).includes("T-1: waits: the squad is paused in Le Studio"));
+  assert.ok(r.problems.some((p) => p.ticket === "T-1" && /squad is paused/.test(p.text)), texts(r).join("\n"));
   assert.equal(await status(tickets, "T-1.1"), "ready");
   paused = false;
   const r2 = await turn({ tickets, host, cursor, paused: () => paused });

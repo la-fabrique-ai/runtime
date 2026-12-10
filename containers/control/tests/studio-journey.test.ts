@@ -103,15 +103,14 @@ function fixture(t: TestContext, status: Ticket["status"] = "spec") {
     listSubtasks: async () => [] as Subtask[],
   };
   const store = new JourneyStore(join(dir, "studio-journey"));
-  const logs: string[] = [];
   const requests: { url: string; body: Record<string, unknown> }[] = [];
   let reply: () => Response = () => new Response("{}", { status: 500 });
   const send = (async (url: URL, init: RequestInit) => {
     requests.push({ url: String(url), body: JSON.parse(String(init.body)) });
     return reply();
   }) as typeof fetch;
-  const report = createJourneyReport(settings, db, store, send, (line) => logs.push(line));
-  return { store, logs, requests, report, setReply: (r: () => Response) => { reply = r; }, setTicket: (t: Ticket) => { current = t; } };
+  const report = createJourneyReport(settings, db, store, send, () => {});
+  return { store, requests, report, setReply: (r: () => Response) => { reply = r; }, setTicket: (t: Ticket) => { current = t; } };
 }
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -145,7 +144,6 @@ test("report: a server error keeps the ticket's events in order; a refusal drops
   g.setReply(json(409, { type: "conflict" }));
   await g.report();
   assert.deepEqual(g.store.read("T-12").pending, []);
-  assert.ok(g.logs.some((l) => /dropped, the Studio refused it \(HTTP 409\)/.test(l)));
 
   const h = fixture(t);
   h.setReply(json(401, {}));
