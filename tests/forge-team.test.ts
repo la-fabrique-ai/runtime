@@ -159,7 +159,9 @@ test("control: propose-spec sends the spec on stdin and the note file's line; as
   assert.deepEqual([r.code, r.stdout], [0, "ok revision 2\n"]);
   assert.equal(received[0], JSON.stringify({ op: "propose-spec", id: "T-1", text: "# Spec\n\n25 rows.", note: "25 rows, as asked." }));
   answer = '{"ok":true,"opened":[]}';
-  await control(["ask", "T-1"], "[]");
+  const asked = await control(["ask", "T-1"], "[]");
+  // The line the Pilot reads after forge-team ask.
+  assert.deepEqual([asked.code, asked.stdout], [0, "ok (no question opened)\n"]);
   assert.equal(received[1], JSON.stringify({ op: "ask", id: "T-1", questions: [] }));
   assert.equal((await control(["propose-split", "T-1"], "[]")).code, 64);
   assert.equal(received.length, 2);

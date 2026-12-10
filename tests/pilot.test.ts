@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
 import { ensurePilot, PILOT_INSTRUCTION } from "../host/src/services/sessions/pilot.ts";
+import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -716,7 +717,7 @@ test("an implicit restart reports the historical busy message if another command
   const ctx = setup([state("none")]);
   const { withMissionLock } = await import("../host/src/container-api/mission-lock.ts");
   await withMissionLock(async () => {
-    await assert.rejects(ensurePilot(ctx), /busy/);
+    await assert.rejects(ensurePilot(ctx), (e) => e instanceof NoticeRefused && /Pilot is busy/.test((e as Error).message));
     assert.deepEqual(runs(ctx), []);
   }, { path: lock });
 });
@@ -778,9 +779,6 @@ test("from the laptop, forge pilot without a ticket goes without the agent; a ru
   const busy = fakeContext({ attachRules: [{ match: "'forge-host' 'pilot'", code: 3 }], rules: [rpcRefuses("tickets.list", "refused", "no ticket")] });
   await assert.rejects(cmdPilotLaptop(busy, [], {}), /no ticket/);
 }));
-
-// Relecture du mainteneur (#234, point 5) : une session démarrée sans ticket
-// dit comment en ouvrir un.
 
 test("the first brief only goes to a verified Pilot and an uncertain receipt is never retried", withProject(async () => {
   const opts = { brief: "product/first.md" };

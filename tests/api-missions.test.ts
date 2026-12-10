@@ -1024,7 +1024,7 @@ test("a QA may ask: nothing copied, its event says it is a QA's; on a dirty clon
   setup([{ match: "status --porcelain", stdout: " M greet.sh\n" }]);
   const dirty = await call(E1, { op: "ask", text: "Does an empty name greet the world?" }) as { ok: boolean; error?: string };
   assert.equal(dirty.ok, false);
-  assert.match(dirty.error!, /has uncommitted changes/);
+  assert.match(dirty.error!, /: discard them/);
   setup([]);
   const r = await call(E1, { op: "ask", text: "Does an empty name greet the world?" }) as unknown as { ok: boolean; id: number };
   assert.equal(r.ok, true, JSON.stringify(r));

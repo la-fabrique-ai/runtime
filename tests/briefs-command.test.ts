@@ -171,6 +171,7 @@ test("push without a folder uses the configured one and its set, and says so; wi
   const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'product'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
   assert.equal(await cmdBriefs(ctx, ["push"], { host: "forge-local" }), 0);
   assert.deepEqual(sent, ["a.md"]);
+  assert.ok(ctx.out_lines.some((l) => l.includes(dir) && l.includes("product")), ctx.out_lines.join("\n"));
 
   saveHost(host);
   await assert.rejects(cmdBriefs(hybridContext({ rules: [] }), ["pull"], { host: "forge-local" }), /forge project/);

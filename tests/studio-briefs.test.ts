@@ -204,8 +204,9 @@ test("the settle delay is counted on the Studio's clock, not on a host clock lef
 });
 
 test("the Pilot's line names the set and the file, never the Studio's text", () => {
-  // The Pilot reads the [forge] briefs prefix and opens the paths (pilot-prompt.md).
+  // The Pilot reads the [forge] briefs prefix, the count of tickets touched and the paths it opens (pilot-prompt.md).
+  // studioNotice takes no Studio text as an argument: the line cannot carry it, whatever lies between the fragments.
   assert.match(studioNotice("presences", "epic-3-partager.md", "arrived", null), /^\[forge\] briefs presences: .*\(\/workspace\/briefs\/presences\/epic-3-partager\.md\)/);
   assert.match(studioNotice("presences", "PRD.md", "changed", { number: 4, tickets: [{ ticket: "T-1", paths: ["presences/PRD.md"] }] }),
-    /\(\/workspace\/briefs\/presences\/PRD\.md\).*\(\/workspace\/briefs\/\.forge\/changes\/4\/\)$/);
+    /\(\/workspace\/briefs\/presences\/PRD\.md\); 1 tickets touched \(\/workspace\/briefs\/\.forge\/changes\/4\/\)$/);
 });

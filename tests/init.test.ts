@@ -253,7 +253,7 @@ test("on a remote host with a project, the size step is already done, with the p
   deps.projectSize = async () => "2 executors of 4GiB, the control container 2GiB";
   const ctx = fakeContext({ answers: [] });
   assert.equal(await cmdInit(ctx, { host: "forge-acme", tty: true, deps, platform: "linux" }), 0);
-  assert.ok(ctx.out_lines.some((l) => l.startsWith("Size: already done")), ctx.out_lines.join("\n"));
+  assert.ok(ctx.out_lines.some((l) => l.startsWith("Size: already done (2 executors")), ctx.out_lines.join("\n"));
 });
 
 test("a ticketless opening with an expired deadline stops before SSH from init and pilot, and before any host action", async () => {
