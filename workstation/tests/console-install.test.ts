@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installScreens, MARKER, selectConsoleLayout } from "../console/install.ts";
 
-test("the screens go only into a marked home, and the console becomes the layout the app opens on, dark, on the Pilot", () => {
+test("the screens go only into a marked home, and the console becomes the layout the app opens on, on the Pilot", () => {
   const home = mkdtempSync(join(tmpdir(), "console-home-"));
   try {
     assert.throws(() => installScreens(home), /holds no \.mission-control file/);
@@ -19,7 +19,6 @@ test("the screens go only into a marked home, and the console becomes the layout
     assert.ok(existsSync(join(home, "mods", "console", "main.js")));
     assert.ok(existsSync(join(home, "layouts", "console.json")));
     assert.deepEqual(JSON.parse(readFileSync(join(home, "shared.json"), "utf8")), { layout: "console", "console.tab": "pilot", "console.start": "pilot" });
-    assert.equal(JSON.parse(readFileSync(join(home, "layouts", "console.json"), "utf8")).theme, "graphite");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

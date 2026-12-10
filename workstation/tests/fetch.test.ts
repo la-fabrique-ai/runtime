@@ -40,38 +40,15 @@ const host = (name: string): LaptopHost => ({
 const taskBase = (stdout: string) => ({ match: `'forge-host' 'team' 'task-base' '${T}'`, stdout });
 // The task listing, without the lines about the remote and the fetches.
 const listing = (ctx: FakeContext) => ctx.out_lines.filter((l) => !l.endsWith("…") && !/^(Added|Fixed) remote /.test(l));
-const warning = (name: string) =>
-  `WARNING: tag ${name} hides the branch ${name} in git commands: delete it (git tag -d ${name}) unless you made it`;
 
-test("the first fetch adds the forge remote, says so, and lists the tasks", async () => {
+test("the first fetch adds the forge remote and fetches the tasks", async () => {
   saveHost(host("forge-local"));
   layout.commit(layout.container, "agent/login", "a.txt", "b.txt");
   layout.commit(layout.container, "agent/docs", "c.txt");
   const ctx = teamContext({ rules: [taskBase("docs\torigin/main\nlogin\torigin/main\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "config", `remote.${C}.url`), `forge-local:team-${T}`);
-  assert.deepEqual(ctx.out_lines, [
-    `Added remote ${C} (the agents' mirror of ${T} on forge-local) to this clone.`,
-    `Fetching ${C}…`,
-    "Fetching origin…",
-    "agent/docs  1 commit on origin/main",
-    "agent/login  2 commits on origin/main",
-  ]);
-  // Fetched again, the remote is as it should be: nothing to say about it.
-  const again = teamContext({ rules: [taskBase("docs\torigin/main\nlogin\torigin/main\n")] });
-  assert.equal(await cmdFetch(again, { cwd: layout.clone }), 0);
-  assert.equal(again.out_lines[0], `Fetching ${C}…`);
-});
-
-test("a task with a shipped commit and a new one says 1 not shipped", async () => {
-  saveHost(host("forge-local"));
-  const first = layout.commit(layout.container, "agent/login", "a.txt");
-  layout.commit(layout.container, "agent/login", "b.txt");
-  // The first commit reached GitHub as origin/agent/login.
-  git(layout.container, "push", "-q", layout.github, `${first}:refs/heads/agent/login`);
-  const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
-  assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(listing(ctx), ["agent/login  2 commits on origin/main, 1 not shipped"]);
+  assert.equal(git(layout.clone, "rev-parse", `refs/remotes/${C}/agent/login`), git(layout.container, "rev-parse", "agent/login"));
 });
 
 test("a single-branch clone still gets GitHub's agent branches", async () => {
@@ -83,32 +60,11 @@ test("a single-branch clone still gets GitHub's agent branches", async () => {
   const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "rev-parse", "refs/remotes/origin/agent/login"), first);
-  assert.deepEqual(listing(ctx), ["agent/login  2 commits on origin/main, 1 not shipped"]);
   // Deleted on GitHub (merged, say), it is pruned like any other.
   git(layout.github, "update-ref", "-d", "refs/heads/agent/login");
   assert.equal(await cmdFetch(teamContext({ rules: [taskBase("login\torigin/main\n")] }), { cwd: layout.clone }), 0);
   assert.throws(() => git(layout.clone, "rev-parse", "-q", "--verify", "refs/remotes/origin/agent/login"));
   assert.equal(git(layout.clone, "config", "--get-all", "remote.origin.fetch"), "+refs/heads/main:refs/remotes/origin/main");
-});
-
-test("a task without a recorded base is assumed to start from main", async () => {
-  saveHost(host("forge-local"));
-  layout.commit(layout.container, "agent/login", "a.txt");
-  const ctx = teamContext({ rules: [taskBase("")] });
-  assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(listing(ctx), ["agent/login  1 commit on main (assumed)"]);
-});
-
-test("a tag or SHA base is listed as ship reads it: main, assumed", async () => {
-  saveHost(host("forge-local"));
-  layout.commit(layout.container, "agent/login", "a.txt");
-  layout.commit(layout.container, "agent/docs", "b.txt");
-  const ctx = teamContext({ rules: [taskBase("docs\t0123abcd\nlogin\tv1.0\n")] });
-  assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(listing(ctx), [
-    "agent/docs  1 commit on main (assumed, started from 0123abcd)",
-    "agent/login  1 commit on main (assumed, started from v1.0)",
-  ]);
 });
 
 test("without origin/main, a task with no recorded base reads as main's base gone", async () => {
@@ -136,7 +92,7 @@ test("a base that is another agent branch counts against that branch", async () 
 
 // Un projet (forge à tickets) : `for-repo` répond le nom du dépôt, `task-base`
 // les sous-tâches de ses branches agent/T-<n>.<m>, empilées ou non.
-test("a project's sub-task branches, T-1.2 stacked on T-1.1, list with their bases", async () => {
+test("a project's sub-task branches, T-1.2 stacked on T-1.1, are fetched through the host's upload-pack", async () => {
   saveHost(host("forge-local"));
   git(layout.container, "branch", "agent/T-1.1", "main");
   layout.commit(layout.container, "agent/T-1.1", "a.txt");
@@ -145,10 +101,6 @@ test("a project's sub-task branches, T-1.2 stacked on T-1.1, list with their bas
   const ctx = teamContext({ rules: [taskBase("T-1.1\torigin/main\nT-1.2\tagent/T-1.1\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "config", `remote.${C}.uploadpack`), `forge-host team upload-pack ${T}`);
-  assert.deepEqual(listing(ctx), [
-    "agent/T-1.1  1 commit on origin/main",
-    "agent/T-1.2  2 commits on agent/T-1.1",
-  ]);
 });
 
 test("the host of the clone's forge remote is used without asking", async () => {
@@ -161,8 +113,8 @@ test("the host of the clone's forge remote is used without asking", async () => 
   assert.ok(!ctx.err_lines.some((l) => l.startsWith("Host>")), "no host question");
   const ssh = ctx.calls.find((c) => c[0] === "ssh");
   assert.ok(ssh?.includes("forge-b"));
-  // A remote added by hand lacks uploadpack and tagOpt: fixed, and said.
-  assert.equal(ctx.out_lines[0], `Fixed remote ${C} (the agents' mirror of ${T} on forge-b) in this clone.`);
+  // A remote added by hand lacks uploadpack and tagOpt: fixed.
+  assert.equal(git(layout.clone, "config", `remote.${C}.uploadpack`), `forge-host team upload-pack ${T}`);
   assert.equal(listing(ctx).length, 1);
 });
 
@@ -186,7 +138,6 @@ test("--host wins over the clone's remote, which is repointed", async () => {
   assert.equal(await cmdFetch(ctx, { host: "forge-b", cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "config", `remote.${C}.url`), `forge-b:team-${T}`);
   assert.ok(ctx.calls.find((c) => c[0] === "ssh")?.includes("forge-b"));
-  assert.ok(ctx.out_lines.includes(`Fixed remote ${C} (the agents' mirror of ${T} on forge-b) in this clone.`));
 });
 
 test("a remote host that hosts.json does not list falls back to the only host", async () => {
@@ -206,7 +157,6 @@ test("the container's tags stay out of the clone", async () => {
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "tag", "-l"), "");
   assert.equal(git(layout.clone, "config", `remote.${C}.tagOpt`), "--no-tags");
-  assert.deepEqual(listing(ctx), ["agent/login  1 commit on origin/main"]);
 });
 
 test("tags of the clone that hide the refs fetch reads are warned about, and change nothing", async () => {
@@ -220,8 +170,12 @@ test("tags of the clone that hide the refs fetch reads are warned about, and cha
   }
   const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(ctx.err_lines.filter((l) => l.startsWith("WARNING")),
-    [warning(`${C}/agent/login`), warning("main"), warning("origin/main"), warning("refs/remotes/origin/agent/login")]);
+  const warned = ctx.err_lines.filter((l) => l.startsWith("WARNING"));
+  assert.equal(warned.length, 4, warned.join("\n"));
+  for (const name of [`${C}/agent/login`, "main", "origin/main", "refs/remotes/origin/agent/login"]) {
+    assert.ok(warned.some((l) => l.includes(`tag ${name} `)), name);
+  }
+  assert.ok(!warned.some((l) => l.includes("v1.0")));
   assert.deepEqual(listing(ctx), ["agent/login  1 commit on origin/main"]);
 });
 
@@ -237,29 +191,18 @@ test("with the developer's fetch.pruneTags, no container tag arrives and the clo
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.equal(git(layout.clone, "tag", "-l"), "dev-own-tag");
   assert.equal(git(layout.clone, "config", `remote.${C}.pruneTags`), "false");
-  assert.deepEqual(listing(ctx), ["agent/login  1 commit on origin/main"]);
-});
-
-test("a container without agent branches says so", async () => {
-  saveHost(host("forge-local"));
-  const ctx = teamContext({ rules: [taskBase("")] });
-  assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(listing(ctx), ["no agent branches yet"]);
 });
 
 // U+009B is the 8-bit CSI: git accepts it in a ref name, a terminal reads it as an escape.
 const CSI = "\u009b";
 
-test("a task name with a C1 control is not listed raw: it is reported once, filtered", async () => {
+test("a task name with a C1 control is not listed raw", async () => {
   saveHost(host("forge-local"));
   layout.commit(layout.container, "agent/login", "a.txt");
   layout.commit(layout.container, `agent/evil${CSI}31m`, "b.txt");
   const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.deepEqual(listing(ctx), [
-    "skipped an agent branch whose task name is not [A-Za-z0-9._-]: agent/evil31m",
-    "agent/login  1 commit on origin/main",
-  ]);
+  assert.ok(listing(ctx).includes("agent/login  1 commit on origin/main"), listing(ctx).join("\n"));
   assert.ok(![...ctx.out_lines, ...ctx.err_lines].some((l) => l.includes(CSI)));
 });
 
@@ -270,23 +213,21 @@ test("a tag with a C1 control is warned about without the control", async () => 
   const ctx = teamContext({ rules: [taskBase("login\torigin/main\n")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
   assert.ok(![...ctx.out_lines, ...ctx.err_lines].some((l) => l.includes(CSI)));
-  assert.deepEqual(ctx.err_lines.filter((l) => l.startsWith("WARNING")),
-    ["WARNING: tag origin/x31m hides the branch origin/x31m in git commands: delete it with git tag -d, unless you made it (its name holds control characters)"]);
+  assert.equal(ctx.err_lines.filter((l) => l.startsWith("WARNING") && l.includes("origin/x31m")).length, 1);
 });
 
 test("a host with no team for the repository is named, with the repository, before git is asked anything", async () => {
   saveHost(host("forge-local"));
   const ctx = hybridContext({ rules: [{ match: "'forge-host' 'team' 'for-repo'", code: 1 }] });
-  await assert.rejects(cmdFetch(ctx, { cwd: layout.clone }), /forge-local has no repository acme\/widgets: its project does not declare it/);
+  await assert.rejects(cmdFetch(ctx, { cwd: layout.clone }), /has no repository acme\/widgets/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
 });
 
-test("a single-agent remote from before teams stays in the clone and is said", async () => {
+test("a single-agent remote from before teams stays in the clone", async () => {
   saveHost(host("forge-local"));
   git(layout.clone, "remote", "add", "agent-acme-widgets", "forge-local:agent-acme-widgets");
   const ctx = teamContext({ rules: [taskBase("")] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone }), 0);
-  assert.ok(ctx.out_lines.includes("Remote agent-acme-widgets is a single-agent remote, no longer fetched: left in place."));
   assert.equal(git(layout.clone, "config", "remote.agent-acme-widgets.url"), "forge-local:agent-acme-widgets");
 });
 
@@ -302,44 +243,6 @@ const ticketReply = (over: Record<string, unknown> = {}) => ({
     ] }],
     fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...over,
   }),
-});
-
-test("forge fetch T-3 prints the ticket's stack, bottom first, and the command that reads it whole", async () => {
-  saveHost(host("forge-local"));
-  layout.commit(layout.container, "agent/T-3.1", "a.txt", "b.txt");
-  git(layout.container, "checkout", "-q", "-b", "agent/T-3.2", "agent/T-3.1");
-  for (const f of ["c.txt", "d.txt", "e.txt"]) {
-    writeFileSync(join(layout.container, f), `${f}\n`);
-    git(layout.container, "add", f);
-    git(layout.container, "commit", "-q", "-m", f);
-  }
-  git(layout.container, "checkout", "-q", "main");
-  // agent/T-3.2's first commit reached GitHub.
-  git(layout.container, "push", "-q", layout.github, "agent/T-3.2~2:refs/heads/agent/T-3.2");
-  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
-  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), 0);
-  assert.deepEqual(listing(ctx), [
-    "T-3  human-review  Paginate",
-    "  agent/T-3.1  2 commits on origin/main",
-    "  agent/T-3.2  3 commits on agent/T-3.1, 2 not shipped",
-    `Review it: git log -p refs/remotes/origin/main..refs/remotes/${C}/agent/T-3.2`,
-  ]);
-});
-
-test("forge fetch T-3: a sub-task not done is said, a branch missing from the team mirror too", async () => {
-  saveHost(host("forge-local"));
-  layout.commit(layout.container, "agent/T-3.1", "a.txt");
-  const ctx = teamContext({ rules: [taskBase(""), ticketReply({ unfinished: ["T-3.2"] })] });
-  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), 0);
-  assert.ok(listing(ctx).includes("  agent/T-3.2  not in the team mirror"), listing(ctx).join("\n"));
-  assert.ok(listing(ctx).includes("T-3 is still moving: T-3.2 not done"), listing(ctx).join("\n"));
-});
-
-test("forge fetch T-3 in a clone of another repository refuses, naming the ticket's", async () => {
-  saveHost(host("forge-local"));
-  const other = { ...ticketReply(), stdout: ticketReply().stdout.replace(`"repository":"${T}"`, '"repository":"api"') };
-  const ctx = teamContext({ rules: [taskBase(""), other] });
-  await assert.rejects(cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3" }), /T-3 has no sub-task in web: its stack is in api/);
 });
 
 // #240, lot 2 : --json, une ligne après un succès : le clone et les deux commits

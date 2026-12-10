@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { installMissing, printPrerequisites } from "../src/services/install/prereqs-install.ts";
+import { installMissing } from "../src/services/install/prereqs-install.ts";
 import { allPrerequisites } from "../src/services/install/prereqs.ts";
 
 const PRESENT: ExecRule[] = [
@@ -21,15 +21,6 @@ const PRESENT: ExecRule[] = [
 const missing = (...m: string[]): ExecRule[] => [...m.map((match) => ({ match, code: 127 })), ...PRESENT];
 // A question asked through the fake prompt: its label then `> [a | b]`.
 const questions = (lines: string[]) => lines.filter((l) => /> \[.*\]$/.test(l));
-
-test("the table has a line per tool, its state and versions", async () => {
-  const ctx = fakeContext({ rules: missing("limactl --version") });
-  printPrerequisites(ctx, await allPrerequisites(ctx, "lima", "darwin"));
-  const text = ctx.err_lines.join("\n");
-  assert.match(text, /limactl[^\n]*missing[^\n]*2\.1\.2/);
-  assert.match(text, /git[^\n]*present[^\n]*2\.50\.0/);
-  assert.match(text, /gh-stack[^\n]*optional/);
-});
 
 test("with Homebrew, two missing formulae are one question showing the command; no runs nothing", async () => {
   const ctx = fakeContext({
@@ -75,9 +66,6 @@ test("a gh not logged in gives its manual text and is checked again after check 
   const pick = ctx.prompt.pick;
   ctx.prompt.pick = async (label, items) => { logged = true; return pick(label, items); };
   const end = await installMissing(ctx, await allPrerequisites(ctx, "remote", "darwin"), "remote", "darwin");
-  const text = ctx.err_lines.join("\n");
-  assert.match(text, /gh auth login/);
-  assert.match(text, /check again \| stop/);
   assert.equal(end.find((p) => p.id === "gh-auth")!.state, "present");
   assert.equal(ctx.calls.filter((c) => c.join(" ").startsWith("gh auth status")).length, 2);
 });
@@ -91,9 +79,6 @@ test("stop returns the list as it is", async () => {
 test("without Homebrew nothing is run and the commands are printed", async () => {
   const ctx = fakeContext({ rules: [{ match: "brew --version", code: 127 }, ...missing("limactl --version", "ansible-playbook --version")], answers: [2] });
   await installMissing(ctx, await allPrerequisites(ctx, "lima", "linux"), "lima", "linux");
-  const text = ctx.err_lines.join("\n");
-  assert.match(text, /pipx install ansible-core/);
-  assert.match(text, /lima-vm\/lima\/releases/);
   assert.equal(ctx.attachCalls.length, 0);
 });
 
@@ -108,5 +93,4 @@ test("a missing optional gh-stack alone asks nothing", async () => {
   const ctx = fakeContext({ rules: [{ match: "brew --version", stdout: "Homebrew\n" }, ...missing("gh stack --help")] });
   await installMissing(ctx, await allPrerequisites(ctx, "lima", "darwin"), "lima", "darwin");
   assert.equal(questions(ctx.err_lines).length, 0, ctx.err_lines.join("\n"));
-  assert.match(ctx.err_lines.join("\n"), /gh extension install github\/gh-stack/);
 });

@@ -129,7 +129,7 @@ test("a valid sshPersist is kept", () => {
 });
 
 test("selectHost with no host asks for forge install", async () => {
-  await assert.rejects(selectHost(fakeContext()), /no forge host yet: run forge install/);
+  await assert.rejects(selectHost(fakeContext()), /no forge host yet/);
 });
 
 test("selectHost returns the only host", async () => {

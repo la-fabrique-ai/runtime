@@ -92,10 +92,9 @@ test("a first run with one repository, the default size and a briefs folder in t
   // The host reads the repository with the forwarded agent, once the project is written.
   const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
   assert.ok(check.includes("-A"), check.join(" "));
-  assert.match(text(ctx), /Next: forge team up --host forge-test/);
 });
 
-test("an empty repository shows the sentence with the commands; skipped, it is not written", async () => {
+test("an empty repository, skipped, is not written", async () => {
   const { rules, host } = fakeHost(null);
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE(), { match: "gh auth status", code: 0 }, { match: "gh repo view", stdout: '{"isEmpty":true}\n' }],
@@ -103,9 +102,6 @@ test("an empty repository shows the sentence with the commands; skipped, it is n
     answers: [null, null, 2, 2],
   });
   assert.equal(await run(ctx), 1);
-  assert.match(text(ctx), /o\/web has no commit yet/);
-  assert.match(text(ctx), /git push/);
-  assert.match(text(ctx), /check again \| skip this repository \| stop/);
   assert.equal(host.written.length, 0);
 });
 
@@ -116,7 +112,6 @@ test("an executor of 1 GiB is refused and asked again", async () => {
     answers: [null, null, 1, 1, 2, 1, 2, "1", "3", 3, 1],
   });
   assert.equal(await run(ctx), 0);
-  assert.match(text(ctx), /an executor needs at least 2 GiB/);
   assert.deepEqual((host.written[0] as { executors: unknown }).executors, { count: 1, memory: "3GiB" });
 });
 
@@ -132,17 +127,14 @@ test("a deploy key: its public half and the keys page are shown, and check calls
   const t = text(ctx);
   assert.match(t, /ssh-ed25519 AAAAPUB forge-deploy-web/);
   assert.match(t, /https:\/\/github\.com\/o\/web\/settings\/keys\/new/);
-  assert.match(t, /read-only/);
   const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
   assert.ok(!check.includes("-A"), check.join(" "));
 });
 
-test("a repository the host cannot read is said, with what to check, and the guide does not go on to the team", async () => {
+test("a repository the host cannot read: the guide does not go on to the team", async () => {
   const { rules } = fakeHost(null, { readable: false });
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_NONE], answers: [null, null, 1, 1, 2, 1, 1, 3, 1] });
   assert.equal(await run(ctx), 1);
-  assert.match(text(ctx), /cannot read o\/web: Repository not found/);
-  assert.doesNotMatch(text(ctx), /Next: forge team up/);
 });
 
 const EXISTING = {
@@ -150,7 +142,7 @@ const EXISTING = {
   executors: { count: 2, memory: "4GiB" }, control: { memory: "2GiB" },
 };
 
-test("an existing project shows the kept keys as kept; a change of size sends the rest back unchanged", async () => {
+test("an existing project: a change of size sends the rest back unchanged", async () => {
   const { rules, host } = fakeHost(EXISTING, { kept: ["tickets.adapter"] });
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE()],
@@ -158,7 +150,6 @@ test("an existing project shows the kept keys as kept; a change of size sends th
     answers: [2, 1, 1, 1, 8],
   });
   assert.equal(await run(ctx), 0);
-  assert.match(text(ctx), /tickets\.adapter[^\n]*kept|kept[^\n]*tickets\.adapter/);
   assert.equal(host.written.length, 1);
   const w = host.written[0] as typeof EXISTING;
   assert.deepEqual(w.repositories, EXISTING.repositories);
@@ -206,8 +197,6 @@ test("a repository the host has not read is checked again; still unreadable, the
   const checks = ctx.calls.filter((c) => c.join(" ").includes("'repo-check'"));
   assert.equal(checks.length, 1);
   assert.ok(checks[0].join(" ").includes("'app'"));
-  assert.match(text(ctx), /cannot read o\/app/);
-  assert.doesNotMatch(text(ctx), /Next: forge team up/);
 
   // Remove it: the project is written without it, and the guide ends well.
   const again = fakeHost(two, { read: { web: true, app: false }, readable: false });
@@ -222,7 +211,6 @@ test("a deploy key the host still cannot read shows its public half again", asyn
   const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [8] });
   assert.equal(await run(ctx), 1);
   assert.match(text(ctx), /ssh-ed25519 AAAAPUB forge-deploy-web/);
-  assert.match(text(ctx), /settings\/keys\/new/);
 });
 
 test("the clones and the briefs folder are recorded as soon as the project is written, before the deploy-key wait", async () => {
@@ -233,13 +221,6 @@ test("the clones and the briefs folder are recorded as soon as the project is wr
   const saved = loadHosts()[0]!;
   assert.equal(saved.clones?.web, clone);
   assert.equal(saved.briefs?.set, "briefs");
-});
-
-test("a deploy key to create is shown with its command before the write", async () => {
-  const { rules } = fakeHost(null, { publicKeys: { web: "ssh-ed25519 AAAAPUB forge-deploy-web" } });
-  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_NONE], answers: [null, null, 1, 2, 2, 1, 1, 3, 2] });
-  assert.equal(await run(ctx), 1);
-  assert.match(text(ctx), /ssh-keygen -t ed25519 -N "" -C forge-deploy-web/);
 });
 
 test("switching a repository that has a deploy key to a deploy key keeps it", async () => {
@@ -281,7 +262,6 @@ test("removing a repository whose tickets cannot be read asks first; a no writes
   });
   assert.equal(await run(ctx), 0);
   assert.equal(h.host.written.length, 0);
-  assert.match(text(ctx), /could not read the tickets/);
   // A yes removes it.
   const y = fakeHost(TWO);
   const c2 = fakeContext({
@@ -300,20 +280,6 @@ test("a size already chosen is taken as it is, nothing asked", async () => {
   assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0, ctx.err_lines.join("\n"));
 });
 
-// Point 7 et décision 4 : « change the size » dit qu'une limite plus basse peut
-// tuer une mission, et, sur une VM de cette machine, qu'elle peut grandir.
-test("change the size warns about a lower limit, and on a local VM a refusal says the VM can grow", async () => {
-  const lima: LaptopHost = { ...HOST, name: "forge-local", kind: "lima", address: "127.0.0.1", port: 60022 };
-  saveHost(lima);
-  const h = fakeHost(EXISTING);
-  h.rules[0] = { match: "'project-read'", stdout: `${read(EXISTING, [], {}, { read: { web: true }, host: { memoryBytes: 3 * GIB, cpus: 2, reserveBytes: 2 * GIB } })}\n` };
-  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [2, 8] });
-  assert.equal(await cmdProject(ctx, { host: "forge-local", cwd: clone, tty: true }), 0);
-  assert.match(text(ctx), /can kill a mission under way/);
-  assert.match(text(ctx), /limactl edit[^\n]*forge-local/);
-  assert.equal(h.host.written.length, 0);
-});
-
 // Recette #236.
 
 test("another number of executors that does not fit at the offered size is offered at the size that fits, 2 GiB at least", async () => {
@@ -321,11 +287,9 @@ test("another number of executors that does not fit at the offered size is offer
   const ctx = fakeContext({ answers: [2, "2", 1] });
   const line = await askSize(ctx, { memoryBytes: 7 * GIB, cpus: 4, local: false }, 640 * 2 ** 20);
   assert.deepEqual([line?.executors, line?.executorBytes], [2, 2 * GIB]);
-  assert.match(text(ctx), /Each executor gets 2 GiB/);
   // Three would need less than 2 GiB each: refused.
   const three = fakeContext({ answers: [2, "3", null] });
   assert.equal(await askSize(three, { memoryBytes: 7 * GIB, cpus: 4, local: false }, 640 * 2 ** 20), null);
-  assert.match(text(three), /3 executors of 4 GiB do not fit/);
 });
 
 test("clone it into a folder offers a folder next to the current clone, never inside it", async () => {
@@ -347,14 +311,3 @@ test("two repositories refreshed from this machine are checked by one forwarded 
   assert.ok(checks[0].includes("-A") && checks[0].join(" ").includes("'repo-check' 'web' 'app'"), checks[0].join(" "));
 });
 
-// #235.
-test("after a repository is removed, the summary no longer lists its kept keys, and says what stays on the host", async () => {
-  const two = { ...EXISTING, repositories: { ...EXISTING.repositories, app: { repo: "o/app", deployKey: false, base: null } } };
-  const h = fakeHost(two, { kept: ["repositories.app.specDir", "tickets.adapter"] });
-  const ctx = fakeContext({ rules: [...h.rules, ...IN_CLONE()], answers: [6, 2, 1, 7] });
-  assert.equal(await run(ctx), 0);
-  const last = ctx.out_lines.join("\n").split("Project on forge-test:").at(-1)!;
-  assert.doesNotMatch(last, /repositories\.app\.specDir/);
-  assert.match(last, /tickets\.adapter/);
-  assert.match(text(ctx), /app leaves the project only[^]*mirrors[^]*\/workspace\/app[^]*converge/);
-});

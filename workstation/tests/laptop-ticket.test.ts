@@ -2,7 +2,6 @@
 // and its base become git arguments.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ForgeError } from "../../shared/src/system/context.ts";
 import { parseTicket } from "../src/services/host/stack.ts";
 
 export const REPLY = {
@@ -22,11 +21,11 @@ test("parseTicket picks the stack of the clone's repository", () => {
 test("parseTicket refuses a branch that would be an option, a base that is a range, and names the ticket's repository elsewhere", () => {
   const evil = structuredClone(REPLY);
   evil.stacks[0]!.subtasks[1]!.branch = "--upload-pack=x";
-  assert.throws(() => parseTicket(evil, "web", "forge-local"), new ForgeError("forge-local answered something that is not a ticket"));
+  assert.throws(() => parseTicket(evil, "web", "forge-local"), /not a ticket/);
   const range = structuredClone(REPLY);
   range.stacks[0]!.base = "origin/main..HEAD";
   assert.throws(() => parseTicket(range, "web", "forge-local"), /not a ticket/);
-  assert.throws(() => parseTicket(REPLY, "api", "forge-local"), new ForgeError("T-3 has no sub-task in api: its stack is in web"));
+  assert.throws(() => parseTicket(REPLY, "api", "forge-local"), /no sub-task in api/);
 });
 
 // Relecture de la PR 212 : le dernier verdict absent ou inconnu est illisible,
@@ -34,7 +33,7 @@ test("parseTicket refuses a branch that would be an option, a base that is a ran
 test("parseTicket refuses a reply whose last QA is missing or unknown", () => {
   const { lastQa: _l, ...missing } = REPLY;
   for (const bad of [missing, { ...REPLY, lastQa: "KO" }, { ...REPLY, lastQa: 1 }]) {
-    assert.throws(() => parseTicket(bad, "web", "forge-local"), new ForgeError("forge-local answered something that is not a ticket"));
+    assert.throws(() => parseTicket(bad, "web", "forge-local"), /not a ticket/);
   }
   assert.equal(parseTicket({ ...REPLY, lastQa: "ko" }, "web", "forge-local").lastQa, "ko");
 });

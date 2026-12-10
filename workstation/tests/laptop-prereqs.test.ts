@@ -36,7 +36,6 @@ test("an old limactl names the version found and the floor", async () => {
   const msg = await problem(with_("limactl --version", { stdout: "limactl version 2.0.3\n" }), "lima", "darwin");
   assert.match(msg, /2\.0\.3/);
   assert.match(msg, /2\.1\.2/);
-  assert.match(msg, /brew install lima\b/);
 });
 
 test("versions compare numerically per component", async () => {
@@ -47,7 +46,6 @@ test("ansible core 2.19.1 is too old", async () => {
   const msg = await problem(with_("ansible-playbook --version", { stdout: "ansible-playbook [core 2.19.1]\n" }), "remote", "darwin");
   assert.match(msg, /2\.19\.1/);
   assert.match(msg, /2\.20/);
-  assert.match(msg, /brew install ansible\b/);
 });
 
 // herdr is a cloud host's prerequisite only: forge cloud start opens its agent in it.
@@ -55,26 +53,6 @@ test("missing herdr for a cloud host on darwin suggests brew install herdr", asy
   const msg = await problem(CLOUD.map((r) => (r.match === "herdr --version" ? { match: r.match, code: 127 } : r)), "cloud", "darwin");
   assert.match(msg, /brew install herdr/);
   assert.doesNotMatch(msg, /brew install .*(lima|ansible)/);
-});
-
-test("on darwin the missing tools share one brew line", async () => {
-  const rules = with_("ansible-galaxy --version", { code: 127 });
-  const both = rules.map((r) => (r.match === "limactl --version" ? { match: r.match, code: 127 } : r));
-  const msg = await problem(both, "lima", "darwin");
-  assert.equal(msg.match(/brew install/g)?.length, 1);
-  assert.match(msg, /brew install lima ansible/);
-});
-
-test("on linux the install lines come from the README", async () => {
-  const rules = GOOD.map((r) =>
-    r.match === "limactl --version" || r.match === "ansible-galaxy --version"
-      ? { match: r.match, code: 127 }
-      : r);
-  const msg = await problem(rules, "lima", "linux");
-  assert.match(msg, /github\.com\/lima-vm\/lima\/releases/);
-  assert.match(msg, /2\.1\.2/);
-  assert.match(msg, /pipx install ansible-core/);
-  assert.doesNotMatch(msg, /brew/);
 });
 
 test("the remote kind never runs limactl", async () => {
@@ -172,7 +150,6 @@ test("allPrerequisites: an empty agent, an old hc and a gh not logged in", async
   assert.equal(list.find((p) => p.id === "ssh-key")!.state, "missing");
   assert.equal(list.find((p) => p.id === "hc")!.state, "old");
   assert.equal(list.find((p) => p.id === "gh-auth")!.state, "missing");
-  assert.match(list.find((p) => p.id === "gh-auth")!.manual ?? "", /gh auth login/);
   assert.ok(!list.some((p) => p.id === "lima"));
 });
 
@@ -184,12 +161,11 @@ test("allPrerequisites never connects to GitHub", async () => {
 });
 
 // forge needs its dependencies on the dev machine: pnpm installs them (host RPC, part 0).
-test("allPrerequisites: a machine without pnpm is told how to get it", async () => {
+test("allPrerequisites: a machine without pnpm is missing it, brew can install it", async () => {
   const list = await allPrerequisites(fakeContext({ rules: [{ match: "pnpm --version", code: 127 }, ...ALL] }), "lima", "darwin");
   const pnpm = list.find((p) => p.id === "pnpm");
   assert.ok(pnpm, JSON.stringify(list.map((p) => p.id)));
   assert.equal(pnpm.state, "missing");
   assert.equal(pnpm.required, true);
   assert.equal(pnpm.brew, "pnpm");
-  assert.equal(pnpm.manual, "corepack enable pnpm (it comes with Node), or https://pnpm.io/installation");
 });

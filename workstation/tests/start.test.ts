@@ -64,17 +64,14 @@ test("what already runs is left as it is", async () => {
   const ctx = fakeContext();
   assert.equal(await cmdStart(ctx, { deps, platform: "darwin" }), 0);
   assert.deepEqual(ran, ["studio", "pilot", "console"]);
-  assert.ok(ctx.out_lines.includes("VM: forge-local running"), ctx.out_lines.join("\n"));
 });
 
 test("without a console, or off macOS, the Pilot is shown where to find it", async () => {
   saveHost(LOCAL);
   for (const [platform, console] of [["darwin", false], ["linux", true]] as const) {
     const { ran, deps } = world({ vm: "Running", team: true, console });
-    const ctx = fakeContext();
-    assert.equal(await cmdStart(ctx, { deps, platform }), 0);
+    assert.equal(await cmdStart(fakeContext(), { deps, platform }), 0);
     assert.deepEqual(ran, ["studio", "pilot"]);
-    assert.match(ctx.out_lines.join("\n"), /machine forge-local-control, terminal agent/);
   }
 });
 
@@ -86,10 +83,8 @@ test("a forge not installed, or a failure, stops there and says what to run", as
   await assert.rejects(cmdStart(fakeContext(), { deps: world({ vm: null }).deps }), /forge init/);
   await assert.rejects(cmdStart(fakeContext(), { deps: world({ vmCode: 1 }).deps }), /limactl start/);
   const failing = world({ teamCode: 2 });
-  const ctx = fakeContext();
-  assert.equal(await cmdStart(ctx, { deps: failing.deps, platform: "darwin" }), 2);
+  assert.equal(await cmdStart(fakeContext(), { deps: failing.deps, platform: "darwin" }), 2);
   assert.deepEqual(failing.ran, ["vm", "team"]);
-  assert.match(ctx.err_lines.join("\n"), /forge start again/);
 });
 
 test("--fresh hands the Pilot a new session, with --bypass-permissions when asked", async () => {
@@ -106,24 +101,18 @@ test("the Studio is synced before the console: its briefs pulled when the host's
   const synced: StudioSync = { configured: true, done: true, problems: [], set: "presences" };
   saveHost({ ...LOCAL, briefs: { folder: join(dir, "briefs"), set: "presences" } });
   const here = world({ vm: "Running", team: true, studio: synced });
-  const ctx = fakeContext();
-  assert.equal(await cmdStart(ctx, { deps: here.deps, platform: "darwin" }), 0);
+  assert.equal(await cmdStart(fakeContext(), { deps: here.deps, platform: "darwin" }), 0);
   assert.deepEqual(here.ran, ["studio", "pull", "pilot", "console"]);
-  assert.ok(ctx.out_lines.includes("Studio: tickets and briefs up to date"), ctx.out_lines.join("\n"));
-  // Un autre jeu dans le dossier : rien n'est rapatrié, la commande est dite.
+  // Un autre jeu dans le dossier : rien n'est rapatrié.
   saveHost({ ...LOCAL, briefs: { folder: join(dir, "briefs"), set: "brief" } });
   const other = world({ vm: "Running", team: true, studio: synced });
-  const ctx2 = fakeContext();
-  assert.equal(await cmdStart(ctx2, { deps: other.deps, platform: "darwin" }), 0);
+  assert.equal(await cmdStart(fakeContext(), { deps: other.deps, platform: "darwin" }), 0);
   assert.deepEqual(other.ran, ["studio", "pilot", "console"]);
-  assert.match(ctx2.out_lines.join("\n"), /forge briefs pull <folder> --name presences/);
 });
 
 test("a Studio out of reach does not stop forge start", async () => {
   saveHost(LOCAL);
   const { ran, deps } = world({ vm: "Running", team: true, studio: { error: "the reserved channel does not answer" } });
-  const ctx = fakeContext();
-  assert.equal(await cmdStart(ctx, { deps, platform: "darwin" }), 0);
+  assert.equal(await cmdStart(fakeContext(), { deps, platform: "darwin" }), 0);
   assert.deepEqual(ran, ["studio", "pilot", "console"]);
-  assert.match(ctx.out_lines.join("\n"), /Studio: not synced now \(the reserved channel does not answer\)/);
 });

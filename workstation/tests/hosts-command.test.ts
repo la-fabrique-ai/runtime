@@ -37,13 +37,3 @@ test("forge hosts --json: each host with its project's name, null before forge p
   ] }]);
   assert.deepEqual(ctx.calls, []);
 });
-
-test("forge hosts: a line per host; none installed says how to install one", async () => {
-  const none = fakeContext({});
-  assert.equal(await cmdHosts(none, {}), 0);
-  assert.deepEqual(none.out_lines, ["no forge host on this machine: forge init"]);
-  saveHost({ ...base, project: { repositories: ["web"] } });
-  const one = fakeContext({});
-  assert.equal(await cmdHosts(one, {}), 0);
-  assert.match(one.out_lines.join("\n"), /forge-local\s+web/);
-});

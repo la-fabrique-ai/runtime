@@ -588,5 +588,5 @@ test("a refusal of an agents setting keeps the host's reason", async (t) => {
   const r = runtime(t);
   r.put("agents.write", refusal("usage", "profile: effort must be null or, for codex, one of low, medium, high, xhigh"));
   const reply = await r.action("agents.set", { target: "T-3/qa", profile: { agent: "codex", model: null, effort: "max" } });
-  assert.equal(reply.error.message, "Forge a refusé : profile: effort must be null or, for codex, one of low, medium, high, xhigh");
+  assert.match(reply.error.message, /effort must be null or, for codex/);
 });

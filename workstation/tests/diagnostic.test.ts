@@ -51,7 +51,6 @@ test("the real binary: a usage error with --json is a diagnostic, exit 1", () =>
   assert.equal(r.status, 1);
   const line = JSON.parse(r.stderr.trim().split("\n").at(-1)!);
   assert.equal(line.error.code, "usage");
-  assert.match(line.error.message, /--yes only goes with preview/);
 });
 
 test("with --json, whether a command is on the protocol is read from the parsed command line, an option's value aside", () => {

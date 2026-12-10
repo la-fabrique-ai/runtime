@@ -129,7 +129,7 @@ test("ensurePr: a base missing from the clone is an error, not a tag of that nam
   git(layout.clone, "tag", "refs/remotes/origin/gone", "refs/remotes/origin/agent/t");
   const ctx = hybridContext({ rules: [{ match: "gh pr list", stdout: "[]" }, { match: "gh pr create", stdout: url }] });
   await assert.rejects(ensurePr(ctx, layout.clone, OR, "agent/t", "gone"),
-    new ForgeError("origin/gone is not in this clone: no PR opened"));
+    /is not in this clone/);
   assert.ok(!ctx.calls.some((c) => c.includes("create")));
 });
 

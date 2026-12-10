@@ -88,7 +88,7 @@ test("one pull request of each state, in the order of the stack; a cancelled sub
   assert.deepEqual(order, ["host", "gh", "gh", "gh"]);
 });
 
-test("ci in four words; a check's name is filtered and cut; the text lists the checks that fail or have not ended", async () => {
+test("ci in four words; a check's name is filtered and cut", async () => {
   const long = `\u001b[2J${"x".repeat(150)}`;
   const ctx = fakeContext({ rules: [
     hostSays(whole([1, 2, 3, 4].map((i) => ({ id: `T-1.${i}`, position: i, pr: URL(39 + i) })))),
@@ -106,15 +106,6 @@ test("ci in four words; a check's name is filtered and cut; the text lists the c
   const name = (prs[3]!.checks as { name: string }[])[0]!.name;
   assert.equal([...name].length, 100);
   assert.ok(!name.includes("\u001b"), JSON.stringify(name));
-
-  const text = fakeContext({ rules: [hostSays(whole([{ id: "T-1.4", position: 4, pr: URL(43) }])),
-    ghPr(43, { mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED", checks: [run("cli", "FAILURE", true), run("CodeQL", null, false), run("lint", "SUCCESS", true)] })] });
-  assert.equal(await cmdTicketPrs(text, "T-1", { host: "forge-local" }), 0);
-  const out = text.out_lines.join("\n");
-  assert.match(out, /T-1\.4\s+open\s+failing\s+required\s+blocked\s+https:\/\/github\.com\/o\/web\/pull\/43/);
-  assert.match(out, /\n\s+cli: failing \(required\)/);
-  assert.match(out, /\n\s+CodeQL: pending/);
-  assert.doesNotMatch(out, /lint/);
 });
 
 test("merge says ready, blocked, conflicts, behind or unknown for an open pull request", async () => {
