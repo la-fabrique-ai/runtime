@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createJourneyReport, emptyState, journeyEvents, JourneyStore } from "../src/studio/journey.ts";
-import type { Request, Ticket } from "../../../shared/src/ticket/model.ts";
+import { createJourneyReport, emptyState, journeyEvents, JourneyStore, prNumber } from "../src/studio/journey.ts";
+import type { Request, Subtask, Ticket } from "../../../shared/src/ticket/model.ts";
 
 const TOKEN = "jiroo_pat_test";
 const ticket = (over: Partial<Ticket> = {}): Ticket => ({
@@ -14,6 +14,10 @@ const ticket = (over: Partial<Ticket> = {}): Ticket => ({
 const request = (over: Partial<Request> = {}): Request => ({
   id: "1", ticket: "T-12", subtask: "T-12.1", text: "Émilie avant Eva ?", recommended: null, answer: null,
   at: "2026-12-08T16:20:00.000Z", context: null, revision: 0, answeredAt: null, answeredBy: null, ...over,
+});
+const subtask = (over: Partial<Subtask> = {}): Subtask => ({
+  id: "T-12.1", ticket: "T-12", repository: "demo", position: 1, rank: 1, status: "done", kind: "implementation",
+  fixes: null, reason: null, branch: "agent/T-12.1", pr: null, title: "Le tri", text: "", ...over,
 });
 const kinds = (state: ReturnType<typeof emptyState>) => state.pending.map((b) => `${b.type}:${"step" in b ? b.step : b.externalId}`);
 
@@ -43,6 +47,32 @@ test("events: back from qa or review to dev is a way back; a question, then its 
   assert.equal(journeyEvents(ticket({ status: "dev" }), [request({ answer: "Oui" })], answered, TOKEN).pending.length, answered.pending.length);
 });
 
+test("events: each sub-task's pull request is declared once, by its address, when the ticket knows it", () => {
+  let state = journeyEvents(ticket({ status: "dev" }), [], emptyState(), TOKEN, [subtask()]);
+  assert.deepEqual(kinds(state), ["step:depile", "step:code"]);
+  const url = "https://github.com/la-fabrique-ai/demo/pull/31";
+  const review = ticket({ status: "pr-review", updatedAt: "2026-12-08T18:00:00.000Z" });
+  state = journeyEvents(review, [], state, TOKEN, [subtask({ pr: url }), subtask({ id: "T-12.2", pr: "https://example.test/not-a-pr" })]);
+  assert.deepEqual(state.pending.at(-1), {
+    externalId: "runtime/T-12/pr-T-12.1", at: "2026-12-08T18:00:00.000Z", actor: { agent: "pilote" }, type: "pr", number: 31, url,
+  });
+  assert.equal(state.pending.filter((b) => b.type === "pr").length, 1);
+  assert.equal(journeyEvents(review, [], state, TOKEN, [subtask({ pr: url })]).pending.length, state.pending.length);
+  // A ticket already done when first seen declares none.
+  assert.deepEqual(journeyEvents(ticket({ status: "done" }), [], emptyState(), TOKEN, [subtask({ pr: url })]).pending, []);
+  // A ticket known done before the pull requests (an older state) keeps them unsent.
+  const older = { ...emptyState(), status: "done" as const, picked: true };
+  const kept = journeyEvents(ticket({ status: "done" }), [], older, TOKEN, [subtask({ pr: url })]);
+  assert.deepEqual([kept.pending, kept.prs], [[], ["T-12.1"]]);
+});
+
+test("prNumber: a GitHub pull request or a GitLab merge request", () => {
+  assert.equal(prNumber("https://github.com/o/r/pull/31"), 31);
+  assert.equal(prNumber("https://gitlab.example/o/r/-/merge_requests/7#note"), 7);
+  assert.equal(prNumber("https://github.com/o/r/pull/0"), null);
+  assert.equal(prNumber("https://github.com/o/r/issues/31"), null);
+});
+
 test("events: a lost state never reuses an id for another step", () => {
   const before = journeyEvents(ticket({ status: "spec" }), [], emptyState(), TOKEN);
   const after = journeyEvents(ticket({ status: "qa", updatedAt: "2026-12-08T18:00:00.000Z" }), [], emptyState(), TOKEN);
@@ -70,6 +100,7 @@ function fixture(t: TestContext, status: Ticket["status"] = "spec") {
     studioTargets: () => [{ ticket: "T-12", source: { origin: settings.origin, id: "0f8e2c1a-1b2c-4d3e-8f90-123456789abc", backlog: "PLAN", key: "PLAN-7" } }],
     getTicket: async () => current,
     listRequests: async () => [] as Request[],
+    listSubtasks: async () => [] as Subtask[],
   };
   const store = new JourneyStore(join(dir, "studio-journey"));
   const logs: string[] = [];

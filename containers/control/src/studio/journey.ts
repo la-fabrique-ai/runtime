@@ -8,12 +8,13 @@
 // stable : renvoyé après une panne ou un redémarrage, le Studio rend `replayed: true`. Les
 // évènements d'un ticket partent dans l'ordre ; une panne ne retient jamais une mission.
 // La livraison (`livre`) n'est pas déclarée : le Studio la note quand l'humain passe la
-// tâche en Terminé.
+// tâche en Terminé. La pull request de chaque sous-tâche se déclare dès que le ticket la
+// connaît, par son adresse seule : le runtime n'en sait pas la taille.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MarkdownBase } from "../tickets/markdown-base.ts";
-import type { Request, Ticket, TicketStatus } from "../../../../shared/src/ticket/model.ts";
+import type { Request, Subtask, Ticket, TicketStatus } from "../../../../shared/src/ticket/model.ts";
 import type { StudioSettings, StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
 import type { ImportResult } from "./bridge.ts";
 import { studioText } from "./outbox.ts";
@@ -26,6 +27,7 @@ export type JourneyBody = { externalId: string; at: string; actor?: Actor } & (
   | { type: "back"; from: JourneyStep; to: JourneyStep }
   | { type: "question"; text: string }
   | { type: "answer"; questionId: string }
+  | { type: "pr"; number: number; url: string }
 );
 
 // L'étape du Studio de chaque statut du runtime, et qui la tient. `pr-review` (les PR en
@@ -40,18 +42,30 @@ const STEPS: Partial<Record<TicketStatus, { step: JourneyStep; actor: Actor }>> 
 const TEXT_MAX = 4000;
 
 // Ce que le ticket a déjà déclenché : le dernier statut vu, les demandes et réponses déjà
-// tirées, et ce qui attend l'envoi. L'`externalId` d'une étape nomme sa transition (le statut
+// tirées, les sous-tâches dont la pull request est déclarée, et ce qui attend l'envoi. L'`externalId` d'une étape nomme sa transition (le statut
 // et l'instant du ticket), jamais un compteur : un état perdu ne réutilise aucun identifiant
 // pour un autre évènement.
-export type JourneyState = { status: TicketStatus | null; picked: boolean; questions: string[]; answers: string[]; pending: JourneyBody[] };
-export const emptyState = (): JourneyState => ({ status: null, picked: false, questions: [], answers: [], pending: [] });
+export type JourneyState = {
+  status: TicketStatus | null; picked: boolean; questions: string[]; answers: string[]; prs: string[]; pending: JourneyBody[];
+};
+export const emptyState = (): JourneyState => ({ status: null, picked: false, questions: [], answers: [], prs: [], pending: [] });
+
+// Le numéro d'une pull request GitHub (`/pull/12`) ou d'une merge request GitLab
+// (`/merge_requests/12`), d'après son adresse ; null pour une autre adresse.
+export function prNumber(url: string): number | null {
+  const match = /\/(?:pull|merge_requests)\/([1-9][0-9]{0,8})(?:[/?#]|$)/.exec(url);
+  return match ? Number(match[1]) : null;
+}
 
 // Les évènements nouveaux d'un ticket, d'après son statut et ses demandes. Pur : l'état
 // rendu remplace le précédent. Un ticket vu pour la première fois hors de `todo` est dépilé
 // à son premier changement connu ; un retour de `qa` ou de la relecture vers `dev` est un
 // retour en arrière.
-export function journeyEvents(ticket: Ticket, requests: Request[], state: JourneyState, token: string): JourneyState {
-  const next: JourneyState = { ...state, questions: [...state.questions], answers: [...state.answers], pending: [...state.pending] };
+export function journeyEvents(ticket: Ticket, requests: Request[], state: JourneyState, token: string, subtasks: Subtask[] = []): JourneyState {
+  const next: JourneyState = {
+    ...state, questions: [...state.questions], answers: [...state.answers], prs: [...state.prs], pending: [...state.pending],
+  };
+  const shipped = subtasks.filter((s) => s.pr && prNumber(s.pr) !== null);
   const id = (name: string) => `runtime/${ticket.id}/${name}`;
   const at = new Date(Date.parse(ticket.updatedAt) || Date.now()).toISOString();
   const moment = Date.parse(at);
@@ -62,6 +76,7 @@ export function journeyEvents(ticket: Ticket, requests: Request[], state: Journe
     next.status = ticket.status;
     next.questions = requests.map((q) => q.id);
     next.answers = requests.filter((q) => q.answer !== null).map((q) => q.id);
+    next.prs = shipped.map((s) => s.id);
     return next;
   }
   if (ticket.status !== state.status) {
@@ -99,6 +114,20 @@ export function journeyEvents(ticket: Ticket, requests: Request[], state: Journe
       } });
     }
   }
+  // Une pull request se déclare une fois par sous-tâche, au moment où le ticket la connaît.
+  // Un ticket déjà fini (un état d'avant les pull requests) les retient sans les déclarer.
+  const closed = (status: TicketStatus | null) => status === "done" || status === "cancelled";
+  for (const s of shipped) {
+    if (state.prs.includes(s.id)) continue;
+    if (closed(state.status) && closed(ticket.status)) {
+      next.prs.push(s.id);
+      continue;
+    }
+    facts.push({ at, push: () => {
+      next.prs.push(s.id);
+      next.pending.push({ externalId: id(`pr-${s.id}`), at, actor: { agent: "pilote" }, type: "pr", number: prNumber(s.pr!)!, url: s.pr! });
+    } });
+  }
   // Une demande avant sa réponse, puis le statut, à la même milliseconde (comme la publication).
   for (const fact of facts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) fact.push();
   return next;
@@ -120,6 +149,8 @@ export class JourneyStore {
     try {
       const v = object(JSON.parse(readFileSync(join(this.dir, `${ticket}.json`), "utf8")));
       if (!Array.isArray(v.pending) || !Array.isArray(v.questions) || !Array.isArray(v.answers)) throw new Error();
+      // Un état d'avant les pull requests n'en a déclaré aucune.
+      if (v.prs !== undefined && !Array.isArray(v.prs)) throw new Error();
       return { ...emptyState(), ...v } as JourneyState;
     } catch {
       return emptyState();
@@ -145,7 +176,7 @@ const PER_PASS = 40;
 const PERMANENT = [400, 403, 404, 409, 413, 422];
 
 export function createJourneyReport(
-  settings: StudioSettings, db: Pick<MarkdownBase, "studioTargets" | "getTicket" | "listRequests">, store: JourneyStore, send = fetch,
+  settings: StudioSettings, db: Pick<MarkdownBase, "studioTargets" | "getTicket" | "listRequests" | "listSubtasks">, store: JourneyStore, send = fetch,
   log: (line: string) => void = (line) => console.log(`[orchestrator] studio journey: ${line}`),
 ): (signal?: AbortSignal) => Promise<ImportResult> {
   let blockedUntil = 0, authFailures = 0;
@@ -173,7 +204,8 @@ export function createJourneyReport(
       // Les faits se tirent à chaque passe, même quand l'envoi attend : rien ne se perd.
       let state: JourneyState;
       try {
-        state = journeyEvents(await db.getTicket({ id: ticket }), await db.listRequests({ ticket }), store.read(ticket), token);
+        state = journeyEvents(await db.getTicket({ id: ticket }), await db.listRequests({ ticket }), store.read(ticket), token,
+          await db.listSubtasks({ ticket }));
       } catch (e) {
         log(`${ticket}: cannot read the ticket: ${e instanceof Error ? e.message : String(e)}`);
         continue;
