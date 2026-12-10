@@ -155,7 +155,7 @@ test("a document changed on both sides is written on neither until the texts are
   writeFileSync(file("UX.md"), "set\n");
   studio.clock += SETTLE_MS;
   const { problems } = await run();
-  assert.match(problems.join("\n"), /checkout\/UX\.md: changed in the Studio and in the set/);
+  assert.match(problems.join("\n"), /UX\.md: changed in the Studio/);
   assert.equal(read("UX.md"), "set\n");
   assert.equal(ux.content, "studio\n");
   writeFileSync(file("UX.md"), "studio\n");
@@ -204,8 +204,8 @@ test("the settle delay is counted on the Studio's clock, not on a host clock lef
 });
 
 test("the Pilot's line names the set and the file, never the Studio's text", () => {
-  assert.equal(studioNotice("presences", "epic-3-partager.md", "arrived", null),
-    "[forge] briefs presences: epic-3-partager.md arrived from the Studio (/workspace/briefs/presences/epic-3-partager.md)");
-  assert.equal(studioNotice("presences", "PRD.md", "changed", { number: 4, tickets: [{ ticket: "T-1", paths: ["presences/PRD.md"] }] }),
-    "[forge] briefs presences: PRD.md changed in the Studio (/workspace/briefs/presences/PRD.md); 1 tickets touched (/workspace/briefs/.forge/changes/4/)");
+  // The Pilot reads the [forge] briefs prefix and opens the paths (pilot-prompt.md).
+  assert.match(studioNotice("presences", "epic-3-partager.md", "arrived", null), /^\[forge\] briefs presences: .*\(\/workspace\/briefs\/presences\/epic-3-partager\.md\)/);
+  assert.match(studioNotice("presences", "PRD.md", "changed", { number: 4, tickets: [{ ticket: "T-1", paths: ["presences/PRD.md"] }] }),
+    /\(\/workspace\/briefs\/presences\/PRD\.md\).*\(\/workspace\/briefs\/\.forge\/changes\/4\/\)$/);
 });

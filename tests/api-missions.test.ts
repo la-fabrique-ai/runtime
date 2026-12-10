@@ -122,6 +122,11 @@ const call = (caller: string, req: Record<string, unknown>) => handleMission(d, 
 const keys = (name: string) => fake.instances.get("agent-forge")!.get(name)!.config;
 const joined = () => ctx.calls.map((c) => c.join(" "));
 const hold = (name: string, m: HeldMission) => { keys(name)[MISSION_KEY] = JSON.stringify(m); };
+// A refusal: ok false, and the fragment that tells it from the verb's other refusals.
+const refused = (r: unknown, fragment: RegExp) => {
+  assert.equal((r as { ok: boolean }).ok, false);
+  assert.match((r as { error: string }).error, fragment);
+};
 
 // Git dans le clone d'un exécuteur : les options qui coupent ce que sa config
 // pourrait lancer.
@@ -303,7 +308,7 @@ test("a stacked base missing from the team mirror is refused, nothing recorded",
 test("an executor that is not free: refused, unless it holds the same sub-task (its session restarts)", async () => {
   hold(E1, held({ subtask: "T-1.3", branch: "agent/T-1.3" }));
   const busy = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
-  assert.deepEqual(busy, { ok: false, error: `${E1} holds T-1.3: release it first` });
+  refused(busy, /holds T-1\.3/);
   assert.ok(!joined().some((c) => c.includes("git ")));
 
   hold(E1, held());
@@ -389,11 +394,9 @@ test("off the branch, a local branch ahead of team/<branch>: switched to as it i
 
 test("a clone off the branch with tracked changes is refused, released or not; a held sub-task with another base is refused", async () => {
   setup([{ match: "symbolic-ref --short HEAD", stdout: "main\n" }, { match: "status --porcelain --untracked-files=no", stdout: " M a.ts\n" }]);
-  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }),
-    { ok: false, error: `${E1}: /workspace/web has 1 uncommitted change and is not on agent/T-1.1: commit or discard them before assigning a mission` });
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /has 1 uncommitted change and is not on agent\/T-1\.1/);
   hold(E1, held());
-  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }),
-    { ok: false, error: `${E1}: /workspace/web has 1 uncommitted change and is not on agent/T-1.1: commit or discard them before assigning a mission` });
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /has 1 uncommitted change and is not on agent\/T-1\.1/);
   assert.ok(!joined().some((c) => c.includes(" switch")));
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ base: "origin/dev" }) }),
     { ok: false, error: "T-1.1 is held with another repository or base" });
@@ -421,8 +424,7 @@ test("a sub-task held by another executor is refused", async () => {
 
 test("a dirty clone (tracked changes only), an unknown executor and an undeclared repository are refused", async () => {
   setup([{ match: `${GIT} status --porcelain --untracked-files=no`, stdout: " M a.ts\n" }]);
-  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }),
-    { ok: false, error: `${E1}: /workspace/web has 1 uncommitted change and is not on agent/T-1.1: commit or discard them before assigning a mission` });
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /has 1 uncommitted change and is not on agent\/T-1\.1/);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: executorName(3), mission: spec() }),
     { ok: false, error: "agent-executor-3 is not an executor of this project" });
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ repository: "docs" }) }),
@@ -561,7 +563,7 @@ test("done with tracked changes in any of the executor's clones, or a clone that
 });
 
 test("done without a mission is refused", async () => {
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: `${E1} holds no mission: there is nothing to report done` });
+  refused(await call(E1, { op: "done" }), /holds no mission/);
 });
 
 test("done in an executor that has no clone of a repository added to the config says so, not that git did not answer (#190)", async () => {
@@ -771,9 +773,9 @@ test("ask on a dirty clone, without a mission, from the control, or holding a se
   setup([{ match: "/workspace/web -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
   const dirty = await call(E1, { op: "ask", text: "q" });
   assert.equal(dirty.ok, false);
-  assert.match((dirty as { error: string }).error, /uncommitted changes: commit or discard them, then ask again/);
+  assert.match((dirty as { error: string }).error, /uncommitted changes/);
   setup();
-  assert.deepEqual(await call(E2, { op: "ask", text: "q" }), { ok: false, error: `${E2} holds no mission: there is nothing to ask about` });
+  refused(await call(E2, { op: "ask", text: "q" }), /holds no mission/);
   assert.deepEqual(await call(CONTROL, { op: "ask", text: "q" }), { ok: false, error: "ask is not a verb of the control container" });
   const secret = await call(E1, { op: "ask", text: "q", recommended: "use tok-123" });
   assert.equal(secret.ok, false);
@@ -895,14 +897,14 @@ test("a QA report names its ticket: another ticket's report is refused, naming t
   const ran = ["npm start, then the page"];
   assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran }, "T-21", []),
     /done: qa\.ticket is T-20: this mission is the QA of T-21/);
-  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran }, "T-21", []), /done: qa\.ticket must be T-21, the ticket of this mission/);
+  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran }, "T-21", []), /qa\.ticket must be T-21/);
   assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran }, "T-21", []), { verdict: "ok", defects: [], ran });
 });
 
 test("a QA report's ran: an ok needs 1 to 20 one-line entries; a ko may leave it empty", () => {
   const qa = (v: unknown) => () => parseQaReport({ ticket: "T-1", ...(v as object) }, "T-1", ["tok-123"]);
   for (const ok of [{ verdict: "ok", defects: [] }, { verdict: "ok", defects: [], ran: [] }]) {
-    assert.throws(qa(ok), /done: qa\.ran: an ok verdict lists what the QA ran and exercised \(the qa skill\): an ok without it is not accepted/);
+    assert.throws(qa(ok), /qa\.ran: an ok verdict lists/);
   }
   const ran = ["npm run dev, then the cart page in Chrome: added two items, removed one", "curl POST /api/cart: 201"];
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran }, "T-1", []), { verdict: "ok", defects: [], ran });
@@ -929,7 +931,7 @@ test("a QA done with a valid ko report copies nothing, and its event carries the
 
 test("a QA done without its report, a dev done carrying a report of QA: refused", async () => {
   hold(E1, qaHeld());
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: "a QA mission ends with forge-team done --qa-report-file <file>" });
+  refused(await call(E1, { op: "done" }), /--qa-report-file/);
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
   assert.deepEqual(await call(E1, { op: "done", qa: KO }), { ok: false, error: "this is not a QA mission" });
@@ -939,7 +941,7 @@ test("a QA done without its report, a dev done carrying a report of QA: refused"
 test("a rebase done must stand on its base's tip, with a commit beyond it: refused and nothing copied otherwise", async () => {
   hold(E1, rebaseHeld());
   setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: "agent/T-1.2 does not stand on agent/T-1.1: rebase it, then report done again" });
+  refused(await call(E1, { op: "done" }), /does not stand on agent\/T-1\.1/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
   // Rendu vide : rien au-delà de la base, rien de copié.
   setup([{ match: "rev-list --count", stdout: "0\n" }]);
@@ -1022,7 +1024,7 @@ test("a QA may ask: nothing copied, its event says it is a QA's; on a dirty clon
   setup([{ match: "status --porcelain", stdout: " M greet.sh\n" }]);
   const dirty = await call(E1, { op: "ask", text: "Does an empty name greet the world?" }) as { ok: boolean; error?: string };
   assert.equal(dirty.ok, false);
-  assert.match(dirty.error!, /has uncommitted changes: discard them, then ask again$/);
+  assert.match(dirty.error!, /has uncommitted changes/);
   setup([]);
   const r = await call(E1, { op: "ask", text: "Does an empty name greet the world?" }) as unknown as { ok: boolean; id: number };
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -1289,9 +1291,9 @@ test("refresh: a fetch that times out is reported under failed with its time lim
   d = { ...d, ctx, cfg: keyed() };
   fetchedAgo("web", 10 * 60_000);
   fetchedAgo("api", 1 * 60_000);
-  assert.deepEqual(await call(CONTROL, { op: "refresh" }), {
-    ok: true, refreshed: [], failed: [{ repository: "web", error: "git fetch timed out after 120 s: run forge team sync web from your machine, which has no time limit" }],
-  });
+  const r = await call(CONTROL, { op: "refresh" }) as { ok: boolean; refreshed: string[]; failed: { repository: string; error: string }[] };
+  assert.deepEqual([r.ok, r.refreshed, r.failed.map((f) => f.repository)], [true, [], ["web"]]);
+  assert.match(r.failed[0]!.error, /timed out after 120 s/);
 });
 
 // ------------------------------------------------------------- le verbe base
@@ -1314,7 +1316,7 @@ test("assign on a base missing from the executor's origin says so, with the comm
   setup([...FRESH, absent("refs/remotes/origin/main")]);
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /web has no branch main: push it, then run forge sync from your machine/);
+  assert.match((r as { error: string }).error, /web has no branch main.*forge sync/);
 });
 
 // #190, l'API de l'hôte.

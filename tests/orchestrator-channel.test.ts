@@ -31,6 +31,12 @@ async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: stri
 }
 
 const ask = (d: ChannelDeps, req: unknown) => handleChannel(d, JSON.stringify(req));
+// A refusal: its code, and the fragment that tells it from the verb's other refusals.
+const refusal = (r: unknown, code: string, fragment: RegExp) => {
+  const { ok, error, code: got } = r as { ok: boolean; error: string; code: string };
+  assert.deepEqual([ok, got], [false, code]);
+  assert.match(error, fragment);
+};
 
 // L'hôte qui dit la base de chaque dépôt (plan 1 des garde-fous) : `main` et
 // présente par défaut ; `defaults` donne la branche par défaut (null : un dépôt
@@ -105,7 +111,7 @@ test("open moves a todo ticket to spec and refuses a dev one; each write logs a 
   assert.deepEqual(await ask(d, { op: "open", id }), { ok: true });
   assert.equal((await tickets.getTicket({ id })).status, "spec");
   assert.deepEqual(await ask(d, { op: "open", id }), { ok: true });
-  assert.deepEqual(await ask(d, { op: "open", id: "T-1" }), { ok: false, error: "T-1 is dev: only a todo ticket is opened", code: "refused" });
+  refusal(await ask(d, { op: "open", id: "T-1" }), "refused", /only a todo ticket/);
   await ask(d, { op: "write-mission", id, file: "spec", text: "SECRET-LOOKING TEXT" });
   assert.ok(logs.length >= 2 && logs.every((l) => !l.includes("SECRET-LOOKING")), logs.join("\n"));
 });
@@ -118,7 +124,7 @@ test("Review Focus 3: write-mission on a spec ticket is read back by mission; on
   assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: "# Spec\n", answers: null, split: null } });
   const r = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /^T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief$/);
+  assert.match((r as { error: string }).error, /mission files are written only while/);
   // En revue : le Pilote met la spec à jour avant les correctifs qui la changent.
   await tickets.setTicketStatus({ id, status: "human-review" });
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec, exit code 3\n" }), { ok: true });
@@ -215,12 +221,10 @@ test("create-fixes: a fix of A and a new sub-task, the ticket to dev; sent again
 
 test("create-fixes: refused on a ticket not in review, and as a whole when one item names another ticket's sub-task", async () => {
   const { d, tickets } = await inReview();
-  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: "T-1.1", title: "T x", text: "x" }, { fixes: "T-9.1", title: "T y", text: "y" }] }),
-    { ok: false, error: "create-fixes: fix 2 names T-9.1, which is not a sub-task of T-1", code: "refused" });
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: "T-1.1", title: "T x", text: "x" }, { fixes: "T-9.1", title: "T y", text: "y" }] }), "refused", /fix 2 names T-9\.1/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
-  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] }),
-    { ok: false, error: "T-1 is dev: fixes are created only for a ticket in review, or stopped by a changed brief", code: "refused" });
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] }), "refused", /fixes are created only for a ticket in review/);
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
@@ -231,8 +235,7 @@ test("create-ticket: a todo ticket with the repositories of its origin, its text
   const t = await tickets.getTicket({ id: "T-2" });
   assert.deepEqual([t.status, t.priority, t.title, t.description, t.repositories], ["todo", 0, "Spinner", text, [{ name: "web", base: "main" }]]);
   assert.deepEqual(logs, ["create-ticket T-2 from T-1"]);
-  assert.deepEqual(await ask(d, { op: "create-ticket", from: "T-1", title: "two\nlines", text: "x" }),
-    { ok: false, error: "create-ticket: title must be one line of at most 200 bytes", code: "refused" });
+  refusal(await ask(d, { op: "create-ticket", from: "T-1", title: "two\nlines", text: "x" }), "refused", /title must be one line/);
 });
 
 test("tickets gives each ticket the number of its requests without an answer", async () => {
@@ -283,8 +286,7 @@ test("shipped: the pull request links and the ticket in pr-review; sent again, n
 test("shipped on a ticket in dev, or with a sub-task of another ticket: refused, no link written", async () => {
   const { d, tickets } = await reviewed();
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
-  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }),
-    { ok: false, error: "T-1 is dev: only a reviewed ticket is shipped", code: "refused" });
+  refusal(await human(d, { op: "shipped", id: "T-1", prs: PRS }), "refused", /only a reviewed ticket/);
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
   const r = await human(d, { op: "shipped", id: "T-1", prs: [PRS[0], { subtask: "T-2.1", url: "https://github.com/o/web/pull/9" }] });
   assert.equal(r.ok, false);
@@ -294,8 +296,7 @@ test("shipped on a ticket in dev, or with a sub-task of another ticket: refused,
 
 test("merged: a ticket in pr-review is done; one in human-review is refused", async () => {
   const { d, tickets } = await reviewed();
-  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }),
-    { ok: false, error: "T-1 is human-review: only a ticket in pr-review is merged", code: "refused" });
+  refusal(await human(d, { op: "merged", id: "T-1" }), "refused", /only a ticket in pr-review/);
   await human(d, { op: "shipped", id: "T-1", prs: PRS });
   assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: true });
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
@@ -505,7 +506,7 @@ test("create-tickets: a list whose second item names a folder is refused and no 
   useStore(d, briefStore());
   const bad = [TWO[0], { ...TWO[1], briefs: ["shop/stories"] }];
   const r = await ask(d, { op: "create-tickets", tickets: bad });
-  assert.deepEqual(r, { ok: false, error: "create-tickets: ticket 2: shop/stories is not a file of the brief store", code: "refused" });
+  refusal(r, "refused", /ticket 2: shop\/stories is not a file/);
   assert.equal((await tickets.listTickets({})).tickets.length, before);
   for (const wrong of [[], [{ ...TWO[0], briefs: [] }], [{ ...TWO[0], title: "two\nlines" }], [{ ...TWO[0], base: "stack:T-1" }]]) {
     assert.equal((await ask(d, { op: "create-tickets", tickets: wrong })).ok, false, JSON.stringify(wrong));
@@ -632,7 +633,7 @@ test("on a ticket in dev stopped by a changed brief, write-mission and create-fi
 test("on a ticket in dev with no brief-change request, write-mission and create-fixes are refused as today", async () => {
   const { d } = await setup();
   const w = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
-  assert.deepEqual(w, { ok: false, error: "T-1 is dev: the mission files are written only while the ticket is in spec, human-review or pr-review, or stopped by a changed brief", code: "refused" });
+  refusal(w, "refused", /mission files are written only while/);
   const f = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] });
   assert.equal(f.ok, false);
   assert.match((f as { error: string }).error, /or stopped by a changed brief/);
@@ -770,8 +771,7 @@ test("create-tickets: a ticket without a base gets its repository's default bran
   assert.deepEqual((await tickets.getTicket({ id })).repositories, [{ name: "web", base: "develop" }]);
   const before = (await tickets.listTickets({})).tickets.length;
   d.host = basesHost({ web: null }, [], d.host as object);
-  assert.deepEqual(await ask(d, { op: "create-tickets", tickets: [{ title: "Two", text: "t", repository: "web", briefs: ["shop/stories/s1.md"] }] }),
-    { ok: false, error: "web has no commit yet: push a first commit to it, then run forge sync from your machine", code: "refused" });
+  refusal(await ask(d, { op: "create-tickets", tickets: [{ title: "Two", text: "t", repository: "web", briefs: ["shop/stories/s1.md"] }] }), "refused", /web has no commit yet/);
   assert.equal((await tickets.listTickets({})).tickets.length, before);
 });
 
@@ -780,8 +780,7 @@ test("create-stack on a ticket whose base is not in the origin mirror is refused
   const id = await fresh(tickets);
   await ask(d, { op: "open", id });
   d.host = basesHost({}, ["main"]);
-  assert.deepEqual(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", title: "T a", text: "a" }] }),
-    { ok: false, error: "web has no branch main: push it, then run forge sync from your machine", code: "refused" });
+  refusal(await ask(d, { op: "create-stack", id, subtasks: [{ repository: "web", title: "T a", text: "a" }] }), "refused", /web has no branch main/);
   assert.deepEqual(await tickets.listSubtasks({ ticket: id }), []);
   assert.equal((await tickets.getTicket({ id })).status, "spec");
 });

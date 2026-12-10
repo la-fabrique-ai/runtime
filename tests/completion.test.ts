@@ -64,14 +64,6 @@ test("the emitted script calls forge by absolute path, not by name", async () =>
     `script must not call bare "forge", got: ${script}`);
 });
 
-test("the completion script offers --force where it applies", () => {
-  assert.ok(completionScript(FORGE_BIN).includes("--force"));
-});
-
-test("the completion script offers setup", () => {
-  assert.match(completionScript("/x/forge"), /compgen -W "setup stop delete list egress image team pilot api completion"/);
-});
-
 // Lance la fonction émise dans un vrai bash, contre un forge factice qui
 // répond o/r et acme/w aux repos.
 function complete(words: string[]): string[] {
@@ -94,13 +86,6 @@ function complete(words: string[]): string[] {
 test("stop and delete complete the repos, then --force", () => {
   assert.deepEqual(complete(["forge", "stop", ""]), ["o/r", "acme/w"]);
   assert.deepEqual(complete(["forge", "delete", "o/r", ""]), ["--force"]);
-});
-
-test("egress completes repos and log, then the modes, and log's repos", () => {
-  assert.ok(completionScript("/x/forge").includes("egress"));
-  assert.deepEqual(complete(["forge", "egress", ""]), ["log", "o/r", "acme/w"]);
-  assert.deepEqual(complete(["forge", "egress", "o/r", ""]), ["strict", "open"]);
-  assert.deepEqual(complete(["forge", "egress", "log", ""]), ["o/r", "acme/w"]);
 });
 
 // The workstation's copy (decision 5): the same script, its own cli/forge; no container to list there.

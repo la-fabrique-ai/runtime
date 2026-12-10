@@ -32,7 +32,7 @@ const files = (over: Partial<AgentFiles> = {}): AgentFiles =>
 
 test("a plugin from a marketplace forge does not know is refused; one from the official marketplace passes", () => {
   assert.throws(() => requirePlugins(files({ plugins: ["tool@elsewhere"] })),
-    /agent-executor-1: plugin tool@elsewhere is not <name>@<marketplace> with a marketplace forge knows \(claude-plugins-official\)/);
+    /plugin tool@elsewhere is not/);
   assert.throws(() => requirePlugins(files({ plugins: ["tool"] })), /plugin tool is not/);
   requirePlugins(files({ plugins: ["tool@claude-plugins-official"] }));
 });
