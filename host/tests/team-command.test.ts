@@ -91,6 +91,7 @@ test("status prints the orchestrator's problems under the table; unreachable, it
   assert.deepEqual(JSON.parse(json.out_lines[0]).problems, [line]);
   const down = project(fake, [LIVE_IDLE, { match: "forge-team problems --json", code: 2 }]).ctx;
   assert.equal(await cmdTeam(down, ["status"]), 0);
+  assert.ok(down.out_lines.at(-1)?.includes("unavailable"), down.out_lines.join("\n"));
 });
 
 test("status shows a blocked session, and warns of a mission whose agent waits on its screen", async () => {

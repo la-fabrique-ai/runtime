@@ -175,6 +175,13 @@ test("asking for the current mode changes nothing", async () => {
   assert.deepEqual(writes(ctx), []);
 });
 
+// A typo never switches: any mode but strict would go to open (egress.ts sends it to toOpen).
+test("an unknown mode is a usage error", async () => {
+  const { ctx } = setup({ mode: "strict" });
+  await assert.rejects(() => cmdEgress(ctx, "o/r", "loose"), /Usage: forge egress/);
+  assert.deepEqual(writes(ctx), []);
+});
+
 test("a half-done → strict switch (override landed, marker open, no env) is completed", async () => {
   const { fake, ctx } = setup();
   fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...STRICT_NIC };
