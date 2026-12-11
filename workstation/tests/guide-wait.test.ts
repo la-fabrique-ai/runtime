@@ -34,9 +34,15 @@ test("the wait ends when the status changes", async () => {
   assert.equal(count(ctx), 2);
 });
 
-test("approving the split hands nothing over to wait for: it launches the ticket in the same gesture", () => {
-  assert.equal(handsOver("ticket.approve", { file: "split", revision: 2 }), false);
-  assert.equal(handsOver("ticket.approve", { file: "spec", revision: 2 }), true);
+test("the loop waits only where the next step comes back to the human within minutes", () => {
+  for (const [verb, params] of [["ticket.prepare", {}], ["request.answer", { request: 2, revision: 1 }], ["ticket.spec-request", {}],
+    ["ticket.approve", { file: "spec", revision: 2 }], ["ticket.request-change", { file: "split", revision: 1 }]] as const) {
+    assert.equal(handsOver(verb, params), true, verb);
+  }
+  // Approving the split launches the ticket; an executor's request answered and a retry give the work back to the orchestrator.
+  for (const [verb, params] of [["ticket.approve", { file: "split", revision: 2 }], ["request.answer", { request: 5 }], ["ticket.retry", {}]] as const) {
+    assert.equal(handsOver(verb, params), false, verb);
+  }
 });
 
 test("the wait stops at its bound", async () => {

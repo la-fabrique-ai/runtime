@@ -12,19 +12,24 @@ export const WAIT_READS = 100;
 // What the human waits for, by the gesture sent.
 const AFTER: Record<string, (params: Record<string, unknown>) => string> = {
   "ticket.prepare": () => "the Pilot's first questions",
-  "request.answer": (a) => (typeof a.revision === "number" ? "the Pilot to read your answers" : "the orchestrator to hand the work back to an executor"),
+  "request.answer": () => "the Pilot to read your answers",
   "ticket.spec-request": () => "the Pilot to write the spec",
   "ticket.approve": () => "the Pilot to write the split",
   "ticket.request-change": (a) => `the Pilot to write a new version of the ${String(a.file)}`,
-  "ticket.retry": () => "the orchestrator to try again",
 };
 
 /**
- * Whether a gesture hands the ticket over (the loop then waits for what comes back). Approving the split is not one:
- * it launches the ticket in the same gesture, and what follows is the executors' work, hours, not a wait at a menu.
+ * Whether a gesture hands the ticket to the Pilot for a step that comes back to the human within minutes (the loop then
+ * waits for it): preparing, answering a question of the Pilot, asking for the spec, approving the spec, asking a change.
+ * Approving the split launches the ticket; an executor's request answered and a retry give the work back to the
+ * orchestrator: what follows is the executors' work, and the loop says so instead of waiting (`resumes`).
  */
 export const handsOver = (verb: string, params: Record<string, unknown>): boolean =>
-  Object.hasOwn(AFTER, verb) && !(verb === "ticket.approve" && params.file === "split");
+  Object.hasOwn(AFTER, verb) && !resumes(verb, params) && !(verb === "ticket.approve" && params.file === "split");
+
+/** A gesture after which the work resumes with the orchestrator: an executor's request answered (no revision), a retry. */
+export const resumes = (verb: string, params: Record<string, unknown>): boolean =>
+  verb === "ticket.retry" || (verb === "request.answer" && typeof params.revision !== "number");
 
 // A pause that a key ends: true when a key was pressed. Without a terminal, a plain pause.
 async function pause(ctx: Context, ms: number): Promise<boolean> {

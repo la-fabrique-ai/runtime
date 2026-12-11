@@ -11,7 +11,9 @@ import { UNKNOWN_OUTCOMES } from "../../services/host/answered.ts";
 import { readTicketWhole, type TicketWhole } from "../../services/host/reading.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
-import { handsOver, waitForChange } from "./wait.ts";
+import { handsOver, resumes, waitForChange } from "./wait.ts";
+
+const RESUMES = "The work resumes with the orchestrator: a free executor takes it up.";
 
 const p = (s: string) => printableText(s);
 
@@ -56,7 +58,9 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   if (keys.has("id")) params.id = id;
   if (keys.has("gesture")) params.gesture = randomUUID();
   // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.
-  if ((await send(ctx, host, a.verb, params, label)) !== "refused" && handsOver(a.verb, params)) await waitForChange(ctx, host, id, a.verb, params);
+  if ((await send(ctx, host, a.verb, params, label)) === "refused") return;
+  if (handsOver(a.verb, params)) await waitForChange(ctx, host, id, a.verb, params);
+  else if (resumes(a.verb, params)) ctx.out(RESUMES);
 }
 
 function nothing(ctx: Context): void {
@@ -103,7 +107,9 @@ async function answerChain(ctx: Context, host: LaptopHost, id: string, first: nu
       return (rev !== null) === pilot && !seen.has(r) ? [{ request: r, revision: rev }] : [];
     })[0];
   }
-  if (last !== null) await waitForChange(ctx, host, id, "request.answer", last);
+  if (last === null) return;
+  if (handsOver("request.answer", last)) await waitForChange(ctx, host, id, "request.answer", last);
+  else ctx.out(RESUMES);
 }
 
 // request.answer, written by hand: the request's or the question's text and its recommended answer;
