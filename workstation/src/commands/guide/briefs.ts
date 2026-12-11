@@ -9,6 +9,7 @@ import type { LaptopHost } from "../../services/host/state.ts";
 import { cmdBriefs } from "../briefs/index.ts";
 import { readSets } from "../briefs/list.ts";
 import type { Leave } from "./ticket.ts";
+import { remove as removeSet } from "../briefs/remove.ts";
 
 export async function briefsMenu(ctx: Context, host: LaptopHost): Promise<Leave> {
   for (;;) {
@@ -37,9 +38,14 @@ export async function briefsMenu(ctx: Context, host: LaptopHost): Promise<Leave>
 async function setMenu(ctx: Context, host: LaptopHost, set: string): Promise<Leave> {
   const { reply } = await readBrief(ctx, host, set);
   if (!("set" in reply)) return "back";
-  const labels = [...reply.files.map((f) => `${printable(f.path)}  ${f.bytes} bytes${f.text ? "" : "  (not text)"}`), "Back"];
+  const labels = [...reply.files.map((f) => `${printable(f.path)}  ${f.bytes} bytes${f.text ? "" : "  (not text)"}`), "Remove it from the host", "Back"];
   const n = await ctx.prompt.pick(set, labels);
   if (n === null) return "back";
+  // #329: the set removed after a yes, as forge briefs remove.
+  if (n === reply.files.length + 1) {
+    await removeSet(ctx, set, { host: host.name });
+    return "back";
+  }
   if (n > reply.files.length) return "back";
   const file = (await readBrief(ctx, host, `${set}/${reply.files[n - 1]!.path}`)).reply;
   if ("set" in file) return "back";

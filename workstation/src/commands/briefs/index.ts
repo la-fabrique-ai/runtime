@@ -14,6 +14,7 @@ import { USAGE, type BriefsOptions, setName } from "../../services/briefs/local.
 import { push } from "./push.ts";
 import { pull } from "./pull.ts";
 import { show } from "./show.ts";
+import { remove } from "./remove.ts";
 import { listCommand } from "./list.ts";
 
 export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOptions = {}): Promise<number> {
@@ -22,6 +23,10 @@ export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOption
   if (sub === "show") {
     if (folder === undefined || args.length > 2) throw new ForgeError(USAGE);
     return show(ctx, folder, opts);
+  }
+  if (sub === "remove") {
+    if (folder === undefined || args.length > 2 || opts.name !== undefined) throw new ForgeError(USAGE);
+    return remove(ctx, folder, opts);
   }
   if ((sub !== "push" && sub !== "pull") || args.length > 2) throw new ForgeError(USAGE);
   // Sans dossier : celui que forge project a retenu pour l'hôte, et son jeu.
