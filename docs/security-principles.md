@@ -1,0 +1,118 @@
+# Security principles
+
+For whoever changes Runtime, human or agent. [Its threats and what stands
+in their way](executors.md#security-model) are written for a user; this
+page is the reasoning behind them, to apply to a case nobody listed.
+
+One sentence holds most of it: **an agent is not trusted, and neither is
+anything it wrote.** An agent runs code from the internet, reads pages
+and issues written by strangers, and can be turned by any of them. Runtime
+is built so that a turned agent harms its own work and nothing else.
+
+## The principles
+
+Each has its reason and the place that holds it. When a change touches
+one of those places, it is said in the report and a human reviews it.
+
+1. **A container or a VM is the boundary; nothing inside it is.** What
+   an agent can reach, it can read, replace or delete: its launcher, its
+   settings, its instructions, its token. The host never relies on a file
+   in an executor being what it put there.
+   *Held by:* the profile and the ACLs (`host/src/services/incus/objects.ts`).
+
+2. **The caller is the channel, never what the caller says.** The host
+   knows which container speaks because each has its own socket; a name
+   or an id inside a request is data to check, not an identity.
+   *Held by:* `host/src/container-api/`.
+
+3. **Each role gets the few verbs it needs.** An executor can ask, report
+   and hand its mission back. Only the orchestrator assigns. The Pilot
+   cannot mark a ticket shipped: that goes through a channel only the
+   host reaches. A new verb is a new power: say who gets it and why.
+   *Held by:* `host/src/container-api/`, `containers/control/src/orchestrator/channel.ts`.
+
+4. **No credential goes where an agent is.** No GitHub credential, no
+   signing key, no forwarded SSH agent in a container. The host clones;
+   the human's machine signs and pushes. The Claude token is the one
+   exception, and is treated as the agent's own.
+   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`.
+
+5. **Text from an agent, or from a stranger, is data.** It is bounded,
+   made printable, and never becomes a shell line, an option, a path or a
+   prompt by itself. A program is run with a list of arguments. A name
+   that comes from a container goes behind a fixed prefix.
+   *Held by:* `shared/src/safe-text/`, `host/src/services/sessions/hc-session.ts`.
+
+6. **Nothing an agent wrote reaches another agent's prompt unseen.** A
+   developer's question becomes a ticket entry the human answers; a
+   GitHub comment is imported only from the human and from accounts with
+   write access; the Pilot's terminal receives a line with an id and a
+   count, not the text.
+   *Held by:* `shared/src/workstation-api/pilot-checks.ts`, `containers/control/src/pilot-transcript.ts`.
+
+7. **The host never runs git, nor writes as root, in a folder an agent
+   owns.** A repository an agent wrote can carry hooks and configuration;
+   a path an agent owns can be a link to somewhere else. The host reads
+   branches through bare mirrors and writes an agent's files as that
+   agent.
+   *Held by:* `host/src/services/git/mirror.ts`, `host/src/services/project/agent-files.ts`.
+   *Known gap:* `la-fabrique-ai/runtime#196`.
+
+8. **What comes from outside is read entry by entry.** An archive of
+   briefs, an answer of the protocol, a file of configuration: each field
+   checked against what is expected, the rest refused. No link, no path
+   that leaves its folder, a bound on every size.
+   *Held by:* `host/src/services/briefs/receive.ts`, `shared/src/workstation-api/`.
+
+9. **The network is closed by default towards what is private.** A
+   container reaches the internet, never the host, the LAN, another
+   container or the cloud's metadata service. Strict mode closes the
+   internet too, except an allowlist. Every new rule carries its reason
+   in a comment, and nothing ever flushes the host's rule set.
+   *Held by:* `host/src/services/incus/objects.ts`, `host/src/services/egress/`,
+   `host/ansible/roles/firewall/`.
+
+10. **The human publishes, and sees what is published.** A branch leaves
+    the host only when the human fetches it, and reaches GitHub only when
+    the human ships it, signed with their key. Nothing written in a
+    container is posted under the human's name without the human having
+    seen it.
+    *Held by:* `workstation/src/services/git/`.
+
+11. **An irreversible gesture asks, and a no does nothing.** Deleting,
+    shipping, overwriting: the command says what will go and waits for a
+    yes; without a terminal it refuses.
+
+12. **Each side stays on its side.** Ansible never configures the inside
+    of Incus, `forge` never touches the host's system, one host serves
+    one client, and nothing personal (a name, a path, an address, a key)
+    is in the repository or in the image.
+
+## The question to ask of a change
+
+> What does an agent that wants to harm gain with this, that it did not
+> have before?
+
+Then, for what the change adds:
+
+- **A new input** (a field, a file, an argument, a text): who can write
+  it? Bounded? Can it become a path, an option, a command, a prompt?
+- **A new power** (a verb, a mount, a port, a package, a permission): who
+  gets it, and what is the least that does the job?
+- **A new place where the host acts in an executor**: does it rely on
+  something the agent can replace?
+- **A new thing that leaves** (to GitHub, to a screen, to another agent):
+  did a human see it first?
+
+"Nothing" is an answer, with its reason. "I do not know" is one too, and
+is said in the report.
+
+## What is accepted, on purpose
+
+- In the open mode, an agent can send out what it can read: its code and
+  its token.
+- The forge user on the host is root-equivalent through Incus.
+- DNS can carry data out, in both modes.
+- Strict mode does not look inside TLS.
+
+The full list is in [the security model](executors.md#security-model).
