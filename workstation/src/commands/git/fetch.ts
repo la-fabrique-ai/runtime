@@ -161,14 +161,10 @@ export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string
     return showTicket(quiet, fetched.root, fetched.remote, fetched.host, fetched.team, opts.ticket, git, (line) => ctx.out(line));
   }
   // With a ticket, in its repository's working clone (decision 62); without one, here, as before.
-  if (opts.ticket !== undefined) {
-    const at = await ticketClone(ctx, opts.ticket, opts);
-    opts = { ...opts, host: at.host.name, cwd: at.root };
-  }
-  const { root, remote, team, host, bases: recorded } = await fetchAgents(ctx, opts);
+  if (opts.ticket !== undefined) return (await fetchTicket(ctx, opts.ticket, opts)).code;
+  const { root, remote, bases: recorded } = await fetchAgents(ctx, opts);
   const git = async (...args: string[]) =>
     (await mustSucceed(`git ${args[0]}`, ctx.exec(["git", ...args], { cwd: root }))).stdout;
-  if (opts.ticket !== undefined) return showTicket(ctx, root, remote, host, team, opts.ticket, git);
   const names = async (prefix: string) =>
     (await git("for-each-ref", "--format=%(refname)", prefix)).split("\n").filter(Boolean).map((r) => r.slice(prefix.length));
 
@@ -215,6 +211,15 @@ export async function cmdFetch(ctx: Context, opts: { host?: string; cwd?: string
     ctx.out(line);
   }
   return 0;
+}
+
+/** A ticket's stack fetched into its repository's working clone and shown (`forge fetch <ticket>`); what it was fetched into. */
+export async function fetchTicket(ctx: Context, ticket: string, opts: { host?: string; cwd?: string } = {}): Promise<Fetched & { code: number }> {
+  const at = await ticketClone(ctx, ticket, opts);
+  const fetched = await fetchAgents(ctx, { ...opts, host: at.host.name, cwd: at.root });
+  const git = async (...args: string[]) =>
+    (await mustSucceed(`git ${args[0]}`, ctx.exec(["git", ...args], { cwd: fetched.root }))).stdout;
+  return { ...fetched, code: await showTicket(ctx, fetched.root, fetched.remote, fetched.host, fetched.team, ticket, git) };
 }
 
 // The stack of a ticket, bottom first: each branch with its commits on the one

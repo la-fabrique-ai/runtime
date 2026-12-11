@@ -19,6 +19,7 @@ Work and deliver
   briefs                    The brief sets on the host
   pilot [<ticket>]          Open a ticket with the Pilot
   fetch [<ticket>]          Fetch the agents' branches into this clone
+  review <ticket>           Fetch a ticket's stack, then open your review command on it
   ship <ticket>             Re-sign a ticket's stack, push it, one PR per sub-task
   comments <ticket>         Hand the members' new PR comments to the Pilot
   hosts                     The forge hosts of this computer

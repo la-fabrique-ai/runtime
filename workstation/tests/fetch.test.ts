@@ -1,9 +1,10 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdFetch } from "../src/commands/git/fetch.ts";
+import { cmdReview } from "../src/commands/git/review.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import type { ExecRule, FakeContext } from "../../tests/lib/fake-context.ts";
@@ -321,4 +322,34 @@ test("forge fetch T-3 --json: one line with the clone, the base's commit and the
   assert.equal(await cmdFetch(gone, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
   assert.deepEqual(JSON.parse(gone.out_lines.at(-1)!).headSha, null);
   assert.deepEqual(JSON.parse(gone.out_lines.at(-1)!).unfinished, ["T-3.9"]);
+});
+
+// forge review (la-fabrique-ai/runtime#335, step 1): the stack fetched, then the user's own command, run in the ticket's
+// clone on the range from its base to the top of its stack, with nothing added by forge. The "tool" here is sh, which
+// writes what it received and where it ran.
+test("forge review T-3 fetches the stack, then runs the user's review command on base and top, in the clone", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.2", "agent/T-3.1");
+  writeFileSync(join(layout.container, "c.txt"), "c\n");
+  git(layout.container, "add", "c.txt");
+  git(layout.container, "commit", "-q", "-m", "c");
+  git(layout.container, "checkout", "-q", "main");
+  const seen = join(tmp, "seen.txt");
+  mkdirSync(join(tmp, ".config", "agent-forge"), { recursive: true });
+  writeFileSync(join(tmp, ".config", "agent-forge", "review.json"), JSON.stringify({
+    command: ["sh", "-c", 'printf "%s\\n" "$PWD" "$@" > "$0"', seen, "{clone}", "--range={base}...{head}"],
+  }));
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
+  assert.equal(await cmdReview(ctx, "T-3", { cwd: layout.clone }), 0);
+  const root = git(layout.clone, "rev-parse", "--show-toplevel").trim();
+  assert.deepEqual(readFileSync(seen, "utf8").trim().split("\n"),
+    [root, root, `--range=refs/remotes/origin/main...refs/remotes/${C}/agent/T-3.2`]);
+});
+
+test("forge review without a review command set fetches nothing and runs nothing", async () => {
+  saveHost(host("forge-local"));
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
+  await assert.rejects(cmdReview(ctx, "T-3", { cwd: layout.clone }), (e) => e instanceof ForgeError && /review\.json/.test(e.message));
+  assert.equal(ctx.calls.length, 0, ctx.calls.map((c) => c.join(" ")).join("\n"));
 });

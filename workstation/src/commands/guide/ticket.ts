@@ -1,14 +1,17 @@
 // Un ticket dans la boucle de forge (design de la petite CLI, §5) : le lire ; les actions que l'hôte
 // renvoie, dans son ordre ; celles qui tournent sur cette machine, selon le statut ; revenir. Le ticket
 // est relu après chaque action, et son menu montré de nouveau.
+import { existsSync } from "node:fs";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { labelOf, type HostAction } from "../../services/host/action.ts";
 import { readRevision, readTicketWhole, type TicketWhole } from "../../services/host/reading.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
+import { reviewSettingsPath } from "../../services/review/command.ts";
 import { cmdComments } from "../git/comments.ts";
 import { cmdFetch } from "../git/fetch.ts";
 import { cmdPreview } from "../git/preview.ts";
+import { cmdReview } from "../git/review.ts";
 import { cmdShip } from "../git/ship.ts";
 import { printTicket } from "../ticket/show.ts";
 import { runAction } from "./run-action.ts";
@@ -111,6 +114,8 @@ function localEntries(ctx: Context, host: LaptopHost, id: string, status: string
     return [
       { label: "Fetch its stack", run: () => cmdFetch(ctx, { ...opts, ticket: id }) },
       { label: "Preview it", run: () => cmdPreview(ctx, id, opts) },
+      // Only when the user set a review command (#335, step 1).
+      ...(existsSync(reviewSettingsPath()) ? [{ label: "Review the diff", run: () => cmdReview(ctx, id, opts) }] : []),
       ship,
     ];
   }
