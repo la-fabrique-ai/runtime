@@ -436,6 +436,15 @@ test("team peer-comments types one line in the Pilot's session only when comment
   assert.deepEqual([JSON.parse(none.out_lines.at(-1)!), typed(none)], [{ added: 0, pilot: "nothing new" }, []]);
 });
 
+// #328, raison 2 : la ligne que l'hôte tape est celle que le prompt du Pilote lui annonce, au ticket et au nombre près.
+test("the peer-comments line is the one the Pilot's prompt quotes", async () => {
+  const { peerCommentsNotice } = await import("../src/commands/team/peer-comments.ts");
+  const prompt = readFileSync(join(import.meta.dirname, "..", "..", "containers", "control", "pilot-prompt.md"), "utf8");
+  const quoted = peerCommentsNotice("<id>", 2).replace(": 2 new", ": <n> new");
+  assert.ok(prompt.includes(`\`${quoted}\``), quoted);
+  assert.ok(prompt.includes(`\`${peerCommentsNotice("<id>", 1).match(/1 new peer comment\./)![0]}\``));
+});
+
 test("a status mismatch after recording comments still acknowledges the batch", async () => {
   const ctx = project(inControl(), [...ORCH_IDS, CLIENT_RULE(2), LIVE_IDLE, IDENTITY, { match: " hc send", code: 10 }]).ctx;
   assert.equal(await cmdTeam(ctx, ["peer-comments", "T-1"], { stdin: PEER_INPUT }), 0);
