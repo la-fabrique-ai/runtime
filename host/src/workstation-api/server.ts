@@ -10,6 +10,7 @@ import type { ProjectConfig } from "../../../shared/src/config/project-config.ts
 import { failLine, okLine, PROTOCOL, REQUEST_MAX, requestSchema, RpcError } from "../../../shared/src/workstation-api/envelope.ts";
 import { isVerb, VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { HANDLERS, helloData } from "./handlers.ts";
+import { exitWhenWritten } from "../../../shared/src/system/exit.ts";
 
 // `deadline` : l'instant (Date.now()) après lequel le handler ne commence plus rien.
 export type Handler<V extends VerbName> = (ctx: Context, project: ProjectConfig, params: Params<V>, by: string | null, deadline: number) => Promise<Result<V>>;
@@ -116,9 +117,6 @@ export async function cmdRpc(ctx: Context, stdin: () => Promise<string> = readRe
   ctx.out(line);
   // Un handler en retard peut tenir la boucle d'évènements (un enfant encore
   // lancé) : la réponse écrite, le processus s'arrête.
-  if (timedOut) {
-    await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
-    process.exit(0);
-  }
+  if (timedOut) await exitWhenWritten(0);
   return 0;
 }

@@ -38,6 +38,7 @@ import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
+import { exitWhenWritten } from "../../shared/src/system/exit.ts";
 
 
 // The host's commands (forge-host, host/src/forge-host.ts): typed here, each says where it runs, and what
@@ -251,4 +252,4 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     { pid: values.pid, rssKib: values["rss-kib"] });
 }
 
-process.exit(await main());
+await exitWhenWritten(await main());

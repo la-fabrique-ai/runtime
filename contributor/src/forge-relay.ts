@@ -11,6 +11,7 @@ import { auditFor, fail, serve } from "./relay/serve.ts";
 import { RelayError } from "./relay/config.ts";
 import { MAX_REQUEST_BYTES as MAX_INPUT } from "./relay/policy.ts";
 import { relaySetup } from "./relay/setup.ts";
+import { exitWhenWritten } from "../../shared/src/system/exit.ts";
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
@@ -101,5 +102,5 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
     uid: process.getuid?.() ?? -1,
     paths: RELAY_PATHS,
   });
-  process.exit(code);
+  await exitWhenWritten(code);
 }
