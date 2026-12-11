@@ -66,9 +66,9 @@ export const PROJECT = { project: { repositories: { web: { repo: "o/web" }, api:
 const controlRules = new WeakMap<FakeIncus, ExecRule[]>();
 const CLIENT = "/opt/forge/containers/control/src/human-client.ts";
 
-export function project(fake = FakeIncus.withRuntime(), rules: ExecRule[] = []) {
+export function project(fake = FakeIncus.withRuntime(), rules: ExecRule[] = [], answers?: (number | string | boolean | null)[]) {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(PROJECT));
-  const ctx = fakeContext({ incus: fake, rules: [...rules, ...(controlRules.get(fake) ?? []), ...RULES] });
+  const ctx = fakeContext({ incus: fake, rules: [...rules, ...(controlRules.get(fake) ?? []), ...RULES], answers });
   return {
     fake, ctx,
     // Each request the reserved channel's client received on stdin, in order.

@@ -94,6 +94,9 @@ Work
                                     (the instruction is read from stdin)
   team release <executor> [--host <name>]
                                     Free an executor
+  team remove <executor> [--host <name>]
+                                    Remove an executor left after their number went down, after a yes
+                                    (never one that holds a mission; its workspace stays on the host)
   team sync <repository> [--host <name>]
                                     Refresh a repository's mirrors on the host
 

@@ -183,3 +183,16 @@ test("status --json relays the host's diagnostic as the one diagnostic line at t
   assert.deepEqual(diagnostics, [diagnostic], lines.join("\n"));
   assert.equal(lines.at(-1), diagnostic);
 });
+
+// #333, raison 4: forge team remove asks here; a no or no answer reaches nothing on the host, a yes sends the host's
+// command with --force (the host still refuses an executor with a mission).
+test("remove asks first: a no sends nothing, a yes sends the host's remove with --force", async () => {
+  for (const answer of [false, null]) {
+    const ctx = fakeContext({ answers: [answer] });
+    assert.equal(await cmdTeamLaptop(ctx, ["remove", "agent-executor-2"]), 1);
+    assert.equal(ctx.calls.length, 0);
+  }
+  const ctx = fakeContext({ answers: [true], rules: [{ match: "'forge-host' 'team' 'remove'", stdout: "Removed agent-executor-2.\n" }] });
+  assert.equal(await cmdTeamLaptop(ctx, ["remove", "agent-executor-2"]), 0);
+  assert.equal(ctx.calls[0].at(-1), "'forge-host' 'team' 'remove' 'agent-executor-2' '--force'");
+});

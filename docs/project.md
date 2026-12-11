@@ -60,7 +60,12 @@ size; the briefs folder; the keys the guide does not change, named as kept)
 and offers to add a repository, change the size, change how a repository is
 refreshed, change a clone's path, change the briefs folder or remove a
 repository. While a repository does not read, it ends on 1, and `forge init`
-comes back to it rather than going on to the team. A size changed
+comes back to it rather than going on to the team. « Change the size »
+asks which: the executors (their number and size, beside the control
+container's size as it is set) or the control container (2 GiB by default and
+at least, refused when it does not fit beside the executors). Fewer executors
+leave the others in place: `forge team up` names `forge team remove <executor>`
+for each ([commands](commands.md)). A size changed
 there reaches the running containers at the next `forge team up`, without
 recreating them; a limit lowered under what a container uses at that moment
 can kill a mission under way. On a VM of this machine, a size that does not

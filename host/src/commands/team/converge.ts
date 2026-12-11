@@ -70,7 +70,10 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   const declared = new Set(wanted.map((m) => m.name));
   for (const i of instances.values()) {
     const role = i.config["user.forge.role"];
-    if ((role === "executor" || role === "control") && !declared.has(i.name)) ctx.out(`${i.name}: not in the config, left as is`);
+    if (declared.has(i.name)) continue;
+    // Un exécuteur en trop se retire d'une commande (#333), qui refuse tant qu'il tient une mission.
+    if (role === "executor") ctx.out(`${i.name}: not in the config, left as is; forge team remove ${i.name} removes it`);
+    if (role === "control") ctx.out(`${i.name}: not in the config, left as is`);
   }
   // Un avertissement, jamais un refus : les limites ne sont pas toutes atteintes en même temps.
   const overbooked = memoryWarning(cfg, await hostReserveBytes(ctx), opts.hostMemory);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ForgeError } from "../../shared/src/system/context.ts";
-import { CONTROL, EXECUTOR_MIN, EXECUTOR_OFFERED, GIB, LAPTOP_KEEPS, VM_SYSTEM, lineFor, sizeLines } from "../src/services/install/sizing.ts";
+import { CONTROL, EXECUTOR_MIN, EXECUTOR_OFFERED, GIB, LAPTOP_KEEPS, VM_SYSTEM, checkControl, lineFor, sizeLines } from "../src/services/install/sizing.ts";
 
 const RESERVE = 640 * 2 ** 20;
 const local = (gib: number, cpus = 10) => ({ memoryBytes: gib * GIB, cpus, local: true });
@@ -72,4 +72,16 @@ test("the size lines go up: one executor, the one between, the largest", () => {
   const lines = sizeLines(remote(64), RESERVE);
   assert.equal(lines.length, 3);
   assert.deepEqual(lines.map((l) => l.executors), [...lines.map((l) => l.executors)].sort((a, b) => a - b));
+});
+
+// #333: the control container's size, beside the executors as they are; the executors are sized beside it.
+test("the control's size fits beside the executors or is refused, and the executors' room follows it", () => {
+  // 16 GiB, 640 MiB for the system: two executors of 4 GiB leave 7.4 GiB, so a control of 7 GiB fits, 8 does not.
+  assert.equal(checkControl(remote(16), RESERVE, 7 * GIB, 2, 4 * GIB), 7 * GIB);
+  assert.throws(() => checkControl(remote(16), RESERVE, 8 * GIB, 2, 4 * GIB), (e) => e instanceof ForgeError && /does not fit/.test(e.message));
+  assert.throws(() => checkControl(remote(16), RESERVE, GIB, 2, 4 * GIB), (e) => e instanceof ForgeError && /at least/.test(e.message));
+  // Executors at the profile's limit are not counted.
+  assert.equal(checkControl(remote(16), RESERVE, 12 * GIB, 2, null), 12 * GIB);
+  // A larger control leaves less room: 16 GiB with a control of 8 GiB holds one executor of 4 GiB, not two.
+  assert.deepEqual(sizeLines({ ...remote(16), controlBytes: 8 * GIB }, RESERVE).map((l) => [l.executors, l.controlBytes]), [[1, 8 * GIB]]);
 });

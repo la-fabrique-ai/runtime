@@ -117,6 +117,7 @@ export function adminAttach(ctx: Context, host: LaptopHost, address: string, arg
 export const TEAM_USAGE = `Usage: forge team up [--host <name>]
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]   (the instruction is read from stdin)
        forge team release <executor> [--host <name>]
+       forge team remove <executor> [--host <name>]   (an executor left after their number went down; asks first)
        forge team status [--json] [--host <name>]
        forge team sync <repository> [--host <name>]
        forge team summary --json   (every installed host's executors, one line of JSON: read by the Herdr App bar)`;

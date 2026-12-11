@@ -16,6 +16,7 @@ import { converge } from "./converge.ts";
 import { status } from "./status.ts";
 import { assignCommand } from "./assign.ts";
 import { releaseCommand } from "./release.ts";
+import { removeCommand } from "./remove.ts";
 import { sync } from "./sync.ts";
 import { forRepo } from "./for-repo.ts";
 import { taskBase } from "./task-base.ts";
@@ -38,7 +39,7 @@ import { mergedCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
+  "converge", "status", "sync", "assign", "release", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "repositories",
   "project-read", "project-write", "repo-check", "studio-write", "studio-sync",
 ];
@@ -51,6 +52,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if ((opts.repository !== undefined || opts.base !== undefined) && sub !== "assign") {
     throw new ForgeError(`--repository and --base only go with assign\n${TEAM_USAGE}`);
   }
+  if (opts.force && sub !== "remove") throw new ForgeError(`--force only goes with remove: forge team remove <executor> --force\n${TEAM_USAGE}`);
   // forge project : avec ou sans projet, une ligne JSON.
   if (sub === "project-read") return projectReadCommand(ctx);
   if (sub === "project-write") return projectWriteCommand(ctx, opts);
@@ -71,6 +73,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "sync": return sync(ctx, p, a);
     case "assign": return assignCommand(ctx, p, a, b, opts);
     case "release": return releaseCommand(ctx, p, a);
+    case "remove": return removeCommand(ctx, p, a, opts.force === true);
     case "for-repo": return forRepo(ctx, p, a);
     case "task-base": return taskBase(ctx, p, a);
     case "ticket": return ticketCommand(ctx, p, a);

@@ -30,7 +30,9 @@ export const HOST_RESERVE = 640 * 2 ** 20;
 // Le plafond de project.executors.count.
 const MAX_EXECUTORS = 16;
 
-export type Machine = { memoryBytes: number; cpus: number; local: boolean };
+// `controlBytes` : la taille du contrôle déjà réglée (forge project, « change the size ») ; CONTROL sans elle.
+export type Machine = { memoryBytes: number; cpus: number; local: boolean; controlBytes?: number };
+const controlOf = (m: Machine): number => m.controlBytes ?? CONTROL;
 // `vmBytes` et `vmCpus` : la VM Lima à créer, null pour un hôte distant.
 export type SizeLine = { executors: number; executorBytes: number; controlBytes: number; vmBytes: number | null; vmCpus: number | null };
 
@@ -42,14 +44,15 @@ export const gib = (bytes: number): string => {
 // Ce que les containers peuvent prendre : la mémoire de la VM la plus grande
 // que la machine donne (en local), ou de l'hôte, moins le système.
 function room(m: Machine, reserveBytes: number): number {
-  return (m.local ? m.memoryBytes - LAPTOP_KEEPS : m.memoryBytes) - reserveBytes - CONTROL;
+  return (m.local ? m.memoryBytes - LAPTOP_KEEPS : m.memoryBytes) - reserveBytes - controlOf(m);
 }
 
 function line(m: Machine, reserveBytes: number, executors: number, executorBytes: number): SizeLine {
-  if (!m.local) return { executors, executorBytes, controlBytes: CONTROL, vmBytes: null, vmCpus: null };
-  const vmBytes = Math.ceil((reserveBytes + CONTROL + executors * executorBytes) / GIB) * GIB;
+  const controlBytes = controlOf(m);
+  if (!m.local) return { executors, executorBytes, controlBytes, vmBytes: null, vmCpus: null };
+  const vmBytes = Math.ceil((reserveBytes + controlBytes + executors * executorBytes) / GIB) * GIB;
   const vmCpus = Math.max(1, Math.min(m.cpus - LAPTOP_KEEPS_CPUS, Math.max(4, executors + 2)));
-  return { executors, executorBytes, controlBytes: CONTROL, vmBytes, vmCpus };
+  return { executors, executorBytes, controlBytes, vmBytes, vmCpus };
 }
 
 // Trois lignes au plus, à la taille offerte, en ordre croissant (#235) : un
@@ -88,7 +91,20 @@ export function lineFor(m: Machine, reserveBytes: number, executorBytes: number,
     const keeps = m.local ? `, ${gib(LAPTOP_KEEPS)} left to it` : "";
     throw new ForgeError(
       `${what} do not fit: the machine has ${gib(m.memoryBytes)}${keeps}, ` +
-      `${gib(reserveBytes)} for the system and ${gib(CONTROL)} for the control container.`);
+      `${gib(reserveBytes)} for the system and ${gib(controlOf(m))} for the control container.`);
   }
   return line(m, reserveBytes, executors, executorBytes);
+}
+
+// La taille du contrôle que l'humain a tapée, avec les exécuteurs tels qu'ils sont (#333) : 2 GiB au moins, et
+// le tout tient dans la machine. Des exécuteurs sans taille réglée (la limite du profil) ne se comptent pas.
+export function checkControl(m: Machine, reserveBytes: number, controlBytes: number, executors: number, executorBytes: number | null): number {
+  if (!(controlBytes >= CONTROL)) throw new ForgeError(`the control container needs at least ${gib(CONTROL)}`);
+  if (executorBytes !== null && executors * executorBytes > room({ ...m, controlBytes }, reserveBytes)) {
+    const keeps = m.local ? `, ${gib(LAPTOP_KEEPS)} left to it` : "";
+    throw new ForgeError(
+      `a control container of ${gib(controlBytes)} does not fit beside ${executors} executor${executors > 1 ? "s" : ""} of ${gib(executorBytes)}: ` +
+      `the machine has ${gib(m.memoryBytes)}${keeps}, ${gib(reserveBytes)} for the system.`);
+  }
+  return controlBytes;
 }

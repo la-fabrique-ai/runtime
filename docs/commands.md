@@ -78,6 +78,13 @@ of a sub-task, on its own branch `agent/<sub-task>`: not a fix (which works on
 the branch of the sub-task it fixes), a rebase or a QA, which the orchestrator
 hands out.
 
+After the number of executors goes down (`forge project`, « change the
+size »), `forge team up` leaves the executors beyond it as they are, and names
+the command that removes each: `forge team remove agent-executor-2`. It asks
+first, and the host refuses an executor still in the config, the control, and
+an executor that holds a mission (release it first). Its container goes; its
+workspace stays on the host, and an executor of that name takes it up again.
+
 `forge install` also copies a **forge mod** into Herdr App's mods directory
 (`~/.config/herdr-app/mods/forge/`, replaced at each run). It is a one-line bar
 at the bottom of Herdr App (a mod runs only where it is shown): how many

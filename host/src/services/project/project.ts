@@ -108,6 +108,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team sync <repository>
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
+       forge team remove <executor> [--force]   (an executor left after executors.count went down; --force: no question)
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
@@ -122,6 +123,8 @@ export const TEAM_USAGE = `Usage: forge team converge
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
 export type TeamOptions = {
   json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
+  // forge team remove : sans question (le oui est déjà donné, par forge team remove sur la machine de l'humain).
+  force?: boolean;
   // Les octets d'une archive de briefs, lus sur stdin ou écrits sur stdout ; les tests les fixent.
   stdinBytes?: () => Promise<Buffer>; stdoutBytes?: (b: Buffer) => void;
 };

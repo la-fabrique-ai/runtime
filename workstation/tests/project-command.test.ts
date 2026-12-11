@@ -143,19 +143,34 @@ const EXISTING = {
   executors: { count: 2, memory: "4GiB" }, control: { memory: "2GiB" },
 };
 
-test("an existing project: a change of size sends the rest back unchanged", async () => {
-  const { rules, host } = fakeHost(EXISTING, { kept: ["tickets.adapter"] });
+test("an existing project: a change of size sends the rest back unchanged, the control's size kept", async () => {
+  const { rules, host } = fakeHost({ ...EXISTING, control: { memory: "3GiB" } }, { kept: ["tickets.adapter"] });
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE()],
-    // change the size, the first line, keep it, write, then nothing.
-    answers: [2, 1, 1, 1, 8],
+    // change the size, the executors, the first line, keep it, write, then nothing.
+    answers: [2, 1, 1, 1, 1, 8],
   });
   assert.equal(await run(ctx), 0);
   assert.equal(host.written.length, 1);
   const w = host.written[0] as typeof EXISTING;
   assert.deepEqual(w.repositories, EXISTING.repositories);
   assert.deepEqual(w.executors, { count: 1, memory: "4GiB" });
-  assert.deepEqual(w.control, { memory: "2GiB" });
+  assert.deepEqual(w.control, { memory: "3GiB" });
+});
+
+// #333: the control container's size is set in « change the size » too; one under 2 GiB is asked again.
+test("an existing project: change the size sets the control container's, the executors unchanged", async () => {
+  const { rules, host } = fakeHost(EXISTING);
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE()],
+    // change the size, the control container, 1 (refused), 3, write, then nothing.
+    answers: [2, 2, "1", "3", 1, 8],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.equal(host.written.length, 1);
+  const w = host.written[0] as typeof EXISTING;
+  assert.deepEqual(w.executors, EXISTING.executors);
+  assert.deepEqual(w.control, { memory: "3GiB" });
 });
 
 test("--json prints the host's line and asks nothing", async () => {
