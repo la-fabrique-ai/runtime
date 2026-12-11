@@ -224,9 +224,13 @@ a fixed French sentence (`workstation/console/engine/rpc.ts`) and never reads an
 exit code or a stderr text to guess what happened. `briefs.push` alone
 still runs the console's `forge` (`forge briefs push`).
 
-- **A refusal** (`refused`, `not-found`, `phase`, `stale`, a `pilot-*`
-  refusal, `agent-settings`): nothing was written. The screen gets `failed`,
-  or the `pilot_*` code it already knows.
+- **A refusal** (`refused`, `not-found`, `phase`, a `pilot-*` refusal,
+  `agent-settings`): nothing was written. The screen gets `failed`, or the
+  `pilot_*` code it already knows.
+- **A stale answer** (`stale`): a Pilot's question is answered with the
+  revision the screen showed (its `preparation.questions` in `ticket.read`),
+  and the host refuses one that moved on since. The screen gets `stale`,
+  says so and reads the ticket again; it never sends the answer again.
 - **An outcome in doubt** (no answer from the host for a write, `timeout`,
   `connector`, `internal`, a `pilot-*-unconfirmed`): the screen gets
   `outcome_unknown`. For an answer, the engine first reads the ticket once:

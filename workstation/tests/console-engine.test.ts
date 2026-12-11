@@ -281,19 +281,53 @@ test("the agents' settings are read and written through the protocol", async (t)
 
 // ---------------------------------------------------------------- the writes
 
-test("an executor's request and a Pilot's question are answered by request.answer, the question with its revision", async (t) => {
+// A ticket in preparation as ticket.read gives it: its Pilot's questions under `preparation.questions` (docs/reading.md).
+const prepared = (questions: object[]) => ({
+  phase: "interview", since: "2026-12-01T09:00:00.000Z", openedBy: "screen", interviewEnded: false,
+  pilot: { state: "waiting", on: null, since: "2026-12-01T09:00:00.000Z" },
+  questions: questions.map((q) => ({ context: null, recommended: null, answer: null, revision: 0, at: "2026-12-01T09:00:00.000Z", answeredAt: null, answeredBy: null, ...q })),
+  spec: { revisions: [], text: null }, split: { revisions: [], items: null },
+});
+
+test("the Pilot's questions are the preparation's: context, recommendation, answer and revision; the executors' requests stay theirs", async (t) => {
   const r = runtime(t);
-  const requests = [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: "Un index trigram", answer: null, revision: 0 },
-    { id: "2", subtask: null, text: "Avec les accents ?", recommended: "Non", answer: null, revision: 3 }];
-  r.put("ticket-T-3", whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests }));
+  const requests = [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: "Un index trigram", answer: null }];
+  r.put("ticket-T-3", whole("spec", { subtasks: [subtask("T-3.1", "ready")], requests, awaits: "question", preparation: prepared([
+    { id: "4", text: "Avec les accents ?", context: "La recherche porte sur des noms", recommended: "Non", revision: 3 },
+    { id: "5", text: "Combien de résultats ?", answer: "Vingt", answeredAt: "2026-12-01T09:05:00.000Z", answeredBy: "screen", revision: 2 },
+  ]) }));
+  const { data } = await r.action("missions.show", { issueKey: "T-3" });
+  assert.deepEqual(data.questions, [
+    { id: "4", text: "Avec les accents ?", context: "La recherche porte sur des noms", proposals: ["Non"], replies: [], revision: 3 },
+    { id: "5", text: "Combien de résultats ?", context: "", proposals: [], replies: [], answer: "Vingt", revision: 2 },
+  ]);
+  // A preparation of another shape is an older or newer host, never questions guessed.
+  r.put("ticket-T-3", whole("spec", { preparation: { ...prepared([]), questions: [{ id: "4", text: "?", revision: "3" }] } }));
+  assert.equal((await r.action("missions.show", { issueKey: "T-3" })).error.code, "host_outdated");
+});
+
+test("an executor's request and a Pilot's question are answered by request.answer, the question with the revision the screen saw", async (t) => {
+  const r = runtime(t);
+  const requests = [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: "Un index trigram", answer: null }];
+  r.put("ticket-T-3", whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests,
+    preparation: prepared([{ id: "2", text: "Avec les accents ?", recommended: "Non", revision: 3 }]) }));
   r.put("request.answer", told({ phase: null }));
   await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: "GIN" });
-  await r.action("questions.validate", { issueKey: "T-3", questionId: "2" });
-  await r.action("questions.reply", { issueKey: "T-3", questionId: "2", text: "Oui" });
+  await r.action("questions.validate", { issueKey: "T-3", questionId: "2", revision: 3 });
+  await r.action("questions.reply", { issueKey: "T-3", questionId: "2", text: "Oui", revision: 2 });
   assert.deepEqual(r.calls().filter((c) => c.verb === "request.answer").map((c) => c.params), [
-    { id: "T-3", request: 1, text: "GIN" }, { id: "T-3", request: 2, accept: true, revision: 3 }, { id: "T-3", request: 2, text: "Oui", revision: 3 },
+    { id: "T-3", request: 1, text: "GIN" }, { id: "T-3", request: 2, accept: true, revision: 3 }, { id: "T-3", request: 2, text: "Oui", revision: 2 },
   ]);
   assert.match((await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: " " })).error.message, /vide/);
+});
+
+test("a question the host says changed since the screen read it is refused as stale, and never sent again", async (t) => {
+  const r = runtime(t);
+  r.put("ticket-T-3", whole("spec", { preparation: prepared([{ id: "2", text: "Avec les accents ?", recommended: "Non", revision: 4 }]) }));
+  r.put("request.answer", refusal("stale", "T-3: question 2 is at revision 4, not 3: read it again"));
+  const said = await r.action("questions.validate", { issueKey: "T-3", questionId: "2", revision: 3 });
+  assert.equal(said.error.code, "stale");
+  assert.equal(r.calls().filter((c) => c.verb === "request.answer").length, 1);
 });
 
 test("an answer in doubt is read back once: the same text is a success, another is said, nothing is outcome_unknown", async (t) => {
@@ -301,7 +335,7 @@ test("an answer in doubt is read back once: the same text is a success, another 
     const r = runtime(t);
     const open = whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests: [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: null, answer: null, revision: 0 }] });
     const after = whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests: [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: null, answer: stored, revision: 0 }] });
-    r.put("ticket.read", [{ v: 1, ok: true, data: open }, { v: 1, ok: true, data: open }, { v: 1, ok: true, data: after }]);
+    r.put("ticket.read", [{ v: 1, ok: true, data: open }, { v: 1, ok: true, data: after }]);
     r.put("request.answer", refusal("timeout"));
     const reply = await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: "GIN" });
     if (expected === null) assert.equal(reply.data.development.requests[0].answer, "GIN");
@@ -563,7 +597,7 @@ test("the detail of a ticket says what it waits for as its list does", async (t)
   const { data: shown } = await r.action("issues.show", { key: "T-3" });
   assert.deepEqual([listed.waits, listed.waitingSince], ["spec-approval", since]);
   assert.deepEqual([shown.waits, shown.waitingSince], ["spec-approval", since]);
-  // A request tied to no sub-task (reserved for Pilot's questions) is not a developer's: the detail counts as the list.
+  // A request tied to no sub-task is not a developer's: the detail counts as the list.
   r.put("tickets", { version: 1, problems: [], tickets: [line("T-3", "spec")] });
   const quiet = whole("spec");
   r.put("ticket-T-3", { ...quiet, requests: [{ id: "r1", subtask: null, question: "?", answer: null, at: since }] });

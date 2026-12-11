@@ -3837,8 +3837,9 @@ export default class Console extends View {
         if (here) this.follow(cx);
       } else {
         editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: reply.error.message }));
-        // A mission opened again while its gesture was on its way has not been read yet: read it now.
-        if (here && !this.detail) this.follow(cx);
+        // A mission opened again while its gesture was on its way has not been read yet: read it now. A question that
+        // changed since this page read it (`stale`) is read again too, never sent again.
+        if (here && (!this.detail || reply.error.code === "stale")) this.follow(cx);
       }
       this.syncFields();
       cx.notify();
@@ -7071,9 +7072,11 @@ export default class Console extends View {
     const revised = current.replies.length > 0;
     const pending = current.answer === undefined && revised && current.proposals.length <= current.replies.length;
     const field: Field = current.answer === undefined && revised ? "again" : "answer";
-    const reply = (text: string, to: DraftTarget, cx: Context) => this.send("questions.reply", { issueKey: key, ...this.onHost(), questionId: to.id, text }, cx, field, to);
+    // Each answer goes with the revision of the question as this page shows it: the host refuses one no longer current.
+    const shownRevision = (id: string) => questions.find((question) => question.id === id)?.revision ?? 0;
+    const reply = (text: string, to: DraftTarget, cx: Context) => this.send("questions.reply", { issueKey: key, ...this.onHost(), questionId: to.id, text, revision: shownRevision(to.id) }, cx, field, to);
     // The proposal on screen goes with the validation: the only recorded answer that says it succeeded.
-    const validate = (cx: Context) => this.send("questions.validate", { issueKey: key, ...this.onHost(), questionId: current.id }, cx, undefined, undefined, current.proposals.at(-1));
+    const validate = (cx: Context) => this.send("questions.validate", { issueKey: key, ...this.onHost(), questionId: current.id, revision: shownRevision(current.id) }, cx, undefined, undefined, current.proposals.at(-1));
     // A question reopened from the list: keeping its answer goes back where the operator was.
     const back = () => settled ? undefined : div().id("keep-answer").text_size(13.5).text_color("#B7B8FF")
       .when(!this.busy(), (el) => el.cursor_pointer().on_click((_event, cx) => {

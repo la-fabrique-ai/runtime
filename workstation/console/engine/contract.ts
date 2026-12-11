@@ -65,6 +65,8 @@ export interface Question {
   replies: string[];
   /** The text recorded by request.answer, including a validated recommendation. */
   answer?: string;
+  /** The question's revision as the host gave it: an answer goes with it, and the host refuses one that is no longer current. */
+  revision?: number;
 }
 
 export interface SpecPassage {
@@ -282,9 +284,9 @@ export interface Payloads {
   "missions.list": OnHost;
   "missions.show": OfMission;
   /** Validate the current proposal of a question. */
-  "questions.validate": OfMission & { questionId: string };
-  /** Record a free-text answer through request.answer. */
-  "questions.reply": OfMission & { questionId: string; text: string };
+  "questions.validate": OfMission & { questionId: string; revision: number };
+  /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
+  "questions.reply": OfMission & { questionId: string; text: string; revision: number };
   "requests.answer": OfMission & { requestId: string; text: string };
   /** Refresh development. The orchestrator starts executors. */
   "develop.start": OfMission;
@@ -354,7 +356,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

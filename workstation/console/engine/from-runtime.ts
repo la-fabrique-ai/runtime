@@ -178,9 +178,10 @@ function qaRunsOf({ ticket, comments, qa }: TicketWhole): QaRun[] {
   return [...runs.values()];
 }
 
-const question = (r: TicketWhole["requests"][number]): Question => ({
-  id: r.id, text: r.text, context: "", proposals: r.recommended ? [r.recommended] : [], replies: [],
-  ...(r.answer !== null ? { answer: r.answer } : {}),
+// A question of the Pilot, as ticket.read gives it under `preparation.questions` (docs/reading.md).
+const question = (q: NonNullable<TicketWhole["preparation"]>["questions"][number]): Question => ({
+  id: q.id, text: q.text, context: q.context ?? "", proposals: q.recommended !== null ? [q.recommended] : [], replies: [],
+  ...(q.answer !== null ? { answer: q.answer } : {}), revision: q.revision,
 });
 const request = (r: TicketWhole["requests"][number]): Request => ({
   id: r.id, from: "dev", ticketId: r.subtask!, text: r.text, context: "", choices: r.recommended ? [r.recommended] : [],
@@ -190,12 +191,11 @@ const request = (r: TicketWhole["requests"][number]): Request => ({
 export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Member[], host?: string): MissionDetail {
   const { ticket, mission } = whole;
   const subtasks = whole.subtasks.filter((s): s is LiveSubtask => s.status !== "cancelled").sort((a, b) => a.position - b.position || a.rank - b.rank);
-  // Forge currently ties every request to a sub-task, even one later cancelled.
-  // The null case is reserved for Pilot if forge publishes its questions as requests.
+  // The executors' requests, each tied to a sub-task (even one later cancelled); the Pilot's questions are the preparation's.
   const ofSubtask = (r: TicketWhole["requests"][number]) => r.subtask !== null;
   const control = team.find((m) => m.kind === "control" && m.present);
   const detail: MissionDetail = {
-    issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: whole.requests.filter((r) => !ofSubtask(r)).map(question),
+    issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: (whole.preparation?.questions ?? []).map(question),
     qaRuns: qaRunsOf(whole), problems: screenProblems(whole.problems),
   };
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";

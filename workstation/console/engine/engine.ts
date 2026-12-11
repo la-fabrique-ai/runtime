@@ -134,11 +134,12 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       }
       return mission;
     };
-    // Only what the protocol says decides: a refusal throws at once; an unknown outcome reads
-    // the ticket back once. A Pilot's question goes with the revision the screen saw.
-    const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string) => {
+    // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
+    // `stale`); an unknown outcome reads the ticket back once.
+    const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string, revision?: number) => {
       if (typeof n !== "string" || !/^[1-9][0-9]{0,8}$/.test(n)) throw new CommandError("Demande introuvable.");
-      const raw = await ticket(forge, id(key));
+      // A Pilot's question goes with the revision the screen saw; the host alone says whether it is still current.
+      if (mode !== "request" && !(Number.isSafeInteger(revision) && revision! >= 0)) throw new CommandError("Demande introuvable.");
       const before = await show(key);
       const findTarget = (mission: MissionDetail) => mode === "request"
         ? mission.development?.requests.find(r => r.id === n)
@@ -148,10 +149,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       const text = mode === "validate" && "proposals" in target ? target.proposals.at(-1) : supplied;
       if (typeof text !== "string" || !text.trim()) throw new CommandError("Réponse vide.");
       if (target.answer !== undefined) throw new CommandError(REFUSED);
-      const revision = raw.requests.find((r) => r.id === n)?.revision;
       const how = mode === "request" ? { text }
-        : mode === "validate" ? { accept: true as const, revision: revision ?? 0 }
-        : { text, revision: revision ?? 0 };
+        : mode === "validate" ? { accept: true as const, revision: revision! }
+        : { text, revision: revision! };
       const { receipt, warnings } = await answerTicket(forge, key, n, how);
       const after = await show(key).catch(() => undefined);
       const extra = warnings.length > 0 ? { warnings } : {};
@@ -223,8 +223,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const { title, stage } = await show(issueKey).catch(() => ({ title: issueKey, stage: "prepare" as const }));
         return { data: { issueKey, title, stage, host }, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      "questions.validate": ({ issueKey, questionId }) => answer(issueKey, questionId, "validate"),
-      "questions.reply": ({ issueKey, questionId, text }) => answer(issueKey, questionId, "reply", text),
+      "questions.validate": ({ issueKey, questionId, revision }) => answer(issueKey, questionId, "validate", undefined, revision),
+      "questions.reply": ({ issueKey, questionId, text, revision }) => answer(issueKey, questionId, "reply", text, revision),
       "requests.answer": ({ issueKey, requestId, text }) => answer(issueKey, requestId, "request", text),
       "develop.start": async ({ issueKey }) => ({ data: await show(issueKey) }),
     };

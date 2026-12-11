@@ -22,7 +22,7 @@ import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREA
 export { REFUSED };
 export type { TicketLine };
 export type Subtask = ForgeTicket["subtasks"][number] & Pick<RuntimeSubtask, "kind" | "status">;
-type TicketRequest = Omit<ForgeTicket["requests"][number], "subtask"> & { subtask: string | null; revision?: number };
+type TicketRequest = Omit<ForgeTicket["requests"][number], "subtask"> & { subtask: string | null };
 export type TicketWhole = Omit<ForgeTicket, "subtasks" | "requests"> & { subtasks: Subtask[]; requests: TicketRequest[] };
 export type Member = ProjectMemberStatus;
 
@@ -30,6 +30,7 @@ export type Member = ProjectMemberStatus;
 export interface Forge { bin: string; host: string }
 
 const BRIEF_PUSH_TIMEOUT_MS = 180_000;
+export const STALE = "La question a changé depuis que l’écran l’a lue : rien n’est envoyé. Relisez-la.";
 
 /** Pin the engine and the visible terminal to the same executable across working directories and PATHs. */
 export function forgePath(bin: string): string {
@@ -73,6 +74,11 @@ export async function ticket(forge: Forge, id: string): Promise<TicketWhole> {
   const whole = (await call(forge.host, "ticket.read", { id })).data as unknown as TicketWhole;
   if (!whole.ticket || !Array.isArray(whole.subtasks) || !Array.isArray(whole.requests) || !Array.isArray(whole.comments) || !whole.mission) throw outdated();
   if (!whole.requests.every(r => r && typeof r.id === "string" && (r.answer === null || typeof r.answer === "string"))) throw outdated();
+  // The Pilot's questions (a ticket prepared on a screen): absent from an older host, null for a ticket of the terminal.
+  const prep = whole.preparation;
+  if (prep !== undefined && prep !== null && !(Array.isArray(prep.questions) && prep.questions.every((q) => q && typeof q.id === "string"
+    && typeof q.text === "string" && (q.context === null || typeof q.context === "string") && (q.recommended === null || typeof q.recommended === "string")
+    && (q.answer === null || typeof q.answer === "string") && Number.isSafeInteger(q.revision) && q.revision >= 0))) throw outdated();
   if (whole.ticket.id !== id) throw new CommandError("Le ticket reçu ne correspond pas au ticket demandé.");
   if (!whole.subtasks.every((s) => SUBTASK_STATUSES.includes(s.status) && (s.kind === "implementation" || s.kind === "fix"))) throw outdated();
   if (!Array.isArray(whole.qa)) delete whole.qa;
@@ -135,6 +141,8 @@ export async function answer(
     return { receipt: "accepted", warnings };
   } catch (error) {
     if (error instanceof CommandError && error.code === "outcome_unknown") return { receipt: "unknown", warnings: [] };
+    // The question changed since the screen read it: nothing was written, the screen reads it again.
+    if (protocolCode(error) === "stale") throw new CommandError(STALE, "stale");
     throw error;
   }
 }
