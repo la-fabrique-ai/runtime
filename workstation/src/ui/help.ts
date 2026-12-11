@@ -75,6 +75,9 @@ Work
                                     without one, the briefs folder forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
+  briefs remove <set> [--host <name>]
+                                    Remove a set from the host, after a yes; never the Studio's, nor one
+                                    that tickets under way come from
   pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session); without a ticket, start the Pilot on none
