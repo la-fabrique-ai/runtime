@@ -63,6 +63,34 @@ const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7"
 const ORCH_FAILED: ExecRule = { match: "systemctl is-active forge-orchestrator", code: 3, stdout: "failed\n" };
 const HELD = { kind: "dev", ticket: "T-1", subtask: "T-1.2", repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
 
+// #333, raison 4: an executor left after the count went down is removed only after a yes, and never one in the config,
+// the control, or one that holds a mission (even with --force).
+test("remove: a stray executor goes on a yes only; one in the config, the control or one with a mission never", async () => {
+  const strays = () => {
+    const fake = FakeIncus.withRuntime();
+    fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+    for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
+    fake.addInstance("agent-forge", "agent-executor-4", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
+    return fake;
+  };
+  const deleted = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.filter((c) => c.includes("delete")).map((c) => c.at(-2));
+  for (const answer of [false, null]) {
+    const { ctx } = project(strays(), [], [answer]);
+    assert.equal(await cmdTeam(ctx, ["remove", "agent-executor-3"]), 1);
+    assert.deepEqual(deleted(ctx), []);
+  }
+  const { fake, ctx } = project(strays(), [], [true]);
+  assert.equal(await cmdTeam(ctx, ["remove", "agent-executor-3"]), 0);
+  assert.deepEqual(deleted(ctx), ["agent-executor-3"]);
+  assert.ok(!fake.instances.get("agent-forge")!.has("agent-executor-3"));
+  for (const [name, refusal] of [["agent-executor-2", /in the config/], ["agent-control", /not an executor left/], ["agent-executor-4", /holds a mission/]] as const) {
+    const { ctx } = project(strays());
+    await assert.rejects(cmdTeam(ctx, ["remove", name], { force: true }), (e) => e instanceof Error && refusal.test(e.message));
+    assert.deepEqual(deleted(ctx), [], name);
+  }
+});
+
+
 test("status --json of a project prints its members: kind, presence, the mission held and the session", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });

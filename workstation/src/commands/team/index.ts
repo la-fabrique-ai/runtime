@@ -10,6 +10,7 @@ import { TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.t
 import { upCommand } from "./up.ts";
 import { assign } from "./assign.ts";
 import { release } from "./release.ts";
+import { remove } from "./remove.ts";
 import { status } from "./status.ts";
 import { summary } from "./summary.ts";
 import { sync } from "./sync.ts";
@@ -27,6 +28,7 @@ export async function cmdTeamLaptop(ctx: Context, args: string[], opts: TeamLapt
     case "up": return upCommand(ctx, args.slice(1), opts);
     case "assign": return assign(ctx, args.slice(1), opts);
     case "release": return release(ctx, args.slice(1), opts);
+    case "remove": return remove(ctx, args.slice(1), opts);
     case "status": return status(ctx, opts);
     case "summary": return summary(ctx, opts);
     case "sync": return sync(ctx, args.slice(1), opts);

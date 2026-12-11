@@ -66,7 +66,7 @@ function dispatch(
     case "egress": return cmdEgress(ctx, a, b);
     case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
     case "relay": return relayCommand(ctx, a, positionals.slice(2), relay);
-    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
+    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base, force });
     case "api": return cmdApi(ctx, a);
     case "rpc":
       if (a !== undefined) throw new UsageError("usage: forge rpc < request.json (one request of the protocol on stdin, one answer line)");

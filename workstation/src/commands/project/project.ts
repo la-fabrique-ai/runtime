@@ -13,7 +13,7 @@ import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
-import { EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
+import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { openClone } from "../../services/git/clone.ts";
@@ -277,7 +277,28 @@ export async function askSize(ctx: Context, machine: Machine, reserve: number, c
   }
 }
 
+// The control container's size (#333), typed in GiB; it fits beside the executors as they are, or is asked again.
+async function askControl(ctx: Context, machine: Machine, reserve: number, p: Project, grow?: string): Promise<number | null> {
+  ctx.err(`The control container holds the Pilot and the orchestrator; ${gib(CONTROL)} is the default.`);
+  for (;;) {
+    const g = await ctx.prompt.ask(`Memory of the control container, in GiB (at least ${gib(CONTROL)})`);
+    if (g === null) return null;
+    try {
+      return checkControl(machine, reserve, Number(g) * GIB, p.executors.count, bytesOf(p.executors.memory));
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      ctx.err(grow === undefined ? e.message : `${e.message}\n${grow}`);
+    }
+  }
+}
+
 const memoryOf = (bytes: number) => `${bytes / GIB}GiB`;
+// A size as the config writes it, in bytes; null for none (the profile's limit) or a form forge does not count.
+const UNITS: Record<string, number> = { B: 1, kB: 1e3, KiB: 2 ** 10, MB: 1e6, MiB: 2 ** 20, GB: 1e9, GiB: GIB, TB: 1e12, TiB: 2 ** 40 };
+function bytesOf(size: string | null): number | null {
+  const m = /^([0-9]+(?:\.[0-9]+)?)([A-Za-z]+)$/.exec(size ?? "");
+  return m === null || UNITS[m[2]!] === undefined ? null : Number(m[1]) * UNITS[m[2]!]!;
+}
 
 // Le dossier des briefs : dans un clone, à part, ou plus tard.
 async function askBriefs(ctx: Context, clone: string | null, cwd: string): Promise<{ folder: string; set: string } | null> {
@@ -500,9 +521,24 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         ? `${host.name} is a VM on this machine: it can grow. limactl stop ${host.name}, limactl edit --memory <GiB> --cpus <n> ${host.name}, ` +
           `limactl start ${host.name}, then change the size again.`
         : undefined;
-      const line = await askSize(ctx, { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false }, read.host.reserveBytes, undefined, grow);
-      if (line === null) continue;
-      const next = { ...p, executors: { count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
+      // The control's size as set (#333): the executors are sized beside it, and it is kept when they change.
+      const control = bytesOf(p.control.memory) ?? CONTROL;
+      const machine = { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false, controlBytes: control };
+      const which = await ctx.prompt.pick("Which size?", [
+        `the executors (${p.executors.count} of ${p.executors.memory ?? "the profile's limit"})`,
+        `the control container (${p.control.memory ?? "the profile's limit"})`,
+      ]);
+      if (which === null) continue;
+      if (which === 1) {
+        const line = await askSize(ctx, machine, read.host.reserveBytes, undefined, grow);
+        if (line === null) continue;
+        const next = { ...p, executors: { count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
+        if (await write(ctx, host, next)) p = next;
+        continue;
+      }
+      const bytes = await askControl(ctx, machine, read.host.reserveBytes, p, grow);
+      if (bytes === null) continue;
+      const next = { ...p, control: { memory: memoryOf(bytes) } };
       if (await write(ctx, host, next)) p = next;
     } else if (i === 3) {
       const name = await pickRepo();
