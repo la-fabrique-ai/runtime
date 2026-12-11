@@ -60,10 +60,15 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
   }
 }
 
-async function allTickets(ctx: Context, host: LaptopHost, tickets: TicketLine[]): Promise<Leave> {
-  const labels = [...tickets.map((t) => `${t.id}  ${printableText(t.title)}  ${t.status}`), "Back"];
-  const n = await ctx.prompt.pick("All tickets", labels);
-  if (n === null) return "back"; // Ctrl-C or Esc: one level up
-  if (n > tickets.length) return "back";
-  return ticketMenu(ctx, host, tickets[n - 1]!.id);
+// Every ticket; a ticket's menu left comes back here, read again (one level up), Back or Ctrl-C goes home.
+async function allTickets(ctx: Context, host: LaptopHost, first: TicketLine[]): Promise<Leave> {
+  let tickets = first;
+  for (;;) {
+    const labels = [...tickets.map((t) => `${t.id}  ${printableText(t.title)}  ${t.status}`), "Back"];
+    const n = await ctx.prompt.pick("All tickets", labels);
+    if (n === null) return "back"; // Ctrl-C or Esc: one level up
+    if (n > tickets.length) return "back";
+    await ticketMenu(ctx, host, tickets[n - 1]!.id);
+    tickets = (await readTickets(ctx, host, [])).reply.tickets;
+  }
 }
