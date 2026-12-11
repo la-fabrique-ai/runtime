@@ -5,7 +5,8 @@
 import { machineName } from "../../src/services/herdr/machines.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
-import type { Development, IssueSummary, MissionDetail, Plan, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
+import { changeLine } from "../../../shared/src/ticket/preparation.ts";
+import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
 
@@ -188,6 +189,57 @@ const request = (r: TicketWhole["requests"][number]): Request => ({
   ...(r.answer !== null ? { answer: r.answer } : {}),
 });
 
+type Preparation = NonNullable<TicketWhole["preparation"]>;
+
+// The step a preparation is at, from its phase: what the human reads, or waits for, now.
+const STEP: Record<string, NonNullable<MissionDetail["preparing"]>> = {
+  interview: "questions", "spec-writing": "spec", "spec-review": "spec", splitting: "plan", "split-review": "plan",
+};
+const BUSY: Record<string, NonNullable<MissionDetail["pilotBusy"]>> = { questions: "questions", spec: "spec", split: "split" };
+
+/** The change the human asked on a version, while the Pilot has not written the next one: the comment forge wrote. */
+function changeAsked(comments: TicketWhole["comments"], file: PreparedFile, revision: number): string | undefined {
+  const head = `${changeLine(file, revision)}\n`;
+  const asked = comments.filter((c) => c.kind === "change-request" && c.text.startsWith(head)).at(-1);
+  return asked === undefined ? undefined : asked.text.slice(head.length).trim();
+}
+
+/** The last version of a file of the preparation: its number, approved or not, and the change asked on it. */
+function versionOf(prep: Preparation, file: PreparedFile, comments: TicketWhole["comments"]) {
+  const last = prep[file].revisions.at(-1);
+  if (last === undefined) return undefined;
+  const asked = last.approvedAt === null ? changeAsked(comments, file, last.revision) : undefined;
+  return { version: last.revision, note: last.note, validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}) };
+}
+
+/** The split under review as the plan of the screen: an item per sub-task to be, each after the one before it in its repository. */
+function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: NonNullable<ReturnType<typeof versionOf>>): Plan {
+  const last = new Map<string, string>();
+  return {
+    found: [], testMinutes: 0, validationMinutes: 0, advice: "", team: ["claude"], launched: false,
+    version: version.version, validated: version.validated, ...(version.changeAsked !== undefined ? { changeAsked: version.changeAsked } : {}),
+    tickets: items.map((item, index) => {
+      const id = String(index + 1);
+      const before = last.get(item.repository);
+      last.set(item.repository, id);
+      return { id, title: item.title, change: item.text, how: "", covers: item.covers, after: before ? [before] : [], minutes: 0, sensitive: false,
+        parallel: { dev: 1, step: index + 1 } };
+    }),
+  };
+}
+
+/** What the host offers now on the preparation (`actions`): approve, or ask a change, of the spec or the split, at a version. */
+function offersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["offers"]> {
+  const offers: NonNullable<MissionDetail["offers"]> = { approve: {}, change: {} };
+  for (const action of actions ?? []) {
+    const { file, revision } = (action?.params ?? {}) as { file?: unknown; revision?: unknown };
+    if ((file !== "spec" && file !== "split") || !Number.isSafeInteger(revision) || (revision as number) < 1) continue;
+    if (action.verb === "ticket.approve") offers.approve[file] = revision as number;
+    if (action.verb === "ticket.request-change") offers.change[file] = revision as number;
+  }
+  return offers;
+}
+
 export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Member[], host?: string): MissionDetail {
   const { ticket, mission } = whole;
   const subtasks = whole.subtasks.filter((s): s is LiveSubtask => s.status !== "cancelled").sort((a, b) => a.position - b.position || a.rank - b.rank);
@@ -203,11 +255,29 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };
   }
-  if (mission.spec !== null) {
-    detail.spec = { version: 1, note: "", sections: sections(mission.spec, "Pilot"), requests: [], ...(subtasks.length || stage !== "prepare" ? { validated: true } : {}) };
+  // A ticket prepared on a screen, before its launch: the spec and the split are versions of the ticket, not mission files yet.
+  const prep = whole.preparation ?? null;
+  const preparing = prep !== null && prep.phase !== "launched" && !subtasks.length ? prep : null;
+  if (preparing !== null) {
+    const spec = versionOf(preparing, "spec", whole.comments);
+    if (spec !== undefined && preparing.spec.text !== null) {
+      detail.spec = { version: spec.version, note: spec.note, sections: sections(preparing.spec.text, "Pilot"), requests: [],
+        ...(spec.validated ? { validated: true } : {}), ...(spec.changeAsked !== undefined ? { changeAsked: spec.changeAsked } : {}) };
+    }
+    const split = versionOf(preparing, "split", whole.comments);
+    if (split !== undefined && preparing.split.items !== null) detail.plan = splitPlan(preparing.split.items, split);
+    const step = STEP[preparing.phase];
+    if (step) detail.preparing = step;
+    detail.offers = offersOf(whole.actions);
+    // Who owes the next step is the host's reading (`preparation.pilot`), not the control's session.
+    if (preparing.pilot.state === "working" && preparing.pilot.on !== null && BUSY[preparing.pilot.on]) detail.pilotBusy = BUSY[preparing.pilot.on];
+  } else {
+    if (mission.spec !== null) {
+      detail.spec = { version: 1, note: "", sections: sections(mission.spec, "Pilot"), requests: [], ...(subtasks.length || stage !== "prepare" ? { validated: true } : {}) };
+    }
+    if (subtasks.length) detail.plan = planOf(subtasks);
+    if (stage === "prepare" && control?.session === "working" && !subtasks.length) detail.pilotBusy = mission.spec === null ? "questions" : mission.split === null ? "spec" : "split";
   }
-  if (subtasks.length) detail.plan = planOf(subtasks);
-  if (stage === "prepare" && control?.session === "working" && !subtasks.length) detail.pilotBusy = mission.spec === null ? "questions" : mission.split === null ? "spec" : "split";
   if (subtasks.length && (stage !== "prepare" || subtasks.some((s) => s.status !== "ready"))) {
     const development: Development = { tickets: subtasks.flatMap((s) => runOf(s, seen, team) ?? []), requests: whole.requests.filter(ofSubtask).map(request) };
     detail.development = development;

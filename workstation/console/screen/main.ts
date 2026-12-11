@@ -6,7 +6,7 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "agents";
 type Spawner = Pick<Context, "spawn">;
@@ -2399,6 +2399,12 @@ const BRIEF_PUSH = 180_000 + READ;
 /** What the screen adds on top: starting the engine's process, parsing, a slow machine. */
 const MARGIN = 15_000;
 
+/** The human's word on the spec or the split of a ticket prepared on a screen: approve it, or ask a change, at a version. */
+const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "plan.launch", "plan.change"];
+export function preparationAction(file: PreparedFile, mode: "approve" | "change"): "spec.validate" | "spec.change" | "plan.launch" | "plan.change" {
+  return file === "spec" ? (mode === "approve" ? "spec.validate" : "spec.change") : (mode === "approve" ? "plan.launch" : "plan.change");
+}
+
 /**
  * How long the screen waits for the engine, by action: beyond what the engine may legitimately take for it, so a
  * timeout never cuts an action in its normal time. Without a host alias the engine first finds the host.
@@ -2410,6 +2416,8 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
+  // A gesture on the preparation may start a stopped Pilot, as an answer does, then reads the ticket back.
+  if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
   if (action === "tickets.retry" || action === "tickets.cancel" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
@@ -2444,7 +2452,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2478,6 +2486,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   if (action === "questions.reply" || action === "questions.validate") {
     return mission(data) && Array.isArray(data.questions) && data.questions.some((one) => isRecord(one) && one.id === asked.questionId);
   }
+  if (PREPARATION_ACTIONS.includes(action)) return mission(data) && Array.isArray(data.questions);
   if (action === "briefs.push") {
     // The set asked: the name given, else the folder's in lower case, as forge derives it (`depositBrief`).
     const set = typeof asked.name === "string" && asked.name ? asked.name : typeof asked.folder === "string" ? setOfFolder(asked.folder) : undefined;
@@ -2696,6 +2705,11 @@ export default class Console extends View {
   } = { state: "idle", text: "", files: [] };
   /** The set name of a brief whose folder name is not one: proposed, editable before the deposit. */
   briefName: InputState | null = null;
+  /** The text of a change asked on the spec or the split, and which of the two its form is open for. */
+  changeText: InputState | null = null;
+  changeOpen: PreparedFile | null = null;
+  /** A gesture on the preparation on its way, for the ticket it was sent for: no second one until its answer. */
+  prepSending: string | null = null;
   /** What the Pilot prompt was last drawn for, while its arrow sends: Enter in the field sends for that. */
   pilotDrawn: { host: string | undefined; conversation: unknown } | undefined;
   /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
@@ -2862,6 +2876,8 @@ export default class Console extends View {
       this.watch(field, input); // the button changes role with the field
       this.inputs[field] = input;
     }
+    this.changeText = InputState.new({ placeholder: "Ce qui doit changer…" });
+    this.watch("change", this.changeText);
     // Pilot answers in its own time, and the missions move on by themselves: the window reads both again
     // at each tick, so whatever the order of the engine's answers, what is shown is at most one tick late.
     cx.timer.every(3000, (cx) => {
@@ -2879,7 +2895,11 @@ export default class Console extends View {
   }
 
   /** Each keystroke in a field: its text is bound to what the field shows now, and kept (`typed`); then drawn again. */
-  watch(field: Field | "brief", input: Pick<InputState, "on" | "value" | "replace" | "set_value">) {
+  watch(field: Field | "brief" | "change", input: Pick<InputState, "on" | "value" | "replace" | "set_value">) {
+    if (field === "change") {
+      input.on("change", (_event, cx) => cx.notify()); // Envoyer follows the text
+      return;
+    }
     if (field === "brief") {
       // The set name typed for a folder: kept in the shared store at once, under its host and folder, until deposited or cancelled.
       input.on("change", (_event, cx) => {
@@ -6267,6 +6287,8 @@ export default class Console extends View {
   /** The step the mission has reached: 0 the request, 1 the questions, 2 the spec, 3 the plan, 4 the development. */
   reached(created: boolean): number {
     const detail = this.detail;
+    // A ticket prepared on a screen: the step its phase is at (questions, then spec, then split).
+    if (created && detail?.preparing) return { questions: 1, spec: 2, plan: 3 }[detail.preparing];
     return !created ? 0 : detail?.plan?.launched ? 4 : detail?.plan || detail?.spec?.validated ? 3 : detail?.spec || detail?.pilotBusy === "spec" ? 2 : 1;
   }
 
@@ -6334,6 +6356,91 @@ export default class Console extends View {
   }
 
   /** `.cmp` with its footer only (`.cf`): where things stand, and one button or none. Nothing to write. */
+  /**
+   * The buttons of the human's word on a version of the spec or the split, as the host offers them now (`offers`, read
+   * from ticket.read's actions): ask a change, approve. None when the host offers neither at this version.
+   */
+  preparedButtons(detail: MissionDetail, file: PreparedFile, version: number): NativeElement | null {
+    const approve = detail.offers?.approve[file] === version;
+    const change = detail.offers?.change[file] === version;
+    if (!approve && !change) return null;
+    const free = this.prepSending === null;
+    return h_flex().flex_none().items_center().gap(8)
+      .when(change, (el) => el.child(this.prepButton(`${file}-change`, "Demander un changement", false, free, (cx) => {
+        this.changeOpen = this.changeOpen === file ? null : file;
+        this.requestError = "";
+        cx.notify();
+      })))
+      .when(approve, (el) => el.child(this.prepButton(`${file}-approve`, file === "spec" ? "✓  Valider la spec" : "✓  Valider le découpage", true, free,
+        (cx) => this.prepare(detail, file, "approve", version, cx))));
+  }
+
+  /** The foot of the spec page on a ticket prepared on a screen: the change form when open, else the buttons. */
+  preparedComposer(detail: MissionDetail, file: PreparedFile, version: number): NativeElement | null {
+    const buttons = this.preparedButtons(detail, file, version);
+    if (buttons === null) return null;
+    if (this.changeOpen === file && detail.offers?.change[file] === version) return this.changeForm(detail, file, version);
+    const approve = detail.offers?.approve[file] === version;
+    return this.footer(approve ? `Version ${version} : votre accord, ou ce qui doit changer` : "La spec est validée : un changement la fait réécrire, puis la relire", buttons);
+  }
+
+  /** What must change in a version: one text, sent once; the notice of a refusal stays above it. */
+  changeForm(detail: MissionDetail, file: PreparedFile, version: number): NativeElement {
+    const text = this.changeText?.value().trim() ?? "";
+    const free = this.prepSending === null;
+    const what = file === "spec" ? "la spec" : "le découpage";
+    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
+      .child(div().mb(10).text_size(13.5).text_color(this.requestError ? "#F1C25B" : "#9AA2AD")
+        .child(this.requestError || `Ce qui doit changer dans ${what}, version ${version} : Pilot réécrit ce qu’il faut.`))
+      .child(h_flex().items_center().gap(10)
+        .child(div().flex_1().min_w_0().px(12).py(8).rounded(10).border_1().border_color("#3A4049").bg("#0C0E12").text_size(14.5)
+          .child(this.changeText ? Input.new(this.changeText) : div()))
+        .child(this.prepButton(`${file}-change-send`, "Envoyer", true, free && text !== "", (cx) => this.prepare(detail, file, "change", version, cx)))
+        .child(this.prepButton(`${file}-change-cancel`, "Annuler", false, free, (cx) => { this.changeOpen = null; this.requestError = ""; cx.notify(); })));
+  }
+
+  prepButton(id: string, label: string, primary: boolean, on: boolean, click: (cx: Context) => void): NativeElement {
+    const button = h_flex().id(id).flex_none().h(40).px(16).items_center().rounded(10).border_1().text_size(14.5).font_semibold()
+      .border_color(on ? (primary ? "#4DD4AE" : "#6B6CF5") : "#262A33").bg(on ? (primary ? "#224C43" : "#24254F") : "#1C2029")
+      .text_color(on ? "#ffffff" : "#9AA2AD").child(label);
+    return on ? button.cursor_pointer().on_click((_event, cx) => click(cx)) : button;
+  }
+
+  /**
+   * Sends the human's word on a version (approve, or the change typed), for the ticket on screen. Done: the mission it
+   * gives back is shown, and the page follows its step. Refused: the engine's reason is said, the text stays. Not
+   * known, or a newer version (`stale`): said, and the ticket is read again; nothing is sent again.
+   */
+  prepare(detail: MissionDetail, file: PreparedFile, mode: "approve" | "change", revision: number, cx: Context) {
+    const key = this.here();
+    if (this.prepSending !== null || this.page !== "request" || !this.detail || !isOnScreen(this.detail, detail.issueKey, detail.host)) return void cx.notify();
+    const text = mode === "change" ? this.changeText?.value().trim() ?? "" : undefined;
+    if (text === "") return void cx.notify();
+    const action = preparationAction(file, mode);
+    const payload = { issueKey: detail.issueKey, ...this.onHost(), revision, ...(text !== undefined ? { text } : {}) } as Payloads[typeof action];
+    this.prepSending = key;
+    this.requestError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call(action, payload);
+      this.prepSending = null;
+      if (turn !== this.opens || this.here() !== key) return void cx.notify(); // another page meanwhile: it reads its own ticket
+      if ("data" in reply) {
+        const mission = reply.data as MissionDetail;
+        this.staged(mission, ++this.clock);
+        this.read(mission);
+        if (mode === "change") { this.changeText?.set_value(""); this.changeOpen = null; }
+        this.tab = ""; // the page follows the step the preparation is at now
+        this.relist(cx);
+      } else {
+        this.requestError = reply.error.message;
+        if (gestureOutcome(reply) === "unknown" || reply.error.code === "stale") this.follow(cx);
+      }
+      cx.notify();
+    });
+  }
+
   footer(hint: string, action: NativeElement | null): NativeElement {
     return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
       .child(h_flex().rounded(14).border_1().border_color("#3A4049").bg("#1C2029").overflow_hidden().items_center().gap(12).pl(18).pr(10).py(10)
@@ -7139,8 +7246,9 @@ export default class Console extends View {
         this.footer("vous pouvez quitter cette page, Pilot continue · lui parler se fait dans son terminal", this.pilotButton(detail)));
     }
 
-    // A change request waits for its version: version 1 answers none, version 2 the first, and so on.
-    const pending = !spec.validated && spec.requests.length >= spec.version;
+    // A change asked on the version shown: the Pilot rewrites it (a ticket prepared on a screen).
+    const asked = spec.changeAsked;
+    const pending = asked !== undefined;
     const document = v_flex().mt(4).opacity(pending ? 0.45 : 1).children(spec.sections.flatMap((section) => [
       ...(section.title ? [div().mt(22).mb(6).text_size(11.5).font_semibold().text_color("#9AA2AD").child(section.title.toUpperCase())] : [div().mt(22)]),
       ...section.passages.map((passage, index) => h_flex().items_start().gap(11).px(10).py(7).rounded(9).border_1()
@@ -7155,14 +7263,16 @@ export default class Console extends View {
     const content = [
       div().text_size(12).font_semibold().text_color("#B7B8FF").child(`LA SPEC, ÉCRITE PAR PILOT · VERSION ${spec.version}`),
       div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(detail.title),
-      ...(pending ? [this.bubble(spec.requests[spec.requests.length - 1] ?? "", "VOTRE DEMANDE DE CHANGEMENT"),
+      ...(pending ? [this.bubble(asked ?? "", "VOTRE DEMANDE DE CHANGEMENT"),
         this.waiting("Pilot met la spec à jour", "Il vérifie ce que ça change ailleurs, puis réécrit ce qui doit l’être")] : spec.note ? [this.said(spec.note)] : []),
       document,
     ];
-    // Read-only: the agreement or a change is told to Pilot in its terminal (mockup etats/06).
-    const composer = spec.validated ? this.footer("la spec est dans le projet · la suite est à l’étape Plan", this.offButton("Spec validée"))
-      : pending ? this.footer("Pilot réécrit ce qui change, le reste ne bouge pas.", this.offButton("Pilot met la spec à jour…"))
-      : this.footer("Un changement ou votre accord se disent à Pilot, dans son terminal", this.pilotButton(detail));
+    // A ticket prepared on a screen: the agreement or a change is a gesture of this page, at the version shown. In the
+    // terminal, they are told to Pilot (mockup etats/06).
+    const composer = pending ? this.footer("Pilot réécrit ce qui change, le reste ne bouge pas.", this.offButton("Pilot met la spec à jour…"))
+      : this.preparedComposer(detail, "spec", spec.version)
+      ?? (spec.validated ? this.footer("la spec est dans le projet · la suite est à l’étape Plan", this.offButton("Spec validée"))
+      : this.footer("Un changement ou votre accord se disent à Pilot, dans son terminal", this.pilotButton(detail)));
     return page(content, composer);
   }
 
@@ -7364,6 +7474,8 @@ export default class Console extends View {
     }
 
     const launched = plan.launched === true;
+    // A split under review on a ticket prepared on a screen: approved or sent back from here, at the version shown.
+    const splitWord = !launched && plan.version !== undefined ? this.preparedButtons(detail, "split", plan.version) : null;
     const atWork = executorsAtWork(detail.development?.tickets ?? []);
     const name = (id: string) => tickets.find((ticket) => ticket.id === id)?.key ?? `sous-tâche ${id}`;
     const banner = h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1()
@@ -7375,8 +7487,14 @@ export default class Console extends View {
         .child(div().text_size(20).font_semibold().text_color("#ffffff").child(
           launched ? `C’est parti : ${tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`}` : `Le découpage est prêt : ${subtasks(tickets.length)}`))
         .child(div().mt(4).text_size(14).text_color(launched ? "#C0C6CF" : "#C0C6CF").truncate().child(
-          launched ? "Le découpage est figé · la suite se passe dans Développement" : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
-      .when(!launched, (el) => el.child(this.pilotButton(detail)));
+          launched ? "Le découpage est figé · la suite se passe dans Développement"
+          : plan.changeAsked !== undefined ? "Pilot met le découpage à jour d’après votre demande"
+          : splitWord ? (this.pageNotice() || "Votre accord lance le ticket ; un changement le fait réécrire")
+          : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
+      .when(!launched && plan.changeAsked !== undefined, (el) => el.child(this.offButton("Pilot met le découpage à jour…")))
+      .when(!launched && plan.changeAsked === undefined, (el) => el.child(splitWord ?? this.pilotButton(detail)));
+    const changeForm = !launched && this.changeOpen === "split" && plan.version !== undefined && detail.offers?.change.split === plan.version
+      ? this.changeForm(detail, "split", plan.version) : null;
 
     const teamRow = h_flex().h(32).flex_none().items_center().gap(8)
       .child(div().mr(4).text_size(17).font_semibold().child("Plan"))
@@ -7412,6 +7530,7 @@ export default class Console extends View {
     ]);
 
     return v_flex().flex_1().min_h_0().gap(14).child(banner)
+      .when(changeForm !== null, (el) => el.child(changeForm!))
       .child(body([v_flex().flex_1().min_h_0().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#262A33").bg("#1C2029").child(teamRow).child(board)], right));
   }
 
