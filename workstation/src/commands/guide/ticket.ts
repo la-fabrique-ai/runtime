@@ -3,7 +3,7 @@
 // est relu après chaque action, et son menu montré de nouveau.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { labelOf } from "../../services/host/action.ts";
+import { labelOf, type HostAction } from "../../services/host/action.ts";
 import { readRevision, readTicketWhole, type TicketWhole } from "../../services/host/reading.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
 import { cmdComments } from "../git/comments.ts";
@@ -32,7 +32,7 @@ export async function ticketMenu(ctx: Context, host: LaptopHost, id: string): Pr
     const t = whole.ticket;
     const entries: Entry[] = [
       { label: "Read the ticket", run: () => readEntry(ctx, host, whole) },
-      ...(whole.actions ?? []).map((a) => ({ label: labelOf(a), run: () => runAction(ctx, host, id, a, whole) })),
+      ...hostEntries(ctx, host, id, whole),
       ...localEntries(ctx, host, id, t.status),
       { label: "Back" },
     ];
@@ -47,6 +47,60 @@ export async function ticketMenu(ctx: Context, host: LaptopHost, id: string): Pr
       ctx.err(e.message);
     }
   }
+}
+
+type Reviewed = "spec" | "split";
+const reviewed = (a: HostAction): { file: Reviewed; revision: number } | null => {
+  if (a.verb !== "ticket.approve" && a.verb !== "ticket.request-change") return null;
+  const { file, revision } = a.params;
+  return (file === "spec" || file === "split") && typeof revision === "number" ? { file, revision } : null;
+};
+
+// The host's actions, in its order. Approving a version and asking a change of it are one entry, where the first of
+// them stood: its review, which shows the version whole before either is offered.
+function hostEntries(ctx: Context, host: LaptopHost, id: string, whole: TicketWhole): Entry[] {
+  const actions = whole.actions ?? [];
+  const entries: Entry[] = [];
+  const grouped = new Set<string>();
+  for (const a of actions) {
+    const r = reviewed(a);
+    if (r === null) {
+      entries.push({ label: labelOf(a), run: () => runAction(ctx, host, id, a, whole) });
+      continue;
+    }
+    const key = `${r.file} ${r.revision}`;
+    if (grouped.has(key)) continue;
+    grouped.add(key);
+    const same = actions.filter((b) => { const x = reviewed(b); return x !== null && x.file === r.file && x.revision === r.revision; });
+    entries.push({ label: `Review the ${r.file}, version ${r.revision}`, run: () => reviewEntry(ctx, host, id, r.file, r.revision, same, whole) });
+  }
+  return entries;
+}
+
+// A version whole (the spec's text; each sub-task of the split: its title, its repository, what it covers, its
+// text), then what the host offers on it. Each gesture goes with the version shown; Back sends nothing.
+async function reviewEntry(ctx: Context, host: LaptopHost, id: string, file: Reviewed, revision: number, offered: HostAction[], whole: TicketWhole): Promise<void> {
+  const v = (await readRevision(ctx, host, id, file, String(revision))).reply;
+  ctx.out("");
+  ctx.out(`The ${file}, version ${v.revision}${v.approvedAt === null ? "" : " (approved)"}:`);
+  if (v.note.trim() !== "") ctx.out(`  (the Pilot's note: ${p(v.note)})`);
+  if (v.text !== null) for (const l of p(v.text).replace(/\n$/, "").split("\n")) ctx.out(`  ${l}`);
+  for (const [i, it] of (v.items ?? []).entries()) {
+    ctx.out("");
+    ctx.out(`  ${i + 1}. ${p(it.title)}  (repository ${p(it.repository)})`);
+    if (it.covers.length > 0) ctx.out(`     covers: ${it.covers.map(p).join("; ")}`);
+    for (const l of p(it.text).replace(/\n$/, "").split("\n")) ctx.out(`     ${l}`);
+  }
+  ctx.out("");
+  const shown = offered.map((a) => ({ ...a, params: { ...a.params, revision: v.revision } }));
+  const choices = [
+    ...shown.filter((a) => a.verb === "ticket.approve").map((a) => ({ label: "Approve", run: () => runAction(ctx, host, id, a, whole) })),
+    ...shown.filter((a) => a.verb === "ticket.request-change").map((a) => ({ label: "Ask for a change", run: () => runAction(ctx, host, id, a, whole) })),
+    { label: "Back", run: undefined },
+  ];
+  const n = await ctx.prompt.pick(`The ${file}, version ${v.revision}`, choices.map((c) => c.label));
+  const run = n === null ? undefined : choices[n - 1]!.run;
+  if (run !== undefined) await run();
 }
 
 // What runs on this machine, by status (§5): the existing commands, unchanged.

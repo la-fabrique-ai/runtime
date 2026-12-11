@@ -78,9 +78,41 @@ test("a question of the Pilot may be accepted", async () => {
 
 test("stale: its message, the ticket read again", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("spec", [{ verb: "ticket.approve", params: { file: "spec", revision: 3 } }])),
-    rpcRefuses("ticket.approve", "stale", "the spec has a newer version", { current: 4 })], answers: [2, true, 3] });
+    rpcAnswers("ticket.revision", version("spec", 3)),
+    rpcRefuses("ticket.approve", "stale", "the spec has a newer version", { current: 4 })], answers: [2, 1, true, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
-  assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.approve", "ticket.read"]);
+  assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.revision", "ticket.approve", "ticket.read"]);
+});
+
+// One version as ticket.revision gives it: a spec's text, or a split's items.
+function version(file: "spec" | "split", revision: number) {
+  return { ticket: "T-1", file, revision, note: "", at: "2026-12-01T10:00:00.000Z", approvedAt: null, approvedBy: null,
+    text: file === "spec" ? "# Goal\nExport a CSV." : null,
+    items: file === "split" ? [{ repository: "web", title: "The export", text: "A CSV of the orders.", covers: ["Goal"] }] : null };
+}
+const review = (file: "spec" | "split", revision: number) => whole("spec", [{ verb: "ticket.approve", params: { file, revision } },
+  { verb: "ticket.request-change", params: { file, revision } }, { verb: "ticket.cancel", params: {} }]);
+
+test("a version waiting for approval is one entry: its review shows it, then approving sends the version shown", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", review("split", 2)), rpcAnswers("ticket.revision", version("split", 2)),
+    rpcAnswers("ticket.approve", OK())], answers: [2, 1, true, 4] });
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  assert.deepEqual(requests(ctx).find((r) => r.verb === "ticket.revision")!.params, { id: "T-1", file: "split", revision: 2 });
+  assert.deepEqual(requests(ctx).find((r) => r.verb === "ticket.approve")!.params, { id: "T-1", file: "split", revision: 2 });
+});
+
+test("asking a change from the review sends the version shown, with the text typed", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", review("spec", 3)), rpcAnswers("ticket.revision", version("spec", 3)),
+    rpcAnswers("ticket.request-change", OK())], answers: [2, 2, "Add the totals", 4] });
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  const sent = requests(ctx).find((r) => r.verb === "ticket.request-change")!.params;
+  assert.deepEqual({ ...sent, gesture: undefined }, { id: "T-1", file: "spec", revision: 3, text: "Add the totals", gesture: undefined });
+});
+
+test("Back from the review sends nothing", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", review("spec", 3)), rpcAnswers("ticket.revision", version("spec", 3))], answers: [2, 3, 4] });
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.revision", "ticket.read"]);
 });
 
 test("outcome-unknown: said, read again, sent once", async () => {

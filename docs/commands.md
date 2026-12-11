@@ -15,8 +15,8 @@ several hosts installed, it asks which one first; `--host <name>` picks it):
   it when its session is not running), **Quit**.
 
 A ticket's menu reads the ticket, then offers what the host says the ticket
-accepts now (answer a request or a question, approve or ask for a change of
-the spec or the split, ask for the spec, tell the Pilot something, add a note,
+accepts now (answer a request or a question, review the spec or the split
+and approve it or ask for a change, ask for the spec, tell the Pilot something, add a note,
 retry what is stuck, cancel the ticket…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
