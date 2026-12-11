@@ -157,8 +157,8 @@ async function main(): Promise<number> {
       }, { path: args.channel, group: args.channelGroup }, stopChannel.signal);
       // Un canal qui ne s'ouvre pas arrête le processus : systemd le relance.
       channel.catch((e) => {
-        console.error(`[orchestrator] fatal: channel: ${e instanceof Error ? e.message : String(e)}`);
-        process.exit(1);
+        // Quitter une fois la ligne écrite : process.exit() n'attend pas un journal lent.
+        process.stderr.write(`[orchestrator] fatal: channel: ${e instanceof Error ? e.message : String(e)}\n`, () => process.exit(1));
       });
     }
     // Le canal réservé : les mêmes dépendances, les verbes de l'humain.
@@ -171,8 +171,8 @@ async function main(): Promise<number> {
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
-        console.error(`[orchestrator] fatal: reserved channel: ${e instanceof Error ? e.message : String(e)}`);
-        process.exit(1);
+        // Quitter une fois la ligne écrite : process.exit() n'attend pas un journal lent.
+        process.stderr.write(`[orchestrator] fatal: reserved channel: ${e instanceof Error ? e.message : String(e)}\n`, () => process.exit(1));
       });
     }
     // Les problèmes du tour précédent : une ligne identique n'est imprimée

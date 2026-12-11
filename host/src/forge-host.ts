@@ -23,6 +23,7 @@ import { cmdHcExec } from "./commands/internal/hc-exec.ts";
 import { cmdPilot } from "./commands/pilot.ts";
 import { cmdRpc } from "./workstation-api/server.ts";
 import { help } from "./services/help.ts";
+import { exitWhenWritten } from "../../shared/src/system/exit.ts";
 
 // Writing to the Pilot and reading it are an entry of forge's loop on the human's machine (plan de la petite
 // CLI, tâche 6); on the host, a screen sends pilot.send and pilot.messages to forge rpc.
@@ -243,4 +244,4 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     { pid: values.pid, rssKib: values["rss-kib"] });
 }
 
-process.exit(await main());
+await exitWhenWritten(await main());
