@@ -11,6 +11,7 @@ import { UNKNOWN_OUTCOMES } from "../../services/host/answered.ts";
 import type { TicketWhole } from "../../services/host/reading.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
+import { handsOver, waitForChange } from "./wait.ts";
 
 const p = (s: string) => printableText(s);
 
@@ -59,7 +60,8 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   const keys = new Set((describeParams(a.verb) ?? []).map((k) => k.key));
   if (keys.has("id")) params.id = id;
   if (keys.has("gesture")) params.gesture = randomUUID();
-  await send(ctx, host, a.verb, params, label);
+  // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.
+  if ((await send(ctx, host, a.verb, params, label)) !== "refused" && handsOver(a.verb)) await waitForChange(ctx, host, id, a.verb, params);
 }
 
 function nothing(ctx: Context): void {
@@ -85,7 +87,7 @@ async function answerParams(ctx: Context, request: number, revision: number | nu
   return revision === null ? { request, text } : { request, text, revision };
 }
 
-async function send(ctx: Context, host: LaptopHost, verb: string, params: Record<string, unknown>, label: string): Promise<void> {
+async function send(ctx: Context, host: LaptopHost, verb: string, params: Record<string, unknown>, label: string): Promise<"done" | "unknown" | "refused"> {
   const a = await callHost(ctx, host, verb as VerbName, params as Params<VerbName>);
   if (a.ok) {
     const d = a.data as { already?: unknown; pilot?: unknown; warnings?: { message?: unknown }[] };
@@ -94,11 +96,12 @@ async function send(ctx: Context, host: LaptopHost, verb: string, params: Record
       : d.pilot === "not told" ? ", the Pilot was not told" : "";
     ctx.out(`${label}: done${already}${pilot}.`);
     for (const w of d.warnings ?? []) ctx.out(`  warning: ${p(String(w.message ?? ""))}`);
-    return;
+    return "done";
   }
   if (UNKNOWN_OUTCOMES.includes(a.error.code)) {
     ctx.err(`${label}: ${host.name} did not say whether it was done (${p(a.error.message)}); the ticket is read again.`);
-    return;
+    return "unknown";
   }
   ctx.err(`${a.error.code}: ${p(a.error.message)}`);
+  return "refused";
 }

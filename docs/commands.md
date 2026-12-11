@@ -21,7 +21,11 @@ retry what is stuck, cancel the ticket…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
 yes or no before a change where nothing was typed, and reads the ticket
-again after each action. A gesture the host learns appears there with no new
+again after each action. After a gesture that hands the ticket to the Pilot
+or the orchestrator (an answer, asking for the spec, an approval, a change,
+preparing, retrying), it says what it waits for and reads the ticket every
+3 seconds until what the ticket waits for from you, or its status, changes,
+for 5 minutes at most; a key stops waiting and shows the menu at once. A gesture the host learns appears there with no new
 command; one this checkout does not know yet says to run `forge update`.
 
 Without a terminal on stdin (a script, CI), `forge` alone prints the short
