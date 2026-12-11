@@ -30,6 +30,7 @@ import { cmdTickets } from "./commands/ticket/list.ts";
 import { cmdTicket } from "./commands/ticket/show.ts";
 import { cmdSync } from "./commands/git/sync.ts";
 import { cmdReview } from "./commands/git/review.ts";
+import { cmdReviewSetup } from "./commands/git/review-setup.ts";
 import { cmdShip } from "./commands/git/ship.ts";
 import { cmdTeamLaptop } from "./commands/team/index.ts";
 import { cmdHcVia } from "./commands/team/hc-via.ts";
@@ -92,7 +93,8 @@ function dispatch(
     }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
     case "review":
-      if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3: forge review <ticket>\n${usage()}`);
+      if (a === "setup" && b === undefined) return cmdReviewSetup(ctx);
+      if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3, or setup: forge review <ticket>, forge review setup\n${usage()}`);
       return cmdReview(ctx, a, { host: laptop.host });
     case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });

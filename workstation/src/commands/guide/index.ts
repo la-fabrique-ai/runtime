@@ -12,6 +12,7 @@ import { waitingTickets } from "./home.ts";
 import { newTicket } from "./new-ticket.ts";
 import { pilotMenu } from "./pilot.ts";
 import { ticketMenu, type Leave } from "./ticket.ts";
+import { cmdReviewSetup } from "../git/review-setup.ts";
 
 /** The loop: the home until Quit, or Ctrl-C or Esc at the home (anywhere else, they go one level up). */
 export async function cmdGuide(ctx: Context, opts: { host?: string }): Promise<number> {
@@ -45,6 +46,7 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
     { label: "Briefs", run: () => briefsMenu(ctx, host) },
     { label: "Pilot", run: () => pilotMenu(ctx, host) },
     { label: "Open the console", run: async () => { await cmdConsole(ctx); } },
+    { label: "Your review command", run: async () => { await cmdReviewSetup(ctx); } },
     { label: "Quit" },
   ];
   const n = await ctx.prompt.pick(host.name, entries.map((e) => e.label));

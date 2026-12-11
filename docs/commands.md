@@ -21,7 +21,7 @@ accepts now (answer a request or a question, review the spec or the split
 and approve it or ask for a change, ask for the spec, tell the Pilot something, add a note,
 retry what is stuck, cancel the ticket…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`, and **Review the diff**
-when you set a review command; the pull requests'
+when you set a review command, **Set up a review command** otherwise; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
 yes or no before a change where nothing was typed, and reads the ticket
 again after each action. After an answer, the next open question of the
@@ -131,6 +131,7 @@ link):
 | `forge fetch [<ticket>] [--json] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`); with a ticket, `--json` prints one line after a fetch that succeeded: the clone and the two commits of the stack (see [Reading from your machine](reading.md#forge-fetch-ticket---json)) |
 | `forge preview <ticket> [--host <name>]` | Fetch a ticket, put the top of its stack in a worktree apart from your clone, then, after a yes, install and run its web project on this machine and show its local address in the console's browser (the console's **Voir**) |
 | `forge review <ticket> [--host <name>]` | Fetch a ticket's stack (as `forge fetch <ticket>`), then run your own review command in its clone, from the ticket's base to the top of its stack (see [Your review command](#your-review-command)) |
+| `forge review setup` | Set your review command: from a model (a tool that takes a range, or one run in the folder of the top of the stack) or your own words; a command already set is replaced only after a yes (see [Your review command](#your-review-command)) |
 | `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; needs `gh auth login` (`gh-stack` optional) |
 | `forge comments <ticket> [--host <name>]` | In your clone: hand the members' new comments on the ticket's pull requests to the Pilot; every pull request merged, the ticket is `done`; needs `gh auth login` |
 | `forge briefs push [<folder>] [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched; without a folder, the one `forge project` set |
@@ -158,7 +159,16 @@ review <ticket>` (and **Review the diff** in the menu of a ticket in
 `human-review`) fetches the ticket's stack, then runs the review command you
 set in `~/.config/agent-forge/review.json` (under `$XDG_CONFIG_HOME` when it
 is set), in the ticket's working clone, on the terminal. Without that file,
-the entry is not offered and the command says where to write it.
+the ticket's menu offers **Set up a review command** instead, and the command
+says where to write it.
+
+`forge review setup` (and **Your review command** at the loop's home) writes
+that file for you. It offers two models, a tool that takes a range
+(`<program> {base}...{head}`) and a tool run in the folder of the top of the
+stack (`<program> {tree} {base}`), where you type the program and its options,
+or your own command, its words separated by spaces. It shows the file it
+wrote. A command already set is shown first, and replaced only after a yes.
+A word with a space in it is written in the file by hand.
 
 The file holds one list, the program first, then its arguments, never a
 shell line. In each argument, `{clone}` becomes the clone's folder, `{base}`

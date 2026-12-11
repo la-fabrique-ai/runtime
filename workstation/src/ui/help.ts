@@ -20,6 +20,7 @@ Work and deliver
   pilot [<ticket>]          Open a ticket with the Pilot
   fetch [<ticket>]          Fetch the agents' branches into this clone
   review <ticket>           Fetch a ticket's stack, then open your review command on it
+  review setup              Set your review command, from a model or your own words
   ship <ticket>             Re-sign a ticket's stack, push it, one PR per sub-task
   comments <ticket>         Hand the members' new PR comments to the Pilot
   hosts                     The forge hosts of this computer
@@ -103,6 +104,9 @@ Ship
   preview <ticket> [--yes] [--host <name>]
                                     Fetch a ticket, put the top of its stack in a worktree apart from the clone, then,
                                     after a yes (--yes: no question), run its web project here and show it in the console
+  review <ticket> [--host <name>]   Fetch a ticket's stack, then run your review command on it (docs/commands.md)
+  review setup                      Set your review command: a tool that takes a range, one run in the folder
+                                    of the top of the stack, or your own words; a yes before replacing one
   ship <ticket> [--host <name>]     Re-sign a ticket's stack, push its branches bottom first, one PR per
                                     sub-task linked as a stack (gh-stack, optional), the ticket in pr-review
   comments <ticket> [--host <name>] Hand the members' new comments on its PRs to the Pilot; all merged: done

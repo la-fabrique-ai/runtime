@@ -156,7 +156,7 @@ test("an older host: no actions", async () => {
 });
 
 test("a ticket in human review offers fetch, preview and ship", async () => {
-  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("human-review", []))], answers: [5] });
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("human-review", []))], answers: [6] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   const menu = ctx.err_lines.join("\n");
   for (const entry of [/Fetch/, /Preview/, /Ship/]) assert.match(menu, entry);
