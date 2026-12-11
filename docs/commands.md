@@ -26,8 +26,9 @@ yes or no before a change where nothing was typed, and reads the ticket
 again after each action. After an answer, the next open question of the
 same ticket follows (the Pilot's questions, or the executors' requests), until
 the last; each can be skipped and stays open. After a gesture that hands the ticket to the Pilot
-or the orchestrator (an answer, asking for the spec, an approval, a change,
-preparing, retrying), it says what it waits for and reads the ticket every
+or the orchestrator (an answer, asking for the spec, approving the spec, a
+change, preparing, retrying; approving the split launches the ticket at once,
+and nothing is waited for), it says what it waits for and reads the ticket every
 3 seconds until what the ticket waits for from you, or its status, changes,
 for 5 minutes at most; a key stops waiting and shows the menu at once. A gesture the host learns appears there with no new
 command; one this checkout does not know yet says to run `forge update`.

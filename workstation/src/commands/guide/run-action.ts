@@ -56,7 +56,7 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   if (keys.has("id")) params.id = id;
   if (keys.has("gesture")) params.gesture = randomUUID();
   // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.
-  if ((await send(ctx, host, a.verb, params, label)) !== "refused" && handsOver(a.verb)) await waitForChange(ctx, host, id, a.verb, params, whole.ticket.status);
+  if ((await send(ctx, host, a.verb, params, label)) !== "refused" && handsOver(a.verb, params)) await waitForChange(ctx, host, id, a.verb, params);
 }
 
 function nothing(ctx: Context): void {
@@ -103,7 +103,7 @@ async function answerChain(ctx: Context, host: LaptopHost, id: string, first: nu
       return (rev !== null) === pilot && !seen.has(r) ? [{ request: r, revision: rev }] : [];
     })[0];
   }
-  if (last !== null) await waitForChange(ctx, host, id, "request.answer", last, whole.ticket.status);
+  if (last !== null) await waitForChange(ctx, host, id, "request.answer", last);
 }
 
 // request.answer, written by hand: the request's or the question's text and its recommended answer;

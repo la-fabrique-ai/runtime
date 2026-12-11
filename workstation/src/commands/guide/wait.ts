@@ -14,13 +14,17 @@ const AFTER: Record<string, (params: Record<string, unknown>) => string> = {
   "ticket.prepare": () => "the Pilot's first questions",
   "request.answer": (a) => (typeof a.revision === "number" ? "the Pilot to read your answers" : "the orchestrator to hand the work back to an executor"),
   "ticket.spec-request": () => "the Pilot to write the spec",
-  "ticket.approve": (a) => (a.file === "split" ? "the stack to be created" : "the Pilot to write the split"),
+  "ticket.approve": () => "the Pilot to write the split",
   "ticket.request-change": (a) => `the Pilot to write a new version of the ${String(a.file)}`,
   "ticket.retry": () => "the orchestrator to try again",
 };
 
-/** Whether a gesture hands the ticket over (the loop then waits for what comes back). */
-export const handsOver = (verb: string): boolean => Object.hasOwn(AFTER, verb);
+/**
+ * Whether a gesture hands the ticket over (the loop then waits for what comes back). Approving the split is not one:
+ * it launches the ticket in the same gesture, and what follows is the executors' work, hours, not a wait at a menu.
+ */
+export const handsOver = (verb: string, params: Record<string, unknown>): boolean =>
+  Object.hasOwn(AFTER, verb) && !(verb === "ticket.approve" && params.file === "split");
 
 // A pause that a key ends: true when a key was pressed. Without a terminal, a plain pause.
 async function pause(ctx: Context, ms: number): Promise<boolean> {
@@ -30,12 +34,10 @@ async function pause(ctx: Context, ms: number): Promise<boolean> {
 }
 
 /**
- * Waits after `verb` was sent on ticket `id`, whose status was `before` when the gesture left: nothing when the ticket,
- * read now, already waits for the human or has already changed status (an approved split launches the ticket at
- * once); else until its status is no longer `before`, or its `awaits` no longer what it is now, a key, or the bound. A
- * failed read ends the wait.
+ * Waits after `verb` was sent on ticket `id`: nothing when the ticket, read now, already waits for the human; else
+ * until its `awaits` or its status is no longer what it is now, a key, or the bound. A failed read ends the wait.
  */
-export async function waitForChange(ctx: Context, host: LaptopHost, id: string, verb: string, params: Record<string, unknown>, before: string): Promise<void> {
+export async function waitForChange(ctx: Context, host: LaptopHost, id: string, verb: string, params: Record<string, unknown>): Promise<void> {
   let now: TicketWhole;
   try {
     now = (await readTicketWhole(ctx, host, id)).reply;
@@ -44,8 +46,8 @@ export async function waitForChange(ctx: Context, host: LaptopHost, id: string, 
     ctx.err(e.message);
     return;
   }
-  const moved = (w: TicketWhole) => w.ticket.status !== before || (w.awaits ?? null) !== (now.awaits ?? null);
-  if ((typeof now.awaits === "string" && now.awaits !== "") || now.ticket.status !== before) return;
+  const moved = (w: TicketWhole) => w.ticket.status !== now.ticket.status || (w.awaits ?? null) !== (now.awaits ?? null);
+  if (typeof now.awaits === "string" && now.awaits !== "") return;
   const what = AFTER[verb]?.(params) ?? "the ticket to move";
   ctx.out(`Waiting for ${what} (press a key to stop waiting)…`);
   for (let i = 0; i < WAIT_READS; i++) {

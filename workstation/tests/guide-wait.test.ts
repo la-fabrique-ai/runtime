@@ -2,7 +2,7 @@
 // ticket until what it waits for from the human, or its status, changes; a key stops it; it has a bound.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { waitForChange, WAIT_READS } from "../src/commands/guide/wait.ts";
+import { handsOver, waitForChange, WAIT_READS } from "../src/commands/guide/wait.ts";
 import type { LaptopHost } from "../src/services/host/state.ts";
 import type { ExecRule } from "../../tests/lib/fake-context.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
@@ -24,33 +24,32 @@ const count = (ctx: ReturnType<typeof fakeContext>) => requests(ctx).filter((r) 
 
 test("the wait ends when what the ticket waits for changes", async () => {
   const ctx = fakeContext({ rules: [reads(read("spec", null), read("spec", null), read("spec", null), read("spec", "spec-approval"))] });
-  await waitForChange(ctx, HOST, "T-1", "ticket.spec-request", {}, "spec");
+  await waitForChange(ctx, HOST, "T-1", "ticket.spec-request", {});
   assert.equal(count(ctx), 4);
 });
 
 test("the wait ends when the status changes", async () => {
-  const ctx = fakeContext({ rules: [reads(read("spec", null), read("dev", null))] });
-  await waitForChange(ctx, HOST, "T-1", "ticket.approve", { file: "split", revision: 2 }, "spec");
+  const ctx = fakeContext({ rules: [reads(read("todo", null), read("spec", null))] });
+  await waitForChange(ctx, HOST, "T-1", "ticket.prepare", {});
   assert.equal(count(ctx), 2);
 });
 
-test("nothing is waited for when the gesture already changed the status (an approved split launches the ticket)", async () => {
-  const ctx = fakeContext({ rules: [reads(read("dev", null))] });
-  await waitForChange(ctx, HOST, "T-1", "ticket.approve", { file: "split", revision: 2 }, "spec");
-  assert.equal(count(ctx), 1);
+test("approving the split hands nothing over to wait for: it launches the ticket in the same gesture", () => {
+  assert.equal(handsOver("ticket.approve", { file: "split", revision: 2 }), false);
+  assert.equal(handsOver("ticket.approve", { file: "spec", revision: 2 }), true);
 });
 
 test("the wait stops at its bound", async () => {
   const ctx = fakeContext({ rules: [reads(read("spec", null))] });
-  await waitForChange(ctx, HOST, "T-1", "ticket.spec-request", {}, "spec");
+  await waitForChange(ctx, HOST, "T-1", "ticket.spec-request", {});
   assert.equal(count(ctx), 1 + WAIT_READS);
 });
 
 test("nothing is waited for when the ticket already waits for the human, and a key stops the wait", async () => {
   const already = fakeContext({ rules: [reads(read("spec", "question"))] });
-  await waitForChange(already, HOST, "T-1", "request.answer", { revision: 1 }, "spec");
+  await waitForChange(already, HOST, "T-1", "request.answer", { revision: 1 });
   assert.equal(count(already), 1);
   const key = fakeContext({ rules: [reads(read("spec", null))], answers: ["key"] });
-  await waitForChange(key, HOST, "T-1", "ticket.spec-request", {}, "spec");
+  await waitForChange(key, HOST, "T-1", "ticket.spec-request", {});
   assert.equal(count(key), 1);
 });
