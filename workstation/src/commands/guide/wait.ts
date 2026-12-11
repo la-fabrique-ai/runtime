@@ -29,13 +29,13 @@ async function pause(ctx: Context, ms: number): Promise<boolean> {
   return false;
 }
 
-const state = (w: TicketWhole) => `${w.ticket.status} ${w.awaits ?? ""}`;
-
 /**
- * Waits after `verb` was sent on ticket `id`: nothing when the ticket, read now, already waits for the human; else
- * until its `awaits` or its status is no longer what it is now, a key, or the bound. A failed read ends the wait.
+ * Waits after `verb` was sent on ticket `id`, whose status was `before` when the gesture left: nothing when the ticket,
+ * read now, already waits for the human or has already changed status (an approved split launches the ticket at
+ * once); else until its status is no longer `before`, or its `awaits` no longer what it is now, a key, or the bound. A
+ * failed read ends the wait.
  */
-export async function waitForChange(ctx: Context, host: LaptopHost, id: string, verb: string, params: Record<string, unknown>): Promise<void> {
+export async function waitForChange(ctx: Context, host: LaptopHost, id: string, verb: string, params: Record<string, unknown>, before: string): Promise<void> {
   let now: TicketWhole;
   try {
     now = (await readTicketWhole(ctx, host, id)).reply;
@@ -44,7 +44,8 @@ export async function waitForChange(ctx: Context, host: LaptopHost, id: string, 
     ctx.err(e.message);
     return;
   }
-  if (typeof now.awaits === "string" && now.awaits !== "") return;
+  const moved = (w: TicketWhole) => w.ticket.status !== before || (w.awaits ?? null) !== (now.awaits ?? null);
+  if ((typeof now.awaits === "string" && now.awaits !== "") || now.ticket.status !== before) return;
   const what = AFTER[verb]?.(params) ?? "the ticket to move";
   ctx.out(`Waiting for ${what} (press a key to stop waiting)…`);
   for (let i = 0; i < WAIT_READS; i++) {
@@ -60,7 +61,7 @@ export async function waitForChange(ctx: Context, host: LaptopHost, id: string, 
       ctx.err(e.message);
       return;
     }
-    if (state(next) !== state(now)) return;
+    if (moved(next)) return;
   }
   ctx.out(`Still waiting for ${what} after ${(WAIT_PACE_MS * WAIT_READS) / 60_000} minutes: the menu as it is now.`);
 }
