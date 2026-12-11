@@ -2,13 +2,13 @@
 // et la réponse tient en une ligne (design de la petite CLI, §6). Rien n'est envoyé sur un Ctrl-C, un
 // texte vide ou un non. Le ticket est relu ensuite par son menu, quoi que l'hôte ait répondu.
 import { randomUUID } from "node:crypto";
-import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { describeParams } from "../../../../shared/src/workstation-api/describe.ts";
 import type { Params, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { labelOf, planAction, type HostAction, type Question } from "../../services/host/action.ts";
 import { UNKNOWN_OUTCOMES } from "../../services/host/answered.ts";
-import type { TicketWhole } from "../../services/host/reading.ts";
+import { readTicketWhole, type TicketWhole } from "../../services/host/reading.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
 import { handsOver, waitForChange } from "./wait.ts";
@@ -44,19 +44,14 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
     return;
   }
   const params: Record<string, unknown> = { ...a.params };
-  if (plan.kind === "answer") {
-    const asked = await answerParams(ctx, plan.request, plan.revision, whole);
-    if (asked === null) return nothing(ctx);
-    Object.assign(params, asked);
-  } else {
-    const texts = plan.questions.filter((q) => q.kind === "text").length;
-    for (const q of plan.questions) {
-      const v = await answer(ctx, q, label, texts);
-      if (v === undefined) return nothing(ctx);
-      params[q.key] = v;
-    }
-    if (plan.confirm && (await ctx.prompt.confirm(`${label}?`)) !== true) return nothing(ctx);
+  if (plan.kind === "answer") return answerChain(ctx, host, id, plan.request, plan.revision, whole);
+  const texts = plan.questions.filter((q) => q.kind === "text").length;
+  for (const q of plan.questions) {
+    const v = await answer(ctx, q, label, texts);
+    if (v === undefined) return nothing(ctx);
+    params[q.key] = v;
   }
+  if (plan.confirm && (await ctx.prompt.confirm(`${label}?`)) !== true) return nothing(ctx);
   const keys = new Set((describeParams(a.verb) ?? []).map((k) => k.key));
   if (keys.has("id")) params.id = id;
   if (keys.has("gesture")) params.gesture = randomUUID();
@@ -68,19 +63,69 @@ function nothing(ctx: Context): void {
   ctx.out("Nothing sent.");
 }
 
+/**
+ * Answers one question, then the next one still open of the same ticket, until the last: the Pilot's questions one
+ * after the other, or the executors' requests. Each can be skipped: nothing is sent and it stays open. Ctrl-C goes back
+ * to the menu. Once something was answered, the loop waits for what comes back.
+ */
+async function answerChain(ctx: Context, host: LaptopHost, id: string, first: number, revision: number | null, whole: TicketWhole): Promise<void> {
+  const pilot = revision !== null;
+  const seen = new Set<number>();
+  let now: { request: number; revision: number | null } | undefined = { request: first, revision };
+  let w = whole;
+  let last: Record<string, unknown> | null = null;
+  while (now !== undefined) {
+    seen.add(now.request);
+    const asked = await answerParams(ctx, now.request, now.revision, w);
+    if (asked === null) {
+      if (last === null) nothing(ctx);
+      return;
+    }
+    if (asked === "skip") ctx.out(`${pilot ? "Question" : "Request"} ${now.request} skipped: it stays open.`);
+    else {
+      const params = { id, ...asked };
+      const label = pilot ? `Answer question ${now.request}` : `Answer request ${now.request}`;
+      if ((await send(ctx, host, "request.answer", params, label)) === "refused") return;
+      last = params;
+    }
+    // The next one still open, as the host offers it now (a question the Pilot added included).
+    try {
+      w = (await readTicketWhole(ctx, host, id)).reply;
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      ctx.err(e.message);
+      return;
+    }
+    now = (w.actions ?? []).flatMap((x) => {
+      if (x.verb !== "request.answer") return [];
+      const r = Number(x.params.request);
+      const rev = typeof x.params.revision === "number" ? x.params.revision : null;
+      return (rev !== null) === pilot && !seen.has(r) ? [{ request: r, revision: rev }] : [];
+    })[0];
+  }
+  if (last !== null) await waitForChange(ctx, host, id, "request.answer", last);
+}
+
 // request.answer, written by hand: the request's or the question's text and its recommended answer;
-// a question of the Pilot (a revision) may be accepted as recommended, a developer's request takes a text.
-async function answerParams(ctx: Context, request: number, revision: number | null, whole: TicketWhole): Promise<Record<string, unknown> | null> {
+// a question of the Pilot (a revision) may be accepted as recommended, a developer's request takes a text. "skip":
+// nothing is sent; null: Ctrl-C, or nothing typed.
+async function answerParams(ctx: Context, request: number, revision: number | null, whole: TicketWhole): Promise<Record<string, unknown> | "skip" | null> {
   const asked = whole.requests.find((r) => r.id === String(request)) ?? whole.preparation?.questions.find((q) => q.id === String(request));
+  ctx.out("");
   if (asked !== undefined) {
     for (const l of p(asked.text).replace(/\n$/, "").split("\n")) ctx.out(l);
     if (asked.recommended !== null) ctx.out(`recommended: ${p(asked.recommended)}`);
   }
   const answerLabel = revision === null ? `Your answer to request ${request}` : `Your answer to question ${request}`;
   if (revision !== null) {
-    const n = await ctx.prompt.pick(`Question ${request}`, ["Accept the recommended answer", "Type another answer"]);
+    const n = await ctx.prompt.pick(`Question ${request}`, ["Accept the recommended answer", "Type another answer", "Skip this question"]);
     if (n === null) return null;
     if (n === 1) return { request, accept: true, revision };
+    if (n === 3) return "skip";
+  } else {
+    const n = await ctx.prompt.pick(`Request ${request}`, ["Type an answer", "Skip this request"]);
+    if (n === null) return null;
+    if (n === 2) return "skip";
   }
   const text = await typed(ctx, answerLabel);
   if (text === null) return null;

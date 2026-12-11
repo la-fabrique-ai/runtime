@@ -227,8 +227,9 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
 
 1. **interview**: the Pilot asks its questions, each with a line of context
    and the answer it proposes. You answer each one, its proposal as it
-   stands or a text (**Answer question 2**); an answer can be changed until
-   you ask for the spec. Once the Pilot says it has no more questions, you ask
+   stands or a text (**Answer question 2**); the next open question follows
+   at once, until the last, and each can be skipped (it stays open). An
+   answer can be changed until you ask for the spec. Once the Pilot says it has no more questions, you ask
    for the spec (**Ask for the spec**). Your answers go into the ticket's
    `answers.md`.
 2. **spec-writing**, then **spec-review**: the Pilot proposes a version of

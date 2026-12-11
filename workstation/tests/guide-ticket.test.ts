@@ -64,7 +64,7 @@ test("a typed text carries a fresh gesture", async () => {
 test("a developer's request only takes a text", async () => {
   const request = { id: "5", subtask: "T-1.1", text: "Which database?", recommended: "Postgres", answer: null };
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "request.answer", params: { request: 5 } }], { requests: [request] })),
-    rpcAnswers("request.answer", OK())], answers: [2, "SQLite", 3] });
+    rpcAnswers("request.answer", OK())], answers: [2, 1, "SQLite", 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   assert.deepEqual(requests(ctx).find((r) => r.verb === "request.answer")!.params, { id: "T-1", request: 5, text: "SQLite" });
 });
@@ -74,6 +74,25 @@ test("a question of the Pilot may be accepted", async () => {
     rpcAnswers("request.answer", OK())], answers: [2, 1, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   assert.deepEqual(requests(ctx).find((r) => r.verb === "request.answer")!.params, { id: "T-1", request: 2, accept: true, revision: 4 });
+});
+
+// Two questions of the Pilot, open; the menu: Read, Answer question 2, Answer question 3, Back.
+const questions = () => whole("spec", [{ verb: "request.answer", params: { request: 2, revision: 1 } }, { verb: "request.answer", params: { request: 3, revision: 1 } }],
+  { awaits: "question" });
+
+test("after an answer the next open question follows; a skipped question sends nothing", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", questions()), rpcAnswers("request.answer", OK())], answers: [2, 3, 1, 4] });
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  assert.deepEqual(requests(ctx).filter((r) => r.verb === "request.answer").map((r) => r.params), [{ id: "T-1", request: 3, accept: true, revision: 1 }]);
+});
+
+test("the executors' requests follow one another too, and skipping each sends nothing", async () => {
+  const asked = (id: string) => ({ id, subtask: "T-1.1", text: "Which database?", recommended: null, answer: null });
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "request.answer", params: { request: 5 } }, { verb: "request.answer", params: { request: 6 } }],
+    { requests: [asked("5"), asked("6")] })), rpcAnswers("request.answer", OK())], answers: [2, 2, 2, 4] });
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  assert.ok(!verbs(ctx).includes("request.answer"), verbs(ctx).join(" "));
+  assert.equal(verbs(ctx).filter((v) => v === "ticket.read").length, 4); // the menu, after each one, the menu again
 });
 
 test("stale: its message, the ticket read again", async () => {

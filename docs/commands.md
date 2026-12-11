@@ -21,7 +21,9 @@ retry what is stuck, cancel the ticket…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
 yes or no before a change where nothing was typed, and reads the ticket
-again after each action. After a gesture that hands the ticket to the Pilot
+again after each action. After an answer, the next open question of the
+same ticket follows (the Pilot's questions, or the executors' requests), until
+the last; each can be skipped and stays open. After a gesture that hands the ticket to the Pilot
 or the orchestrator (an answer, asking for the spec, an approval, a change,
 preparing, retrying), it says what it waits for and reads the ticket every
 3 seconds until what the ticket waits for from you, or its status, changes,
