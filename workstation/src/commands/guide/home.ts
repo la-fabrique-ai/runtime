@@ -12,6 +12,7 @@ function age(since: string | null | undefined, now: number): string | null {
   const at = since == null ? NaN : Date.parse(since);
   if (!Number.isFinite(at)) return null;
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes === 0) return "just now";
   const [n, unit] = minutes >= 1440 ? [Math.floor(minutes / 1440), "day"] : minutes >= 60 ? [Math.floor(minutes / 60), "hour"] : [minutes, "minute"];
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }

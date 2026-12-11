@@ -14,7 +14,7 @@ export async function briefsMenu(ctx: Context, host: LaptopHost): Promise<Leave>
   for (;;) {
     const sets = await readSets(ctx, host);
     if (sets.length === 0) ctx.out(`No brief set on ${host.name} yet.`);
-    const labels = [...sets.map((s) => `${s.set}  (${s.files} files)`), "Push a folder", "Pull what the Pilot wrote", "Back"];
+    const labels = [...sets.map((s) => `${s.set}  (${s.files} ${s.files === 1 ? "file" : "files"})`), "Push a folder", "Pull what the Pilot wrote", "Back"];
     const n = await ctx.prompt.pick("Briefs", labels);
     if (n === null) return "back"; // Ctrl-C or Esc: one level up
     if (n <= sets.length) {

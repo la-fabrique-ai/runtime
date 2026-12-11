@@ -19,7 +19,7 @@ export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<nu
   if (sets.length === 0) ctx.out(`No brief set on ${host.name}: forge briefs push <folder>`);
   for (const s of sets) {
     const size = s.bytes >= MIB ? `${(s.bytes / MIB).toFixed(1)} MiB` : `${Math.ceil(s.bytes / 1024)} KiB`;
-    ctx.out(`${s.set}  ${s.files} files  ${size}  ${s.modified.slice(0, 10)}${s.pilot > 0 ? `  (${s.pilot} written by the Pilot, not pulled)` : ""}`);
+    ctx.out(`${s.set}  ${s.files} ${s.files === 1 ? "file" : "files"}  ${size}  ${s.modified.slice(0, 10)}${s.pilot > 0 ? `  (${s.pilot} written by the Pilot, not pulled)` : ""}`);
   }
   return 0;
 }
