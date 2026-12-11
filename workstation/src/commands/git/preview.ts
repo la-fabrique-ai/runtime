@@ -34,17 +34,9 @@ export async function cmdPreview(ctx: Context, ticket: string | undefined, opts:
   if (read.unfinished.length > 0) ctx.err(`${ticket} is still moving: ${read.unfinished.join(", ")} not done`);
 
   // Un worktree détaché sur le haut de la pile, réutilisé d'une fois sur l'autre (ses dépendances restent).
-  // Il se pose sans télécharger les fichiers Git LFS (GIT_LFS_SKIP_SMUDGE=1) : un objet injoignable faisait échouer
-  // l'extraction entière (#192). Le contenu vient ensuite de lfsPull, autant qu'il est joignable.
   const dir = previewDir(read.clonePath, ticket);
   await stopPreviews(ctx);
-  if (existsSync(join(dir, ".git"))) {
-    await mustSucceed("git checkout", ctx.exec(["git", "checkout", "--detach", "--force", read.headSha], { cwd: dir, env: LFS_SKIP }));
-  } else {
-    await ctx.exec(["git", "worktree", "prune"], { cwd: read.clonePath });
-    await mustSucceed("git worktree add", ctx.exec(["git", "worktree", "add", "--detach", "--force", dir, read.headSha], { cwd: read.clonePath, env: LFS_SKIP }));
-  }
-  await lfsPull(ctx, dir);
+  await placeWorktree(ctx, read.clonePath, dir, read.headSha);
   ctx.err(`${ticket} at ${read.headSha.slice(0, 12)}, in ${dir}`);
 
   const pkgPath = join(dir, "package.json");
@@ -68,6 +60,22 @@ export async function cmdPreview(ctx: Context, ticket: string | undefined, opts:
   const installed = await ctx.attach([pm, "install"], { cwd: dir });
   if (installed !== 0) throw new ForgeError(`${pm} install failed (exit code ${installed})`);
   return serve(ctx, dir, [pm, "run", run.script]);
+}
+
+/**
+ * A worktree of `clonePath` at `dir`, detached on `sha`, apart from the human's working folder (which does not move):
+ * reused from one time to the next (checked out again, by force), else added. It is put in place without downloading
+ * Git LFS files (GIT_LFS_SKIP_SMUDGE=1): an unreachable object failed the whole checkout (#192); lfsPull then brings
+ * what it can reach. `forge preview` and `forge review` ({tree}) put theirs this way.
+ */
+export async function placeWorktree(ctx: Context, clonePath: string, dir: string, sha: string): Promise<void> {
+  if (existsSync(join(dir, ".git"))) {
+    await mustSucceed("git checkout", ctx.exec(["git", "checkout", "--detach", "--force", sha], { cwd: dir, env: LFS_SKIP }));
+  } else {
+    await ctx.exec(["git", "worktree", "prune"], { cwd: clonePath });
+    await mustSucceed("git worktree add", ctx.exec(["git", "worktree", "add", "--detach", "--force", dir, sha], { cwd: clonePath, env: LFS_SKIP }));
+  }
+  await lfsPull(ctx, dir);
 }
 
 const LFS_SKIP = { GIT_LFS_SKIP_SMUDGE: "1" };

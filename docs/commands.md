@@ -164,16 +164,24 @@ The file holds one list, the program first, then its arguments, never a
 shell line. In each argument, `{clone}` becomes the clone's folder, `{base}`
 the ticket's base (`refs/remotes/origin/<branch>`) and `{head}` the top of
 its stack (`refs/remotes/<team>/agent/<sub-task>`), both as `forge fetch`
-leaves them in the clone:
+leaves them in the clone. For a tool that compares a folder with a reference
+rather than taking a range, `{tree}` becomes a folder where the top of the
+stack is checked out, apart from your clone (which does not move) and from a
+preview's: a worktree under forge's data, put back on the top of the stack at
+each review, so a change made there does not last.
 
 ```json
 {"command": ["git", "difftool", "--dir-diff", "{base}...{head}"]}
 ```
 
+```json
+{"command": ["<your-tool>", "{tree}", "{base}"]}
+```
+
 A diff tool with a guided tour (steps, a summary of each, how much attention
 each needs) takes the same shape: its program, then the arguments that open
-the range from `{base}` to `{head}` in `{clone}`, as its own documentation
-writes them. forge adds nothing to your command. Never put in it an option
+the range from `{base}` to `{head}` in `{clone}`, or `{tree}` against
+`{base}`, as its own documentation writes them. forge adds nothing to your command. Never put in it an option
 that shares or publishes the review (a link, an upload, a sync to a
 service): the code you review is a client's, and it does not leave this
 machine.

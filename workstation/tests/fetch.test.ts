@@ -353,3 +353,29 @@ test("forge review without a review command set fetches nothing and runs nothing
   await assert.rejects(cmdReview(ctx, "T-3", { cwd: layout.clone }), (e) => e instanceof ForgeError && /review\.json/.test(e.message));
   assert.equal(ctx.calls.length, 0, ctx.calls.map((c) => c.join(" ")).join("\n"));
 });
+
+// {tree} (#335): a tool that compares a folder with a reference gets the top of the stack checked out in a folder of
+// its own; the human's clone does not move.
+test("forge review with {tree} gives the tool the top of the stack checked out apart from the clone, and the base", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-3.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.2", "agent/T-3.1");
+  writeFileSync(join(layout.container, "c.txt"), "c\n");
+  git(layout.container, "add", "c.txt");
+  git(layout.container, "commit", "-q", "-m", "c");
+  git(layout.container, "checkout", "-q", "main");
+  const seen = join(tmp, "seen.txt");
+  mkdirSync(join(tmp, ".config", "agent-forge"), { recursive: true });
+  writeFileSync(join(tmp, ".config", "agent-forge", "review.json"), JSON.stringify({
+    command: ["sh", "-c", 'printf "%s\\n" "$1" "$(git -C "$1" rev-parse HEAD)" "$2" > "$0"', seen, "{tree}", "{base}"],
+  }));
+  const before = [git(layout.clone, "rev-parse", "HEAD"), git(layout.clone, "status", "--porcelain")];
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply()] });
+  assert.equal(await cmdReview(ctx, "T-3", { cwd: layout.clone }), 0);
+  const [tree, at, base] = readFileSync(seen, "utf8").trim().split("\n");
+  const root = git(layout.clone, "rev-parse", "--show-toplevel").trim();
+  assert.notEqual(tree, root);
+  assert.equal(at, git(layout.clone, "rev-parse", `refs/remotes/${C}/agent/T-3.2`).trim());
+  assert.equal(base, "refs/remotes/origin/main");
+  assert.deepEqual([git(layout.clone, "rev-parse", "HEAD"), git(layout.clone, "status", "--porcelain")], before);
+});
