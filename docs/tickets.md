@@ -131,7 +131,7 @@ From your machine, with no session on the host:
 forge                          # the loop: what waits for you, then every ticket, briefs and the Pilot
 forge tickets                  # the tickets under way, and what waits for you
 forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
-forge ticket T-3 --spec        # one of its mission files (--answers, --split)
+forge ticket T-3 --spec        # one of its mission files (--answers, --split); a spec under review: its last version
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
 ```
 
@@ -227,17 +227,19 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
 
 1. **interview**: the Pilot asks its questions, each with a line of context
    and the answer it proposes. You answer each one, its proposal as it
-   stands or a text (**Answer question 2**); an answer can be changed until
-   you ask for the spec. Once the Pilot says it has no more questions, you ask
+   stands or a text (**Answer question 2**); the next open question follows
+   at once, until the last, and each can be skipped (it stays open). An
+   answer can be changed until you ask for the spec. Once the Pilot says it has no more questions, you ask
    for the spec (**Ask for the spec**). Your answers go into the ticket's
    `answers.md`.
 2. **spec-writing**, then **spec-review**: the Pilot proposes a version of
-   the spec, with a note on what it is written from. You approve it
-   (**Approve the spec, version 1**: it becomes `spec.md`) or ask for a change
-   (**Ask for a change of the spec, version 1**, with its text), which brings a
-   new version.
-3. **splitting**, then **split-review**: the same for the split, each
-   sub-task with the points of the spec it covers. Approving it is launching:
+   the spec, with a note on what it is written from. **Review the spec,
+   version 1** shows it whole, then offers to approve it (it becomes
+   `spec.md`), to ask for a change (with its text), which brings a new
+   version, or to go back. Either gesture goes with the version shown.
+3. **splitting**, then **split-review**: the same for the split
+   (**Review the split, version 1**), each sub-task shown with its
+   repository, the points of the spec it covers and its text. Approving it is launching:
    the runtime creates the stack from the version you saw, writes `split.md`
    and sets the ticket `dev` (phase **launched**). From then on, it is a ticket
    like any other: the review goes through the Pilot's terminal.

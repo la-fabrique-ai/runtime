@@ -3,7 +3,8 @@
 ## `forge`: the loop
 
 `forge`, typed alone at a terminal, opens a loop of menus on your host (with
-several hosts installed, it asks which one first; `--host <name>` picks it):
+several hosts installed, it asks which one first; `--host <name>` picks it).
+Esc or Ctrl-C goes back one level; at the home, it quits:
 
 - **What waits for you**, first: the tickets waiting for your answer, your
   review, your approval or the merge, then the stuck ones, the oldest first,
@@ -12,16 +13,25 @@ several hosts installed, it asks which one first; `--host <name>` picks it):
 - **All tickets**, **New ticket** (a title, a text, the repository when the
   project has several), **Briefs** (the sets, a file, push a folder, pull what
   the Pilot wrote), **Pilot** (its last ten messages, then write to it; start
-  it when its session is not running), **Quit**.
+  it when its session is not running), **Open the console** (as `forge
+  console`), **Quit**.
 
 A ticket's menu reads the ticket, then offers what the host says the ticket
-accepts now (answer a request or a question, approve or ask for a change of
-the spec or the split, ask for the spec, tell the Pilot something, add a note,
+accepts now (answer a request or a question, review the spec or the split
+and approve it or ask for a change, ask for the spec, tell the Pilot something, add a note,
 retry what is stuck, cancel the ticket…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
 yes or no before a change where nothing was typed, and reads the ticket
-again after each action. A gesture the host learns appears there with no new
+again after each action. After an answer, the next open question of the
+same ticket follows (the Pilot's questions, or the executors' requests), until
+the last; each can be skipped and stays open. After a gesture whose next step comes back to you
+within minutes (preparing, answering a question of the Pilot, asking for the
+spec, approving the spec, asking for a change), it says what it waits for and reads the ticket every
+3 seconds until what the ticket waits for from you, or its status, changes,
+for 5 minutes at most; a key stops waiting and shows the menu at once.
+Approving the split launches the ticket; after an executor's request is
+answered, or a retry, the loop says the work resumes and shows the menu. A gesture the host learns appears there with no new
 command; one this checkout does not know yet says to run `forge update`.
 
 Without a terminal on stdin (a script, CI), `forge` alone prints the short
@@ -101,6 +111,7 @@ link):
 |---|---|
 | `forge init [--json] [--host <name>]` | From nothing to a Pilot that knows what to build: the tools, the machine, its size, the install, the project, the team, the first brief (see [Installing Runtime](install.md)); run again, it says what is done and resumes at the first step that is not; `--json` prints each step's state and asks nothing |
 | `forge start [--fresh [--bypass-permissions]] [--host <name>]` | Back to your forge after closing everything: start the local VM if it is stopped, run `forge team up` only when the team is not up, sync Le Studio when the project has a bridge (a pass now, its briefs pulled into the host's briefs folder when that folder holds the bridge's set), start the Pilot (`--fresh`: in a new session even if one runs, as `forge pilot --fresh`), then open the console on it (see [Coming back later](install.md#coming-back-later)) |
+| `forge console` | Open the console that `forge init` set up (macOS); without one, it says how to set it up |
 | `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder, the Studio connection (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
 | `forge connect studio [--host <name>]` | Import the tasks of a Studio epic as tickets: give the instance's URL and an API token, then pick the epic (a single backlog or repository is taken without a question); the token goes to a private file on the host, then the team converges. Run again to change the token or the epic, or to disconnect (see [Import tasks from Le Studio](project.md#import-tasks-from-le-studio)) |
 | `forge add codex [--host <name>]` | Copy this machine's Codex login (`~/.codex/auth.json`, from `codex login`) to the host, then converge the team; `forge agents` then says who runs Codex (see [Choose the agent](project.md#choose-the-agent-claude-code-codex-or-opencode)) |
@@ -126,7 +137,7 @@ link):
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | A set's files with their size, or one text file |
 | `forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]` | Open the ticket with the Pilot. With `--fresh --bypass-permissions`, the new session runs in `bypassPermissions`, like an executor: nothing checks its commands any more, the container stays the boundary. Use it when auto mode's checker gives no verdict; the next restart (`forge pilot --fresh`, `forge team up`) puts it back in `auto`. If a conversation change or conditional send holds the lock, `--fresh` exits 1 with `pilot_busy` before replacing the Pilot. Retry in a moment. After an attempted opening, exit 2 means the session or ticket notice could already have changed. Check the Pilot terminal before retrying, especially with `--fresh`. An SSH disconnect can return 255 |
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
-| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files |
+| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files; `--spec` on a ticket prepared on a screen gives the last version of the spec, saying when it is not approved yet |
 | `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
 | `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60 minutes, or 10s to 3600s; the mirrors at most once a minute, the pull requests at every pass); needs `gh auth login` for the pull requests |
 

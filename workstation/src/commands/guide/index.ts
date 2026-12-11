@@ -6,13 +6,14 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { readTickets, type TicketLine } from "../../services/host/reading.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { cmdConsole } from "../machine/console.ts";
 import { briefsMenu } from "./briefs.ts";
 import { waitingTickets } from "./home.ts";
 import { newTicket } from "./new-ticket.ts";
 import { pilotMenu } from "./pilot.ts";
 import { ticketMenu, type Leave } from "./ticket.ts";
 
-/** The loop: the home until Quit, or a question left unanswered. */
+/** The loop: the home until Quit, or Ctrl-C or Esc at the home (anywhere else, they go one level up). */
 export async function cmdGuide(ctx: Context, opts: { host?: string }): Promise<number> {
   const host = await selectHost(ctx, opts.host);
   for (;;) {
@@ -43,6 +44,7 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
     { label: "New ticket", run: () => newTicket(ctx, host) },
     { label: "Briefs", run: () => briefsMenu(ctx, host) },
     { label: "Pilot", run: () => pilotMenu(ctx, host) },
+    { label: "Open the console", run: async () => { await cmdConsole(ctx); } },
     { label: "Quit" },
   ];
   const n = await ctx.prompt.pick(host.name, entries.map((e) => e.label));
@@ -58,10 +60,15 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
   }
 }
 
-async function allTickets(ctx: Context, host: LaptopHost, tickets: TicketLine[]): Promise<Leave> {
-  const labels = [...tickets.map((t) => `${t.id}  ${printableText(t.title)}  ${t.status}`), "Back"];
-  const n = await ctx.prompt.pick("All tickets", labels);
-  if (n === null) return "quit";
-  if (n > tickets.length) return "back";
-  return ticketMenu(ctx, host, tickets[n - 1]!.id);
+// Every ticket; a ticket's menu left comes back here, read again (one level up), Back or Ctrl-C goes home.
+async function allTickets(ctx: Context, host: LaptopHost, first: TicketLine[]): Promise<Leave> {
+  let tickets = first;
+  for (;;) {
+    const labels = [...tickets.map((t) => `${t.id}  ${printableText(t.title)}  ${t.status}`), "Back"];
+    const n = await ctx.prompt.pick("All tickets", labels);
+    if (n === null) return "back"; // Ctrl-C or Esc: one level up
+    if (n > tickets.length) return "back";
+    await ticketMenu(ctx, host, tickets[n - 1]!.id);
+    tickets = (await readTickets(ctx, host, [])).reply.tickets;
+  }
 }

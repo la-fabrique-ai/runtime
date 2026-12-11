@@ -20,6 +20,7 @@ import { cmdComments } from "./commands/git/comments.ts";
 import { cmdBriefs } from "./commands/briefs/index.ts";
 import { cmdProject } from "./commands/project/project.ts";
 import { cmdInit } from "./commands/machine/init.ts";
+import { cmdConsole } from "./commands/machine/console.ts";
 import { cmdStart } from "./commands/machine/start.ts";
 import { cmdConnect } from "./commands/project/connect-studio.ts";
 import { cmdAdd } from "./commands/project/add.ts";
@@ -93,6 +94,9 @@ function dispatch(
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
     case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions });
+    case "console":
+      if (a !== undefined) throw new UsageError(`forge console takes nothing: forge console\n${usage()}`);
+      return cmdConsole(ctx);
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, model: relay.model, effort: relay.effort });

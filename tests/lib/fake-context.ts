@@ -101,6 +101,12 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       const a = answers.shift();
       return typeof a === "boolean" ? a : null;
     },
+    // Une pause sans temps ; une touche quand la prochaine réponse scriptée est "key".
+    async waitKey() {
+      if (answers[0] !== "key") return false;
+      answers.shift();
+      return true;
+    },
   };
 
   const fake: FakeContext = {

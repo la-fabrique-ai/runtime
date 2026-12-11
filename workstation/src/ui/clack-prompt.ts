@@ -28,6 +28,28 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
       const value = answered<string>(await password({ message: label, output }));
       return value === null || value === "" ? null : value;
     },
+    // Le terminal en mode brut le temps de la pause : une touche la finit (Ctrl-C aussi). Sans terminal, une pause simple.
+    async waitKey(ms) {
+      const tty = input as NodeJS.ReadStream;
+      if (!input.isTTY || typeof tty.setRawMode !== "function") {
+        await new Promise((r) => setTimeout(r, ms));
+        return false;
+      }
+      return new Promise<boolean>((resolve) => {
+        const done = (key: boolean) => {
+          clearTimeout(timer);
+          tty.off("data", onKey);
+          tty.setRawMode(false);
+          tty.pause();
+          resolve(key);
+        };
+        const onKey = () => done(true);
+        const timer = setTimeout(() => done(false), ms);
+        tty.setRawMode(true);
+        tty.resume();
+        tty.on("data", onKey);
+      });
+    },
     async confirm(label) {
       if (!input.isTTY) return null;
       // « No » d'abord : un Entrée tapé trop vite ne supprime ni n'annule rien.
