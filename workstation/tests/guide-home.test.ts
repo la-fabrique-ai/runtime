@@ -77,6 +77,19 @@ test("home, a ticket, a gesture, back, quit", async () => {
   assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "ticket.cancel", "ticket.read", "tickets.list"]);
 });
 
+test("Ctrl-C or Esc in a ticket's menu goes back to the home; at the home, it quits", async () => {
+  const ctx = fakeContext({
+    rules: [
+      rpcAnswers("tickets.list", { tickets: [line("T-18", "human-review", { awaits: "review" })], problems: [] }),
+      rpcAnswers("ticket.read", whole("human-review", [])),
+    ],
+    // T-18; Ctrl-C in its menu; Ctrl-C at the home.
+    answers: [1, null, null],
+  });
+  assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
+  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "tickets.list"]);
+});
+
 test("the Pilot: a send is bound to the conversation just read", async () => {
   const conversation = "0f8fad5b-d9cb-469f-a165-70867728950e";
   const ctx = fakeContext({

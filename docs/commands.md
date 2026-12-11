@@ -3,7 +3,8 @@
 ## `forge`: the loop
 
 `forge`, typed alone at a terminal, opens a loop of menus on your host (with
-several hosts installed, it asks which one first; `--host <name>` picks it):
+several hosts installed, it asks which one first; `--host <name>` picks it).
+Esc or Ctrl-C goes back one level; at the home, it quits:
 
 - **What waits for you**, first: the tickets waiting for your answer, your
   review, your approval or the merge, then the stuck ones, the oldest first,

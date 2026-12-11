@@ -12,7 +12,7 @@ import { newTicket } from "./new-ticket.ts";
 import { pilotMenu } from "./pilot.ts";
 import { ticketMenu, type Leave } from "./ticket.ts";
 
-/** The loop: the home until Quit, or a question left unanswered. */
+/** The loop: the home until Quit, or Ctrl-C or Esc at the home (anywhere else, they go one level up). */
 export async function cmdGuide(ctx: Context, opts: { host?: string }): Promise<number> {
   const host = await selectHost(ctx, opts.host);
   for (;;) {
@@ -61,7 +61,7 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
 async function allTickets(ctx: Context, host: LaptopHost, tickets: TicketLine[]): Promise<Leave> {
   const labels = [...tickets.map((t) => `${t.id}  ${printableText(t.title)}  ${t.status}`), "Back"];
   const n = await ctx.prompt.pick("All tickets", labels);
-  if (n === null) return "quit";
+  if (n === null) return "back"; // Ctrl-C or Esc: one level up
   if (n > tickets.length) return "back";
   return ticketMenu(ctx, host, tickets[n - 1]!.id);
 }

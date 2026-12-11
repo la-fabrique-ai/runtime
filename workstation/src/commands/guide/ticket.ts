@@ -18,7 +18,7 @@ type Entry = { label: string; run?: () => Promise<unknown> };
 
 const p = (s: string) => printableText(s);
 
-/** One ticket's menu, until Back (or a question left unanswered, "quit"). */
+/** One ticket's menu, until Back, Ctrl-C or Esc. */
 export async function ticketMenu(ctx: Context, host: LaptopHost, id: string): Promise<Leave> {
   for (;;) {
     let whole: TicketWhole;
@@ -37,7 +37,7 @@ export async function ticketMenu(ctx: Context, host: LaptopHost, id: string): Pr
       { label: "Back" },
     ];
     const n = await ctx.prompt.pick(`${t.id} · ${p(t.title)} · ${t.status}`, entries.map((e) => e.label));
-    if (n === null) return "quit";
+    if (n === null) return "back"; // Ctrl-C or Esc: one level up, never out of forge
     const entry = entries[n - 1]!;
     if (entry.run === undefined) return "back";
     try {

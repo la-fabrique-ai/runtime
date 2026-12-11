@@ -33,7 +33,7 @@ export async function pilotMenu(ctx: Context, host: LaptopHost): Promise<Leave> 
       }
     }
     const n = await ctx.prompt.pick("Pilot", entries);
-    if (n === null) return "quit";
+    if (n === null) return "back"; // Ctrl-C or Esc: one level up
     const chosen = entries[n - 1]!;
     if (chosen === "Back") return "back";
     if (chosen === "Write to the Pilot") await write(ctx, host, conversation);
