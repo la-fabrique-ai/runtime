@@ -168,7 +168,10 @@ leaves them in the clone. For a tool that compares a folder with a reference
 rather than taking a range, `{tree}` becomes a folder where the top of the
 stack is checked out, apart from your clone (which does not move) and from a
 preview's: a worktree under forge's data, put back on the top of the stack at
-each review, so a change made there does not last.
+each review, so a change made there does not last. With `{tree}`, the command
+runs in that folder; without it, in your clone. `forge review` fetches the
+base branch by name before running it, so `{base}` is GitHub's latest even in
+a clone that follows a single other branch.
 
 ```json
 {"command": ["git", "difftool", "--dir-diff", "{base}...{head}"]}
