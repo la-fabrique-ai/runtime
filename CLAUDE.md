@@ -123,6 +123,7 @@ Tests
 Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite `pnpm test`, ou, une à une, `pnpm run test:unit`, `pnpm run test:contract`, `pnpm run test:bash` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). Ne tournent pas : `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` : ils se lancent sur la VM de dev ou chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné.
 
 ### Sécurité
+- Les principes, leurs raisons et la question à poser à un changement sont dans `docs/security-principles.md` : lis-la avant de toucher un fichier critique
 - Ne jamais hardcoder de credentials, clés, tokens
 - Aucune valeur personnelle (nom, login, chemin, UID, identité, hôte, adresse) dans le repo — code, tests, docs — ni dans l'image : tout ce qui est personnel est injecté à la création du container ou vit dans la config de l'utilisateur. Seule exception : l'adresse GitHub du projet et ses références de PR (`la-fabrique-ai/runtime#N`), qui désignent le projet lui-même
 - Aucune clé SSH ni credential GitHub dans les containers ou dans l'image : l'hôte clone avec l'agent SSH de l'utilisateur, ou, pour un dépôt qui en déclare une, avec une clé de déploiement en lecture seule, un fichier de l'hôte (mode 600), jamais dans un container
