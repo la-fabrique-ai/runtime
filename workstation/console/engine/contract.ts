@@ -65,6 +65,8 @@ export interface Question {
   replies: string[];
   /** The text recorded by request.answer, including a validated recommendation. */
   answer?: string;
+  /** The question's revision as the host gave it: an answer goes with it, and the host refuses one that is no longer current. */
+  revision?: number;
 }
 
 export interface SpecPassage {
@@ -81,8 +83,10 @@ export interface Spec {
   note: string;
   sections: { title: string; passages: SpecPassage[] }[];
   requests: string[];
-  /** Set when there are live sub-tasks or the ticket has left preparation. */
+  /** Set when there are live sub-tasks or the ticket has left preparation, or when the version shown is approved. */
   validated?: boolean;
+  /** The change the human asked on the version shown, while the Pilot rewrites it (a ticket prepared on a screen). */
+  changeAsked?: string;
 }
 
 export type Tool = "claude" | "codex" | "opencode";
@@ -138,6 +142,10 @@ export interface Plan {
   team: Tool[];
   /** Set when the runtime exposes live sub-tasks. */
   launched?: boolean;
+  /** A split not launched yet (a ticket prepared on a screen): its version, whether it is approved, the change asked on it. */
+  version?: number;
+  validated?: boolean;
+  changeAsked?: string;
 }
 
 /** Locally observed work on one sub-task. Read PlanTicket.status for its runtime state. */
@@ -226,9 +234,18 @@ export interface MissionDetail extends Mission {
   team?: "unavailable";
   /** Find this named terminal on this machine in Herdr's terminals() and show its address. */
   pilotTerminal?: { machine: string; name: "agent" };
-  /** Runtime requests without an associated sub-task. */
+  /** The Pilot's questions of a ticket prepared on a screen (`preparation.questions`). */
   questions: Question[];
+  /** A ticket prepared on a screen, before its launch: the step its preparation is at, from its phase. */
+  preparing?: "questions" | "spec" | "plan";
+  /**
+   * The gestures the host offers on the preparation now (`actions` of ticket.read), each at the version it names:
+   * approve or ask a change of the spec or the split.
+   */
+  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>> };
 }
+
+export type PreparedFile = "spec" | "split";
 
 /**
  * A sub-task's pull request as forge sync last read it: open, merged into the base, merged into another branch
@@ -282,20 +299,27 @@ export interface Payloads {
   "missions.list": OnHost;
   "missions.show": OfMission;
   /** Validate the current proposal of a question. */
-  "questions.validate": OfMission & { questionId: string };
-  /** Record a free-text answer through request.answer. */
-  "questions.reply": OfMission & { questionId: string; text: string };
+  "questions.validate": OfMission & { questionId: string; revision: number };
+  /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
+  "questions.reply": OfMission & { questionId: string; text: string; revision: number };
   "requests.answer": OfMission & { requestId: string; text: string };
   /** Refresh development. The orchestrator starts executors. */
   "develop.start": OfMission;
 
+  /**
+   * A ticket prepared on a screen: approve the spec or the split, or ask a change of it, at the `revision` the screen
+   * showed (`Spec.version`, `Plan.version`). The host refuses a version that is no longer the last one (`stale`).
+   * Approving the split launches the ticket.
+   */
+  "spec.validate": OfMission & { revision: number };
+  "spec.change": OfMission & { text: string; revision: number };
+  "plan.launch": OfMission & { revision: number };
+  "plan.change": OfMission & { text: string; revision: number };
+
   /** These gestures are handled in Pilot's terminal. The engine returns an explanatory error. */
   "pilot.tell": OfMission & { text: string };
   "spec.write": OfMission;
-  "spec.change": OfMission & { text: string };
-  "spec.validate": OfMission;
   "plan.team": OfMission & { team: Tool[] };
-  "plan.launch": OfMission;
 
   /** Legacy agent callbacks. This engine rejects all of them. */
   "pilot.spec": OfMission & { note: string; sections: Spec["sections"] };
@@ -338,6 +362,7 @@ export interface Results {
   "pilot.spec": MissionDetail;
   "plan.team": MissionDetail;
   "plan.launch": MissionDetail;
+  "plan.change": MissionDetail;
   "develop.start": MissionDetail;
   "requests.answer": MissionDetail;
   "lead.build": MissionDetail;
@@ -354,7 +379,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

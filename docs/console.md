@@ -224,9 +224,24 @@ a fixed French sentence (`workstation/console/engine/rpc.ts`) and never reads an
 exit code or a stderr text to guess what happened. `briefs.push` alone
 still runs the console's `forge` (`forge briefs push`).
 
-- **A refusal** (`refused`, `not-found`, `phase`, `stale`, a `pilot-*`
-  refusal, `agent-settings`): nothing was written. The screen gets `failed`,
-  or the `pilot_*` code it already knows.
+- **A refusal** (`refused`, `not-found`, `phase`, a `pilot-*` refusal,
+  `agent-settings`): nothing was written. The screen gets `failed`, or the
+  `pilot_*` code it already knows.
+- **A stale answer** (`stale`): a Pilot's question is answered with the
+  revision the screen showed (its `preparation.questions` in `ticket.read`),
+  and the host refuses one that moved on since. The screen gets `stale`,
+  says so and reads the ticket again; it never sends the answer again.
+
+A ticket prepared on a screen (`preparation` in `ticket.read`) is followed
+step by step before its launch: the page opens on the step its phase is at
+(questions, spec, split). The spec and the split show their last version,
+approved or not, from `preparation.spec` and `preparation.split`. The
+approval and a change request are the gestures `ticket.read` offers in
+`actions` (`ticket.approve`, `ticket.request-change`), sent with the version
+shown (`spec.validate`, `spec.change`, `plan.launch`, `plan.change`); the
+host refuses a version that is no longer the last one (`stale`), and the
+screen reads the ticket again. A change goes with a gesture made of its
+content: the same change sent twice is recorded once.
 - **An outcome in doubt** (no answer from the host for a write, `timeout`,
   `connector`, `internal`, a `pilot-*-unconfirmed`): the screen gets
   `outcome_unknown`. For an answer, the engine first reads the ticket once:

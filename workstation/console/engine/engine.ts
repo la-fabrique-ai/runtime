@@ -1,11 +1,13 @@
 // The engine of the screens, on the runtime: the same actions and replies as
 // contract.ts, each answered by requests of the protocol (forge.ts, rpc.ts). The runtime
 // holds the state; this process keeps the discovered aliases and what it has observed on each ticket.
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { CommandError, type Action, type MissionDetail, type Payloads, type Reply } from "./contract.ts";
+import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { webRun } from "../../src/services/git/preview.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -16,6 +18,7 @@ interface Kept { opened?: true; seen?: Seen }
 
 const TERMINAL = "Ce geste se fait dans le terminal de Pilot : le runtime n’a pas encore de commande pour lui.";
 const AGENTS = "Cette action n’est pas autorisée pour cet agent.";
+const NEWER = "Une version plus récente existe : rien n’est envoyé. Relisez-la.";
 
 // Older settings may name aliases such as ai-dev. They only label a project or guard implicit selection.
 const settingsAlias = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
@@ -77,7 +80,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
           return { data: aliases.map(host => ({ host, name: names.get(host) ?? host, reachable: true })), stale: true };
         }
       },
-      "pilot.tell": terminal, "spec.write": terminal, "spec.change": terminal, "spec.validate": terminal, "plan.team": terminal, "plan.launch": terminal,
+      "pilot.tell": terminal, "spec.write": terminal, "plan.team": terminal,
       "pilot.questions": agents, "pilot.propose": agents, "pilot.spec": agents, "pilot.ticket": agents, "pilot.plan": agents,
       "lead.build": agents, "dev.done": agents, "review.verdict": agents, "request.ask": agents,
     };
@@ -134,11 +137,12 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       }
       return mission;
     };
-    // Only what the protocol says decides: a refusal throws at once; an unknown outcome reads
-    // the ticket back once. A Pilot's question goes with the revision the screen saw.
-    const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string) => {
+    // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
+    // `stale`); an unknown outcome reads the ticket back once.
+    const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string, revision?: number) => {
       if (typeof n !== "string" || !/^[1-9][0-9]{0,8}$/.test(n)) throw new CommandError("Demande introuvable.");
-      const raw = await ticket(forge, id(key));
+      // A Pilot's question goes with the revision the screen saw; the host alone says whether it is still current.
+      if (mode !== "request" && !(Number.isSafeInteger(revision) && revision! >= 0)) throw new CommandError("Demande introuvable.");
       const before = await show(key);
       const findTarget = (mission: MissionDetail) => mode === "request"
         ? mission.development?.requests.find(r => r.id === n)
@@ -148,10 +152,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       const text = mode === "validate" && "proposals" in target ? target.proposals.at(-1) : supplied;
       if (typeof text !== "string" || !text.trim()) throw new CommandError("Réponse vide.");
       if (target.answer !== undefined) throw new CommandError(REFUSED);
-      const revision = raw.requests.find((r) => r.id === n)?.revision;
       const how = mode === "request" ? { text }
-        : mode === "validate" ? { accept: true as const, revision: revision ?? 0 }
-        : { text, revision: revision ?? 0 };
+        : mode === "validate" ? { accept: true as const, revision: revision! }
+        : { text, revision: revision! };
       const { receipt, warnings } = await answerTicket(forge, key, n, how);
       const after = await show(key).catch(() => undefined);
       const extra = warnings.length > 0 ? { warnings } : {};
@@ -166,6 +169,32 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         if (current.answer !== undefined) throw new CommandError("Une autre réponse est enregistrée pour cette demande.");
       }
       throw new CommandError("Forge n’a pas confirmé l’action. Vérifiez le ticket avant de réessayer.", "outcome_unknown");
+    };
+    // Approve the spec or the split, or ask a change of it, at the version the screen showed. A refusal throws at once
+    // (`stale`: a newer version); an unknown outcome reads the ticket back once: the version approved, or the change
+    // recorded under its gesture, is a success. A change's gesture is its content: sent again, the host answers `already`.
+    const prepared = async (key: string, file: PreparedFile, revision: unknown, supplied?: unknown) => {
+      if (!Number.isSafeInteger(revision) || (revision as number) < 1) throw new CommandError("Version introuvable.");
+      const change = supplied !== undefined;
+      if (change && (typeof supplied !== "string" || !supplied.trim())) throw new CommandError("Décrivez le changement.");
+      const ticketKey = id(key);
+      const tag = change ? createHash("sha256").update(JSON.stringify([ticketKey, file, revision, supplied])).digest("hex") : "";
+      try {
+        if (change) await gesture(forge, "ticket.request-change", { id: ticketKey, file, revision: revision as number, text: supplied as string, gesture: tag });
+        else await gesture(forge, "ticket.approve", { id: ticketKey, file, revision: revision as number });
+      } catch (error) {
+        if (protocolCode(error) === "stale") throw new CommandError(NEWER, "stale");
+        if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+        const raw = await ticket(forge, ticketKey).catch(() => undefined);
+        const done = change ? raw?.comments.some((c) => c.gesture === tag)
+          : raw?.preparation?.[file].revisions.some((r) => r.revision === revision && r.approvedAt !== null);
+        if (!done) throw new CommandError(UNKNOWN, "outcome_unknown");
+      }
+      // The reply is the mission alone (the screen reads a success of another form as an unknown outcome). Done but not
+      // read back: the screen reads the ticket again, as after an outcome it does not know.
+      const after = await show(ticketKey).catch(() => undefined);
+      if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+      return { data: after };
     };
     const handlers: Handlers = {
       ...local,
@@ -223,10 +252,14 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const { title, stage } = await show(issueKey).catch(() => ({ title: issueKey, stage: "prepare" as const }));
         return { data: { issueKey, title, stage, host }, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      "questions.validate": ({ issueKey, questionId }) => answer(issueKey, questionId, "validate"),
-      "questions.reply": ({ issueKey, questionId, text }) => answer(issueKey, questionId, "reply", text),
+      "questions.validate": ({ issueKey, questionId, revision }) => answer(issueKey, questionId, "validate", undefined, revision),
+      "questions.reply": ({ issueKey, questionId, text, revision }) => answer(issueKey, questionId, "reply", text, revision),
       "requests.answer": ({ issueKey, requestId, text }) => answer(issueKey, requestId, "request", text),
       "develop.start": async ({ issueKey }) => ({ data: await show(issueKey) }),
+      "spec.validate": ({ issueKey, revision }) => prepared(issueKey, "spec", revision),
+      "spec.change": ({ issueKey, revision, text }) => prepared(issueKey, "spec", revision, text ?? ""),
+      "plan.launch": ({ issueKey, revision }) => prepared(issueKey, "split", revision),
+      "plan.change": ({ issueKey, revision, text }) => prepared(issueKey, "split", revision, text ?? ""),
     };
     if (!Object.hasOwn(handlers, action)) throw new CommandError("Action inconnue.");
     if (Object.hasOwn(local, action)) return await handlers[action](payload);

@@ -281,19 +281,115 @@ test("the agents' settings are read and written through the protocol", async (t)
 
 // ---------------------------------------------------------------- the writes
 
-test("an executor's request and a Pilot's question are answered by request.answer, the question with its revision", async (t) => {
+// A ticket in preparation as ticket.read gives it: its Pilot's questions under `preparation.questions` (docs/reading.md).
+const prepared = (questions: object[]) => ({
+  phase: "interview", since: "2026-12-01T09:00:00.000Z", openedBy: "screen", interviewEnded: false,
+  pilot: { state: "waiting", on: null, since: "2026-12-01T09:00:00.000Z" },
+  questions: questions.map((q) => ({ context: null, recommended: null, answer: null, revision: 0, at: "2026-12-01T09:00:00.000Z", answeredAt: null, answeredBy: null, ...q })),
+  spec: { revisions: [], text: null }, split: { revisions: [], items: null },
+});
+
+test("the Pilot's questions are the preparation's: context, recommendation, answer and revision; the executors' requests stay theirs", async (t) => {
   const r = runtime(t);
-  const requests = [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: "Un index trigram", answer: null, revision: 0 },
-    { id: "2", subtask: null, text: "Avec les accents ?", recommended: "Non", answer: null, revision: 3 }];
-  r.put("ticket-T-3", whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests }));
+  const requests = [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: "Un index trigram", answer: null }];
+  r.put("ticket-T-3", whole("spec", { subtasks: [subtask("T-3.1", "ready")], requests, awaits: "question", preparation: prepared([
+    { id: "4", text: "Avec les accents ?", context: "La recherche porte sur des noms", recommended: "Non", revision: 3 },
+    { id: "5", text: "Combien de résultats ?", answer: "Vingt", answeredAt: "2026-12-01T09:05:00.000Z", answeredBy: "screen", revision: 2 },
+  ]) }));
+  const { data } = await r.action("missions.show", { issueKey: "T-3" });
+  assert.deepEqual(data.questions, [
+    { id: "4", text: "Avec les accents ?", context: "La recherche porte sur des noms", proposals: ["Non"], replies: [], revision: 3 },
+    { id: "5", text: "Combien de résultats ?", context: "", proposals: [], replies: [], answer: "Vingt", revision: 2 },
+  ]);
+  // A preparation of another shape is an older or newer host, never questions guessed.
+  r.put("ticket-T-3", whole("spec", { preparation: { ...prepared([]), questions: [{ id: "4", text: "?", revision: "3" }] } }));
+  assert.equal((await r.action("missions.show", { issueKey: "T-3" })).error.code, "host_outdated");
+});
+
+const version = (revision: number, approvedAt: string | null = null) => ({ revision, writtenAt: "2026-12-01T10:00:00.000Z", note: "", approvedAt, approvedBy: approvedAt ? "screen" : null });
+const items = [{ repository: "web", title: "L'index", text: "Un index trigram", covers: ["Recherche"] },
+  { repository: "web", title: "La page", text: "La page de recherche", covers: [] }];
+
+test("the spec and the split of a preparation show at their version, its step follows its phase, and its gestures are those of actions", async (t) => {
+  const r = runtime(t);
+  const changed = { id: "c1", author: "human", kind: "change-request", subtask: null, at: "2026-12-01T11:00:00.000Z", text: "[forge change] split 2\nUne seule sous-tâche", gesture: "g", by: null };
+  r.put("ticket-T-3", whole("spec", { awaits: "split-approval", comments: [changed], preparation: { ...prepared([]), phase: "split-review",
+    spec: { revisions: [version(1), version(2, "2026-12-01T10:30:00.000Z")], text: "# But\n\nChercher une fiche" },
+    split: { revisions: [version(1), version(2)], items } },
+    actions: [{ verb: "ticket.approve", params: { file: "split", revision: 2 } }, { verb: "ticket.request-change", params: { file: "split", revision: 2 } },
+      { verb: "ticket.request-change", params: { file: "spec", revision: 2 } }, { verb: "ticket.cancel", params: {} }] }));
+  const { data } = await r.action("missions.show", { issueKey: "T-3" });
+  assert.equal(data.preparing, "plan");
+  assert.deepEqual([data.spec.version, data.spec.validated, data.spec.sections[0].title, data.spec.changeAsked], [2, true, "But", undefined]);
+  assert.deepEqual([data.plan.version, data.plan.validated, data.plan.launched, data.plan.changeAsked], [2, false, false, "Une seule sous-tâche"]);
+  assert.deepEqual(data.plan.tickets.map((x: { id: string; title: string; after: string[]; covers: string[] }) => [x.id, x.title, x.after, x.covers]),
+    [["1", "L'index", [], ["Recherche"]], ["2", "La page", ["1"], []]]);
+  assert.deepEqual(data.offers, { approve: { split: 2 }, change: { split: 2, spec: 2 } });
+  // The spec under review, before any split: its version 1, the questions' step behind it.
+  r.put("ticket-T-3", whole("spec", { preparation: { ...prepared([]), phase: "spec-review", spec: { revisions: [version(1)], text: "Chercher" } },
+    actions: [{ verb: "ticket.approve", params: { file: "spec", revision: 1 } }] }));
+  const { data: spec } = await r.action("missions.show", { issueKey: "T-3" });
+  assert.deepEqual([spec.preparing, spec.spec.version, spec.spec.validated, spec.plan], ["spec", 1, undefined, undefined]);
+  assert.deepEqual(spec.offers, { approve: { spec: 1 }, change: {} });
+});
+
+test("approving or sending back the spec and the split goes with the version the screen saw; stale is said, an unknown outcome read back", async (t) => {
+  const r = runtime(t);
+  const reviewed = (approvedAt: string | null, comments: object[] = []) => ({ v: 1, ok: true, data: whole("spec", { comments,
+    preparation: { ...prepared([]), phase: "split-review", spec: { revisions: [version(1, "2026-12-01T10:30:00.000Z")], text: "Chercher" },
+      split: { revisions: [version(3, approvedAt)], items } } }) });
+  r.put("ticket.read", [reviewed(null)]);
+  r.put("ticket.approve", told());
+  r.put("ticket.request-change", told());
+  await r.action("spec.validate", { issueKey: "T-3", revision: 1 });
+  await r.action("plan.launch", { issueKey: "T-3", revision: 3 });
+  await r.action("plan.change", { issueKey: "T-3", revision: 3, text: "Une seule sous-tâche" });
+  await r.action("plan.change", { issueKey: "T-3", revision: 3, text: "Une seule sous-tâche" });
+  const sent = r.calls().filter((c) => c.verb === "ticket.approve" || c.verb === "ticket.request-change").map((c) => c.params);
+  assert.deepEqual(sent.slice(0, 2), [{ id: "T-3", file: "spec", revision: 1 }, { id: "T-3", file: "split", revision: 3 }]);
+  assert.deepEqual({ ...sent[2], gesture: undefined }, { id: "T-3", file: "split", revision: 3, text: "Une seule sous-tâche", gesture: undefined });
+  assert.equal(sent[3]!.gesture, sent[2]!.gesture); // the same change sent again is the same gesture: the host answers already
+  assert.match(String(sent[2]!.gesture), /^[A-Za-z0-9._-]{1,64}$/);
+  assert.match((await r.action("spec.change", { issueKey: "T-3", revision: 1, text: " " })).error.message, /changement/);
+  // A newer version at the host: refused as stale, sent once.
+  const s = runtime(t);
+  s.put("ticket.read", [reviewed(null)]);
+  s.put("ticket.approve", refusal("stale", "T-3: the last split is revision 4, not 3: read it again"));
+  assert.equal((await s.action("plan.launch", { issueKey: "T-3", revision: 3 })).error.code, "stale");
+  assert.equal(s.calls().filter((c) => c.verb === "ticket.approve").length, 1);
+  // An outcome in doubt: the version read back approved is a success; not approved stays outcome_unknown.
+  for (const [approvedAt, ok] of [["2026-12-01T12:00:00.000Z", true], [null, false]] as const) {
+    const u = runtime(t);
+    u.put("ticket.read", [reviewed(approvedAt)]);
+    u.put("ticket.approve", refusal("timeout"));
+    const reply = await u.action("plan.launch", { issueKey: "T-3", revision: 3 });
+    assert.equal(ok ? reply.data?.issueKey : reply.error.code, ok ? "T-3" : "outcome_unknown");
+    assert.equal(u.calls().filter((c) => c.verb === "ticket.approve").length, 1);
+  }
+});
+
+test("an executor's request and a Pilot's question are answered by request.answer, the question with the revision the screen saw", async (t) => {
+  const r = runtime(t);
+  const requests = [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: "Un index trigram", answer: null }];
+  r.put("ticket-T-3", whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests,
+    preparation: prepared([{ id: "2", text: "Avec les accents ?", recommended: "Non", revision: 3 }]) }));
   r.put("request.answer", told({ phase: null }));
   await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: "GIN" });
-  await r.action("questions.validate", { issueKey: "T-3", questionId: "2" });
-  await r.action("questions.reply", { issueKey: "T-3", questionId: "2", text: "Oui" });
+  await r.action("questions.validate", { issueKey: "T-3", questionId: "2", revision: 3 });
+  await r.action("questions.reply", { issueKey: "T-3", questionId: "2", text: "Oui", revision: 2 });
   assert.deepEqual(r.calls().filter((c) => c.verb === "request.answer").map((c) => c.params), [
-    { id: "T-3", request: 1, text: "GIN" }, { id: "T-3", request: 2, accept: true, revision: 3 }, { id: "T-3", request: 2, text: "Oui", revision: 3 },
+    { id: "T-3", request: 1, text: "GIN" }, { id: "T-3", request: 2, accept: true, revision: 3 }, { id: "T-3", request: 2, text: "Oui", revision: 2 },
   ]);
   assert.match((await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: " " })).error.message, /vide/);
+});
+
+test("a question the host says changed since the screen read it is refused as stale, and never sent again", async (t) => {
+  const r = runtime(t);
+  r.put("ticket-T-3", whole("spec", { preparation: prepared([{ id: "2", text: "Avec les accents ?", recommended: "Non", revision: 4 }]) }));
+  r.put("request.answer", refusal("stale", "T-3: question 2 is at revision 4, not 3: read it again"));
+  const said = await r.action("questions.validate", { issueKey: "T-3", questionId: "2", revision: 3 });
+  assert.equal(said.error.code, "stale");
+  assert.equal(r.calls().filter((c) => c.verb === "request.answer").length, 1);
 });
 
 test("an answer in doubt is read back once: the same text is a success, another is said, nothing is outcome_unknown", async (t) => {
@@ -301,7 +397,7 @@ test("an answer in doubt is read back once: the same text is a success, another 
     const r = runtime(t);
     const open = whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests: [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: null, answer: null, revision: 0 }] });
     const after = whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests: [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: null, answer: stored, revision: 0 }] });
-    r.put("ticket.read", [{ v: 1, ok: true, data: open }, { v: 1, ok: true, data: open }, { v: 1, ok: true, data: after }]);
+    r.put("ticket.read", [{ v: 1, ok: true, data: open }, { v: 1, ok: true, data: after }]);
     r.put("request.answer", refusal("timeout"));
     const reply = await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: "GIN" });
     if (expected === null) assert.equal(reply.data.development.requests[0].answer, "GIN");
@@ -368,7 +464,7 @@ test("a warning of a gesture's answer comes back in the engine's reply", async (
 
 test("what the runtime has no command for is refused with where to do it, and the agents' callbacks are closed", async (t) => {
   const r = runtime(t);
-  for (const action of ["pilot.tell", "spec.write", "spec.change", "spec.validate", "plan.team", "plan.launch"]) {
+  for (const action of ["pilot.tell", "spec.write", "plan.team"]) {
     assert.match((await r.action(action)).error.message, /terminal de Pilot/, action);
   }
   for (const action of ["pilot.questions", "lead.build", "dev.done", "review.verdict", "request.ask"]) {
@@ -563,7 +659,7 @@ test("the detail of a ticket says what it waits for as its list does", async (t)
   const { data: shown } = await r.action("issues.show", { key: "T-3" });
   assert.deepEqual([listed.waits, listed.waitingSince], ["spec-approval", since]);
   assert.deepEqual([shown.waits, shown.waitingSince], ["spec-approval", since]);
-  // A request tied to no sub-task (reserved for Pilot's questions) is not a developer's: the detail counts as the list.
+  // A request tied to no sub-task is not a developer's: the detail counts as the list.
   r.put("tickets", { version: 1, problems: [], tickets: [line("T-3", "spec")] });
   const quiet = whole("spec");
   r.put("ticket-T-3", { ...quiet, requests: [{ id: "r1", subtask: null, question: "?", answer: null, at: since }] });
