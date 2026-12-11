@@ -20,7 +20,8 @@ A ticket's menu reads the ticket, then offers what the host says the ticket
 accepts now (answer a request or a question, review the spec or the split
 and approve it or ask for a change, ask for the spec, tell the Pilot something, add a note,
 retry what is stuck, cancel the ticket…), then what runs on this machine
-(fetch, preview, ship for a ticket in `human-review`; the pull requests'
+(fetch, preview, ship for a ticket in `human-review`, and **Review the diff**
+when you set a review command; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
 yes or no before a change where nothing was typed, and reads the ticket
 again after each action. After an answer, the next open question of the
@@ -129,6 +130,7 @@ link):
 | `forge team summary --json` | Every installed host's executors, one line of JSON (what the Herdr App bar reads) |
 | `forge fetch [<ticket>] [--json] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`); with a ticket, `--json` prints one line after a fetch that succeeded: the clone and the two commits of the stack (see [Reading from your machine](reading.md#forge-fetch-ticket---json)) |
 | `forge preview <ticket> [--host <name>]` | Fetch a ticket, put the top of its stack in a worktree apart from your clone, then, after a yes, install and run its web project on this machine and show its local address in the console's browser (the console's **Voir**) |
+| `forge review <ticket> [--host <name>]` | Fetch a ticket's stack (as `forge fetch <ticket>`), then run your own review command in its clone, from the ticket's base to the top of its stack (see [Your review command](#your-review-command)) |
 | `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; needs `gh auth login` (`gh-stack` optional) |
 | `forge comments <ticket> [--host <name>]` | In your clone: hand the members' new comments on the ticket's pull requests to the Pilot; every pull request merged, the ticket is `done`; needs `gh auth login` |
 | `forge briefs push [<folder>] [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched; without a folder, the one `forge project` set |
@@ -148,6 +150,33 @@ ticket, a note, telling the Pilot, asking for the spec, a change or an
 approval, a new ticket, writing to the Pilot or reading it) are entries of
 the loop: no command of their own. A script sends them with `forge call
 <verb>`, `--by <name>` naming who acted.
+
+### Your review command
+
+Between `forge fetch` and `forge ship`, you read the agents' work. `forge
+review <ticket>` (and **Review the diff** in the menu of a ticket in
+`human-review`) fetches the ticket's stack, then runs the review command you
+set in `~/.config/agent-forge/review.json` (under `$XDG_CONFIG_HOME` when it
+is set), in the ticket's working clone, on the terminal. Without that file,
+the entry is not offered and the command says where to write it.
+
+The file holds one list, the program first, then its arguments, never a
+shell line. In each argument, `{clone}` becomes the clone's folder, `{base}`
+the ticket's base (`refs/remotes/origin/<branch>`) and `{head}` the top of
+its stack (`refs/remotes/<team>/agent/<sub-task>`), both as `forge fetch`
+leaves them in the clone:
+
+```json
+{"command": ["git", "difftool", "--dir-diff", "{base}...{head}"]}
+```
+
+A diff tool with a guided tour (steps, a summary of each, how much attention
+each needs) takes the same shape: its program, then the arguments that open
+the range from `{base}` to `{head}` in `{clone}`, as its own documentation
+writes them. forge adds nothing to your command. Never put in it an option
+that shares or publishes the review (a link, an upload, a sync to a
+service): the code you review is a client's, and it does not leave this
+machine.
 
 `forge ship`, `forge comments`, `forge pilot` and `forge ticket` take a ticket, which can be left out: at a terminal, the
 command offers the tickets it applies to (for `ship`, those in

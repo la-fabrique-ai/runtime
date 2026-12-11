@@ -29,6 +29,7 @@ import { cmdHosts } from "./commands/machine/hosts.ts";
 import { cmdTickets } from "./commands/ticket/list.ts";
 import { cmdTicket } from "./commands/ticket/show.ts";
 import { cmdSync } from "./commands/git/sync.ts";
+import { cmdReview } from "./commands/git/review.ts";
 import { cmdShip } from "./commands/git/ship.ts";
 import { cmdTeamLaptop } from "./commands/team/index.ts";
 import { cmdHcVia } from "./commands/team/hc-via.ts";
@@ -90,6 +91,9 @@ function dispatch(
       return cmdFetch(ctx, { host: laptop.host, json: relay.json, ...(a === undefined ? {} : { ticket: a }) });
     }
     case "ship": return cmdShip(ctx, a, { host: laptop.host });
+    case "review":
+      if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3: forge review <ticket>\n${usage()}`);
+      return cmdReview(ctx, a, { host: laptop.host });
     case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
@@ -205,7 +209,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.model !== undefined || values.effort !== undefined) && cmd !== "agents") {
     throw new ForgeError("--model and --effort only go with agents set: forge agents set dev codex --model <name> --effort high");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call"].includes(cmd)) {
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call"].includes(cmd)) {
     throw new ForgeError("--host only goes with forge alone (the loop), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }
