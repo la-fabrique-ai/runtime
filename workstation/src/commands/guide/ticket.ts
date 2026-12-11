@@ -12,6 +12,7 @@ import { cmdComments } from "../git/comments.ts";
 import { cmdFetch } from "../git/fetch.ts";
 import { cmdPreview } from "../git/preview.ts";
 import { cmdReview } from "../git/review.ts";
+import { cmdReviewSetup } from "../git/review-setup.ts";
 import { cmdShip } from "../git/ship.ts";
 import { printTicket } from "../ticket/show.ts";
 import { runAction } from "./run-action.ts";
@@ -114,8 +115,10 @@ function localEntries(ctx: Context, host: LaptopHost, id: string, status: string
     return [
       { label: "Fetch its stack", run: () => cmdFetch(ctx, { ...opts, ticket: id }) },
       { label: "Preview it", run: () => cmdPreview(ctx, id, opts) },
-      // Only when the user set a review command (#335, step 1).
-      ...(existsSync(reviewSettingsPath()) ? [{ label: "Review the diff", run: () => cmdReview(ctx, id, opts) }] : []),
+      // With a review command set, the review; without one, setting it (#335).
+      existsSync(reviewSettingsPath())
+        ? { label: "Review the diff", run: () => cmdReview(ctx, id, opts) }
+        : { label: "Set up a review command", run: () => cmdReviewSetup(ctx) },
       ship,
     ];
   }

@@ -21,16 +21,24 @@ export function loadReviewCommand(path = reviewSettingsPath()): string[] | null 
   } catch (e) {
     throw new ForgeError(`${path} is not JSON: ${(e as Error).message}`);
   }
+  return checkReviewCommand(command, path);
+}
+
+/** The command as forge runs it, or a refusal that starts with `where`: a list of arguments, known placeholders only. */
+export function checkReviewCommand(command: unknown, where: string): string[] {
   if (!Array.isArray(command) || command.length === 0 || !command.every((a) => typeof a === "string" && a !== "")) {
-    throw new ForgeError(`${path}: "command" must be a list of arguments, the program first, such as ["git", "difftool", "{base}...{head}"]`);
+    throw new ForgeError(`${where}: "command" must be a list of arguments, the program first, such as ["git", "difftool", "{base}...{head}"]`);
   }
   for (const a of command as string[]) {
     for (const m of a.matchAll(/\{([^{}]*)\}/g)) {
-      if (!(PLACEHOLDERS as readonly string[]).includes(m[1]!)) throw new ForgeError(`${path}: {${m[1]}} is not {clone}, {base}, {head} nor {tree}`);
+      if (!(PLACEHOLDERS as readonly string[]).includes(m[1]!)) throw new ForgeError(`${where}: {${m[1]}} is not {clone}, {base}, {head} nor {tree}`);
     }
   }
   return command as string[];
 }
+
+/** The file's text for a command: what `forge review setup` writes, and shows. */
+export const reviewSettingsText = (command: string[]): string => `${JSON.stringify({ command })}\n`;
 
 /** The argv to run: each placeholder replaced, inside an argument as well as alone. */
 export function reviewArgv(command: string[], place: ReviewPlace): string[] {
