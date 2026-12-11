@@ -1,0 +1,51 @@
+// forge briefs remove (#329, raison 4): asked first; a no or no answer reaches nothing on the host, a yes removes the
+// set there, then forge's record of what was pushed.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { remove } from "../src/commands/briefs/remove.ts";
+import { recordPath } from "../src/services/briefs/local.ts";
+import { saveHost } from "../src/services/host/state.ts";
+
+let tmp: string;
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "forge-briefs-remove-"));
+  process.env.FORGE_HOME = tmp;
+  delete process.env.XDG_CONFIG_HOME;
+  delete process.env.XDG_DATA_HOME;
+  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
+});
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true });
+  delete process.env.FORGE_HOME;
+});
+
+const SETS = { match: "briefs-list", stdout: JSON.stringify([{ set: "notes", files: 2, bytes: 10, modified: "2026-12-01T10:00:00.000Z", pilot: 1 }]) };
+
+test("forge briefs remove: a no or no answer sends nothing; a yes removes the set on the host, then the record here", async () => {
+  const record = recordPath("forge-local", "notes");
+  mkdirSync(dirname(record), { recursive: true });
+  writeFileSync(record, "{}");
+  for (const answer of [false, null]) {
+    const ctx = fakeContext({ rules: [SETS], answers: [answer] });
+    assert.equal(await remove(ctx, "notes", {}), 1);
+    assert.ok(!ctx.calls.some((c) => c.join(" ").includes("briefs-remove")));
+    assert.ok(existsSync(record));
+  }
+  const ctx = fakeContext({ rules: [SETS, { match: "briefs-remove", stdout: '{"set":"notes","removed":true,"tickets":[]}\n' }], answers: [true] });
+  assert.equal(await remove(ctx, "notes", {}), 0);
+  assert.ok(ctx.calls.some((c) => c.at(-1) === "'forge-host' 'team' 'briefs-remove' 'notes'"));
+  assert.ok(!existsSync(record));
+});
+
+test("forge briefs remove: a host refusal keeps the record and fails", async () => {
+  const record = recordPath("forge-local", "notes");
+  mkdirSync(dirname(record), { recursive: true });
+  writeFileSync(record, "{}");
+  const ctx = fakeContext({ rules: [SETS, { match: "briefs-remove", code: 1, stderr: "Error: tickets under way come from notes: T-3.\n" }], answers: [true] });
+  await assert.rejects(remove(ctx, "notes", {}), /T-3/);
+  assert.ok(existsSync(record));
+});

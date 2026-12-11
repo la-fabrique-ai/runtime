@@ -71,6 +71,19 @@ never cancelled: it is fixed. To drop a whole ticket, from your machine:
 open it in `forge` and choose **Cancel the ticket** (it asks first; the
 executor working on it is released, its branches stay in the team mirror).
 
+**Remove a set.** `forge briefs remove <set>` (or **Remove it from the
+host** in a set's menu in `forge`) removes a set from the host, after a yes.
+It says first how many files the Pilot wrote there that you have not pulled:
+they go too. The host refuses the set kept in step with Le Studio
+(`project.briefs.studio`), and a set that a ticket under way (neither `done`
+nor `cancelled`) comes from, naming the tickets: their missions hold a copy of
+its files. When the tickets cannot be read (the control container stopped), it
+refuses too. A finished or cancelled ticket keeps its links, to files then
+absent (`forge ticket` shows them missing); the folders of past changes stay.
+Your folder and forge's record of what you pushed are the only things on your
+machine: the folder stays, the record goes, so a later push of that name
+starts afresh.
+
 **In a mission.** A developer and a QA get their ticket's brief files,
 attachments included, read-only under `/etc/forge/mission/briefs/` (at most
 50 MiB per ticket): a QA checks a screen against its mockup. The image renders

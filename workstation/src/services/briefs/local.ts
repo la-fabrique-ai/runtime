@@ -12,7 +12,8 @@ import { laptopDataDir } from "../install/paths.ts";
 export const USAGE = `Usage: forge briefs [--host <name>]
        forge briefs push [<folder>] [--name <set>] [--host <name>]
        forge briefs pull [<folder>] [--name <set>] [--host <name>]
-       forge briefs show <set>[/<path>] [--json] [--host <name>]`;
+       forge briefs show <set>[/<path>] [--json] [--host <name>]
+       forge briefs remove <set> [--host <name>]   (asks first)`;
 
 // What a push sent, per host and set, in forge's data on this machine: never in
 // the human's folder, where a `git add .` would commit it. A record an earlier

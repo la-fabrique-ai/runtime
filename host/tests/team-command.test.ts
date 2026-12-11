@@ -637,6 +637,42 @@ const TICKETS_FULL = {
   problems: ["T-9: header line 1 is not \"key: value\""],
 };
 
+// #329, raison 4 et 1 : un jeu se retire ; jamais celui du Studio, ni celui d'un ticket en cours, ni sans lire les tickets.
+test("team briefs-remove removes a set and the Pilot's marks, keeps a finished ticket's links; refuses the Studio's set, a ticket under way, unread tickets", async () => {
+  const { writePilotMarks } = await import("../../shared/src/ticket/brief-links.ts");
+  const { writeLinks, readLinks } = await import("../../shared/src/ticket/brief-links.ts");
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  const deposit = (set: string) => {
+    mkdirSync(join(store, set), { recursive: true });
+    writeFileSync(join(store, set, "story.md"), "s");
+  };
+  deposit("shop");
+  deposit("other");
+  writeLinks(store, "T-3", [{ path: "shop/story.md", hash: null }]);
+  writeLinks(store, "T-5", [{ path: "other/story.md", hash: null }]);
+  // T-3 under way, T-5 finished: shop is refused, other goes.
+  const underWay: ExecRule = { match: "--json --full", stdout: JSON.stringify({ tickets: [TICKETS_FULL.tickets[0]], problems: [] }) };
+  await assert.rejects(cmdTeam(project(inControl(), [underWay]).ctx, ["briefs-remove", "shop"]), /under way come from shop: T-3/);
+  assert.ok(existsSync(join(store, "shop", "story.md")));
+  // The control stopped: the tickets cannot be read, nothing removed.
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", "other"]), /cannot be read/);
+  assert.ok(existsSync(join(store, "other", "story.md")));
+  writePilotMarks(store, "other", { "note.md": "h" });
+  const { ctx } = project(inControl(), [underWay]);
+  assert.equal(await cmdTeam(ctx, ["briefs-remove", "other"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { set: "other", removed: true, tickets: ["T-5"] });
+  assert.ok(!existsSync(join(store, "other")));
+  assert.ok(!existsSync(join(store, ".forge", "pilot", "other.json")));
+  assert.deepEqual(readLinks(store, "T-5"), [{ path: "other/story.md", hash: null }]);
+  // The Studio's set, never.
+  deposit("studio-specs");
+  const { briefsRemoveCommand } = await import("../src/commands/team/briefs-remove.ts");
+  const studio = project();
+  const p = loadConfig(configPath()).project!;
+  await assert.rejects(briefsRemoveCommand(studio.ctx, { ...p, briefs: { ...p.briefs, studio: { folder: "", set: "studio-specs" } } }, "studio-specs"), /Le Studio/);
+  assert.ok(existsSync(join(store, "studio-specs", "story.md")));
+});
+
 test("tickets.list lists the tickets under way, as the channel reads them", async () => {
   const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(TICKETS_FULL) }]);
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);
