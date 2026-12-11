@@ -34,14 +34,17 @@ export async function cmdPreview(ctx: Context, ticket: string | undefined, opts:
   if (read.unfinished.length > 0) ctx.err(`${ticket} is still moving: ${read.unfinished.join(", ")} not done`);
 
   // Un worktree détaché sur le haut de la pile, réutilisé d'une fois sur l'autre (ses dépendances restent).
+  // Il se pose sans télécharger les fichiers Git LFS (GIT_LFS_SKIP_SMUDGE=1) : un objet injoignable faisait échouer
+  // l'extraction entière (#192). Le contenu vient ensuite de lfsPull, autant qu'il est joignable.
   const dir = previewDir(read.clonePath, ticket);
   await stopPreviews(ctx);
   if (existsSync(join(dir, ".git"))) {
-    await mustSucceed("git checkout", ctx.exec(["git", "checkout", "--detach", "--force", read.headSha], { cwd: dir }));
+    await mustSucceed("git checkout", ctx.exec(["git", "checkout", "--detach", "--force", read.headSha], { cwd: dir, env: LFS_SKIP }));
   } else {
     await ctx.exec(["git", "worktree", "prune"], { cwd: read.clonePath });
-    await mustSucceed("git worktree add", ctx.exec(["git", "worktree", "add", "--detach", "--force", dir, read.headSha], { cwd: read.clonePath }));
+    await mustSucceed("git worktree add", ctx.exec(["git", "worktree", "add", "--detach", "--force", dir, read.headSha], { cwd: read.clonePath, env: LFS_SKIP }));
   }
+  await lfsPull(ctx, dir);
   ctx.err(`${ticket} at ${read.headSha.slice(0, 12)}, in ${dir}`);
 
   const pkgPath = join(dir, "package.json");
@@ -65,6 +68,18 @@ export async function cmdPreview(ctx: Context, ticket: string | undefined, opts:
   const installed = await ctx.attach([pm, "install"], { cwd: dir });
   if (installed !== 0) throw new ForgeError(`${pm} install failed (exit code ${installed})`);
   return serve(ctx, dir, [pm, "run", run.script]);
+}
+
+const LFS_SKIP = { GIT_LFS_SKIP_SMUDGE: "1" };
+
+// Un aperçu a besoin du contenu des fichiers Git LFS (une image, une police) : git lfs pull remplace dans le worktree
+// les pointeurs dont il peut télécharger l'objet ; ceux qu'il ne peut pas joindre restent des pointeurs, et l'aperçu
+// continue. Sans git-lfs, ou sans fichier LFS au haut de la pile, rien à faire.
+async function lfsPull(ctx: Context, dir: string): Promise<void> {
+  const listed = await ctx.exec(["git", "lfs", "ls-files", "--name-only"], { cwd: dir });
+  if (listed.code !== 0 || listed.stdout.trim() === "") return;
+  const pulled = await ctx.exec(["git", "lfs", "pull"], { cwd: dir });
+  if (pulled.code !== 0) ctx.err("Some Git LFS files could not be downloaded: they stay pointers in the preview.");
 }
 
 // Le serveur d'un aperçu, gardé à côté de son worktree : son groupe de processus et la commande qui l'a lancé.

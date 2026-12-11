@@ -147,7 +147,8 @@ executable and check that the host and ID match the ticket on screen.
 `forge preview <ticket> --host <host>`. It fetches like **Relire**, then puts
 the top of the ticket's stack in a worktree of its own, under
 `~/.local/share/agent-forge/previews/`, so your clone's working tree does not
-move. The terminal opens in a window over the console, and the window goes by
+move. Git LFS files get their content when git-lfs can download it; one it
+cannot reach stays a pointer, and the preview goes on. The terminal opens in a window over the console, and the window goes by
 itself once the server's page is in the browser. The click is your yes: the code
 comes from the agents and runs on your Mac with your rights (run by hand,
 `forge preview` asks first; `--yes` skips the question). It installs the
