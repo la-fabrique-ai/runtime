@@ -13,7 +13,8 @@ Esc or Ctrl-C goes back one level; at the home, it quits:
 - **All tickets**, **New ticket** (a title, a text, the repository when the
   project has several), **Briefs** (the sets, a file, push a folder, pull what
   the Pilot wrote), **Pilot** (its last ten messages, then write to it; start
-  it when its session is not running), **Quit**.
+  it when its session is not running), **Open the console** (as `forge
+  console`), **Quit**.
 
 A ticket's menu reads the ticket, then offers what the host says the ticket
 accepts now (answer a request or a question, review the spec or the split
@@ -108,6 +109,7 @@ link):
 |---|---|
 | `forge init [--json] [--host <name>]` | From nothing to a Pilot that knows what to build: the tools, the machine, its size, the install, the project, the team, the first brief (see [Installing Runtime](install.md)); run again, it says what is done and resumes at the first step that is not; `--json` prints each step's state and asks nothing |
 | `forge start [--fresh [--bypass-permissions]] [--host <name>]` | Back to your forge after closing everything: start the local VM if it is stopped, run `forge team up` only when the team is not up, sync Le Studio when the project has a bridge (a pass now, its briefs pulled into the host's briefs folder when that folder holds the bridge's set), start the Pilot (`--fresh`: in a new session even if one runs, as `forge pilot --fresh`), then open the console on it (see [Coming back later](install.md#coming-back-later)) |
+| `forge console` | Open the console that `forge init` set up (macOS); without one, it says how to set it up |
 | `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder, the Studio connection (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
 | `forge connect studio [--host <name>]` | Import the tasks of a Studio epic as tickets: give the instance's URL and an API token, then pick the epic (a single backlog or repository is taken without a question); the token goes to a private file on the host, then the team converges. Run again to change the token or the epic, or to disconnect (see [Import tasks from Le Studio](project.md#import-tasks-from-le-studio)) |
 | `forge add codex [--host <name>]` | Copy this machine's Codex login (`~/.codex/auth.json`, from `codex login`) to the host, then converge the team; `forge agents` then says who runs Codex (see [Choose the agent](project.md#choose-the-agent-claude-code-codex-or-opencode)) |

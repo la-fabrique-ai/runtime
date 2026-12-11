@@ -9,6 +9,7 @@ const SHORT = `Usage: forge [<command>] [args]   (on your computer)
 Set up
   init                      From nothing to a Pilot that knows what to build
   start                     Back to your forge after closing everything
+  console                   Open the console (macOS, once forge init set it up)
   install                   Install or update a forge host, its system included
   update                    Deploy this checkout's forge on an installed host
   project                   Declare the host's project, or change it
@@ -38,6 +39,7 @@ Start
                                     bring the team up if it is not, sync Le Studio (tickets and briefs, the
                                     briefs pulled here), start the Pilot, open the console on it
                                     (--fresh: the Pilot in a new session even if one runs)
+  console                           Open the console that forge init set up (macOS); not set up, says how
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;

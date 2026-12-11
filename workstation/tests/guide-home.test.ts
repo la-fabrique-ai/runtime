@@ -71,7 +71,7 @@ test("home, a ticket, a gesture, back, quit", async () => {
       rpcAnswers("ticket.cancel", { ticket: "T-18", already: false, phase: null, pilot: null }),
     ],
     // T-18; Cancel the ticket; yes; Back; Quit.
-    answers: [1, 2, true, 6, 6],
+    answers: [1, 2, true, 6, 7],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
   assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "ticket.cancel", "ticket.read", "tickets.list"]);
@@ -99,7 +99,7 @@ test("the Pilot: a send is bound to the conversation just read", async () => {
       rpcAnswers("pilot.send", { warnings: [] }),
     ],
     // Pilot; Write to the Pilot; the text; Back; Quit.
-    answers: [4, 1, "What next?", 3, 5],
+    answers: [4, 1, "What next?", 3, 6],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
   assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "pilot.messages", "pilot.send", "pilot.messages", "tickets.list"]);
@@ -110,7 +110,7 @@ test("a failed reading of the tickets is said, and not followed by nothing waits
   const ctx = fakeContext({
     rules: [rpcFails("tickets.list", 255, "ssh: connect to host 203.0.113.10: Connection refused")],
     // Quit.
-    answers: [5],
+    answers: [6],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
   assert.match(ctx.err_lines.join("\n"), /Connection refused/);
@@ -130,7 +130,7 @@ test("New ticket refused for its repository: the repository typed, the same tick
       rpcRefuses("ticket.new", "usage", SEVERAL),
     ],
     // New ticket; the title; the text; the repository; Quit.
-    answers: [2, "Fix the login", "The form drops the email", "todo", 5],
+    answers: [2, "Fix the login", "The form drops the email", "todo", 6],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
   const sent = requests(ctx).filter((r) => r.verb === "ticket.new");
@@ -143,7 +143,7 @@ test("New ticket refused for its repository, then Ctrl-C: nothing sent again", a
   const ctx = fakeContext({
     rules: [rpcAnswers("tickets.list", { tickets: [], problems: [] }), rpcRefuses("ticket.new", "usage", SEVERAL)],
     // New ticket; the title; the text; Ctrl-C at the repository; Quit.
-    answers: [2, "Fix the login", "The form drops the email", null, 5],
+    answers: [2, "Fix the login", "The form drops the email", null, 6],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
   assert.equal(requests(ctx).filter((r) => r.verb === "ticket.new").length, 1);

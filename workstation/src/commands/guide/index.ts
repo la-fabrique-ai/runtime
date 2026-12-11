@@ -6,6 +6,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { readTickets, type TicketLine } from "../../services/host/reading.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { cmdConsole } from "../machine/console.ts";
 import { briefsMenu } from "./briefs.ts";
 import { waitingTickets } from "./home.ts";
 import { newTicket } from "./new-ticket.ts";
@@ -43,6 +44,7 @@ async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
     { label: "New ticket", run: () => newTicket(ctx, host) },
     { label: "Briefs", run: () => briefsMenu(ctx, host) },
     { label: "Pilot", run: () => pilotMenu(ctx, host) },
+    { label: "Open the console", run: async () => { await cmdConsole(ctx); } },
     { label: "Quit" },
   ];
   const n = await ctx.prompt.pick(host.name, entries.map((e) => e.label));
