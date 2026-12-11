@@ -4486,6 +4486,15 @@ test("Close is offered on an open ticket only, and its success is the engine's n
   assert.equal(contractSuccess("tickets.cancel", { issueKey: "T-3" }, false), false);
 });
 
+test("a write's success may carry the runtime's warnings (a Pilot not told): it stays a success, never an unknown outcome", () => {
+  const { successEnvelope } = rest as { successEnvelope: (action: string, reply: Record<string, unknown>) => boolean };
+  const warnings = [{ code: "pilot-not-told", message: "T-3: the gesture is applied, but the Pilot was not told" }];
+  assert.equal(successEnvelope("questions.validate", { data: {}, warnings }), true);
+  assert.equal(successEnvelope("pilot.send", { data: null, warnings }), true);
+  assert.equal(successEnvelope("requests.answer", { data: {}, warnings: [{ code: 1 }] }), false);
+  assert.equal(successEnvelope("pilot.send", { data: null, problems: [] }), false);
+});
+
 // ---- the Inbox and the servers' rail ----------------------------------------
 const inboxRules = await import(screen) as any;
 

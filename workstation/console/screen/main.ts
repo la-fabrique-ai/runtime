@@ -2493,14 +2493,17 @@ export function setOfFolder(folder: string): string {
 }
 
 /**
- * A write's success envelope exactly as the contract writes it (`Reply`): `data` alone for `pilot.send`, else `data` with
- * at most `problems` (strings) and `stale: true`; never beside an `error`, nor with any other member.
+ * A write's success envelope exactly as the contract writes it (`Reply`): `data`, with `warnings` (what the runtime said
+ * besides, such as a Pilot not told: the gesture is done), and, but for `pilot.send`, at most `problems` (strings) and
+ * `stale: true`; never beside an `error`, nor with any other member.
  */
 export function successEnvelope(action: Action, reply: Record<string, unknown>): boolean {
-  const allowed = action === "pilot.send" ? ["data"] : ["data", "problems", "stale"];
+  const allowed = action === "pilot.send" ? ["data", "warnings"] : ["data", "problems", "stale", "warnings"];
   return "data" in reply && Object.keys(reply).every((name) => allowed.includes(name))
     && (reply.problems === undefined || (Array.isArray(reply.problems) && reply.problems.every((one) => typeof one === "string")))
-    && (reply.stale === undefined || reply.stale === true);
+    && (reply.stale === undefined || reply.stale === true)
+    && (reply.warnings === undefined || (Array.isArray(reply.warnings)
+      && reply.warnings.every((one) => isRecord(one) && typeof one.code === "string" && typeof one.message === "string")));
 }
 
 /** A reply as the contract writes it: data, or an error with its code and message. */
