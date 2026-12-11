@@ -131,7 +131,7 @@ From your machine, with no session on the host:
 forge                          # the loop: what waits for you, then every ticket, briefs and the Pilot
 forge tickets                  # the tickets under way, and what waits for you
 forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
-forge ticket T-3 --spec        # one of its mission files (--answers, --split)
+forge ticket T-3 --spec        # one of its mission files (--answers, --split); a spec under review: its last version
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
 ```
 

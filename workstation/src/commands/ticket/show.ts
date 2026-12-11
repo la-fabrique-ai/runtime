@@ -5,7 +5,7 @@
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { guarded, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
@@ -25,6 +25,15 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
     const { raw, reply } = await readTicketWhole(ctx, host, id);
     if (opts.json) {
       ctx.out(raw);
+      return 0;
+    }
+    // The last version of the spec of a ticket prepared on a screen, before its approval: the version, said as not
+    // approved (on stderr: stdout stays the text alone).
+    const lastSpec = reply.preparation?.spec.revisions.at(-1);
+    if (opts.file === "spec" && lastSpec !== undefined && lastSpec.approvedAt === null) {
+      const v = (await readRevision(ctx, host, id, "spec", String(lastSpec.revision))).reply;
+      ctx.err(`The spec of ${id}, version ${v.revision}, is not approved yet.`);
+      for (const l of p(v.text ?? "").replace(/\n$/, "").split("\n")) ctx.out(l);
       return 0;
     }
     if (opts.file !== undefined) {
@@ -65,7 +74,8 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     }
     for (const file of ["spec", "split"] as const) {
       for (const v of prep[file].revisions) {
-        ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}`);
+        const unapproved = v.approvedAt === null ? `, not approved${file === "spec" ? `: forge ticket ${t.id} --spec shows it` : ""}` : "";
+        ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}${unapproved ? `  (${unapproved.slice(2)})` : ""}`);
       }
     }
   }
