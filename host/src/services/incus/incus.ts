@@ -37,6 +37,8 @@ export const INSTANCE_CALL_MS = 60_000;
 export const INSTANCE_OUTPUT_MAX = 4 * 1024 * 1024;
 // A clone, a package install: work that takes longer than a call, never unbounded.
 export const INSTANCE_LONG_MS = 30 * 60_000;
+// systemctl stop and restart: systemd gives a service 90 s to stop (DefaultTimeoutStopSec).
+export const SERVICE_STOP_MS = 120_000;
 
 // `timeoutMs`: a bound the caller chose (longer or shorter). With it, a timeout
 // or an answer past the size bound comes back in the result (`timedOut`,

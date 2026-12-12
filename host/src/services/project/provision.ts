@@ -14,7 +14,7 @@ import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "../incus/containers.ts";
 import {
-  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, INSTANCE_LONG_MS, instanceCall, listInstances, pullText, pushText, waitReady,
+  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, pullText, pushText, waitReady,
 } from "../incus/incus.ts";
 import { lfsMirrorConfig } from "../git/mirror.ts";
 import {
@@ -218,7 +218,7 @@ async function dropAdapter(ctx: Context, name: string): Promise<void> {
 // retirée. installOrchestrator le relance ensuite sur la nouvelle unité. Un
 // service absent (code 5 : unité inconnue) n'a rien à arrêter.
 async function stopOrchestrator(ctx: Context, name: string): Promise<void> {
-  const r = await execArgv(ctx, name, ["systemctl", "stop", "forge-orchestrator"]);
+  const r = await execArgv(ctx, name, ["systemctl", "stop", "forge-orchestrator"], {}, { timeoutMs: SERVICE_STOP_MS });
   if (r.code !== 0 && r.code !== 5) await mustSucceed("stop the orchestrator", Promise.resolve(r));
 }
 
@@ -790,7 +790,7 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: Pro
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;
-  const svc = (...argv: string[]) => mustSucceed(`systemctl ${argv[0]} ${ORCH_SERVICE}`, execArgv(ctx, m.name, ["systemctl", ...argv]));
+  const svc = (...argv: string[]) => mustSucceed(`systemctl ${argv[0]} ${ORCH_SERVICE}`, execArgv(ctx, m.name, ["systemctl", ...argv], {}, { timeoutMs: SERVICE_STOP_MS }));
 
   if ((await pullText(ctx, m.name, ORCH_MANIFEST)) === manifest) {
     if ((await orchestratorState(ctx, m.name)) !== "active") await svc("start", ORCH_SERVICE);

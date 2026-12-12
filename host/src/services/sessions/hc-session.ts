@@ -254,7 +254,9 @@ export async function typeNotice(ctx: Context, container: string, notice: string
   }
 }
 
-const firstLine = (s: string) => s.trim().split("\n")[0];
+// Ce que hc écrit vient de l'instance : sa longueur dans un refus est celle de l'hôte.
+const ERROR_LINE_MAX = 500;
+const firstLine = (s: string) => (s.trim().split("\n")[0] ?? "").slice(0, ERROR_LINE_MAX);
 
 // Avec --json, hc écrit son erreur sur stdout, en JSON
 // (`{"error":{"kind":"finished","message":"t2 has finished"}}`, code 11) ; sans,

@@ -160,6 +160,12 @@ test("typeNotice retries while hc says the terminal is still starting", async ()
   assert.deepEqual(sleeps, [1000, 1000]);
 });
 
+// Reason 1: the line an executor's hc writes reaches the host's refusal; its length is the host's.
+test("typeNotice cuts the executor's error line it puts in its refusal", async () => {
+  const { ctx } = scriptedSend(withLead(), [{ code: 1, stderr: "error: " + "A".repeat(100_000) }]);
+  await assert.rejects(typeNotice(ctx, LEAD, "Fini"), (e: Error) => e.message.startsWith("delivery to agent-executor-2 failed: error: AAA") && e.message.length < 1000);
+});
+
 test("typeNotice gives up after ten attempts, and refuses a finished terminal", async () => {
   const starting = { code: 1, stderr: "error: t1 is still starting: its output has not settled" };
   const a = scriptedSend(withLead(), Array(10).fill(starting));

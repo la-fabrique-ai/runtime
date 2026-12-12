@@ -7,7 +7,7 @@ import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.t
 import type { Outcome } from "../incus/converge.ts";
 import {
   configSet, configUnset, deleteInstance, execArgv, forgeProject, incus, listInstances, pullText, pushText,
-  INSTANCE_LONG_MS, startInstance, waitReady,
+  INSTANCE_LONG_MS, SERVICE_STOP_MS, startInstance, waitReady,
 } from "../incus/incus.ts";
 import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import { PROXY_PORT, PROXY_PROFILE, proxyInstance } from "../incus/objects.ts";
@@ -150,7 +150,7 @@ async function create(ctx: Context, plan: ProxyPlan, conf: string, allowlist: st
     await mustSucceed(`push ${KEEP_CONFFILES}`, pushText(ctx, proxyInstance(), KEEP_CONFFILES, KEEP_CONFFILES_TEXT, owner));
     await pushConfig(ctx, conf, allowlist, false);
     await mustSucceed("enable squid", execArgv(ctx, proxyInstance(), ["systemctl", "enable", "squid"]));
-    await mustSucceed("restart squid", execArgv(ctx, proxyInstance(), ["systemctl", "restart", "squid"]));
+    await mustSucceed("restart squid", execArgv(ctx, proxyInstance(), ["systemctl", "restart", "squid"], {}, { timeoutMs: SERVICE_STOP_MS }));
     await waitListening(ctx, plan, "systemctl restart squid", opts);
     await mustSucceed("record proxy_config", configSet(ctx, proxyInstance(), CONFIG_KEY, configHash(conf, allowlist)));
     // Last step: its absence marks an incomplete instance.
@@ -203,12 +203,12 @@ export async function convergeProxy(
   if (!same) {
     await pushConfig(ctx, conf, allowlist, inst.config[CONFIG_KEY] !== undefined);
     const action = active ? ["squid", "-k", "reconfigure"] : ["systemctl", "restart", "squid"];
-    await mustSucceed(action.join(" "), execArgv(ctx, proxyInstance(), action));
+    await mustSucceed(action.join(" "), execArgv(ctx, proxyInstance(), action, {}, { timeoutMs: SERVICE_STOP_MS }));
     await waitListening(ctx, plan, action.join(" "), opts);
     await mustSucceed("record proxy_config", configSet(ctx, proxyInstance(), CONFIG_KEY, hash));
     changed = true;
   } else if (!active) {
-    await mustSucceed("restart squid", execArgv(ctx, proxyInstance(), ["systemctl", "restart", "squid"]));
+    await mustSucceed("restart squid", execArgv(ctx, proxyInstance(), ["systemctl", "restart", "squid"], {}, { timeoutMs: SERVICE_STOP_MS }));
     await waitListening(ctx, plan, "systemctl restart squid", opts);
     changed = true;
   }
