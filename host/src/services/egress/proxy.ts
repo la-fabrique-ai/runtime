@@ -7,7 +7,7 @@ import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.t
 import type { Outcome } from "../incus/converge.ts";
 import {
   configSet, configUnset, deleteInstance, execArgv, forgeProject, incus, listInstances, pullText, pushText,
-  startInstance, waitReady,
+  INSTANCE_LONG_MS, startInstance, waitReady,
 } from "../incus/incus.ts";
 import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import { PROXY_PORT, PROXY_PROFILE, proxyInstance } from "../incus/objects.ts";
@@ -105,7 +105,8 @@ async function waitListening(ctx: Context, plan: ProxyPlan, after: string, opts:
 }
 
 async function apt(ctx: Context, step: string, argv: string[]) {
-  return mustSucceed(step, execArgv(ctx, proxyInstance(), ["apt-get", ...argv], { DEBIAN_FRONTEND: "noninteractive" }));
+  return mustSucceed(step, execArgv(ctx, proxyInstance(), ["apt-get", ...argv], { DEBIAN_FRONTEND: "noninteractive" },
+    { timeoutMs: INSTANCE_LONG_MS }));
 }
 
 // The network of a fresh container comes up after the first exec answers.
@@ -113,7 +114,8 @@ async function aptUpdate(ctx: Context, opts: ProxyOpts): Promise<void> {
   const attempts = opts.aptAttempts ?? 10;
   const delayMs = opts.aptDelayMs ?? 6000;
   for (let i = 1; i < attempts; i++) {
-    const r = await execArgv(ctx, proxyInstance(), ["apt-get", "update"], { DEBIAN_FRONTEND: "noninteractive" });
+    const r = await execArgv(ctx, proxyInstance(), ["apt-get", "update"], { DEBIAN_FRONTEND: "noninteractive" },
+      { timeoutMs: INSTANCE_LONG_MS });
     if (r.code === 0) return;
     await sleep(delayMs);
   }

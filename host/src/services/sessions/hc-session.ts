@@ -3,8 +3,9 @@
 // shell. Le texte d'une consigne arrive comme fichier, jamais dans un argv.
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../../shared/src/system/context.ts";
-import { configSet, execAsAgentArgv, incus, writeAsAgent } from "../incus/incus.ts";
+import { configSet, execAsAgentArgv, incus, INSTANCE_CALL_MS, INSTANCE_OUTPUT_MAX, writeAsAgent } from "../incus/incus.ts";
 import { profileArgs } from "../project/agents.ts";
+import { CONTROL } from "../project/project.ts";
 import type { AgentProfile } from "../../../../shared/src/config/agent.ts";
 
 // Le profil de la session qui tourne (outil, modèle, effort), en JSON.
@@ -61,9 +62,16 @@ export async function sessionState(ctx: Context, container: string, opts: { time
   return (await sessionInfo(ctx, container, opts.timeoutMs)).state;
 }
 
-// Avec ou sans délai : un appel sans `timeoutMs` garde la forme d'avant.
-const execMaybeTimed = (ctx: Context, argv: string[], timeoutMs: number | undefined): Promise<ExecResult> =>
-  timeoutMs === undefined ? ctx.exec(argv) : ctx.exec(argv, { timeoutMs });
+// Borné (#347) : sans `timeoutMs`, INSTANCE_CALL_MS ; le résultat porte alors
+// `timedOut`, que l'appelant tranche comme avant. Une réponse sans fin est un
+// refus. `untimed` : seule exception, un avis tapé au Pilote sans budget, qui
+// attend que l'humain ait fini son brouillon (le contrôle, jamais un exécuteur).
+const execMaybeTimed = async (ctx: Context, argv: string[], timeoutMs: number | undefined, untimed = false): Promise<ExecResult> => {
+  const time = untimed && timeoutMs === undefined ? {} : { timeoutMs: timeoutMs ?? INSTANCE_CALL_MS };
+  const r = await ctx.exec(argv, { ...time, maxOutputBytes: INSTANCE_OUTPUT_MAX });
+  if (r.tooLarge) throw new ForgeError(`hc ${argv[argv.indexOf("hc") + 1] ?? ""} in ${argv[argv.indexOf("exec") + 1]} answered more than its bound: stopped`);
+  return r;
+};
 
 export async function sessionInfo(
   ctx: Context, container: string, timeoutMs?: number,
@@ -142,7 +150,7 @@ export async function startSession(
   opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile; sessionId?: string } = {},
 ): Promise<void> {
   const t = opts.timeoutMs;
-  const hc = (step: string, args: string[]) => inTime(`${step} in ${m.name}`, t, execMaybeTimed(ctx, hcArgv(m.name, args), t));
+  const hc = (step: string, args: string[]) => inTime(`${step} in ${m.name}`, t ?? INSTANCE_CALL_MS, execMaybeTimed(ctx, hcArgv(m.name, args), t));
   const mode = await egressBeforeStart(ctx, m.name);
   await egressAfterStart(ctx, m.name, mode);
   try {
@@ -200,7 +208,7 @@ export const NO_SESSION = "has no live session: an executor has one from the mom
 // `timeoutMs` : dépassé, un refus qui nomme l'étape (l'appelant décide s'il le
 // tient pour un simple avertissement).
 export async function stopSession(ctx: Context, container: string, opts: { timeoutMs?: number } = {}): Promise<boolean> {
-  const r = await inTime(`hc kill in ${container}`, opts.timeoutMs, execMaybeTimed(ctx, hcArgv(container, ["kill", SESSION]), opts.timeoutMs));
+  const r = await inTime(`hc kill in ${container}`, opts.timeoutMs ?? INSTANCE_CALL_MS, execMaybeTimed(ctx, hcArgv(container, ["kill", SESSION]), opts.timeoutMs));
   return r.code === 0;
 }
 
@@ -224,7 +232,7 @@ export async function typeNotice(ctx: Context, container: string, notice: string
     const args = ["send", "--json", ...(ifStatus ? ["--if", ifStatus] : []), ...(notice.startsWith("-") ? ["--"] : []), address, notice];
     const timeoutMs = remainingMs?.();
     // Bound both the host Incus process and the hc client running inside the control.
-    const r = await execMaybeTimed(ctx, hcArgv(container, args, timeoutMs), timeoutMs);
+    const r = await execMaybeTimed(ctx, hcArgv(container, args, timeoutMs), timeoutMs, container === CONTROL);
     if (r.timedOut || (timeoutMs !== undefined && (r.code === 124 || r.code === 137))) {
       throw new ForgeError(`delivery to ${container} timed out before acknowledgment`);
     }

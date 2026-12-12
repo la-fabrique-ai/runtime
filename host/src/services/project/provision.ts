@@ -14,7 +14,7 @@ import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import { BASE_IMAGE, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY } from "../incus/containers.ts";
 import {
-  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, pullText, pushText, waitReady,
+  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, execArgv, execAsAgent, execAsAgentArgv, forgeProject, incus, INSTANCE_LONG_MS, instanceCall, listInstances, pullText, pushText, waitReady,
 } from "../incus/incus.ts";
 import { lfsMirrorConfig } from "../git/mirror.ts";
 import {
@@ -173,8 +173,8 @@ async function installStudioCredential(ctx: Context, name: string, studio: Studi
   const path = studioCredentialPath(studio.origin);
   await mustSucceed("prepare the Studio credential folder", execArgv(ctx, name,
     ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", STUDIO_DIR]));
-  const result = await ctx.exec(incus("exec", name, "--user", String(ORCH_SOCKET.uid), "--group", String(ORCH_SOCKET.gid),
-    "--", "node", "-e", AGENT_WRITE_SCRIPT, path), { input: token });
+  const result = await instanceCall(ctx, name, ["exec", name, "--user", String(ORCH_SOCKET.uid), "--group", String(ORCH_SOCKET.gid),
+    "--", "node", "-e", AGENT_WRITE_SCRIPT, path], { input: token });
   if (result.code !== 0) throw new ForgeError("Could not install the Studio credential in the control container.");
   await mustSucceed("remove previous Studio credentials", execArgv(ctx, name,
     ["find", STUDIO_DIR, "-maxdepth", "1", "-type", "f", "-name", "credential-*", "!", "-name", path.slice(STUDIO_DIR.length + 1), "-delete"]));
@@ -197,8 +197,8 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
   for (const dir of [ORCH_HOME, ADAPTER_DIR]) {
     await mustSucceed(`prepare ${dir}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", dir]));
   }
-  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, ctx.exec(incus("file", "push", src, `${name}${dest}`,
-    "--uid", String(ORCH_SOCKET.uid), "--gid", String(ORCH_SOCKET.gid), "--mode", mode)));
+  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, instanceCall(ctx, name, ["file", "push", src, `${name}${dest}`,
+    "--uid", String(ORCH_SOCKET.uid), "--gid", String(ORCH_SOCKET.gid), "--mode", mode]));
   await push(files.command, ADAPTER_PATH, "700");
   if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
   else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
@@ -463,7 +463,7 @@ async function cloneRepo(ctx: Context, name: string, repo: string, ownerRepo: st
   const clone = lfs
     ? ["git", "clone", ...lfsMirrorConfig(origin).flatMap(([k, v]) => ["-c", `${k}=${v}`]), "--no-local", origin, dir]
     : ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "clone", "--no-local", origin, dir];
-  await mustSucceed(`clone ${repo} in ${name}`, execAsAgentArgv(ctx, name, clone));
+  await mustSucceed(`clone ${repo} in ${name}`, execAsAgentArgv(ctx, name, clone, { timeoutMs: INSTANCE_LONG_MS }));
   // Les hooks LFS et le filtre de ce clone (`--local`) : un dépôt sans `lfs`
   // garde le smudge sauté même quand un autre dépôt le fait.
   const hooks = await execAsAgentArgv(ctx, name, ["git", "-C", dir, "lfs", "install", "--local", ...(lfs ? [] : ["--skip-smudge"])]);
@@ -820,7 +820,7 @@ const ORCH_STATES: readonly string[] = ["active", "failed", "inactive"];
 // un service inactif ou en échec mais en écrit l'état : seul stdout compte ;
 // un délai dépassé, un container injoignable ou un autre état valent `unknown`.
 export async function orchestratorState(ctx: Context, name: string, timeoutMs = 10_000): Promise<OrchestratorState> {
-  const r = await ctx.exec(incus("exec", name, "--", "systemctl", "is-active", ORCH_SERVICE), { timeoutMs });
+  const r = await instanceCall(ctx, name, ["exec", name, "--", "systemctl", "is-active", ORCH_SERVICE], { timeoutMs });
   if (r.timedOut) return "unknown";
   const state = r.stdout.trim();
   return ORCH_STATES.includes(state) ? state as OrchestratorState : "unknown";

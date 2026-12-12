@@ -18,6 +18,7 @@ import { saveHost } from "../workstation/src/services/host/state.ts";
 import { pilotSend } from "../host/src/workstation-api/pilot.ts";
 import { hostPilotDeadline } from "../host/src/services/sessions/pilot-deadline.ts";
 import { RpcError } from "../shared/src/workstation-api/envelope.ts";
+import { INSTANCE_CALL_MS } from "../host/src/services/incus/incus.ts";
 
 // The pilot.send handler (host/src/workstation-api/pilot.ts), which forge rpc calls (the host's forge pilot send is
 // gone, step 3 of forge rpc), within the deadline the test sets: 0 sent; a refusal `code: message`, 1;
@@ -648,7 +649,8 @@ test("a host waking after refreshing the clones cannot start an expired fresh Pi
 test("a ticket opened manually waits for the absent Pilot and sends the notice without a time budget", withProject(async () => {
   const ctx = setup([state("none"), SENT]), exec = ctx.exec;
   ctx.exec = (argv, opts) => {
-    if (argv.includes("hc") && argv.includes("get") && !runs(ctx).length && opts?.timeoutMs) {
+    // A lookup with a caller's own, shorter bound; every call into an instance now has at least the default one.
+    if (argv.includes("hc") && argv.includes("get") && !runs(ctx).length && opts?.timeoutMs !== undefined && opts.timeoutMs < INSTANCE_CALL_MS) {
       return Promise.resolve({ code: 124, timedOut: true, stdout: "", stderr: "" });
     }
     return exec(argv, opts);

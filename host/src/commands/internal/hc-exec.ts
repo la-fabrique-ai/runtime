@@ -16,7 +16,7 @@ import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../../services/config/config.ts";
 import { provisioningMarker } from "../../services/incus/containers.ts";
 import { HC_ENV, HC_RUNTIME_DIR } from "../../services/sessions/hc-session.ts";
-import { incus } from "../../services/incus/incus.ts";
+import { incus, instanceCall } from "../../services/incus/incus.ts";
 import { configPath } from "../../services/config/paths.ts";
 import { projectMemberNamed } from "../../services/project/project.ts";
 import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
@@ -28,7 +28,7 @@ export async function cmdHcExec(ctx: Context, container: string | undefined, lin
   if (await provisioningMarker(ctx, container as string) !== null) {
     throw new ForgeError(`${container} is still being provisioned: try again when forge team converge has finished.`);
   }
-  const ready = await ctx.exec(incus("exec", container as string, "--", "test", "-d", HC_RUNTIME_DIR));
+  const ready = await instanceCall(ctx, container as string, ["exec", container as string, "--", "test", "-d", HC_RUNTIME_DIR]);
   if (ready.code !== 0) {
     throw new ForgeError(`${container} is not ready: ${HC_RUNTIME_DIR} does not exist yet (the container is still booting).`);
   }

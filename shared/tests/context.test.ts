@@ -46,6 +46,21 @@ test("exec past timeoutMs kills the child's whole process group and says it time
   assert.equal((await createContext().exec(["true"], { timeoutMs: 5000 })).timedOut, undefined);
 });
 
+// Reason 1: what an executor can do to the host's process. A program in a VM
+// that answers without end, and hands the stream to a child, is stopped at the
+// bound, its whole group with it, and the host keeps only what it read so far.
+test("exec past maxOutputBytes stops the child's whole group and says the answer was too large", async () => {
+  const started = Date.now();
+  // Finite (2 x 50 MB), so that a run without the bound ends too.
+  const endless = "head -c 50000000 /dev/zero & head -c 50000000 /dev/zero >&2; wait";
+  const r = await createContext().exec(["sh", "-c", endless], { maxOutputBytes: 64 * 1024, timeoutMs: 20_000 });
+  assert.equal(r.tooLarge, true);
+  assert.notEqual(r.code, 0);
+  assert.ok(r.stdout.length + r.stderr.length >= 64 * 1024);
+  assert.ok(r.stdout.length + r.stderr.length < 64 * 1024 * 16, "reading stopped near the bound");
+  assert.ok(Date.now() - started < 10_000);
+});
+
 test("attach reports a child killed by a signal as 128 + the signal number", async () => {
   assert.equal(await createContext().attach(["sh", "-c", "kill -TERM $$"]), 143);
 });

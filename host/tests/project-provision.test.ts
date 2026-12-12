@@ -873,3 +873,38 @@ test("a missing Studio credential directory gives a public diagnostic", async ()
   await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)),
     (e: Error) => /studio.credential/.test(e.message) && !e.message.includes("PRIVATE-PATH"));
 });
+
+// An executor whose every `incus exec` and `incus file` never answers, as a VM's
+// agent can: a call with a bound ends at it, as the real exec does (code 124,
+// `timedOut`); a call without one never returns. `endless`: the call answers
+// without end instead, so a call with an output bound is cut there (`tooLarge`).
+function silentExecutor(ctx: ReturnType<typeof fakeContext>, name: string, mode: "silent" | "endless") {
+  const exec = ctx.exec;
+  ctx.exec = (argv, opts) => {
+    const into = (argv.includes("exec") || argv.includes("file")) && argv.some((a) => a === name || a.startsWith(`${name}/`));
+    if (!into) return exec(argv, opts);
+    ctx.calls.push(argv);
+    if (mode === "endless" && opts?.maxOutputBytes !== undefined) {
+      return Promise.resolve({ code: 125, stdout: "x".repeat(16), stderr: "", tooLarge: true });
+    }
+    if (opts?.timeoutMs !== undefined) return Promise.resolve({ code: 124, stdout: "", stderr: "", timedOut: true });
+    return new Promise(() => {});
+  };
+}
+
+// Reason 3: converge does not hang on an executor that never answers, or answers
+// without end; it ends with a refusal that names the executor.
+test("converging an executor that never answers, or answers without end, ends with a refusal naming it", { timeout: 10_000 }, async () => {
+  for (const mode of ["silent", "endless"] as const) {
+    const cfg = config({ web: { repo: "o/web" } });
+    const { fake, ctx } = setup();
+    const name = executorName(1);
+    fake.addInstance("agent-forge", name, {
+      status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "executor" },
+      devices: { "origin-web": { type: "disk" }, "team-web": { type: "disk" } },
+    });
+    silentExecutor(ctx, name, mode);
+    await assert.rejects(convergeExecutor(ctx, cfg, member(cfg, name)),
+      (e: Error) => e.message.includes(name) && (mode === "silent" ? /timed out/ : /larger than/).test(e.message), mode);
+  }
+});

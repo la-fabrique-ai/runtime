@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../incus/containers.ts";
-import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, listObjects } from "../incus/incus.ts";
+import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, listObjects } from "../incus/incus.ts";
 import { HOST_GIT_CWD } from "../git/mirror.ts";
 import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../../../../shared/src/config/agent.ts";
 import type { AgentKind } from "../../../../shared/src/config/agent.ts";
@@ -195,8 +195,8 @@ export async function requireHostLfs(ctx: Context): Promise<void> {
 // `incus file push` avec propriétaire et mode. uid 0 : fichier que l'agent ne
 // peut pas modifier.
 export function pushFile(ctx: Context, step: string, source: string, container: string, dest: string, uid: 0 | 1001, mode: string) {
-  return mustSucceed(step, ctx.exec(incus("file", "push", source, `${container}${dest}`,
-    "--uid", String(uid), "--gid", String(uid), "--mode", mode)));
+  return mustSucceed(step, instanceCall(ctx, container, ["file", "push", source, `${container}${dest}`,
+    "--uid", String(uid), "--gid", String(uid), "--mode", mode]));
 }
 
 // La version de l'image fonctionne : un échec ici (réseau, dépôt) est un
@@ -206,7 +206,8 @@ export function pushFile(ctx: Context, step: string, source: string, container: 
 export async function refreshClaude(ctx: Context, container: string, strict: boolean): Promise<void> {
   ctx.out("Updating Claude Code...");
   const apt = (...args: string[]) =>
-    ctx.exec(incus("exec", container, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "apt-get", ...args));
+    instanceCall(ctx, container, ["exec", container, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "apt-get", ...args],
+      { timeoutMs: INSTANCE_LONG_MS });
   let r = await apt("update", ...(strict ? [
     "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/claude-code.sources",
     "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0",
