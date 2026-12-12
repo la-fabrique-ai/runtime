@@ -168,7 +168,18 @@ stay exactly as they are. This touches the image's security checks and is
 reviewed as such.
 
 As today, an image is built by `forge install`, and `forge update` only
-says that it is stale. With two images, the host reads and stamps a
+says that it is stale.
+
+Measured on a build with a VM as the build instance: the role runs
+entirely (about 10 minutes, then 5 for the publish; an image of about
+2.7 GiB), with two corrections the VM variant carries:
+- the build instance needs a home that exists before `aiuser` does: the
+  profile's `HOME` is overridden for the build;
+- a VM has its own kernel, where unprivileged user namespaces are
+  restricted by default (the host lifts that in its `hardening` role,
+  and containers share the host's kernel). The image sets it itself, in
+  a file that survives a restart: without it Chrome's sandbox and
+  rootless Docker do not start. With two images, the host reads and stamps a
 commit for each: an executor is stamped from the image of its kind.
 
 ### 5.4 The profile
@@ -179,22 +190,30 @@ a NIC with the same default actions, `raw.idmap` (it applies to the
 virtiofs shares). It carries none of the container-only keys, and not
 `limits.memory.swap`.
 
-Its ACL is the one of today, unless the API channel needs another (5.6):
-`forge-egress` rejects every private range, the bridge's own address
-included, and in Incus a reject is likely to win over an added allow. If
-section 6 confirms it, VM executors get an ACL of their own, owned by
-`forge setup`, with the one port of the channel carved out: a new object
-at a security boundary, not one more rule.
+Its ACL is a new one, `forge-egress-vm`, owned by `forge setup`.
+Measured: an allow added to `forge-egress` does not win over its reject
+of the private ranges. The hole is cut in the rejects themselves: the
+private ranges minus the bridge's address; for that address, a reject of
+every TCP port but the channel's, of UDP and of ICMP; then the allow of
+the channel's port. With it, a VM reaches that one port and nothing else
+that was tried (another instance, the host's SSH, 169.254.169.254), and a
+container under `forge-egress` does not reach the port. A new object at a
+security boundary, not one more rule.
 
 The host reads an instance's address from `eth0` today (the egress log,
 the proxy's address check); a VM's NIC has another name. The address is
 read from the instance's NIC whatever its name, and the instance's type
 is read too (the status, the refusal of a change of kind).
 
-Whether Incus's address filtering (`security.mac_filtering`,
-`security.ipv4_filtering`, `security.ipv6_filtering`) can be set on this
-NIC is measured first (section 6): root in a VM can change its address,
-which an agent in a container cannot.
+The NIC of a VM carries Incus's address filtering
+(`security.mac_filtering`, `security.ipv4_filtering`,
+`security.ipv6_filtering`). Measured: Incus accepts the three keys beside
+the ACL; with them, a root that changes its MAC or takes another
+instance's IP reaches nothing at all; without them, both pass (the ACL
+follows the NIC, not the address, so the host and the private ranges stay
+closed, but the borrowed address reaches the internet and the channel's
+port). Root in a VM can change its address, which an agent in a container
+cannot: the filtering is not optional there.
 
 ### 5.5 Creating and updating a VM executor
 
@@ -222,18 +241,21 @@ handle a VM as an executor; the kind appears in the status.
 
 ### 5.6 The API channel of a VM
 
-To decide after the measurements of section 6. The rule that stays: the
-host knows who calls without believing the caller.
+The rule that stays: the host knows who calls without believing the
+caller.
 
-The intended form: the host's API service listens, for each VM executor,
-on a TCP port of the bridge's address; the VM's client (`forge-team`)
+The host's API service listens, for the VM executors, on a TCP port of
+the bridge's address; the VM's client (`forge-team`)
 sends a secret that the host created for that executor and pushed into
 the VM at converge (a file of mode 600, like the Claude token). The
 secret is the identity: an agent that is root in its VM knows only its
-own. The ACL lets a VM reach that port and nothing else on the host; the
-host's firewall gets the matching rule, with its reason in a comment.
-Address filtering, if section 6 shows it works, is added as a second
-barrier.
+own. The ACL of 5.4 lets a VM reach that port and nothing else on the
+host. The host's firewall gets the matching rule, with its reason in a
+comment: its input chain drops by default and accepts only DHCP and DNS
+from the bridge, so it needs an accept of that TCP port from the bridge.
+That rule cannot tell a VM from a container (both arrive on the bridge):
+the ACL is what keeps containers out, and the secret is what names the
+caller. Address filtering (5.4) is the second barrier.
 
 My calls, to confirm by the spike: one port for all VM executors, a
 constant shared by the firewall role and `forge-host`; the secret is
@@ -260,6 +282,31 @@ from the workspace on the host's side, by the bare mirrors, never by git
 in a folder an agent writes; a commit carries the host's git identity and
 no signature.
 
+Reviewed, call by call, in the code: what the host writes into an
+executor only configures that executor's own agent, and what it reads
+back is compared, counted or parsed into a fixed shape, never used as a
+path or a command. Three requirements come out of that review, for a VM
+executor and, since they cost nothing more, for a container too:
+- **every call into an executor is bounded**, in time and in the size of
+  what it returns. In a VM the agent also owns the program that answers
+  the host: an answer may never end, or never come, and today most calls
+  of a converge have no bound;
+- **what an executor says about itself is believed for that executor
+  only**: its session's state, its clone's state, its usage. Nothing it
+  says chooses what the host does for another;
+- **a commit id or a branch name read from an executor never chooses what
+  the host copies.** The branches are read by the bare mirrors. Each
+  place where the host acts on such a value gets a dedicated review when
+  this is built.
+
+No check on the host may trust a source address on the bridge; the
+filtering of 5.4 is what makes an address mean something.
+
+What an executor's terminal shows reaches Herdr App and the human's
+terminal, as for a container; in a VM the agent also owns the program
+that runs the human's line. This stays the known limit on escape
+sequences.
+
 The symbolic link of #196 gives an agent that is root nothing it does not
 have: #196 stays open for containers only.
 
@@ -277,7 +324,8 @@ its full limit; nothing changes there.
 
 ## 6. Measured before building
 
-A second spike, facts only, on the same kind of throwaway host:
+The second spike made these measurements; sections 5.3, 5.4 and 5.6 carry
+its facts. What it could not measure is listed after.
 
 1. The API channel: a TCP listener on the bridge's address reached from
    a VM, and nothing else on the host; whether an allow added to
@@ -298,7 +346,23 @@ A second spike, facts only, on the same kind of throwaway host:
    `commands/internal/hc-exec.ts`): what a root agent that replaces it
    gains outside its VM.
 
-The design is corrected from these before the plan is written.
+Still not measured, each with where it will be:
+- the channel end to end, from a VM to a listener on the host: the
+  firewall's rule needs root on the host. Measured by adding the rule to
+  the `firewall` role on a branch and running the playbook on a throwaway
+  host, the way a rule reaches a host;
+- Herdr App reaching a session in a VM (the line it has the host run
+  works): at the first real use;
+- a VM at level 2 and Lima inside it at level 3, the target on a cloud
+  VM: it needs the full `incus` package on that machine, which is step 2
+  of the order below. The first spike started an Incus VM at level 3;
+  Lima at level 4 does not start, as expected;
+- a start at level 3 takes 1.5 to 4.5 minutes: the playbook's tests in an
+  executor will be slow there. Accepted for a machine dedicated to it.
+
+The review of item 6 (what a root agent gains by replacing what the host
+writes, reads or runs) is kept off GitHub with the maintainer; 5.7
+carries its requirements.
 
 ## 7. Order
 
