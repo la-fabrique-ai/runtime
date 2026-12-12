@@ -62,14 +62,17 @@ export async function sessionState(ctx: Context, container: string, opts: { time
   return (await sessionInfo(ctx, container, opts.timeoutMs)).state;
 }
 
-// Borné (#347) : sans `timeoutMs`, INSTANCE_CALL_MS ; le résultat porte alors
-// `timedOut`, que l'appelant tranche comme avant. Une réponse sans fin est un
-// refus. `untimed` : seule exception, un avis tapé au Pilote sans budget, qui
-// attend que l'humain ait fini son brouillon (le contrôle, jamais un exécuteur).
+// Borné (#347) : sans `timeoutMs`, INSTANCE_CALL_MS. Un délai dépassé revient
+// dans le résultat (`timedOut`), que l'appelant tranche comme avant. Une réponse
+// trop grande revient dans le résultat quand l'appelant a donné sa borne (une
+// sonde lit alors « unknown » pour cet exécuteur seul), et est un refus sinon.
+// `untimed` : seule exception, un avis tapé au Pilote sans budget (le contrôle,
+// jamais un exécuteur), qui attend la fin du brouillon de l'humain ou du tour en
+// cours ; sa sortie reste bornée.
 const execMaybeTimed = async (ctx: Context, argv: string[], timeoutMs: number | undefined, untimed = false): Promise<ExecResult> => {
   const time = untimed && timeoutMs === undefined ? {} : { timeoutMs: timeoutMs ?? INSTANCE_CALL_MS };
   const r = await ctx.exec(argv, { ...time, maxOutputBytes: INSTANCE_OUTPUT_MAX });
-  if (r.tooLarge) throw new ForgeError(`hc ${argv[argv.indexOf("hc") + 1] ?? ""} in ${argv[argv.indexOf("exec") + 1]} answered more than its bound: stopped`);
+  if (r.tooLarge && timeoutMs === undefined) throw new ForgeError(`hc ${argv[argv.indexOf("hc") + 1] ?? ""} in ${argv[argv.indexOf("exec") + 1]} answered more than its bound: stopped`);
   return r;
 };
 

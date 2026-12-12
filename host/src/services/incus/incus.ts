@@ -39,9 +39,11 @@ export const INSTANCE_OUTPUT_MAX = 4 * 1024 * 1024;
 export const INSTANCE_LONG_MS = 30 * 60_000;
 
 // `timeoutMs`: a bound the caller chose (longer or shorter). With it, a timeout
-// comes back in the result (`timedOut`), for the caller to decide, as before;
-// mustSucceed names it. Without it, the call gets INSTANCE_CALL_MS and a timeout
-// is a refusal: a probe's code 124 must never read as "absent".
+// or an answer past the size bound comes back in the result (`timedOut`,
+// `tooLarge`, a non-zero code), for the caller to decide, as before: a status
+// probe reads that one executor "unreadable", never a refusal of the whole team;
+// mustSucceed names it. Without it, the call gets INSTANCE_CALL_MS and either is
+// a refusal: a probe's code 124 or 125 must never read as "absent".
 export type InstanceCallOptions = { timeoutMs?: number; input?: string };
 
 // The words that name a call in a refusal: the command after `--`, a script
@@ -59,7 +61,7 @@ export async function instanceCall(ctx: Context, name: string, args: string[], o
     timeoutMs: opts.timeoutMs ?? INSTANCE_CALL_MS,
     maxOutputBytes: INSTANCE_OUTPUT_MAX,
   });
-  if (r.tooLarge) {
+  if (r.tooLarge && opts.timeoutMs === undefined) {
     throw new ForgeError(`${name}: ${callName(args)} answered more than ${INSTANCE_OUTPUT_MAX / 1024 / 1024} MiB (larger than the bound): stopped`);
   }
   if (r.timedOut && opts.timeoutMs === undefined) {
