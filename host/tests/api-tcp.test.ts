@@ -126,17 +126,40 @@ test("a TCP client sending its line drop by drop is cut at the line timeout", as
   assert.ok(lasted < 1500, `cut after ${lasted} ms`);
 });
 
+// 64 connexions de huit sources (la boucle locale répond à tout 127/8) : la
+// 65e est fermée.
 test("the TCP connection over the cap is closed, and the open ones are still served", async () => {
   const secret = ensureSecret("agent-executor-1");
   await start(project("vm"));
   await untilListening();
-  const open = () => connect(port, "127.0.0.1");
-  const held = await crowd(open, 64);
+  let k = 0;
+  const spread = () => connect({ port, host: "127.0.0.1", localAddress: `127.0.1.${1 + (k++ % 8)}` });
+  const held = await crowd(spread, 64);
   try {
-    assert.equal(await closedWithin(open(), 2000), "");
+    assert.equal(await closedWithin(connect({ port, host: "127.0.0.1", localAddress: "127.0.2.1" }), 2000), "");
     const first = closedWithin(held[0]!, 2000);
     held[0]!.write(line({ op: "status", secret }));
     assert.deepEqual(JSON.parse((await first) ?? "null"), { ok: true, mission: null });
+  } finally {
+    for (const s of held) s.destroy();
+  }
+});
+
+// Raison 1 : une VM ne remplit pas seule le canal que les autres partagent.
+// Au-delà de 8 connexions d'une même adresse, la suivante est fermée ; une
+// autre adresse est encore servie.
+test("one source over its own cap is closed, and another source is still served", async () => {
+  const secret = ensureSecret("agent-executor-1");
+  await start(project("vm"));
+  await untilListening();
+  const from = (a: string) => () => connect({ port, host: "127.0.0.1", localAddress: a });
+  const held = await crowd(from("127.0.3.1"), 8);
+  try {
+    assert.equal(await closedWithin(from("127.0.3.1")(), 2000), "");
+    const other = from("127.0.3.2")();
+    const answer = closedWithin(other, 2000);
+    other.write(line({ op: "status", secret }));
+    assert.deepEqual(JSON.parse((await answer) ?? "null"), { ok: true, mission: null });
   } finally {
     for (const s of held) s.destroy();
   }

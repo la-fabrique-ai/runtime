@@ -25,8 +25,10 @@ import { readSecret } from "./secrets.ts";
 const SOCKET_PATH_MAX = 107;
 // Une connexion qui n'a pas fini sa ligne en 10 s est coupée.
 const LINE_TIMEOUT_MS = 10_000;
-// Les connexions ouvertes en même temps sur une écoute.
+// Les connexions ouvertes en même temps sur une écoute, et, sur le canal des
+// VM, venant d'une même adresse.
 const CONNECTIONS_MAX = 64;
+const PER_SOURCE_MAX = 8;
 
 // Une écoute TCP qui n'a pas pu se lier (le bridge pas encore là au démarrage)
 // se retente à ce rythme.
@@ -149,10 +151,28 @@ function onConnection(d: ServeDeps, caller: Listener, socket: Socket): void {
 
 // Une écoute (la socket d'un container, le canal des VM) : au-delà de
 // CONNECTIONS_MAX connexions ouvertes en même temps, Node ferme la suivante dès
-// son arrivée. Le plafond est par écoute : un container, ou une VM, qui remplit
-// la sienne n'atteint pas celle des autres.
-function listener(d: ServeDeps, caller: Listener, track: (s: Socket) => void): Server {
+// son arrivée. Le plafond est par écoute : un container qui remplit la sienne
+// n'atteint pas celle des autres. Le canal des VM est partagé, et le plafond y
+// compte avant tout secret : `perSource` borne aussi chaque adresse, pour
+// qu'une VM ne le remplisse pas seule. L'adresse source d'une VM est sûre : sa
+// carte filtre l'IPv4 et la MAC (objects.ts, le profil des VM).
+function listener(d: ServeDeps, caller: Listener, track: (s: Socket) => void, perSource?: number): Server {
+  const bySource = new Map<string, number>();
   const server = createServer((socket) => {
+    if (perSource !== undefined) {
+      const from = socket.remoteAddress ?? "";
+      const n = bySource.get(from) ?? 0;
+      if (n >= perSource) {
+        socket.destroy();
+        return;
+      }
+      bySource.set(from, n + 1);
+      socket.on("close", () => {
+        const left = (bySource.get(from) ?? 1) - 1;
+        if (left === 0) bySource.delete(from);
+        else bySource.set(from, left);
+      });
+    }
     track(socket);
     onConnection(d, caller, socket);
   });
@@ -210,7 +230,7 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
     let told = false;
     const listenVm = () => {
       retry = null;
-      const server = listener(d, vm, track);
+      const server = listener(d, vm, track, PER_SOURCE_MAX);
       const failed = (e: NodeJS.ErrnoException) => {
         server.close();
         if (signal.aborted) return;
