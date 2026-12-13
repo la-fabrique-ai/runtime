@@ -121,14 +121,18 @@ export function waitReady(project: string, name: string) {
 // `incus image copy` between two projects of one server needs the server to
 // listen on the network (pull) or a client temp dir as big as the image
 // (relay, in a small tmpfs /tmp): export and import through the disk instead.
-export function copyImage(from: string, to: string): Run {
+// `alias` : agent-base, ou agent-base-vm, qu'Incus exporte en deux fichiers
+// (les métadonnées, puis le disque) et qui s'importe de même.
+export function copyImage(from: string, to: string, alias = "agent-base"): Run {
   const dir = mkdtempSync(join(homedir(), "forge-selftest-img-"));
   try {
-    const exported = incus(from, ["image", "export", "agent-base", dir]);
+    const exported = incus(from, ["image", "export", alias, dir]);
     if (exported.status !== 0) return exported;
-    const file = readdirSync(dir).find((f) => f.endsWith(".tar.gz") || f.endsWith(".tar.xz") || f.endsWith(".tar.zst"));
-    if (!file) return { status: 1, stdout: "", stderr: `no exported image file in ${dir}: ${readdirSync(dir).join(", ")}` };
-    return incus(to, ["image", "import", join(dir, file), "--alias", "agent-base"]);
+    const files = readdirSync(dir);
+    const file = files.find((f) => f.endsWith(".tar.gz") || f.endsWith(".tar.xz") || f.endsWith(".tar.zst"));
+    if (!file) return { status: 1, stdout: "", stderr: `no exported image file in ${dir}: ${files.join(", ")}` };
+    const disk = files.find((f) => f !== file);
+    return incus(to, ["image", "import", join(dir, file), ...(disk ? [join(dir, disk)] : []), "--alias", alias]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

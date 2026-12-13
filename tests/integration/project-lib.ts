@@ -128,11 +128,12 @@ export function projectHarness(project: string, slot: string, executors: number)
     // La config (un projet d'un dépôt), un token jetable, et le miroir
     // d'origine tiré d'un dépôt local d'un commit sur `main`.
     // `tickets` : un autre bloc project.tickets (un adaptateur, par exemple).
-    seed(opts: { tickets?: Record<string, unknown> } = {}): ForgeConfig {
+    // `executors` : d'autres clés de project.executors (kind: "vm", par exemple).
+    seed(opts: { tickets?: Record<string, unknown>; executors?: Record<string, unknown> } = {}): ForgeConfig {
       const rawCfg = {
         project: {
           repositories: { [REPO]: { repo: SENTINEL } },
-          executors: { count: executors },
+          executors: { count: executors, ...opts.executors },
           tickets: opts.tickets ?? { base: join(root, "tickets") },
           gitIdentity: { name: "Selftest", email: "selftest@example.com" },
         },
