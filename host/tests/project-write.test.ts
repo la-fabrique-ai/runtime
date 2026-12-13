@@ -68,7 +68,7 @@ test("project-read names the keys the guide does not know as kept, and never a k
   const r = lastJson(ctx);
   assert.deepEqual(r.project, {
     repositories: { web: { repo: "o/web", deployKey: true, base: null } },
-    executors: { count: 2, memory: "4GiB" }, control: { memory: null },
+    executors: { count: 2, memory: "4GiB", kind: "container", disk: null, packages: [] }, control: { memory: null },
   });
   for (const k of ["tickets.adapter", "repositories.web.specDir", "executors.plugins"]) assert.ok(r.kept.includes(k), `${k} in ${r.kept}`);
   const text = ctx.out_lines.join("\n");
@@ -100,7 +100,34 @@ test("project-write adds a repository and keeps the adapter, specDir and a top-l
   assert.equal(lastJson(ctx).version, 1);
 });
 
-// Le guide ne connaît pas encore le type d'exécuteur (#347) : une écriture le garde.
+// Whether the host can start a VM reaches forge project in the read (#347): the qemu driver and /dev/kvm, probed.
+test("project-read says vm true only with Incus's qemu driver and /dev/kvm", async () => {
+  const kvm = join(home, "kvm");
+  const qemu: ExecRule = { match: "incus query /1.0", stdout: JSON.stringify({ environment: { driver: "lxc | qemu" } }) };
+  const lxc: ExecRule = { match: "incus query /1.0", stdout: JSON.stringify({ environment: { driver: "lxc" } }) };
+  const readVm = async (rule: ExecRule) => {
+    const ctx = fakeContext({ rules: [...RULES, rule] });
+    assert.equal(await cmdTeam(ctx, ["project-read"], { kvm }), 0);
+    return lastJson(ctx).vm;
+  };
+  assert.equal(await readVm(qemu), false);
+  writeFileSync(kvm, "");
+  assert.equal(await readVm(qemu), true);
+  assert.equal(await readVm(lxc), false);
+});
+
+test("project-write sets the kind vm with its disk and packages; kind container takes them out", async () => {
+  writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2 } } }));
+  const vm = { kind: "vm", disk: "50GiB", packages: ["docker.io"] };
+  const first = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, ...vm } }));
+  assert.equal(await cmdTeam(first.ctx, ["project-write"], first.opts), 0);
+  assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, { count: 1, memory: "4GiB", ...vm });
+  const back = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "container", disk: null, packages: [] } }));
+  assert.equal(await cmdTeam(back.ctx, ["project-write"], back.opts), 0);
+  assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, { count: 1, memory: "4GiB" });
+});
+
+// Un guide plus ancien ne connaît pas le type d'exécuteur (#347) : une écriture sans lui le garde.
 test("project-write keeps the executors' kind, packages and disk", async () => {
   const vm = { kind: "vm", packages: ["docker.io"], disk: "50GiB" };
   writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2, ...vm } } }));

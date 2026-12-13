@@ -107,6 +107,18 @@ test("status --json of a project prints its members: kind, presence, the mission
   ], problems: null, tickets: null });
 });
 
+// The kind of instance reaches the console's reading too (#347): vm, and what waits for a restart.
+test("status --json says a VM executor and what waits for its restart; a container has neither", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", vm: true, config: { "user.forge.mission": JSON.stringify(HELD), "user.forge.restart": "memory" } });
+  fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: {} });
+  const { ctx } = project(fake, [LIVE_IDLE]);
+  assert.equal(await cmdTeam(ctx, ["status"], { json: true }), 0);
+  const [e1, e2] = JSON.parse(ctx.out_lines[0]).members.filter((m: { kind: string }) => m.kind === "executor");
+  assert.deepEqual([e1.vm, e1.restart], [true, "memory"]);
+  assert.ok(!("vm" in e2) && !("restart" in e2), JSON.stringify(e2));
+});
+
 test("status prints the orchestrator's problems under the table; unreachable, it says unavailable and exits 0", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });

@@ -48,11 +48,11 @@ const GH_READY: ExecRule[] = [{ match: "gh auth status", code: 0 }, { match: "gh
 const GH_NONE: ExecRule[] = [{ match: "gh auth status", code: 1 }];
 
 type Host = { written: unknown[]; checks: string[][] };
-function fakeHost(project: unknown, opts: { kept?: string[]; publicKeys?: Record<string, string>; readable?: boolean; read?: Record<string, boolean>; known?: Record<string, string> } = {}): { rules: ExecRule[]; host: Host } {
+function fakeHost(project: unknown, opts: { vm?: boolean; kept?: string[]; publicKeys?: Record<string, string>; readable?: boolean; read?: Record<string, boolean>; known?: Record<string, string> } = {}): { rules: ExecRule[]; host: Host } {
   const host: Host = { written: [], checks: [] };
   const allRead = project === null ? {} : Object.fromEntries(Object.keys((project as { repositories: object }).repositories).map((n) => [n, true]));
   const rules: ExecRule[] = [
-    { match: "'project-read'", stdout: `${read(project, opts.kept, {}, { read: opts.read ?? allRead, publicKeys: opts.known ?? {} })}\n` },
+    { match: "'project-read'", stdout: `${read(project, opts.kept, {}, { read: opts.read ?? allRead, publicKeys: opts.known ?? {}, ...(opts.vm === undefined ? {} : { vm: opts.vm }) })}\n` },
     {
       match: "'project-write'",
       stdout: `${JSON.stringify({ version: 1, written: true, publicKeys: opts.publicKeys ?? {} })}\n`,
@@ -92,6 +92,26 @@ test("a first run with one repository, the default size and a briefs folder in t
   // The host reads the repository with the forwarded agent, once the project is written.
   const check = ctx.calls.find((c) => c.join(" ").includes("repo-check"))!;
   assert.ok(check.includes("-A"), check.join(" "));
+});
+
+// The kind is asked only of a host that says vm: true (#347); the first run above, from a host that does not say it, asks nothing.
+test("a host that can start VMs is asked the kind: VMs write the kind, the disk and the packages", async () => {
+  const { rules, host } = fakeHost(null, { vm: true });
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE(), ...GH_READY],
+    // as the first run above, then VMs, a disk of 50GiB, two packages (one refused first), then the briefs and write.
+    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "docker.io Bad_Name", "docker.io git", 1, null, null, 1],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as { executors: unknown }).executors,
+    { count: 1, memory: "4GiB", kind: "vm", disk: "50GiB", packages: ["docker.io", "git"] });
+});
+
+test("a host that says vm: false is not asked the kind, and nothing of it is written", async () => {
+  const { rules, host } = fakeHost(null, { vm: false });
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_READY], answers: [null, null, 1, 1, 2, 1, 1, 1, null, null, 1] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as { executors: unknown }).executors, { count: 1, memory: "4GiB" });
 });
 
 test("an empty repository, skipped, is not written", async () => {
@@ -156,6 +176,24 @@ test("an existing project: a change of size sends the rest back unchanged, the c
   assert.deepEqual(w.repositories, EXISTING.repositories);
   assert.deepEqual(w.executors, { count: 1, memory: "4GiB" });
   assert.deepEqual(w.control, { memory: "3GiB" });
+});
+
+const VM_PROJECT = { ...EXISTING, executors: { ...EXISTING.executors, kind: "vm", disk: "50GiB", packages: ["git"] } };
+
+test("an existing VM project: a change of size keeps the kind, the disk and the packages", async () => {
+  const { rules, host } = fakeHost(VM_PROJECT, { vm: true });
+  // change the size, the executors, the first line, keep it, write, then nothing (the kind's item shifts it to 9).
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [2, 1, 1, 1, 1, 9] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof VM_PROJECT).executors, { ...VM_PROJECT.executors, count: 1 });
+});
+
+test("an existing project changed to VMs writes the kind, the disk and the packages", async () => {
+  const { rules, host } = fakeHost(EXISTING, { vm: true });
+  // the kind, VMs, the profile's disk, no package, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, null, null, 1, 9] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", disk: null, packages: [] });
 });
 
 // #333: the control container's size is set in « change the size » too; one under 2 GiB is asked again.

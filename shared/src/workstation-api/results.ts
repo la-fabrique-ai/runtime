@@ -101,6 +101,11 @@ export type ProjectMemberStatus = {
   // Le contrôle seul : l'état du service forge-orchestrator ; "inactive"
   // quand le container est absent ou arrêté.
   orchestrator?: OrchestratorState;
+  // Un exécuteur VM (#347) : `vm` vrai, et `restart`, ce qui attend son
+  // redémarrage (la mémoire, un partage…) quand il tient une mission. Absents
+  // pour un container, et d'un hôte plus ancien.
+  vm?: true;
+  restart?: string;
 };
 // `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
 // `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
