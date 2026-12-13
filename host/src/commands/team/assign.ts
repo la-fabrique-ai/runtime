@@ -41,7 +41,7 @@ export async function assignCommand(
     // La main de l'humain n'envoie aucun fichier de mission.
     files: { spec: null, answers: null, split: null }, briefs: [],
   };
-  await humanAssign(ctx, p, Journal.open(journalPath()), handedOutSecrets(ctx), to, mission);
+  await humanAssign(ctx, p, Journal.open(journalPath()), handedOutSecrets(ctx, p), to, mission);
   ctx.out(`Assigned ${subtask} to ${to} (${repository}, from ${base}).`);
   return 0;
 }

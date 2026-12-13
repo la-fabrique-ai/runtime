@@ -1,6 +1,7 @@
 // Le canal de l'API dans chaque container d'un projet : un device `proxy`
 // d'Incus, qui fait de la socket de l'hôte une socket du container, et
-// `forge-team`, le client qu'un exécuteur lance.
+// `forge-team`, le client qu'un exécuteur lance. Une VM d'exécuteur reçoit à la
+// place l'adresse de l'écoute TCP et son secret.
 //
 // La socket est dans /var/lib/forge, un dossier de root : l'agent ne peut pas
 // la supprimer, et le tmpfs que systemd monte sur /run au démarrage ne peut pas
@@ -9,12 +10,14 @@ import { join } from "node:path";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { mustSucceed } from "../../../shared/src/system/context.ts";
 import { pushFile } from "../services/project/provision-parts.ts";
-import { deviceNames, incus, instanceCall } from "../services/incus/incus.ts";
+import { deviceNames, incus, instanceCall, pushText } from "../services/incus/incus.ts";
 import { repoRoot } from "../services/config/paths.ts";
 import { hostSocketPath } from "./server.ts";
 
 export const API_DEVICE = "forge-api";
 export const CONTAINER_SOCKET = "/var/lib/forge/api.sock";
+// Dans une VM d'exécuteur : où et avec quoi forge-team appelle l'API par TCP.
+export const VM_API_CONFIG = "/var/lib/forge/api.json";
 const API_SERVICE = "forge-api.service";
 
 // Le propriétaire de la socket dans le container : aiuser (1001) dans un
@@ -34,6 +37,18 @@ export async function ensureApiAccess(ctx: Context, name: string, owner: SocketO
       "bind=instance", `listen=unix:${CONTAINER_SOCKET}`, `connect=unix:${hostSocketPath(name)}`,
       `uid=${owner.uid}`, `gid=${owner.gid}`, "mode=0600")));
   }
+  await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
+}
+
+// Une VM d'exécuteur (spec 5.6) n'a pas de device proxy : son forge-team appelle
+// l'écoute TCP de l'hôte, avec le secret de cet exécuteur. Le fichier est à
+// aiuser, de mode 600, comme le token Claude ; dans une VM l'agent est root et
+// peut le lire de toute façon : il n'y trouve que son propre secret.
+export async function ensureApiAccessVm(ctx: Context, name: string, endpoint: { host: string; port: number }, secret: string): Promise<void> {
+  await mustSucceed(`create /var/lib/forge in ${name}`, instanceCall(ctx, name, ["exec", name, "--", "mkdir", "-p", "/var/lib/forge"]));
+  const config = `${JSON.stringify({ host: endpoint.host, port: endpoint.port, secret })}\n`;
+  await mustSucceed(`write ${VM_API_CONFIG} in ${name}`,
+    pushText(ctx, name, VM_API_CONFIG, config, { uid: AIUSER_SOCKET.uid, gid: AIUSER_SOCKET.gid, mode: "600" }));
   await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
 }
 

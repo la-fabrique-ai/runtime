@@ -53,7 +53,7 @@ function run(
   args: string[], stdin: string, socket = join(dir, "api.sock"), channel = join(dir, "no-channel.sock"), env: Record<string, string> = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn("node", [forgeTeam, ...args], { env: { ...process.env, FORGE_API_SOCKET: socket, FORGE_CHANNEL_SOCKET: channel, ...env } });
+    const child = spawn("node", [forgeTeam, ...args], { env: { ...process.env, FORGE_API_SOCKET: socket, FORGE_CHANNEL_SOCKET: channel, FORGE_API_CONFIG: join(dir, "no-api.json"), ...env } });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => (stdout += c));
@@ -282,4 +282,41 @@ test("done refuses a report or QA report file modified before the current missio
   const ok = await run(["done", "--report-file", fresh], "", join(dir, "api.sock"), join(dir, "no-channel.sock"), env);
   assert.equal(ok.code, 0, ok.stderr);
   assert.equal(received[0], JSON.stringify({ op: "done", report: "this mission\n" }));
+});
+
+// Raison 2 : dans une VM d'exécuteur, forge-team appelle l'écoute TCP de l'hôte
+// que nomme /var/lib/forge/api.json, avec le secret de ce fichier ; mêmes
+// sorties (2 quand l'écoute est injoignable).
+test("with an API file, the request goes over TCP with its secret; unreachable exits 2", async () => {
+  const lines: string[] = [];
+  const tcp = createServer((socket) => {
+    let line = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (c) => {
+      line += c;
+      if (line.includes("\n")) {
+        lines.push(line.trimEnd());
+        socket.end('{"ok":true,"mission":null}\n');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+  let open = true;
+  try {
+  const port = (tcp.address() as { port: number }).port;
+  const config = join(dir, "api.json");
+  const secret = "ab".repeat(32);
+  writeFileSync(config, JSON.stringify({ host: "127.0.0.1", port, secret }));
+  const r = await run(["status"], "", join(dir, "no-api.sock"), undefined, { FORGE_API_CONFIG: config });
+  assert.deepEqual([r.code, r.stdout], [0, "ok\nmission: none\n"], r.stderr);
+  assert.deepEqual(lines.map((l) => JSON.parse(l)), [{ op: "status", secret }]);
+  await new Promise((resolve) => tcp.close(resolve));
+  open = false;
+  const gone = await run(["status"], "", join(dir, "no-api.sock"), undefined, { FORGE_API_CONFIG: config });
+  assert.equal(gone.code, 2);
+  writeFileSync(config, "{not json");
+  assert.equal((await run(["status"], "", join(dir, "no-api.sock"), undefined, { FORGE_API_CONFIG: config })).code, 2);
+  } finally {
+    if (open) tcp.close();
+  }
 });

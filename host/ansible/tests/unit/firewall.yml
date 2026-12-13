@@ -21,6 +21,7 @@
         - {name: local-v4, exposure: local, sources: [192.0.2.0/24], open: false, v4: true, v6: false}
         - {name: public-v6, exposure: public, sources: ["2001:db8::/32"], open: false, v4: false, v6: true}
         - {name: lan-vpn, ssh_interface: tailscale0, exposure: lan, sources: [], open: true, v4: false, v6: false}
+        - {name: lan-vm, exposure: lan, sources: [], open: true, v4: false, v6: false, vm: true}
       loop_control:
         loop_var: unit_case
         label: "{{ unit_case.name }}"

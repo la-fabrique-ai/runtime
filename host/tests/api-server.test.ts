@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { closedWithin, crowd, drip } from "../../tests/lib/api-crowd.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { parseConfig } from "../src/services/config/config.ts";
@@ -98,6 +99,29 @@ test("a request slower than the line timeout still gets its answer", async () =>
 test("a line still unfinished at the line timeout is cut", async () => {
   await restartSlow(100, 0);
   assert.equal(await talk("agent-executor-1", '{"op":"status"'), "");
+});
+
+// Raison 1 : un délai total, pas un délai de silence. Un octet toutes les 50 ms
+// tiendrait sans fin sous un délai de silence de 300 ms.
+test("a client sending its line drop by drop is cut at the line timeout", async () => {
+  await restartSlow(300, 0);
+  const lasted = await drip(() => connect(hostSocketPath("agent-executor-1")), 50, 3000);
+  assert.ok(lasted < 1500, `cut after ${lasted} ms`);
+});
+
+// Raison 1 : au-delà de 64 connexions ouvertes en même temps sur une socket, la
+// suivante est fermée sans attendre, et les ouvertes restent servies.
+test("the connection over the cap is closed, and the open ones are still served", async () => {
+  const open = () => connect(hostSocketPath("agent-executor-1"));
+  const held = await crowd(open, 64);
+  try {
+    assert.equal(await closedWithin(open(), 2000), "");
+    const first = closedWithin(held[0]!, 2000);
+    held[0]!.write('{"op":"status"}\n');
+    assert.deepEqual(JSON.parse((await first) ?? "null"), { ok: true, mission: null });
+  } finally {
+    for (const s of held) s.destroy();
+  }
 });
 
 test("a socket path over the Unix limit is refused", () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
-import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ORCH_SOCKET, restartApiService } from "../src/container-api/access.ts";
+import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ensureApiAccessVm, ORCH_SOCKET, restartApiService } from "../src/container-api/access.ts";
 
 beforeEach(() => {
   process.env.FORGE_API_RUNTIME = "/run/user/1000/forge-api";
@@ -60,4 +60,15 @@ test("restartApiService try-restarts the user service; a failure is a warning", 
   const bad = fakeContext({ rules: [{ match: "systemctl", code: 1, stderr: "Failed to connect to bus\n" }] });
   await restartApiService(bad);
   assert.match(bad.err_lines[0], /^WARNING: could not restart/);
+});
+
+// Raison 2 : le fichier que forge-team lit dans une VM, et à qui il est.
+test("a VM executor gets /var/lib/forge/api.json (host, port, its secret), aiuser's and private, and forge-team; no proxy device", async () => {
+  const { fake, ctx, device } = setup("agent-executor-1");
+  await ensureApiAccessVm(ctx, "agent-executor-1", { host: "10.77.0.1", port: 7070 }, "ab".repeat(32));
+  const file = fake.files.get("agent-forge/agent-executor-1/var/lib/forge/api.json")!;
+  assert.deepEqual(JSON.parse(file.content), { host: "10.77.0.1", port: 7070, secret: "ab".repeat(32) });
+  assert.deepEqual([file.uid, file.gid, file.mode], ["1001", "1001", "600"]);
+  assert.ok(fake.files.has("agent-forge/agent-executor-1/usr/local/bin/forge-team"));
+  assert.equal(device(), undefined);
 });

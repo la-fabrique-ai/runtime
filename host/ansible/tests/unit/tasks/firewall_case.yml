@@ -10,6 +10,7 @@
     forge_ssh_port: 2222
     forge_external_interface: eth9
     forge_ssh_interface: "{{ unit_case.ssh_interface | default('') }}"
+    incus_vm_support: "{{ unit_case.vm | default(false) }}"
 
 - name: Check the firewall for {{ unit_case.name }}
   ansible.builtin.assert:
@@ -34,9 +35,13 @@
       - (unit_nft is search('(?m)^\\s+accept$')) == unit_case.open
       - ('ip saddr @ssh_allowed_v4 accept' in unit_nft) == unit_case.v4
       - ('ip6 saddr @ssh_allowed_v6 accept' in unit_nft) == unit_case.v6
+      # The API port of the VM executors, from the bridge, only on a host that
+      # runs VMs; never on a host of containers alone.
+      - unit_nft.splitlines() | select('search', 'dport 7070') | map('trim') | list == (unit_vm_rule if unit_case.vm | default(false) else [])
       # Overlapping CIDRs (a /24 inside a /16) must merge, not fail nft -c.
       - unit_nft | regex_findall('auto-merge') | length == ([unit_case.v4, unit_case.v6] | select | list | length)
     fail_msg: "Case {{ unit_case.name }} failed; rendered file: {{ unit_tmp.path }}/{{ unit_case.name }}.nft"
   vars:
+    unit_vm_rule: ['iifname "forgebr0" tcp dport 7070 fib daddr . iif type local ct state new accept']
     unit_ssh_rule: 'iifname "{{ unit_case.ssh_interface | default("eth9") }}" tcp dport 2222 ct state new jump ssh'
     unit_nft: "{{ lookup('ansible.builtin.file', unit_tmp.path ~ '/' ~ unit_case.name ~ '.nft') }}"

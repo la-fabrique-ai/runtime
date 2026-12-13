@@ -5,8 +5,11 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../../services/config/config.ts";
 import { Journal, journalPath } from "../../container-api/journal.ts";
-import { listeners, serveApi } from "../../container-api/server.ts";
+import { listeners, serveApi, vmCallers } from "../../container-api/server.ts";
 import { configPath } from "../../services/config/paths.ts";
+import { projectMembers } from "../../services/project/project.ts";
+import { readSecret } from "../../container-api/secrets.ts";
+import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "../../services/project/provision-parts.ts";
 
 const USAGE = "Usage: forge api serve";
@@ -15,8 +18,16 @@ const USAGE = "Usage: forge api serve";
 // qu'il vienne d'un agent (l'API) ou de l'humain (`request.answer`). Avant
 // `forge install` (le service démarre avec l'hôte) il n'y a pas de token, donc
 // rien à refuser : `team converge` relance le service quand il y en a un.
-export function handedOutSecrets(_ctx: Context): string[] {
+export function handedOutSecrets(_ctx: Context, p: ProjectConfig | null): string[] {
   const secrets: string[] = [];
+  // Le secret d'une VM d'exécuteur (son identité sur le canal TCP) : un texte
+  // qui le porte, un compte rendu vers l'humain ou vers le Pilote, est refusé.
+  if (p !== null && p.executors.kind === "vm") {
+    for (const m of projectMembers(p)) {
+      const s = m.kind === "executor" ? readSecret(m.name) : null;
+      if (s !== null) secrets.push(s);
+    }
+  }
   try {
     secrets.push(readFileSync(requireClaudeToken(), "utf8").trim());
   } catch (e) {
@@ -68,14 +79,15 @@ export async function cmdApi(ctx: Context, sub: string | undefined): Promise<num
   if (sub !== "serve") throw new ForgeError(USAGE);
   const cfg = loadConfig(configPath());
   // Refusés avant le journal et avant tout autre agent.
-  const secrets = handedOutSecrets(ctx);
+  const secrets = handedOutSecrets(ctx, cfg.project);
   if (secrets.length === 0) ctx.out("forge api: no Claude token, Codex login nor OpenCode login on this host yet");
   const journal = Journal.open(journalPath());
   const stop = new AbortController();
   process.once("SIGTERM", () => stop.abort());
   process.once("SIGINT", () => stop.abort());
   const deps = { ctx, cfg, journal, secrets, now: () => new Date() };
-  ctx.out(`forge api: serving ${listeners(deps).length} socket(s)`);
+  ctx.out(`forge api: serving ${listeners(deps).length} socket(s)` +
+    (cfg.project?.executors.kind === "vm" ? ` and the VM channel (${vmCallers(deps).length} executor(s) with a secret)` : ""));
   await serveApi(deps, stop.signal);
   return 0;
 }
