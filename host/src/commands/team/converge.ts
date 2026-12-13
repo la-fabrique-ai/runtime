@@ -13,7 +13,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePilot } from "../../services/sessions/pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { convergeControl, convergeExecutor, provisionControl, provisionExecutor } from "../../services/project/provision.ts";
+import { convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
 import { hostReserveBytes, memoryWarning } from "../../services/project/team-memory.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
@@ -35,15 +35,26 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
   // Une clé de déploiement absente ou ouverte arrête tout, avant le premier miroir.
   for (const r of Object.values(p.repositories)) if (r.deployKey !== null) checkDeployKey(hostPath(r.deployKey));
-  await ensureRepoMirrors(ctx, p);
-
   const existing = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
   const wanted = projectMembers(p);
+  // Le genre des exécuteurs (spec 5.1) : converge ne convertit jamais, et
+  // vérifie qu'il peut créer une VM avant de rien créer.
+  const kind = p.executors.kind === "vm" ? "virtual-machine" : "container";
+  const otherKind = wanted.filter((m) => m.kind === "executor" && existing.has(m.name) && existing.get(m.name)!.type !== kind).map((m) => m.name);
+  if (otherKind.length > 0) {
+    throw new ForgeError(`${otherKind.join(", ")} ${otherKind.length === 1 ? "is a" : "are"} ${kind === "container" ? "VM" : "container"}` +
+      `${otherKind.length === 1 ? "" : "s"}, and the project now says ${p.executors.kind}: converge does not convert an executor. ` +
+      `Remove ${otherKind.length === 1 ? "it" : "them"} first (forge team remove ${otherKind.join(" ")}; the workspace stays), then forge team up.`);
+  }
+  if (p.executors.kind === "vm" && wanted.some((m) => m.kind === "executor" && !existing.has(m.name))) await requireVmRuntime(ctx, opts.kvm);
+  await ensureRepoMirrors(ctx, p);
+
   // Le contrôle, prêt pour la session du Pilote ; ses instructions ont-elles changé ?
   let control: { changed: boolean } | null = null;
   for (const m of wanted) {
     if (!existing.has(m.name)) {
-      await (m.kind === "control" ? provisionControl : provisionExecutor)(ctx, cfg, m);
+      if (m.kind === "control") await provisionControl(ctx, cfg, m);
+      else await provisionExecutor(ctx, cfg, m, { kvm: opts.kvm });
       if (m.kind === "control") control = { changed: false };
       continue;
     }
@@ -52,10 +63,11 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
       continue;
     }
     ctx.out(`Updating ${m.name}...`);
-    const r = await (m.kind === "control" ? convergeControl : convergeExecutor)(ctx, cfg, m);
+    const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
+    // Une mission illisible n'est pas libre : une VM qui la porte ne redémarre pas.
+    const r = m.kind === "control" ? await convergeControl(ctx, cfg, m) : await convergeExecutor(ctx, cfg, m, { busy: holding !== null });
     if (m.kind === "control") control = { changed: r.instructionsChanged };
     // Une session lancée ne relit pas ses instructions (#190, point 9).
-    const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
     if (r.instructionsChanged && holding !== null && holding !== "unreadable") {
       ctx.out(`NOTE: ${m.name}: its instructions changed; its session on ${holding.subtask} keeps the old ones until its next mission.`);
     }

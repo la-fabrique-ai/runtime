@@ -10,7 +10,7 @@ import { execAsAgentArgv, INSTANCE_LONG_MS, instanceCall, pullText, pushText } f
 import { pushFile } from "./provision-parts.ts";
 import { repoRoot } from "../config/paths.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
-import { ensureApiAccess, type SocketOwner } from "../../container-api/access.ts";
+import { ensureApiAccess, ensureApiAccessVm, type SocketOwner, type VmAccess } from "../../container-api/access.ts";
 import { installReferenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { CODEX_HOME } from "./provision-parts.ts";
 
@@ -52,7 +52,9 @@ export type AgentFiles = {
 // `trusted` : les dossiers où une session démarre (Codex les lit comme projets
 // de confiance dans config.toml). Les trois outils reçoivent leurs fichiers :
 // lequel tourne se choisit au lancement de chaque session (agent-settings.ts).
-export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner, trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
+// `owner` : le propriétaire de la socket de l'API, ou, pour une VM d'exécuteur,
+// l'écoute TCP et son secret.
+export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner | VmAccess, trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
   ctx.out("Installing the agents' instructions...");
   const rolePrompt = m.prompt === null ? "" : readPrompt(m);
   const instructions = readFileSync(join(repoRoot(), "containers", "common", "agent-instructions.md"), "utf8");
@@ -72,7 +74,8 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   const envChanged = await installEnv(ctx, m, env);
   await pushFile(ctx, "push forge-agent", join(repoRoot(), "containers", "common", "forge-agent"),
     m.name, "/usr/local/bin/forge-agent", 0, "755");
-  await ensureApiAccess(ctx, m.name, owner);
+  if ("secret" in owner) await ensureApiAccessVm(ctx, m.name, owner.endpoint, owner.secret);
+  else await ensureApiAccess(ctx, m.name, owner);
 
   // Les réglages de Claude Code appartiennent à root : l'agent ne peut pas les
   // réécrire en place.

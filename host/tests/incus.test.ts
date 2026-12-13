@@ -46,8 +46,8 @@ test("FORGE_INCUS_PROJECT points every call at another project", async () => {
 test("listInstances parses incus list -f json without jq", async () => {
   const ctx = fakeContext({ rules: [{ match: "incus --project agent-forge list", stdout: LIST_JSON }] });
   assert.deepEqual(await listInstances(ctx), [
-    { name: "agent-alice-project", status: "Running", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
-    { name: "agent-acme-widgets", status: "Stopped", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-alice-project", status: "Running", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-acme-widgets", status: "Stopped", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
   ]);
   assert.ok(!ctx.calls.some((c) => c.includes("jq")), "must not shell out to jq");
 });
@@ -144,6 +144,22 @@ test("listInstances reads config, expanded devices and the IPv4 address", async 
   assert.deepEqual(i.config, { "user.a": "1" });
   assert.equal(i.expandedDevices.eth0.network, "n");
   assert.deepEqual(i.ipv4, ["10.0.0.5"]);
+});
+
+// Raison 2 : la forme qu'Incus donne d'une VM. Elle nomme sa carte elle-même ;
+// le pare-feu du mode strict et le journal de sortie lisent cette adresse.
+test("listInstances reads a VM's type, and its address on a NIC of its own naming, never the loopback", async () => {
+  const vm = {
+    name: "v1", status: "Running", type: "virtual-machine",
+    state: { network: {
+      enp5s0: { addresses: [{ family: "inet", address: "10.77.0.10" }, { family: "inet6", address: "fe80::1" }] },
+      lo: { addresses: [{ family: "inet", address: "127.0.0.1" }] },
+    } },
+  };
+  const ctx = fakeContext({ rules: [{ match: "incus --project agent-forge list", stdout: JSON.stringify([vm]) }] });
+  const [i] = await listInstances(ctx);
+  assert.equal(i.type, "virtual-machine");
+  assert.deepEqual(i.ipv4, ["10.77.0.10"]);
 });
 
 test("pushText pushes the content with its owner and mode, then removes its temp file", async () => {

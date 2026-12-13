@@ -8,6 +8,7 @@ import { ForgeError, type Context, type ExecResult } from "../../../../shared/sr
 export type Instance = {
   name: string;
   status: string;
+  type: "container" | "virtual-machine";
   config: Record<string, string>;
   // Les devices locaux de l'instance, sans ceux de ses profils.
   devices: Record<string, Record<string, string>>;
@@ -95,10 +96,10 @@ async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promis
     const parsed: unknown = JSON.parse(r.stdout);
     if (!Array.isArray(parsed)) return null;
     type Raw = {
-      name: string; status: string; config?: Record<string, string>;
+      name: string; status: string; type?: string; config?: Record<string, string>;
       devices?: Record<string, Record<string, string>>;
       expanded_devices?: Record<string, Record<string, string>>;
-      state?: { network?: { eth0?: { addresses?: { family?: string; address?: string }[] } } };
+      state?: { network?: Record<string, { addresses?: { family?: string; address?: string }[] } | undefined> };
     };
     return parsed
       .filter((i): i is Raw =>
@@ -108,11 +109,14 @@ async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promis
       .map((i) => ({
         name: i.name,
         status: i.status,
+        type: i.type === "virtual-machine" ? "virtual-machine" as const : "container" as const,
         config: i.config ?? {},
         devices: i.devices ?? {},
         expandedDevices: i.expanded_devices ?? {},
-        // Les JSON minimaux (tests) n'ont ni state ni adresses.
-        ipv4: (i.state?.network?.eth0?.addresses ?? [])
+        // Les JSON minimaux (tests) n'ont ni state ni adresses. Une VM nomme
+        // sa carte elle-même (enp5s0) : toute carte sauf la boucle locale.
+        ipv4: Object.entries(i.state?.network ?? {}).filter(([nic]) => nic !== "lo")
+          .flatMap(([, n]) => n?.addresses ?? [])
           .filter((a) => a.family === "inet" && typeof a.address === "string")
           .map((a) => a.address as string),
       }));
@@ -331,6 +335,22 @@ export async function waitReady(
         `${name} did not finish booting (systemd state: ${state || "unknown"}): ${r.stderr.trim() || `exit code ${r.code}`}`);
     }
     await new Promise((res) => setTimeout(res, delayMs));
+  }
+}
+
+// L'agent d'Incus dans une VM : tant qu'il ne répond pas, aucun `exec` ne
+// passe. Chaque essai a son délai ; à `timeoutMs`, un refus qui dit que la VM
+// démarre encore. `delayMs` : l'écart entre deux essais (les tests le fixent).
+export async function waitAgent(ctx: Context, name: string, opts: { timeoutMs: number; delayMs?: number }): Promise<void> {
+  const until = Date.now() + opts.timeoutMs;
+  for (;;) {
+    const left = until - Date.now();
+    const r = await instanceCall(ctx, name, ["exec", name, "--", "true"], { timeoutMs: Math.max(1000, Math.min(left, INSTANCE_CALL_MS)) });
+    if (r.code === 0) return;
+    if (Date.now() + (opts.delayMs ?? 2000) >= until) {
+      throw new ForgeError(`${name} is still starting: its VM agent did not answer within ${Math.round(opts.timeoutMs / 1000)} s`);
+    }
+    await new Promise((res) => setTimeout(res, opts.delayMs ?? 2000));
   }
 }
 
