@@ -437,6 +437,10 @@ executors that are Incus VMs (#347). `forge install` asks it of a new remote
 or cloud host and writes it into the inventory. The host also needs
 `/dev/kvm` (on a cloud VM, nested virtualisation).
 
+Turning it to true on a host installed without it is one more playbook run:
+the role installs the full package, then restarts Incus, which only sees QEMU
+once restarted. The containers keep running through the restart.
+
 Turning it back to false does not uninstall QEMU, and the host can still
 start VMs: the playbook never removes a package under running VMs. To take
 QEMU away, remove the VM executors first, then, on the host:
