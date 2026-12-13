@@ -3,7 +3,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
 
 export type Instance = {
   name: string;
@@ -99,7 +99,7 @@ async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promis
       name: string; status: string; type?: string; config?: Record<string, string>;
       devices?: Record<string, Record<string, string>>;
       expanded_devices?: Record<string, Record<string, string>>;
-      state?: { network?: Record<string, { addresses?: { family?: string; address?: string }[] } | undefined> };
+      state?: { network?: { eth0?: { addresses?: { family?: string; address?: string }[] } } };
     };
     return parsed
       .filter((i): i is Raw =>
@@ -113,10 +113,10 @@ async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promis
         config: i.config ?? {},
         devices: i.devices ?? {},
         expandedDevices: i.expanded_devices ?? {},
-        // Les JSON minimaux (tests) n'ont ni state ni adresses. Une VM nomme
-        // sa carte elle-même (enp5s0) : toute carte sauf la boucle locale.
-        ipv4: Object.entries(i.state?.network ?? {}).filter(([nic]) => nic !== "lo")
-          .flatMap(([, n]) => n?.addresses ?? [])
+        // Les JSON minimaux (tests) n'ont ni state ni adresses. Les adresses
+        // d'une VM, Incus les tient de l'agent qui tourne dedans, où l'agent de
+        // forge est root : aucune n'est crue (le proxy, le journal de sortie).
+        ipv4: (i.type === "virtual-machine" ? [] : i.state?.network?.eth0?.addresses ?? [])
           .filter((a) => a.family === "inet" && typeof a.address === "string")
           .map((a) => a.address as string),
       }));
@@ -332,7 +332,7 @@ export async function waitReady(
     if (state === "running" || state === "degraded") return;
     if ((state !== "" && state !== "offline") || i >= attempts) {
       throw new ForgeError(
-        `${name} did not finish booting (systemd state: ${state || "unknown"}): ${r.stderr.trim() || `exit code ${r.code}`}`);
+        `${name} did not finish booting (systemd state: ${answerText(state) || "unknown"}): ${answerText(r.stderr) || `exit code ${r.code}`}`);
     }
     await new Promise((res) => setTimeout(res, delayMs));
   }
