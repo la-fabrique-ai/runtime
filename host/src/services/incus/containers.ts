@@ -28,6 +28,10 @@ export function containerRepo(ctx: Context, name: string): Promise<string> {
 // qui les porte encore est un provisioning interrompu.
 export const PROVISIONING_KEY = "user.forge.provisioning";
 export const PROVISIONING_WORKSPACE_KEY = "user.forge.provisioning_workspace";
+// Une VM d'exécuteur qui attend un redémarrage (spec 5.5) : ce qui l'attend
+// (la mémoire, un partage...). Posé par converge quand elle tient une mission ;
+// assign la refuse tant qu'il est là, la converge suivante la redémarre.
+export const RESTART_KEY = "user.forge.restart";
 
 // null hors provisioning. Une valeur de workspace inconnue se lit "kept" : dans
 // le doute, on ne supprime jamais un workspace.

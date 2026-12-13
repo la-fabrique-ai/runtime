@@ -45,6 +45,13 @@ export function ensureSecret(name: string): string {
   return secret;
 }
 
+// Un secret neuf, à chaque création d'instance : une VM recréée sous le même
+// nom ne garde pas celui que sa vie d'avant a pu lire.
+export function newSecret(name: string): string {
+  removeSecret(name);
+  return ensureSecret(name);
+}
+
 export function removeSecret(name: string): void {
   rmSync(secretPath(name), { force: true });
 }

@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { createPrompt } from "./prompt.ts";
 import { INSTRUCTION_MAX } from "../container-api/missions.ts";
+import { printableText } from "../safe-text/printable.ts";
 
 // `timedOut` : présent, et vrai, seulement quand `timeoutMs` a coupé la commande.
 // `tooLarge` : présent, et vrai, seulement quand `maxOutputBytes` l'a coupée.
@@ -68,13 +69,22 @@ export class ForgeError extends Error {}
 //
 // Les sondes (test -e, show-ref, rev-parse, ps) ne passent JAMAIS par ici :
 // leur code de sortie est une réponse, pas une panne.
+// Ce qu'une commande a répondu, dans un refus que l'humain lit : la commande a
+// pu tourner dans une instance, et dans une VM l'agent, root, choisit le
+// programme. Imprimable (aucune séquence d'échappement) et coupé.
+const ANSWER_MAX = 1000;
+export function answerText(text: string): string {
+  const t = printableText(text.trim());
+  return t.length > ANSWER_MAX ? `${t.slice(0, ANSWER_MAX)}…` : t;
+}
+
 export async function mustSucceed(step: string, result: Promise<ExecResult>): Promise<ExecResult> {
   const r = await result;
   // Un appel borné (#347) : le dire, plutôt qu'un code 124 ou 125 sans raison.
   if (r.tooLarge) throw new ForgeError(`${step}: the answer was larger than its bound, stopped`);
   if (r.timedOut) throw new ForgeError(`${step} timed out`);
   if (r.code !== 0) {
-    throw new ForgeError(`${step} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+    throw new ForgeError(`${step} failed: ${answerText(r.stderr) || `exit code ${r.code}`}`);
   }
   return r;
 }

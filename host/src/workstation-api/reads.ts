@@ -10,6 +10,7 @@ import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/br
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
+import { RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
@@ -67,7 +68,11 @@ export async function memberStatuses(
       text = `orchestrator ${row.orchestrator}`;
     }
     members.push(row);
-    rows.push([m.name, m.kind, inst?.status ?? "Missing", session, text]);
+    // Une VM d'exécuteur se dit dans KIND ; une VM qui attend un redémarrage, dans MISSION.
+    const vm = inst?.type === "virtual-machine";
+    const waits = inst?.config[RESTART_KEY];
+    if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
+    rows.push([m.name, vm ? `${m.kind} (vm)` : m.kind, inst?.status ?? "Missing", session, text]);
   }
   return { members, rows, controlUp: instances.get(CONTROL)?.status === "Running" };
 }

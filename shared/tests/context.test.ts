@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createContext } from "../src/system/context.ts";
+import { createContext, mustSucceed } from "../src/system/context.ts";
+
+// Raison 1 : la sortie d'erreur d'une commande lancée dans une instance va dans
+// le refus que l'humain lit ; dans une VM, l'agent root choisit ce programme.
+test("mustSucceed's refusal carries the command's stderr printable and cut", async () => {
+  const failed = Promise.resolve({ code: 1, stdout: "", stderr: `\x1b]52;c;cGF3bmVk\x07boom ${"y".repeat(5000)}` });
+  await assert.rejects(mustSucceed("push", failed), (e: Error) =>
+    !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(e.message) && e.message.length < 1200 && e.message.startsWith("push failed: ]52;c;cGF3bmVkboom"));
+});
 
 test("exec captures stdout and the exit code", async () => {
   const r = await createContext().exec(["printf", "hello"]);

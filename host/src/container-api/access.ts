@@ -24,6 +24,8 @@ const API_SERVICE = "forge-api.service";
 // exécuteur, l'utilisateur de l'orchestrateur (forge-orch, 1002) dans le
 // container de contrôle.
 export type SocketOwner = { uid: number; gid: number };
+// Ce qu'une VM d'exécuteur reçoit à la place d'une socket : l'écoute TCP et son secret.
+export type VmAccess = { endpoint: { host: string; port: number }; secret: string };
 export const AIUSER_SOCKET: SocketOwner = { uid: 1001, gid: 1001 };
 export const ORCH_SOCKET: SocketOwner = { uid: 1002, gid: 1002 };
 

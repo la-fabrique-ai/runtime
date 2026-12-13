@@ -51,7 +51,7 @@ const DEFAULT_FEATURES: Config = {
 
 // The commands that act on project-scoped objects (spec "Testing").
 const NEEDS_PROJECT = new Set([
-  "list", "info", "launch", "start", "stop", "restart", "delete", "config", "exec", "file", "publish", "image", "profile",
+  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "config", "exec", "file", "publish", "image", "profile",
 ]);
 
 const ok = (stdout = ""): ExecResult => ({ code: 0, stdout, stderr: "" });
@@ -186,6 +186,8 @@ export class FakeIncus {
       case "list": return ok(JSON.stringify([...this.instances.get(p)!.values()].map((i) => this.listed(p, i))));
       case "info": return this.instances.get(p)!.has(rest[0]) ? ok(`Name: ${rest[0]}\n`) : fail("Instance not found");
       case "launch": return this.launch(p, rest);
+      // `init`: created, not started (a VM's shares are added before its first start).
+      case "init": return this.launch(p, rest, "Stopped");
       case "start": return this.setStatus(p, rest[0], "Running");
       case "restart": {
         // Real Incus refuses to restart a stopped instance.
@@ -221,10 +223,13 @@ export class FakeIncus {
   // address (its DHCP lease remains, see `network list-leases`).
   private listed(p: string, i: InstanceState): Record<string, unknown> {
     const addresses = i.ipv4 && i.status === "Running" ? [{ family: "inet", address: i.ipv4 }] : [];
+    // A VM names its interface itself (enp5s0), beside its loopback.
+    const nic = i.vm ? "enp5s0" : "eth0";
     return {
-      name: i.name, status: i.status, config: i.config, devices: i.devices, profiles: i.profiles,
+      name: i.name, status: i.status, type: i.vm ? "virtual-machine" : "container",
+      config: i.config, devices: i.devices, profiles: i.profiles,
       expanded_devices: this.expandedDevices(p, i.name),
-      state: { network: { eth0: { addresses } } },
+      state: { network: { [nic]: { addresses }, lo: { addresses: [{ family: "inet", address: "127.0.0.1" }] } } },
     };
   }
 
@@ -310,7 +315,7 @@ export class FakeIncus {
     return unsupported([kind.toLowerCase(), sub, name]);
   }
 
-  private launch(p: string, rest: string[]): ExecResult {
+  private launch(p: string, rest: string[], status: "Running" | "Stopped" = "Running"): ExecResult {
     const [image, name, ...flags] = rest;
     const profiles: string[] = [];
     const deviceFlags: string[] = [];
@@ -350,7 +355,7 @@ export class FakeIncus {
       const base = profiles.map((n) => this.profiles.get(p)!.get(n)!.devices[dev]).find((d) => d !== undefined);
       devices[dev] = { ...(devices[dev] ?? base), [k]: v };
     }
-    this.instances.get(p)!.set(name, { name, status: "Running", profiles, config, devices, ...(vm && { vm }) });
+    this.instances.get(p)!.set(name, { name, status, profiles, config, devices, ...(vm && { vm }) });
     return ok();
   }
 

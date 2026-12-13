@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
-import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../incus/containers.ts";
 import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, listObjects } from "../incus/incus.ts";
 import { HOST_GIT_CWD } from "../git/mirror.ts";
@@ -214,7 +214,7 @@ export async function refreshClaude(ctx: Context, container: string, strict: boo
   ] : []));
   if (r.code === 0) r = await apt("install", "--only-upgrade", "-y", "claude-code");
   if (r.code !== 0) {
-    ctx.err(`WARNING: updating Claude Code failed, the image's version stays: ${r.stderr.trim() || `exit code ${r.code}`}`);
+    ctx.err(`WARNING: updating Claude Code failed, the image's version stays: ${answerText(r.stderr) || `exit code ${r.code}`}`);
   }
 }
 

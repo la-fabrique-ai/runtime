@@ -35,6 +35,8 @@ export async function cmdList(ctx: Context): Promise<number> {
   const statuses = new Map(instances.map((i) => [i.name, i.status]));
   const byName = new Map(instances.map((i) => [i.name, i]));
   const names = egressNames(forgeProject());
+  // L'image des VM, lue une fois, et seulement quand une VM est là.
+  const latestVm = instances.some((i) => i.type === "virtual-machine") ? await latestImageCommit(ctx, "vm") : "";
 
   for (const name of forgeContainerNames(instances)) {
     const repo = await containerRepo(ctx, name);
@@ -44,10 +46,12 @@ export async function cmdList(ctx: Context): Promise<number> {
     // doit se voir (« ? »).
     const egress = effectiveEgress(byName.get(name)?.expandedDevices ?? {}, names);
     const stamp = await containerImageCommit(ctx, name);
+    // Une VM d'exécuteur : son genre dans MODE, son image à elle pour BUILD.
+    const vm = byName.get(name)?.type === "virtual-machine";
 
     const entry: Entry = {
       // Un container sans métadonnée repo n'a que son nom comme identifiant.
-      cells: [repo || name, mode || "-", egress, status, buildLabel(buildStatus(stamp, latest))],
+      cells: [repo || name, `${mode || "-"}${vm ? " (vm)" : ""}`, egress, status, buildLabel(buildStatus(stamp, vm ? latestVm : latest))],
       tasks: [],
     };
 

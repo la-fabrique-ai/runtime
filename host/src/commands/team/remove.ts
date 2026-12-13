@@ -10,16 +10,21 @@ import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { workspacesDir } from "../../services/config/paths.ts";
 import { deleteInstance, listInstances } from "../../services/incus/incus.ts";
+import { removeSecret } from "../../container-api/secrets.ts";
 import { projectMembers, TEAM_USAGE } from "../../services/project/project.ts";
 
 export async function removeCommand(ctx: Context, p: ProjectConfig, name: string | undefined, force: boolean): Promise<number> {
   if (name === undefined) throw new ForgeError(`an executor is required.\n${TEAM_USAGE}`);
   const shown = printableText(name);
-  if (projectMembers(p).some((m) => m.name === name && m.kind === "executor")) {
+  const instance = (await listInstances(ctx)).find((i) => i.name === name);
+  // Un exécuteur de la config se retire seulement quand son genre n'est plus
+  // celui du projet (spec 5.1 : converge ne le convertit pas).
+  const kind = p.executors.kind === "vm" ? "virtual-machine" : "container";
+  const inConfig = projectMembers(p).some((m) => m.name === name && m.kind === "executor");
+  if (inConfig && (instance === undefined || instance.type === kind)) {
     throw new ForgeError(`${shown} is in the config: lower executors.count first (forge project, « change the size »), then forge team up.`);
   }
-  const instance = (await listInstances(ctx)).find((i) => i.name === name);
-  if (instance === undefined || instance.config["user.forge.role"] !== "executor" || projectMembers(p).some((m) => m.name === name)) {
+  if (instance === undefined || instance.config["user.forge.role"] !== "executor" || projectMembers(p).some((m) => m.name === name && m.kind !== "executor")) {
     throw new ForgeError(`${shown} is not an executor left on this host: forge team up lists those it leaves as is.`);
   }
   const held = readHeld(instance.config[MISSION_KEY]);
@@ -35,6 +40,8 @@ export async function removeCommand(ctx: Context, p: ProjectConfig, name: string
   }
   ctx.out(`Removing ${shown}...`);
   await mustSucceed("incus delete", deleteInstance(ctx, name));
+  // Son secret de VM : une instance recréée sous ce nom en reçoit un neuf.
+  removeSecret(name);
   ctx.out(`Removed ${shown}. Its workspace stays in ${workspace}: an executor of that name takes it up again.`);
   return 0;
 }

@@ -1,0 +1,191 @@
+// Les exécuteurs VM d'un projet (#347, spec 5.5) : ce que converge crée,
+// change et refuse, et ce que remove retire.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
+import { cmdTeam } from "../src/commands/team/index.ts";
+import { ensureSecret, readSecret, secretPath } from "../src/container-api/secrets.ts";
+import { RESTART_KEY } from "../src/services/incus/containers.ts";
+
+useHome();
+
+const EXEC = "agent-executor-1";
+const HELD = { kind: "dev", ticket: "T-1", subtask: "T-1.2", repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
+// Un fichier qui existe : /dev/kvm des tests.
+const KVM = process.execPath;
+const NO_CLONE: ExecRule[] = [{ match: "-- test -d /workspace/", code: 1 }, { match: "remote get-url team", code: 2 }];
+
+function vmProject(executors: Record<string, unknown> = {}) {
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 1, kind: "vm", ...executors } },
+  }));
+}
+
+// Un hôte qui sait lancer des VM, l'image VM construite, et le contrôle déjà là.
+function vmHost(opts: { drivers?: string; image?: boolean } = {}): FakeIncus {
+  const fake = FakeIncus.withRuntime();
+  fake.drivers = opts.drivers ?? "lxc | qemu";
+  fake.addProfile("agent-forge", "agent-forge-vm");
+  if (opts.image !== false) fake.addImage("agent-forge", "agent-base-vm", { "user.forge.commit": "aaaa1111" });
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  return fake;
+}
+
+// Une VM d'exécuteur déjà provisionnée, ses partages tous là.
+function existingVm(fake: FakeIncus, config: Record<string, string> = {}): void {
+  const disk = { type: "disk" };
+  fake.addInstance("agent-forge", EXEC, {
+    status: "Running", vm: true, profiles: ["agent-forge-vm"],
+    config: { "user.forge.role": "executor", "limits.memory": "2GiB", ...config },
+    devices: { workspace: disk, "origin-web": disk, "team-web": disk, "origin-api": disk, "team-api": disk },
+  });
+}
+
+const flat = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
+const changes = (ctx: ReturnType<typeof fakeContext>) =>
+  flat(ctx).filter((c) => / (launch|init|start|stop|restart|delete) /.test(c) || / config (set|unset|device add) /.test(c));
+
+// Raison 1 : sur un hôte sans QEMU, ou sans l'image VM, rien n'est créé.
+test("a VM project on a host without VM support, or without the VM image, creates no instance", async () => {
+  vmProject();
+  for (const [fake, fix] of [[vmHost({ drivers: "lxc" }), /incus_vm_support/], [vmHost({ image: false }), /forge image build --vm/]] as const) {
+    const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+    await assert.rejects(() => cmdTeam(ctx, ["converge"], { kvm: KVM }), fix);
+    assert.deepEqual(changes(ctx), []);
+    assert.equal(fake.instances.get("agent-forge")!.has(EXEC), false);
+  }
+});
+
+// Raison 3 : une VM reçoit chaque partage avant son premier démarrage ; puis
+// l'hôte attend son agent avant le premier exec.
+test("a VM executor is created stopped, gets every share, then starts, and its agent is awaited before any exec", async () => {
+  vmProject({ memory: "4GiB", cpu: 2, disk: "30GiB", packages: ["g++", "make"] });
+  const fake = vmHost();
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM }), 0);
+  const calls = flat(ctx);
+  const at = (part: string) => calls.findIndex((c) => c.includes(part));
+  const init = at(`init agent-base-vm ${EXEC}`);
+  assert.ok(init >= 0, calls.join("\n"));
+  for (const part of ["--vm", "--profile agent-forge-vm", "-c limits.memory=4GiB", "-c limits.cpu=2", "-d root,size=30GiB"]) {
+    assert.ok(calls[init].includes(part), `${part} in ${calls[init]}`);
+  }
+  const start = at(`start ${EXEC}`);
+  for (const device of ["workspace", "origin-web", "team-web", "origin-api", "team-api"]) {
+    const add = at(`config device add ${EXEC} ${device} disk`);
+    assert.ok(add > init && add < start, `${device} added at ${add}, start at ${start}`);
+  }
+  // Le premier exec après le démarrage est l'attente de l'agent.
+  const firstExec = calls.findIndex((c, i) => i > start && c.includes(`exec ${EXEC}`));
+  assert.ok(calls[firstExec].endsWith(`exec ${EXEC} -- true`), calls[firstExec]);
+  // Les paquets, une fois, en root.
+  const apt = calls.filter((c) => c.includes(`exec ${EXEC}`) && c.includes("apt-get install") && c.includes("g++"));
+  assert.equal(apt.length, 1, calls.join("\n"));
+  assert.ok(apt[0].includes("g++ make") && !apt[0].includes("--user 1001"), apt[0]);
+  // Pas de socket : le fichier de l'écoute TCP, avec le secret de cet exécuteur.
+  const vm = fake.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.devices["forge-api"], undefined);
+  const api = JSON.parse(fake.files.get(`agent-forge/${EXEC}/var/lib/forge/api.json`)!.content) as { secret: string };
+  assert.equal(api.secret, readSecret(EXEC));
+  assert.equal(vm.config["user.forge.provisioning"], undefined);
+});
+
+// Raison 1 : une VM recréée sous le même nom ne garde pas le secret que sa vie
+// d'avant a pu lire.
+test("each new VM instance gets a new secret", async () => {
+  vmProject();
+  const old = ensureSecret(EXEC);
+  const fake = vmHost();
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  const now = readSecret(EXEC);
+  assert.ok(now !== null && now !== old);
+  const api = JSON.parse(fake.files.get(`agent-forge/${EXEC}/var/lib/forge/api.json`)!.content) as { secret: string };
+  assert.equal(api.secret, now);
+});
+
+// Raison 3 : une mémoire changée redémarre une VM libre ; une VM qui tient une
+// mission n'est pas arrêtée, elle est marquée, et le reste converge.
+test("a memory change restarts a free VM executor, and marks a busy one without stopping it", async () => {
+  vmProject({ memory: "4GiB" });
+  const free = vmHost();
+  existingVm(free);
+  const ctx = fakeContext({ incus: free, rules: RULES });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  const calls = flat(ctx);
+  const stop = calls.findIndex((c) => c.includes(`stop ${EXEC}`));
+  const set = calls.findIndex((c) => c.includes(`config set ${EXEC} limits.memory=4GiB`) || c.includes(`config set ${EXEC} limits.memory 4GiB`));
+  const start = calls.findIndex((c) => c.includes(`start ${EXEC}`));
+  assert.ok(stop >= 0 && stop < set && set < start, calls.join("\n"));
+  assert.equal(free.instances.get("agent-forge")!.get(EXEC)!.config[RESTART_KEY], undefined);
+
+  const busy = vmHost();
+  existingVm(busy, { "user.forge.mission": JSON.stringify(HELD) });
+  const ctx2 = fakeContext({ incus: busy, rules: RULES });
+  await cmdTeam(ctx2, ["converge"], { kvm: KVM });
+  const vm = busy.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.status, "Running");
+  assert.ok(!flat(ctx2).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
+  assert.equal(vm.config["limits.memory"], "2GiB");
+  assert.ok((vm.config[RESTART_KEY] ?? "").includes("memory"), JSON.stringify(vm.config));
+  // Le reste converge quand même : les fichiers de l'agent sont poussés.
+  assert.ok(flat(ctx2).some((c) => c.includes(`file push`) && c.includes(`${EXEC}/usr/local/bin/forge-team`)), flat(ctx2).join("\n"));
+});
+
+// Raison 3 : la converge suivante, la mission rendue, redémarre et retire la marque.
+test("the converge after the release restarts a marked VM and clears its mark", async () => {
+  vmProject({ memory: "4GiB" });
+  const fake = vmHost();
+  existingVm(fake, { [RESTART_KEY]: "memory" });
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  const vm = fake.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.config["limits.memory"], "4GiB");
+  assert.equal(vm.config[RESTART_KEY], undefined);
+  assert.ok(flat(ctx).some((c) => c.includes(`stop ${EXEC}`)));
+});
+
+// Raison 1 : converge ne convertit jamais un exécuteur d'un genre à l'autre.
+test("converge refuses to change the kind of existing executors, names them, and changes nothing", async () => {
+  vmProject();
+  const fake = vmHost();
+  fake.addInstance("agent-forge", EXEC, { status: "Running", config: { "user.forge.role": "executor" } });
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  await assert.rejects(() => cmdTeam(ctx, ["converge"], { kvm: KVM }), (e: Error) =>
+    e.message.includes(EXEC) && e.message.includes("forge team remove"));
+  assert.deepEqual(changes(ctx), []);
+});
+
+// Raison 4 : remove retire l'instance et son secret, après un oui ; un non ne
+// retire rien. Un exécuteur de la config dont le genre a changé se retire.
+test("removing an executor removes its secret after a yes; a no keeps both", async () => {
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } },
+  }));
+  for (const yes of [false, true]) {
+    const fake = vmHost();
+    existingVm(fake);
+    ensureSecret(EXEC);
+    const ctx = fakeContext({ incus: fake, rules: RULES, answers: [yes] });
+    assert.equal(await cmdTeam(ctx, ["remove", EXEC]), yes ? 0 : 1);
+    assert.equal(fake.instances.get("agent-forge")!.has(EXEC), !yes);
+    assert.equal(existsSync(secretPath(EXEC)), !yes);
+  }
+});
+
+test("removing a leftover VM executor removes its secret", async () => {
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1, kind: "vm" } },
+  }));
+  const fake = vmHost();
+  const name = "agent-executor-2";
+  fake.addInstance("agent-forge", name, { status: "Running", vm: true, config: { "user.forge.role": "executor" } });
+  ensureSecret(name);
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  assert.equal(await cmdTeam(ctx, ["remove", name], { force: true }), 0);
+  assert.equal(existsSync(secretPath(name)), false);
+});

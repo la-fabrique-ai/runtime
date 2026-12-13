@@ -46,8 +46,8 @@ test("FORGE_INCUS_PROJECT points every call at another project", async () => {
 test("listInstances parses incus list -f json without jq", async () => {
   const ctx = fakeContext({ rules: [{ match: "incus --project agent-forge list", stdout: LIST_JSON }] });
   assert.deepEqual(await listInstances(ctx), [
-    { name: "agent-alice-project", status: "Running", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
-    { name: "agent-acme-widgets", status: "Stopped", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-alice-project", status: "Running", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-acme-widgets", status: "Stopped", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
   ]);
   assert.ok(!ctx.calls.some((c) => c.includes("jq")), "must not shell out to jq");
 });
@@ -144,6 +144,28 @@ test("listInstances reads config, expanded devices and the IPv4 address", async 
   assert.deepEqual(i.config, { "user.a": "1" });
   assert.equal(i.expandedDevices.eth0.network, "n");
   assert.deepEqual(i.ipv4, ["10.0.0.5"]);
+});
+
+// Raison 1 : les adresses d'une VM, Incus les tient de l'agent qui tourne dans
+// la VM, où l'agent de forge est root : l'hôte ne les croit pas (le contrôle de
+// l'adresse du proxy, le journal de sortie). Celles d'un container se lisent
+// sur eth0, comme avant.
+test("listInstances believes no address a VM reports, and reads a container's on eth0 only", async () => {
+  const nic = (address: string) => ({ addresses: [{ family: "inet", address }] });
+  const vm = { name: "v1", status: "Running", type: "virtual-machine", state: { network: { enp5s0: nic("10.77.0.10"), eth0: nic("10.77.0.2") } } };
+  const ct = { name: "c1", status: "Running", type: "container", state: { network: { eth0: nic("10.77.0.20"), docker0: nic("172.17.0.1"), lo: nic("127.0.0.1") } } };
+  const ctx = fakeContext({ rules: [{ match: "incus --project agent-forge list", stdout: JSON.stringify([vm, ct]) }] });
+  const [v, c] = await listInstances(ctx);
+  assert.deepEqual([v.type, v.ipv4], ["virtual-machine", []]);
+  assert.deepEqual([c.type, c.ipv4], ["container", ["10.77.0.20"]]);
+});
+
+// Raison 1 : ce que systemctl répond vient de l'instance ; dans une VM l'agent
+// est root et choisit ce programme. Le refus le rend imprimable et le coupe.
+test("waitReady's refusal carries the instance's answer printable and cut", async () => {
+  const { ctx } = readyContext([{ code: 1, stdout: "\x1b]0;owned\x07maintenance\n", stderr: `\x1b[2J${"x".repeat(5000)}` }]);
+  await assert.rejects(waitReady(ctx, "c", { delayMs: 0 }), (e: Error) =>
+    !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(e.message) && e.message.length < 1200 && e.message.includes("maintenance"));
 });
 
 test("pushText pushes the content with its owner and mode, then removes its temp file", async () => {
