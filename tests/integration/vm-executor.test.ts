@@ -93,6 +93,8 @@ test("a VM executor: created by converge, its forge-team reaches the API over TC
     for (const [who, r] of [["root", asRoot(write(mount))], ["aiuser", await asAiuser(["sh", "-c", write(mount)])]] as const) {
       t.diagnostic(`${mount} remounted rw, as ${who}: ${r.stderr.trim()}`);
       assert.notEqual(r.status, 0, raw(`${who} writes into ${mount} after a remount`, r));
+      // aiuser est le propriétaire du miroir sur l'hôte : son refus est celui de readonly=true.
+      if (who === "aiuser") assert.match(r.stderr, /Read-only/, raw("aiuser's refusal", r));
     }
     // Les partages de la VM montés de nouveau, sans ro : son tag virtiofs, et
     // chaque tag 9p. Une écriture réussie s'écrit WROTE.
@@ -103,6 +105,7 @@ test("a VM executor: created by converge, its forge-team reaches the API over TC
         echo "mounted: $spec"; if [ -e $d/HEAD ] && (${write("$d")}); then echo "WROTE $spec"; fi; umount $d
       done`);
     t.diagnostic(`${mount}, its shares mounted again: ${remounted.stdout.trim().replace(/\n/g, "; ")}`);
+    assert.match(remounted.stdout, /^mounted: virtiofs /m, raw(`the virtiofs share of ${mount} mounted again`, remounted));
     assert.doesNotMatch(remounted.stdout, /WROTE/, raw(`a share of ${mount} mounted again is writable`, remounted));
     assert.deepEqual(snapshot(onHost), before, `${onHost} changed`);
     must(`remount ${mount} read-only`, asRoot(`mount -o remount,ro ${mount}`));
