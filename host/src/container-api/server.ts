@@ -28,7 +28,9 @@ const LINE_TIMEOUT_MS = 10_000;
 // Les connexions ouvertes en même temps sur une écoute, et, sur le canal des
 // VM, venant d'une même adresse.
 const CONNECTIONS_MAX = 64;
-const PER_SOURCE_MAX = 8;
+// 16 exécuteurs au plus (project-config.ts) × 4 = 64 : des VM qui restent dans
+// leur part n'atteignent pas le plafond de l'écoute.
+const PER_SOURCE_MAX = 4;
 
 // Une écoute TCP qui n'a pas pu se lier (le bridge pas encore là au démarrage)
 // se retente à ce rythme.
