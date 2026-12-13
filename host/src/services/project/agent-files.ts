@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
-import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { execAsAgentArgv, INSTANCE_LONG_MS, instanceCall, pullText, pushText } from "../incus/incus.ts";
 import { pushFile } from "./provision-parts.ts";
 import { repoRoot } from "../config/paths.ts";
@@ -233,7 +233,7 @@ export async function installPlugins(ctx: Context, m: AgentFiles): Promise<void>
 }
 
 function pluginFailure(ctx: Context, m: AgentFiles, stderr: string, code: number): void {
-  const why = stderr.trim() || `exit code ${code}`;
+  const why = answerText(stderr) || `exit code ${code}`;
   if (!m.strict) throw new ForgeError(`install Claude plugins in ${m.name} failed: ${why}`);
   ctx.err(`WARNING: installing the plugins of ${m.name} failed (strict mode: ${why}). Allow the GitHub group in the egress allowlist, run forge setup, then install them inside the container.`);
 }

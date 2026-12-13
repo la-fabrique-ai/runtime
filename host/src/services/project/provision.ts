@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
-import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { hostPath, realPath, within } from "../config/host-paths.ts";
 import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
@@ -616,7 +616,7 @@ async function cloneRepo(ctx: Context, name: string, repo: string, ownerRepo: st
   // garde le smudge sauté même quand un autre dépôt le fait.
   const hooks = await execAsAgentArgv(ctx, name, ["git", "-C", dir, "lfs", "install", "--local", ...(lfs ? [] : ["--skip-smudge"])]);
   if (hooks.code !== 0) {
-    ctx.err(`WARNING: installing git-lfs hooks in ${dir} failed: ${hooks.stderr.trim() || `exit code ${hooks.code}`}`);
+    ctx.err(`WARNING: installing git-lfs hooks in ${dir} failed: ${answerText(hooks.stderr) || `exit code ${hooks.code}`}`);
   }
 }
 
