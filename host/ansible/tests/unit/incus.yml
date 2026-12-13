@@ -123,7 +123,7 @@
       ansible.builtin.assert:
         that:
           - incus_restart_for_qemu
-      loop: ["not-installed", "", "deinstall"]
+      loop: ["not-installed", "", "config-files", "unpacked"]
       vars:
         incus_vm_support: true
         incus_full_status: {stdout: "{{ item }}"}
