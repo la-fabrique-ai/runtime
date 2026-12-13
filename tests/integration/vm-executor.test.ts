@@ -12,6 +12,8 @@
 // start a VM.
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
 import { readSecret } from "../../host/src/container-api/secrets.ts";
 import { ENABLED, copyImage, incus, must, raw } from "./lib.ts";
@@ -72,6 +74,17 @@ test("a VM executor: created by converge, its forge-team reaches the API over TC
   assert.equal(config.secret, readSecret(EX1));
   // Les paquets du projet sont là.
   must("jq in the VM", await asAiuser(["jq", "--version"]));
+  // Root, dans la VM, n'écrit pas dans un miroir partagé en lecture seule, même
+  // après l'avoir remonté en écriture : le refus tient côté hôte (virtiofsd),
+  // et le fichier n'y apparaît pas.
+  for (const [mount, onHost] of [[`/forge/origins/${REPO}.git`, h!.origin], [`/forge/teams/${REPO}.git`, h!.teamMirror]] as const) {
+    const plain = incus(PROJECT, ["exec", EX1, "--", "sh", "-c", `touch ${mount}/forge-probe-ro`]);
+    assert.notEqual(plain.status, 0, raw(`root writes into ${mount}`, plain));
+    const remount = incus(PROJECT, ["exec", EX1, "--", "sh", "-c", `mount -o remount,rw ${mount}; touch ${mount}/forge-probe-rw`]);
+    t.diagnostic(`${mount}, remounted read-write: ${remount.stderr.trim()}`);
+    assert.notEqual(remount.status, 0, raw(`root writes into ${mount} after a remount`, remount));
+    assert.equal(existsSync(join(onHost, "forge-probe-ro")) || existsSync(join(onHost, "forge-probe-rw")), false, `a file reached ${onHost}`);
+  }
   // La table de status dit le genre.
   assert.match(must("team status", h!.forge(["team", "status"])).stdout, new RegExp(`^${EX1}\\s+executor \\(vm\\)\\s+Running`, "m"));
 
