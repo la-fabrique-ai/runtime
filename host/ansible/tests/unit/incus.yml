@@ -117,6 +117,29 @@
       vars:
         incus_vm_support: true
 
+    # Incus only sees QEMU once restarted: the role restarts it when the run
+    # installs the full incus package on a host that did not have it.
+    - name: Check Incus is restarted when VM support installs the full package
+      ansible.builtin.assert:
+        that:
+          - incus_restart_for_qemu
+      loop: ["not-installed", "", "deinstall"]
+      vars:
+        incus_vm_support: true
+        incus_full_status: {stdout: "{{ item }}"}
+
+    - name: Check Incus is not restarted when the full package was there, or without VM support
+      ansible.builtin.assert:
+        that:
+          - not incus_restart_for_qemu
+      loop:
+        - {vm: true, status: installed}
+        - {vm: false, status: not-installed}
+        - {vm: false, status: installed}
+      vars:
+        incus_vm_support: "{{ item.vm }}"
+        incus_full_status: {stdout: "{{ item.status }}"}
+
     - name: Remove the scratch directory
       ansible.builtin.file:
         path: "{{ unit_tmp.path }}"

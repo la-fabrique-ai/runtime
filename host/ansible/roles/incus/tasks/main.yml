@@ -12,6 +12,16 @@
     base_apt_repo_components: [main]
     base_apt_repo_architectures: ["{{ 'arm64' if ansible_facts.architecture == 'aarch64' else 'amd64' }}"]
 
+# Read before the install: whether the full incus package (QEMU) is already
+# there decides the restart below.
+- name: Read whether the full incus package is installed
+  ansible.builtin.command:
+    cmd: dpkg-query -W -f=${db:Status-Status} incus
+  register: incus_full_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 # latest, not present: re-running the playbook is how a host gets a newer
 # Incus of its channel (forge's strict-mode version gate says so). It stays
 # within the configured repository, as unattended-upgrades already does daily.
@@ -23,6 +33,15 @@
     cache_valid_time: 3600
     # Recommends would pull iptables next to nftables.
     install_recommends: false
+
+# The daemon reads its drivers at start: one that was running when the full
+# package came in keeps saying it has no qemu driver. Restarting incus.service
+# leaves the instances running (incus-startup.service stops them, not this).
+- name: Restart Incus, which only sees QEMU once restarted
+  ansible.builtin.systemd_service:
+    name: incus.service
+    state: restarted
+  when: incus_restart_for_qemu | bool
 
 # os_hardening, an earlier role, gives every system account the nologin
 # shell. The incus account only appears now, with the package: give it the

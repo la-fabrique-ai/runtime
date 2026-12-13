@@ -11,6 +11,12 @@ incus_vm_support: false
 # Each depends on incus-client, the CLI. btrfs-progs is only a Suggests, and
 # the pool is btrfs. Lazily templated, so the unit tests can set the variable.
 incus_packages: "{{ (['incus'] if incus_vm_support | default(false, true) | bool else ['incus-base']) + ['btrfs-progs'] }}"
+# The daemon only sees QEMU once restarted: when VM support installs the full
+# incus package on a host that did not have it (incus-base only, or nothing),
+# the role restarts Incus right after. incus_full_status is dpkg's state of the
+# incus package before the install. Lazily templated, so the unit tests can
+# pass their own.
+incus_restart_for_qemu: "{{ (incus_vm_support | default(false, true) | bool) and incus_full_status.stdout | default('') != 'installed' }}"
 # Shared with sub-project 2: the forge profile's root disk uses this pool.
 incus_pool_name: default
 incus_min_pool_gib: 20
