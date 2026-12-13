@@ -18,7 +18,8 @@ import { ENABLED, copyImage, incus, must, raw } from "./lib.ts";
 import { REPO, git, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
 const PROJECT = "forge-selftest-vm";
-const SLOT = "8";
+// Le créneau de channel et rpc : les suites passent l'une après l'autre.
+const SLOT = "6";
 const EX1 = executorName(1);
 
 const h: ProjectHarness | null = ENABLED ? projectHarness(PROJECT, SLOT, 1) : null;
