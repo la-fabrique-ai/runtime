@@ -8,7 +8,10 @@ executor only `aiuser` (the agent) can open it; in the control container only
 the orchestrator's user, `forge-orch`, can, and the agent's own user cannot read
 the orchestrator's state or the ticket base. The host side is `forge api
 serve`, a systemd user service of the forge user that Ansible installs and
-`forge-host team converge` restarts.
+`forge-host team converge` restarts. A [VM executor](#vm-executors) has no
+such socket: it calls the same service over TCP, on port 7070 of the
+bridge's address, with a secret of its own that the host created with the
+VM and put in it (a file of mode 600).
 
 The orchestrator assigns, releases and reads the executors' state through it.
 An executor has two verbs, through the command `forge-team`:
@@ -18,8 +21,8 @@ An executor has two verbs, through the command `forge-team`:
 | `forge-team done` | The mission is finished: the host checks that `agent/<sub-task>` has commits beyond its base, copies it to the agents' mirror and records it |
 | `forge-team status` | The mission the executor holds, or none |
 
-The host knows who calls by the socket the request arrived on, never by what
-it says. Every request that changes something, accepted or refused with its
+The host knows who calls by the socket the request arrived on, or by a VM's
+secret, never by what it says. Every request that changes something, accepted or refused with its
 reason, is a line of `~/.local/share/agent-forge/api/journal.jsonl` (readable
 by the forge user only), and so are `forge team assign` and `release`, under
 the caller `human`. A mission that holds the Claude token is refused.
@@ -78,6 +81,71 @@ existing containers keep their image until recreated: delete the container
 (`incus --project agent-forge delete <container> --force`, its workspace is
 kept), then `forge-host team converge`.
 
+## VM executors
+
+With `"kind": "vm"` in `project.executors` (`forge project` asks it), every
+executor of the project is an Incus VM rather than a container; the control
+stays a container. In its VM the agent is root (`sudo` without a password):
+it can install what it needs and run Incus, Lima, Docker or a playbook's
+tests. `forge project` asks the kind only of a host that can start a VM:
+Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
+
+- `packages`: apt packages installed as root in each VM when it is created,
+  and again at each `forge team up` (only what is missing; a name taken off
+  the list is not uninstalled). What the agent installs itself lasts as long
+  as its VM.
+- `disk`: the size of each VM's root disk; the profile's otherwise.
+- `strict: true` is refused with `kind: vm`.
+- Changing the kind does not convert the executors already made:
+  `forge team up` refuses them, named. Remove each with
+  `forge team remove <executor>` (its workspace stays), then run
+  `forge team up` again.
+
+### What a VM costs
+
+- **The first VM from a new image** waits while Incus unpacks the image into
+  a volume, once per image: about 3 minutes, measured on a host that is
+  itself a VM. The next VMs start from it at once.
+- **A VM starts in minutes**, not seconds: it boots its own kernel before
+  the host reaches it (about 3 minutes, measured on the same host).
+  `forge team up` waits up to 10 minutes for each VM; `assign` waits a
+  minute, then the orchestrator tries again at its next turn.
+- **A VM holds its memory** while it runs, and the host's watchdog does not
+  see inside it. `forge project` counts it at its full `memory`, as a
+  container. Inside, zram swap gives room, and the VM's own kernel kills a
+  process at the limit.
+- **A change restarts it**: memory, CPU, disk, or the repositories (each is
+  a share of the VM). `forge team up` restarts a free executor at once. One
+  that holds a mission keeps it: `forge team status` shows
+  `waits for a restart (<what>)`, it gets no new mission, and the next
+  `forge team up` after its release restarts it.
+
+### The VM image
+
+VM executors start from their own image, `agent-base-vm`, built with
+`forge-host image build --vm` (`forge install` builds it on a host it
+installs with VM support). The build runs in a VM of its own: about 25
+minutes, an image of about 2.7 GiB, and it needs **about 5.1 GiB of the
+host's memory at its peak**. On a small host, build it while the executors
+are stopped. `forge-host list` shows `behind` for a VM made from an older
+build, as for a container.
+
+### Enable VMs on an installed host
+
+1. In the host's inventory (`~/.config/agent-forge/hosts/<host>/inventory.yml`
+   on your machine), add `incus_vm_support: true` under `all.vars`.
+2. `forge install --host <host>` runs the playbook again: the `incus` role
+   installs QEMU and restarts Incus once, without stopping the containers
+   (they keep running through the restart); `forge-host setup` then creates
+   the VMs' profile and ACL.
+3. Build the image: `ssh <host> forge-host image build --vm`.
+4. `forge project --host <host>`, « change the executors' kind ».
+
+The host needs `/dev/kvm` (on a cloud VM, an instance type with nested
+virtualisation): without it the playbook installs QEMU, but `forge project`
+does not offer VMs and `forge team up` refuses them. See "VM support" in
+`host/ansible/README.md`, also to take QEMU away.
+
 ## Security model
 
 | Threat | What stands in the way |
@@ -94,6 +162,11 @@ kept), then `forge-host team converge`.
 | The Pilot marks a ticket shipped or merged | Those gestures go through a reserved channel only the orchestrator's user reaches, which the host uses for `forge ship` and `forge comments`; the Pilot's channel has no such verb |
 | An agent turns forge's own writes against it | A mission's writes never go as root into a folder the agent's user owns: a session's instruction is written by that user, from stdin; the mission files' copy is under `/etc/forge`, owned by root. (`incus file push` follows a symbolic link planted in the path and gives the target the owner it is asked for.) Not yet for `forge-host team converge`, which still pushes `CLAUDE.md`, the kit, `settings.json` and the credentials as root into the agent's home: la-fabrique-ai/runtime#196. |
 | An agent reads your Claude token | The token is a file in the agent's own container (mode 600, a directory only the agent can read) and in your host's home, exported to the agent's process alone; it covers model requests only and is revocable in claude.ai. An agent can use it, so treat it as the agent's |
+| An agent that is root in its VM executor escapes it | The VM is the boundary: its own kernel under QEMU and KVM, no privileged device, nothing of the host's but its shares. It lands in the host VM, not on your machine |
+| A VM executor reaches your LAN, the metadata service, the host or another instance | The `forge-egress-vm` ACL rejects the private, link-local, CGNAT and multicast ranges, and of the bridge's address lets through one TCP port only, the API's. The NIC filters MAC, IPv4 and IPv6 addresses: a VM cannot take another instance's. The host's firewall must hold on its own: its input chain drops by default, every protocol, and from the bridge accepts DHCP, DNS and, with VM support, that one TCP port to an address of the bridge itself |
+| A VM executor speaks for another executor | Each VM sends a secret of its own, created by the host with the instance, kept in a private file on the host, removed with it; the secret is the caller. No check on the host trusts a source address on the bridge |
+| An agent that is root in its VM turns forge's own files or answers against the host | The host believes nothing inside a VM: what it writes there configures only that VM's agent; what it reads back is bounded in time and size and parsed into a fixed shape. The branches are read by the host's bare mirrors, and the base a branch was built on is read from them, never from the VM |
+| An agent writes the shared mirrors from its VM | The mirrors are shared read-only by the host; root in the VM cannot write them, even after remounting them |
 | SSH brute force on the host | Keys only, fail2ban (not in local mode), a connection rate limit (`public`), an optional source restriction |
 | Your forwarded agent is abused on the host | Containers never receive it; a hardware key asks for a touch per use |
 | A program on your machine opens sessions on the host | While the shared SSH connection lives (8 hours after its last use by default), a program under your account can open sessions without a touch; signatures with the forwarded agent still ask. `forge install --ssh-persist` shortens it |
@@ -111,3 +184,9 @@ Known limits:
   (window titles, clipboard).
 - The forge user on the host is root-equivalent through Incus (one user per
   VM).
+- **VM executors:** the agent is root in its VM, and owns everything there,
+  including the programs that answer the host and the one that runs your
+  line in its terminal: escape sequences in what its terminal shows are the
+  same limit as above. A VM that stops answering holds `forge team up` for
+  10 minutes ([troubleshooting](troubleshooting.md#a-vm-executor-stops-answering)).
+  Strict mode is refused for VMs in this version.

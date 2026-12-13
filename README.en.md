@@ -93,7 +93,7 @@ again, review, approve; `forge tickets` shows what is under way.
 | [Working with briefs](docs/briefs.md) | Depositing documents, what the Pilot writes, a brief that changes |
 | [A ticket's life](docs/tickets.md) | The Pilot, questions, QA, review, shipping, several tickets at once |
 | [Commands and daily use](docs/commands.md) | Every command, Herdr App, taking a hand |
-| [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, the security model |
+| [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, VM executors, the security model |
 | [Updating and release notes](docs/updating.md) | `forge update`, what changed |
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
 | [Reading tickets from your machine](docs/reading.md) | The protocol (`forge rpc`) and the `--json` output of `forge tickets`, `ticket`, `init` and the others |

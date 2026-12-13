@@ -36,6 +36,12 @@ forge project
   project runs in less, and an executor too small for its project has its work
   killed mid-mission. A host that cannot hold one executor of 2 GiB is told so
   before anything is written;
+- **the executors' kind**, only on a host that can start a VM (QEMU and
+  `/dev/kvm`): containers, or VMs where the agent is root. The guide says
+  what a VM costs (minutes to start, its memory held, a restart for a change
+  of memory, CPU, disk or repositories), then asks each VM's root disk (the
+  profile's size by default) and the apt packages installed in it (see
+  [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
   offered), a folder of its own, or later, and the set's name. It is kept on
   your machine, so that `forge briefs push` and `forge briefs pull` need no
@@ -59,7 +65,9 @@ repositories with their base, their clone and how they are refreshed; the
 size; the briefs folder; the keys the guide does not change, named as kept)
 and offers to add a repository, change the size, change how a repository is
 refreshed, change a clone's path, change the briefs folder or remove a
-repository. While a repository does not read, it ends on 1, and `forge init`
+repository; on a host that can start a VM, or for a project of VMs, also
+change the executors' kind (the executors already made stay as they are
+until removed: [VM executors](executors.md#vm-executors)). While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. « Change the size »
 asks which: the executors (their number and size, beside the control
 container's size as it is set) or the control container (2 GiB by default and
@@ -660,7 +668,10 @@ Both files live on the host and are optional; `forge setup` reads them.
       (a read-only key file on the host, `~/…` allowed, mode 600: see
       [Several tickets at once](tickets.md#several-tickets-at-once));
     - `executors`: `count` (1 to 16, required), `memory` (a size; the
-      profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`;
+      profile's limit otherwise), `cpu`, `strict`, `plugins`, `env`, and
+      `kind` (`"container"`, the default, or `"vm"`: see
+      [VM executors](executors.md#vm-executors)); with `"vm"` only,
+      `disk` (a size) and `packages` (at most 64 apt package names);
     - `control`: `memory`, the control container's limit (a size; the
       profile's limit otherwise);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its

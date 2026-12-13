@@ -38,6 +38,39 @@ and `project.tickets.base`. Restore the matching configuration or use a separate
 Markdown base for the new origin, then run `forge team up`.
 [Studio import settings](project.md#import-tasks-from-le-studio)
 
+### A VM executor stops answering
+
+The host reaches a VM executor through the Incus agent inside it. When that
+agent stops (the VM's root stopped it, or the VM hangs), `forge team up`
+stops at `Waiting for agent-executor-1's VM agent...`, waits 10 minutes, then
+fails with `agent-executor-1 is still starting: its VM agent did not answer
+within 600 s`. `forge team status` still answers meanwhile. On the host:
+
+1. Stop the VM by force, then converge, which starts it again (about 3
+   minutes, measured on a host that is itself a VM). The executor keeps its
+   mission:
+
+   ```bash
+   incus --project agent-forge stop agent-executor-1 --force
+   forge-host team converge
+   ```
+
+2. If it still does not answer, make it again: release its mission, delete
+   the VM, converge. The new VM gets a new secret; its workspace stays on
+   the host, with the clones and their branches, and a later mission of the
+   sub-task resumes its branch:
+
+   ```bash
+   forge-host team release agent-executor-1
+   incus --project agent-forge delete agent-executor-1 --force
+   forge-host team converge
+   ```
+
+What the agent installed in its VM outside `/workspace` goes with it; the
+project's `packages` are installed again.
+
+### Other cases
+
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it
   (`incus --project agent-forge delete <container> --force`; the mirror and any

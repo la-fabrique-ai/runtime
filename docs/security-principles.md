@@ -21,8 +21,10 @@ one of those places, it is said in the report and a human reviews it.
    *Held by:* the profile and the ACLs (`host/src/services/incus/objects.ts`).
 
 2. **The caller is the channel, never what the caller says.** The host
-   knows which container speaks because each has its own socket; a name
-   or an id inside a request is data to check, not an identity.
+   knows which container speaks because each has its own socket, and which
+   VM speaks by the secret it alone received; a name or an id inside a
+   request, or a source address on the bridge, is data to check, not an
+   identity.
    *Held by:* `host/src/container-api/`.
 
 3. **Each role gets the few verbs it needs.** An executor can ask, report
