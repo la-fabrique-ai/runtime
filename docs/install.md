@@ -351,7 +351,10 @@ The same install, on a VM that you create:
      QEMU, the full `incus` package, which adds it to `incus-base`. It is for a
      machine dedicated to agents that run Incus, Lima or the playbook's tests,
      and it needs `/dev/kvm` on the machine (nested virtualisation on a cloud
-     VM). A cloud host (`forge cloud create`) is asked the same;
+     VM). The install then also builds the VMs' image, which needs about
+     5.1 GiB of the host's memory at its peak; what a VM costs is in
+     [VM executors](executors.md#vm-executors). A cloud host
+     (`forge cloud create`) is asked the same;
    - the key the admin account accepts: your GitHub key, or a private key
      file.
 
@@ -370,9 +373,14 @@ The same install, on a VM that you create:
 
    To give an installed host VM support, add `incus_vm_support: true` under
    `all.vars` in its inventory, then run `forge install --host forge-acme`
-   again: the playbook installs the full `incus` package. Setting it back to
-   false does not remove QEMU from the host, which can still start VMs: see
-   "VM support" in `host/ansible/README.md` to take it away.
+   again: the playbook installs the full `incus` package and restarts Incus
+   once, without stopping the containers. Then build the VMs' image on the
+   host, `ssh forge-acme forge-host image build --vm` (about 25 minutes, and
+   about 5.1 GiB of the host's memory at its peak): see
+   [Enable VMs on an installed host](executors.md#enable-vms-on-an-installed-host).
+   Setting it back to false does not remove QEMU from the host, which can
+   still start VMs: see "VM support" in `host/ansible/README.md` to take it
+   away.
 
 `forge team up --host forge-acme` builds its project, and
 `forge fetch --host forge-acme` fetches its work (see

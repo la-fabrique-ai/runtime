@@ -580,8 +580,10 @@ The project as the host has it, from `forge team project-read`:
 ```json
 {"version": 1,
  "project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
-             "executors": {"count": 1, "memory": "4GiB"}, "control": {"memory": "2GiB"}},
+             "executors": {"count": 1, "memory": "4GiB", "kind": "container", "disk": null, "packages": []},
+             "control": {"memory": "2GiB"}},
  "kept": ["tickets.adapter", "repositories.web.specDir"],
+ "vm": false,
  "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
  "bases": {"web": "main"},
  "read": {"web": true},
@@ -591,10 +593,14 @@ The project as the host has it, from `forge team project-read`:
 - `project`: `null` when the host has none. Only the keys `forge project`
   changes: a repository's `repo`, `deployKey` (a boolean, never the key's
   path) and `base` (the configured one, `null` for the default branch);
-  `executors.count` and `memory`; `control.memory`. A size is `null` when the
-  profile's limit applies.
+  `executors.count`, `memory`, `kind`, `disk` and `packages`; `control.memory`.
+  A size is `null` when the profile's limit applies. A host older than VM
+  executors gives no `kind`, `disk` or `packages`: a project of containers.
 - `kept`: the other keys of the host's project, by their dotted path, never
   their value (an adapter's command or credential is a path of the host).
+- `vm`: whether the host can start a VM executor (Incus's QEMU driver and
+  `/dev/kvm`), probed at each read; `forge project` asks the executors' kind
+  only when it is `true`. A host that does not give it cannot.
 - `host`: the host's memory and CPUs, and what it keeps for itself
   (`reserveBytes`, the sum of its reserved slices), from which the size lines
   are built.
@@ -608,7 +614,8 @@ The project as the host has it, from `forge team project-read`:
 
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it
-on the host); its line adds `"publicKeys"`, the public half of each key
+on the host); `kind`, `disk` and `packages` left out stay as they are on the
+host, and `"kind": "container"` takes the disk and the packages out; its line adds `"publicKeys"`, the public half of each key
 created. `forge team repo-check <repository>…` checks each repository named,
 in one call, and prints
 `{"version": 1, "repositories": {"web": {"readable": true, "base": "main", "error": null}}}`.

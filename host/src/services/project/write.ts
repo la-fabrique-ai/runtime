@@ -13,6 +13,7 @@ import { parseConfig } from "../config/config.ts";
 import { checkDeployKey } from "./deploy-key.ts";
 import { hostPath } from "../config/host-paths.ts";
 import { ensureMirror, refreshMirror } from "../git/mirror.ts";
+import { vmSupport } from "../incus/incus.ts";
 import { repoOriginMirror } from "./project.ts";
 import { REPO_NAME, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -22,16 +23,20 @@ import { hostReserveBytes } from "./team-memory.ts";
 // Ce que le guide lit et écrit. `deployKey` : vrai quand le dépôt en a une ;
 // à l'écriture, vrai la garde, faux la retire, "create" la crée sur l'hôte.
 export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null };
+// `kind`, `disk`, `packages` (#347) : à l'écriture, absents ils restent tels
+// quels (un guide plus ancien) ; `kind: "container"` retire les deux autres.
+export type GuideExecutors = { count: number; memory: string | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
 export type GuideProject = {
   repositories: Record<string, GuideRepository>;
-  executors: { count: number; memory: string | null };
+  executors: GuideExecutors;
   control: { memory: string | null };
 };
 // `read` : les dépôts dont l'hôte a le miroir d'origine (il les a lus une
 // fois) ; `publicKeys` : la moitié publique des clés de déploiement qu'il a
 // créées, pour la montrer de nouveau tant que le dépôt ne se lit pas.
+// `vm` : l'hôte peut lancer une VM (le pilote qemu d'Incus et /dev/kvm), sondé à chaque lecture.
 export type ProjectRead = {
-  version: 1; project: GuideProject | null; kept: string[];
+  version: 1; project: GuideProject | null; kept: string[]; vm: boolean;
   host: { memoryBytes: number; cpus: number; reserveBytes: number };
   bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
@@ -44,7 +49,7 @@ const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null &
 
 // Les clés que le guide connaît, par niveau.
 const KNOWN_REPO = ["repo", "deployKey", "base"];
-const KNOWN_EXECUTORS = ["count", "memory"];
+const KNOWN_EXECUTORS = ["count", "memory", "kind", "disk", "packages"];
 const KNOWN_CONTROL = ["memory"];
 const KNOWN_TOP = ["repositories", "executors", "control"];
 
@@ -77,15 +82,16 @@ function keptKeys(project: Raw): string[] {
   return kept;
 }
 
-export async function readProject(ctx: Context, path: string): Promise<ProjectRead> {
+export async function readProject(ctx: Context, path: string, opts: { kvm?: string } = {}): Promise<ProjectRead> {
   const cfg = parseConfig(path, readRaw(path).raw);
   const host = { memoryBytes: totalmem(), cpus: cpus().length, reserveBytes: await hostReserveBytes(ctx) };
+  const vm = (await vmSupport(ctx, opts.kvm === undefined ? {} : { kvm: opts.kvm })).ok;
   const p = cfg.project;
-  if (p === null) return { version: 1, project: null, kept: [], host, bases: {}, read: {}, publicKeys: {}, studio: null };
+  if (p === null) return { version: 1, project: null, kept: [], vm, host, bases: {}, read: {}, publicKeys: {}, studio: null };
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
       [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base }])),
-    executors: { count: p.executors.count, memory: p.executors.memory },
+    executors: { count: p.executors.count, memory: p.executors.memory, kind: p.executors.kind, disk: p.executors.disk, packages: p.executors.packages },
     control: { memory: p.control.memory },
   };
   const bases = Object.fromEntries(Object.keys(p.repositories).map((name) => [name, repoBase(p, name)]));
@@ -99,7 +105,7 @@ export async function readProject(ctx: Context, path: string): Promise<ProjectRe
   }
   const s = p.tickets.studio;
   const studio = s === undefined ? null : { origin: s.origin, backlog: s.backlog, epic: s.epic, repository: s.repository };
-  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), host, bases, read, publicKeys, studio };
+  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), vm, host, bases, read, publicKeys, studio };
 }
 
 // La forme reçue, vérifiée avant toute fusion : rien d'autre n'entre.
@@ -123,9 +129,21 @@ function parseIncoming(text: string): GuideProject {
     return x;
   };
   const control = isObject(v.control) ? v.control : {};
+  const executors: GuideExecutors = { count: v.executors.count as number, memory: memory(v.executors.memory, "executors.memory") };
+  // Le reste se valide avec la config entière (parseConfig) : ici, seulement la forme.
+  const e = v.executors;
+  if (e.kind !== undefined) {
+    if (e.kind !== "container" && e.kind !== "vm") throw bad('executors.kind is "container" or "vm"');
+    executors.kind = e.kind;
+  }
+  if (e.disk !== undefined) executors.disk = memory(e.disk, "executors.disk");
+  if (e.packages !== undefined) {
+    if (!Array.isArray(e.packages) || !e.packages.every((n) => typeof n === "string")) throw bad("executors.packages is a list of package names");
+    executors.packages = e.packages as string[];
+  }
   return {
     repositories,
-    executors: { count: v.executors.count as number, memory: memory(v.executors.memory, "executors.memory") },
+    executors,
     control: { memory: memory(control.memory, "control.memory") },
   };
 }
@@ -160,6 +178,13 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
   const project: Raw = { ...oldProject, repositories };
   const executors: Raw = { ...(isObject(oldProject.executors) ? oldProject.executors : {}), count: incoming.executors.count };
   if (incoming.executors.memory === null) delete executors.memory; else executors.memory = incoming.executors.memory;
+  const { kind, disk, packages } = incoming.executors;
+  if (kind === "container") { delete executors.kind; delete executors.disk; delete executors.packages; }
+  else if (kind === "vm") executors.kind = "vm";
+  if (kind !== "container") {
+    if (disk === null) delete executors.disk; else if (disk !== undefined) executors.disk = disk;
+    if (packages !== undefined) { if (packages.length === 0) delete executors.packages; else executors.packages = packages; }
+  }
   project.executors = executors;
   const control: Raw = { ...(isObject(oldProject.control) ? oldProject.control : {}) };
   if (incoming.control.memory === null) delete control.memory; else control.memory = incoming.control.memory;

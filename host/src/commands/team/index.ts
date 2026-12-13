@@ -55,7 +55,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   }
   if (opts.force && sub !== "remove") throw new ForgeError(`--force only goes with remove: forge team remove <executor> --force\n${TEAM_USAGE}`);
   // forge project : avec ou sans projet, une ligne JSON.
-  if (sub === "project-read") return projectReadCommand(ctx);
+  if (sub === "project-read") return projectReadCommand(ctx, opts);
   if (sub === "project-write") return projectWriteCommand(ctx, opts);
   // forge connect studio : le jeton arrive sur stdin, jamais en argument.
   if (sub === "studio-write") return studioWriteCommand(ctx, opts);

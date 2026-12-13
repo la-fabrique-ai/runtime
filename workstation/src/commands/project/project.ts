@@ -11,7 +11,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import { MAX_PACKAGES, PACKAGE_NAME, REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
@@ -31,8 +31,13 @@ export type ProjectOptions = {
 };
 
 type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
-type Project = { repositories: Record<string, Repo>; executors: { count: number; memory: string | null }; control: { memory: string | null } };
+// `kind`, `disk`, `packages` (#347) : seulement quand l'hôte les dit, ou quand le guide les a demandés ;
+// absents, l'hôte garde ce qu'il a.
+type Executors = { count: number; memory: string | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
+type Project = { repositories: Record<string, Repo>; executors: Executors; control: { memory: string | null } };
 type Read = {
+  // `vm` : l'hôte peut lancer une VM ; un hôte plus ancien ne le dit pas (faux).
+  vm: boolean;
   project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number }; bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
   studio: StudioLink | null;
@@ -68,15 +73,26 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
     }
     const count = p.executors.count;
     if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || !size(p.executors.memory) || !size(p.control.memory)) throw bad();
+    const e = p.executors;
+    const executors: Executors = { count, memory: e.memory as string | null };
+    if (e.kind !== undefined) {
+      if (e.kind !== "container" && e.kind !== "vm") throw bad();
+      executors.kind = e.kind;
+    }
+    if (e.disk !== undefined) { if (!size(e.disk)) throw bad(); executors.disk = e.disk as string | null; }
+    if (e.packages !== undefined) {
+      if (!Array.isArray(e.packages) || !e.packages.every((n) => typeof n === "string" && PACKAGE_NAME.test(n))) throw bad();
+      executors.packages = e.packages as string[];
+    }
     project = {
       repositories,
-      executors: { count, memory: p.executors.memory as string | null },
+      executors,
       control: { memory: p.control.memory as string | null },
     };
   }
   const studio = project === null ? null : linkOf(host, v).studio;
   return {
-    project, studio, kept: (v.kept as string[]).map((k) => printable(k)),
+    vm: v.vm === true, project, studio, kept: (v.kept as string[]).map((k) => printable(k)),
     host: v.host as Read["host"], bases: v.bases as Record<string, string | null>,
     read: v.read as Record<string, boolean>, publicKeys: v.publicKeys as Record<string, string>,
   };
@@ -300,6 +316,35 @@ function bytesOf(size: string | null): number | null {
   return m === null || UNITS[m[2]!] === undefined ? null : Number(m[1]) * UNITS[m[2]!]!;
 }
 
+// Containers or VMs (#347), asked only of a host that can start a VM. With VMs, the root disk and the apt packages.
+// `current`: the executors as they are; null: no answer.
+const VM_COST = "In a VM the agent is root and can run Incus, Docker or Lima itself. A VM costs more than a container: " +
+  "the first one made from a new image waits for the image to be unpacked, once; each takes minutes to start; " +
+  "it holds all its memory while it runs; a change of memory, CPU, disk or repositories restarts it.";
+async function askKind(ctx: Context, current: Executors): Promise<Executors | null> {
+  ctx.err(VM_COST);
+  const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"]);
+  if (i === null) return null;
+  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
+  let disk: string | null;
+  for (;;) {
+    const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${current.disk ?? "the profile's"}]`);
+    disk = a === null ? current.disk ?? null : a;
+    if (disk === null || SIZE.test(disk)) break;
+    ctx.err(`${printable(disk)} is not a size such as 50GiB.`);
+  }
+  let packages: string[];
+  for (;;) {
+    const had = current.packages ?? [];
+    const a = await ctx.prompt.ask(`apt packages installed as root in each VM, separated by spaces [${had.length ? had.join(" ") : "none"}]`);
+    packages = a === null ? had : a.split(/\s+/).filter((n) => n !== "");
+    const bad = packages.find((n) => !PACKAGE_NAME.test(n));
+    if (bad === undefined && packages.length <= MAX_PACKAGES) break;
+    ctx.err(bad === undefined ? `At most ${MAX_PACKAGES} packages.` : `${printable(bad)} is not an apt package name such as git or g++.`);
+  }
+  return { ...current, kind: "vm", disk, packages };
+}
+
 // Le dossier des briefs : dans un clone, à part, ou plus tard.
 async function askBriefs(ctx: Context, clone: string | null, cwd: string): Promise<{ folder: string; set: string } | null> {
   const items = [...(clone ? [`a folder of ${clone} (docs/briefs)`] : []), "a folder of its own", "later"];
@@ -337,7 +382,11 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
     const base = r.base ?? read.bases[name] ?? null;
     ctx.out(`  ${name}: ${r.repo}, ${how}${base ? `, base ${base}` : ""}${clones[name] ? `, clone ${clones[name]}` : ", no clone on this machine"}`);
   }
-  ctx.out(`  ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""} of ${p.executors.memory ?? "the profile's limit"}, ` +
+  const e = p.executors;
+  const vm = e.kind === "vm"
+    ? `, VMs with a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    : "";
+  ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
   ctx.out(`  briefs: ${briefs ? `${briefs.folder}, as ${briefs.set}` : "no folder yet"}`);
   if (read.studio !== null) ctx.out(`  Studio: the tasks of ${read.studio.epic}, ${read.studio.origin}, into ${read.studio.repository}`);
@@ -459,10 +508,16 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   const machine: Machine = { memoryBytes: read.host.memoryBytes, cpus: read.host.cpus, local: false };
   const line = await askSize(ctx, machine, read.host.reserveBytes, chosen);
   if (line === null) return 1;
+  let executors: Executors = { count: line.executors, memory: memoryOf(line.executorBytes) };
+  if (read.vm) {
+    const kind = await askKind(ctx, executors);
+    if (kind === null) return 1;
+    executors = kind;
+  }
   const briefs = await askBriefs(ctx, declared[0].clone, cwd);
   const p: Project = {
     repositories: Object.fromEntries(declared.map((d) => [d.name, d.repo])),
-    executors: { count: line.executors, memory: memoryOf(line.executorBytes) },
+    executors,
     control: { memory: memoryOf(line.controlBytes) },
   };
   const clones = Object.fromEntries(declared.map((d) => [d.name, d.clone]));
@@ -496,11 +551,30 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
     summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
-    const i = await ctx.prompt.pick("What do you want to change?", [
+    // The executors' kind (#347): offered on a host that can start a VM, or to go back from VMs.
+    const kindItem = read.vm || p.executors.kind === "vm";
+    const items = [
       "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder",
-      "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection", "nothing",
-    ]);
-    if (i === null || i === 8) break;
+      "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection",
+      ...(kindItem ? [`change the executors' kind (${p.executors.kind === "vm" ? "VMs" : "containers"})`] : []), "nothing",
+    ];
+    const i = await ctx.prompt.pick("What do you want to change?", items);
+    if (i === null || i === items.length) break;
+    if (kindItem && i === 8) {
+      const was = p.executors.kind ?? "container";
+      const executors = await askKind(ctx, p.executors);
+      if (executors === null) continue;
+      const next = { ...p, executors };
+      if (await write(ctx, host, next)) {
+        p = next;
+        // Converge does not turn an executor into the other kind (spec 5.1): it refuses until they are removed.
+        if (executors.kind !== was) {
+          ctx.out(`The executors already made stay ${was === "vm" ? "VMs" : "containers"}: forge team converge refuses them until they are removed. ` +
+            `Remove each with forge team remove <executor> (its workspace stays), then run forge team up --host ${host.name}.`);
+        }
+      }
+      continue;
+    }
     const names = Object.keys(p.repositories);
     const pickRepo = async () => {
       if (names.length === 1) return names[0];
@@ -532,7 +606,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (which === 1) {
         const line = await askSize(ctx, machine, read.host.reserveBytes, undefined, grow);
         if (line === null) continue;
-        const next = { ...p, executors: { count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
+        const next = { ...p, executors: { ...p.executors, count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
         if (await write(ctx, host, next)) p = next;
         continue;
       }

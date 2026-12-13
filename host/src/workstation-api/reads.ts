@@ -67,10 +67,12 @@ export async function memberStatuses(
       row.orchestrator = inst?.status === "Running" ? await orchestratorState(ctx, m.name) : "inactive";
       text = `orchestrator ${row.orchestrator}`;
     }
-    members.push(row);
     // Une VM d'exécuteur se dit dans KIND ; une VM qui attend un redémarrage, dans MISSION.
     const vm = inst?.type === "virtual-machine";
     const waits = inst?.config[RESTART_KEY];
+    if (vm) row.vm = true;
+    if (waits !== undefined) row.restart = waits;
+    members.push(row);
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
     rows.push([m.name, vm ? `${m.kind} (vm)` : m.kind, inst?.status ?? "Missing", session, text]);
   }
