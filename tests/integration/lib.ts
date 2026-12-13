@@ -89,6 +89,8 @@ export function teardownProject(project: string) {
   }
   incus(project, ["profile", "delete", "agent-forge"]);
   incus(project, ["profile", "delete", "forge-proxy"]);
+  // forge setup le crée aussi, sur un hôte qui sait lancer des VM.
+  incus(project, ["profile", "delete", "agent-forge-vm"]);
   // The ACLs were attempted first; retry now that their users are gone.
   for (const acl of [`forge-proxy-${project}`, `forge-egress-strict-${project}`]) {
     incus("default", ["network", "acl", "delete", acl]);
