@@ -42,6 +42,6 @@
       - unit_nft | regex_findall('auto-merge') | length == ([unit_case.v4, unit_case.v6] | select | list | length)
     fail_msg: "Case {{ unit_case.name }} failed; rendered file: {{ unit_tmp.path }}/{{ unit_case.name }}.nft"
   vars:
-    unit_vm_rule: ['iifname "forgebr0" tcp dport 7070 ct state new accept']
+    unit_vm_rule: ['iifname "forgebr0" tcp dport 7070 fib daddr . iif type local ct state new accept']
     unit_ssh_rule: 'iifname "{{ unit_case.ssh_interface | default("eth9") }}" tcp dport 2222 ct state new jump ssh'
     unit_nft: "{{ lookup('ansible.builtin.file', unit_tmp.path ~ '/' ~ unit_case.name ~ '.nft') }}"
