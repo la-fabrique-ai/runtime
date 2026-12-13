@@ -614,6 +614,8 @@ test("done fetches the branch into repo-web.agents.git, and events(0) returns it
   assert.ok(fetch.includes("remote.src.url=/workspace/web"));
   assert.ok(fetch.some((a) => a.startsWith("remote.src.uploadpack=") && a.endsWith(` upload-pack ${E1}`)));
   assert.equal(fetch.at(-1), "+refs/heads/agent/T-1.1:refs/heads/agent/T-1.1");
+  // Chaque objet reçu de l'exécuteur est vérifié (règle 1).
+  assert.ok(fetch.includes("fetch.fsckObjects=true"), fetch.join(" "));
   const ev = await call(CONTROL, { op: "events", after: 0 });
   assert.deepEqual(ev, { ok: true, events: [{ id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: null, mission: "dev", qa: null }], last: 1 });
   // Les lectures acceptées du contrôle ne vont pas au journal : `last` ne bouge pas.
@@ -855,25 +857,44 @@ const OLD = "2".repeat(40);
 const record = (base = "origin/main") =>
   recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base, executor: E1 });
 
-test("a done whose branch holds origin/main's tip records that commit and its published ref", async () => {
+// Le commit sur lequel la branche est posée vient des miroirs de l'hôte : la
+// pointe de la base dans le miroir d'origine (ou d'équipe, pour une base
+// empilée), un ancêtre de la branche copiée dans le miroir d'équipe. Ce que le
+// clone dit de sa base n'y entre pas (règle 1).
+const TEAM_BRANCH = "refs/heads/agent/T-1.1";
+const teamAncestor = (x: string, y: string) => `git --git-dir=${repoTeamMirror("web")} merge-base --is-ancestor ${x} ${y}`;
+
+test("a done records as builtOn its base's tip in the host's origin mirror, not the clone's, and its published ref", async () => {
   record();
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" },
-    { match: "rev-parse --verify --quiet refs/remotes/origin/main", stdout: `${SHA}\n` }]);
+    { match: "rev-parse --verify --quiet refs/remotes/origin/main", stdout: `${OLD}\n` },
+    tipRule(repoOriginMirror("web"), "refs/heads/main", SHA)]);
   assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.1")?.builtOn, SHA);
   const calls = joined();
-  assert.ok(calls.some((c) => c.endsWith(`${GIT} merge-base --is-ancestor ${SHA} agent/T-1.1`)), calls.join("\n"));
+  assert.ok(calls.some((c) => c.endsWith(teamAncestor(SHA, TEAM_BRANCH))), calls.join("\n"));
   const ref = calls.find((c) => c.endsWith(`${GIT} update-ref refs/forge/published/agent/T-1.1 refs/heads/agent/T-1.1`));
   assert.ok(ref?.includes(`exec ${E1} --user 1001 --group 1001`), calls.join("\n"));
 });
 
-test("a done on a branch that does not hold its base's tip leaves builtOn as it was", async () => {
+test("a stacked done records as builtOn its base's tip in the host's team mirror", async () => {
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "agent/T-1.1", executor: E1 });
+  hold(E1, held({ subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  setup([{ match: "rev-list --count team/agent/T-1.1..agent/T-1.2", stdout: "1\n" },
+    { match: "rev-parse --verify --quiet refs/remotes/team/agent/T-1.1", stdout: `${OLD}\n` },
+    tipRule(repoTeamMirror("web"), TEAM_BRANCH, SHA)]);
+  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.equal(branchRecord("web", "agent/T-1.2")?.builtOn, SHA);
+  assert.ok(joined().some((c) => c.endsWith(teamAncestor(SHA, "refs/heads/agent/T-1.2"))), joined().join("\n"));
+});
+
+test("a done whose copied branch does not hold the host's base tip leaves builtOn as it was", async () => {
   record();
   setBuiltOn("web", "agent/T-1.1", OLD);
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" },
-    { match: "rev-parse --verify --quiet refs/remotes/origin/main", stdout: `${SHA}\n` }, notAncestor(SHA, "agent/T-1.1")]);
+    tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: teamAncestor(SHA, TEAM_BRANCH), code: 1 }]);
   assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.1")?.builtOn, OLD);
 });

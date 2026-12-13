@@ -1291,35 +1291,43 @@ async function handBack(
   }
   if (ahead) {
     await copyToTeamMirror(ctx, caller.name, m.repository, m.branch);
-    await recordPublished(git, m, from);
+    await recordPublished(ctx, git, m);
   }
   const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
   return { entry, reply: (id) => ({ ok: true, id }) };
 }
 
-// Après la copie : la pointe de la base (déjà fetchée), si la branche la
-// contient, est ce sur quoi elle est posée ; et le clone retient ce qu'il a
-// rendu (prepareBranch s'en sert). La branche est nommée par sa réf, jamais
-// par HEAD : le clone peut être ailleurs.
-async function recordPublished(git: ReturnType<typeof gitIn>, m: HeldMission, from: string): Promise<void> {
-  const tip = (await git(GIT_MS, "rev-parse", "--verify", "--quiet", `refs/remotes/${from}`)).stdout.trim();
-  if (SHA.test(tip) && (await git(GIT_MS, "merge-base", "--is-ancestor", tip, m.branch)).code === 0) {
-    setBuiltOn(m.repository, m.branch, tip);
+// Après la copie : la pointe de la base dans les miroirs de l'hôte (d'origine,
+// ou d'équipe pour une base empilée), si la branche copiée dans le miroir
+// d'équipe la contient, est ce sur quoi elle est posée ; ce que le clone dit de
+// sa base n'y entre pas. Puis le clone retient ce qu'il a rendu (prepareBranch
+// s'en sert). La branche est nommée par sa réf, jamais par HEAD : le clone
+// peut être ailleurs.
+async function recordPublished(ctx: Context, git: ReturnType<typeof gitIn>, m: HeldMission): Promise<void> {
+  const stacked = m.base.startsWith("agent/");
+  const tip = stacked
+    ? await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.base}`)
+    : await mirrorTip(ctx, repoOriginMirror(m.repository), `refs/heads/${m.base.slice("origin/".length)}`);
+  if (tip !== null && SHA.test(tip)) {
+    // `--is-ancestor` : 0 oui ; 1 non, ou une erreur (un objet absent) : la fiche reste.
+    const a = await ctx.exec(["git", `--git-dir=${repoTeamMirror(m.repository)}`, "merge-base", "--is-ancestor", tip, `refs/heads/${m.branch}`],
+      { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
+    if (!a.timedOut && a.code === 0) setBuiltOn(m.repository, m.branch, tip);
   }
   await mustSucceed("record what was published",
     git(GIT_MS, "update-ref", `${PUBLISHED}/${m.branch}`, `refs/heads/${m.branch}`));
 }
 
-// Git de l'hôte n'ouvre que le miroir des agents du dépôt, hooks coupés, et ne
-// prend que la branche de la mission (forcée : une branche réécrite remplace
-// l'ancienne) ; le container répond par `forge upload-pack`, qui sert le clone
+// Git de l'hôte n'ouvre que le miroir des agents du dépôt, hooks coupés,
+// vérifie chaque objet reçu (fetch.fsckObjects), et ne prend que la branche de
+// la mission (forcée : une branche réécrite remplace l'ancienne) ; le container répond par `forge upload-pack`, qui sert le clone
 // nommé par l'URL du remote, /workspace/<dépôt>.
 export async function copyToTeamMirror(ctx: Context, container: string, repository: string, branch: string): Promise<void> {
   const mirror = repoTeamMirror(repository);
   await ensureBareTeamMirror(ctx, mirror);
   const uploadpack = `${shellQuote(forgeCommand())} upload-pack ${container}`;
   const r = await ctx.exec([
-    "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null",
+    "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
     "-c", `remote.src.url=${cloneDir(repository)}`, "-c", `remote.src.uploadpack=${uploadpack}`,
     "fetch", "--no-tags", "src", `+refs/heads/${branch}:refs/heads/${branch}`,
   ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: MIRROR_MS });
