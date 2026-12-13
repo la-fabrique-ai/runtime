@@ -7,7 +7,8 @@ import { createPrompt } from "./prompt.ts";
 import { INSTRUCTION_MAX } from "../container-api/missions.ts";
 
 // `timedOut` : présent, et vrai, seulement quand `timeoutMs` a coupé la commande.
-export type ExecResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };
+// `tooLarge` : présent, et vrai, seulement quand `maxOutputBytes` l'a coupée.
+export type ExecResult = { code: number; stdout: string; stderr: string; timedOut?: boolean; tooLarge?: boolean };
 // `cwd` absent : le répertoire courant de forge, hérité. `timeoutMs` : au-delà,
 // la commande est tuée (voir run).
 // `inputFile` : l'entrée lue d'un fichier ; `stdoutFile` : la sortie écrite dans
@@ -19,6 +20,11 @@ export type ExecOptions = {
   expired?: () => boolean;
   // Des variables héritées à retirer de l'environnement de l'enfant (l'agent SSH d'un fetch par clé de déploiement).
   unsetEnv?: string[];
+  // Au-delà de ce nombre d'octets lus (stdout, fichier de sortie compris, et
+  // stderr ensemble), le groupe de l'enfant est tué comme pour un délai : le
+  // résultat porte `tooLarge` et ce qui a été lu jusque-là (#347 : un
+  // programme dans une VM peut répondre sans fin).
+  maxOutputBytes?: number;
 };
 export type AttachOptions = { env?: Record<string, string>; cwd?: string };
 
@@ -64,6 +70,9 @@ export class ForgeError extends Error {}
 // leur code de sortie est une réponse, pas une panne.
 export async function mustSucceed(step: string, result: Promise<ExecResult>): Promise<ExecResult> {
   const r = await result;
+  // Un appel borné (#347) : le dire, plutôt qu'un code 124 ou 125 sans raison.
+  if (r.tooLarge) throw new ForgeError(`${step}: the answer was larger than its bound, stopped`);
+  if (r.timedOut) throw new ForgeError(`${step} timed out`);
   if (r.code !== 0) {
     throw new ForgeError(`${step} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
   }
@@ -96,6 +105,7 @@ function exitCode(code: number | null, signal: NodeJS.Signals | null): number {
 // qui garde stdout ou stderr ouvert retiendrait la fin de la commande. Le
 // résultat porte alors le code 124, celui de timeout(1), et `timedOut`. Un
 // délai en Node plutôt que timeout(1), absent d'un macOS sans coreutils.
+// `maxOutputBytes` arrête le groupe de la même façon ; le code est alors 125.
 function childEnv(opts: ExecOptions): NodeJS.ProcessEnv {
   if (!opts.env && !opts.unsetEnv) return process.env;
   const env = { ...process.env, ...opts.env };
@@ -110,15 +120,27 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
       // Les variables en plus se superposent à l'environnement hérité (PATH…).
       env: childEnv(opts),
       cwd: opts.cwd,
-      detached: opts.timeoutMs !== undefined,
+      detached: opts.timeoutMs !== undefined || opts.maxOutputBytes !== undefined,
     });
     let timedOut = false;
-    const expire = () => {
-      timedOut = true;
+    let tooLarge = false;
+    const stop = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
       } catch {
         // Le groupe a déjà fini.
+      }
+    };
+    const expire = () => {
+      timedOut = true;
+      stop();
+    };
+    let read = 0;
+    const count = (n: number) => {
+      read += n;
+      if (opts.maxOutputBytes !== undefined && read > opts.maxOutputBytes && !tooLarge) {
+        tooLarge = true;
+        stop();
       }
     };
     const timer = opts.timeoutMs === undefined ? undefined : setTimeout(expire, opts.timeoutMs);
@@ -140,13 +162,23 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
       written.on("close", () => done());
       written.on("error", (e) => { stderr += String(e); done(); });
     });
-    if (written !== null) child.stdout.pipe(written);
-    else {
+    if (written !== null) {
+      child.stdout.on("data", (c: Buffer) => count(c.length));
+      child.stdout.pipe(written);
+    } else {
       child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (c) => (stdout += c));
+      child.stdout.on("data", (c: string) => {
+        if (tooLarge) return;
+        stdout += c;
+        count(Buffer.byteLength(c));
+      });
     }
     child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (c) => (stderr += c));
+    child.stderr.on("data", (c: string) => {
+      if (tooLarge) return;
+      stderr += c;
+      count(Buffer.byteLength(c));
+    });
     child.on("error", (e) => {
       clearTimeout(timer);
       clearInterval(watch);
@@ -155,7 +187,10 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       clearInterval(watch);
-      void flushed.then(() => resolve(timedOut ? { code: 124, stdout, stderr, timedOut } : { code: exitCode(code, signal), stdout, stderr }));
+      void flushed.then(() => resolve(
+        tooLarge ? { code: 125, stdout, stderr, tooLarge }
+          : timedOut ? { code: 124, stdout, stderr, timedOut }
+            : { code: exitCode(code, signal), stdout, stderr }));
     });
     // Un enfant qui sort sans lire son entrée : son code dit déjà l'échec.
     child.stdin.on("error", () => {});

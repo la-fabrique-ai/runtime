@@ -24,7 +24,7 @@ import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
-import { configRead, configSet, configUnset, execAsAgentArgv, incus, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
+import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
@@ -255,14 +255,14 @@ async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file
   const root = `${MISSION_FILES_DIR}/briefs`;
   const dirs = [...new Set(briefs.map((b) => `${root}/${dirname(b.path)}`))].sort();
   await mustSucceed("create the briefs folders", inTime(`create the briefs folders in ${to}`, INCUS_MS,
-    ctx.exec(incus("exec", to, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", ...dirs), { timeoutMs: INCUS_MS })));
+    instanceCall(ctx, to, ["exec", to, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", ...dirs], { timeoutMs: INCUS_MS })));
   const copies = mkdtempSync(join(tmpdir(), "forge-briefs-"));
   try {
     for (const [n, b] of briefs.entries()) {
       const copy = join(copies, String(n));
       writeFileSync(copy, readStoreFile(b.store, b.path), { mode: 0o600 });
       await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
-        ctx.exec(incus("file", "push", copy, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"), { timeoutMs: INCUS_MS })));
+        instanceCall(ctx, to, ["file", "push", copy, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"], { timeoutMs: INCUS_MS })));
       rmSync(copy, { force: true });
     }
   } finally {
@@ -305,7 +305,7 @@ export const MISSION_FILES_DIR = "/etc/forge/mission";
 // retiré et recréé neuf.
 async function resetMissionFiles(ctx: Context, to: string): Promise<void> {
   const asRoot = (step: string, argv: string[]) =>
-    mustSucceed(step, inTime(`${step} in ${to}`, INCUS_MS, ctx.exec(incus("exec", to, "--", ...argv), { timeoutMs: INCUS_MS })));
+    mustSucceed(step, inTime(`${step} in ${to}`, INCUS_MS, instanceCall(ctx, to, ["exec", to, "--", ...argv], { timeoutMs: INCUS_MS })));
   await asRoot("create /etc/forge", ["install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", dirname(MISSION_FILES_DIR)]);
   await asRoot("remove the mission files", ["rm", "-rf", "--", MISSION_FILES_DIR]);
   await asRoot("create the mission files folder", ["mkdir", "-m", "755", "--", MISSION_FILES_DIR]);
@@ -1052,7 +1052,7 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
   if (!running) return "unknown";
   let state = await sessionState(ctx, name, { timeoutMs: STATUS_MS });
   if (state === "none") {
-    const ls = await ctx.exec(hcArgv(name, ["ls"]), { timeoutMs: STATUS_MS });
+    const ls = await ctx.exec(hcArgv(name, ["ls"]), { timeoutMs: STATUS_MS, maxOutputBytes: INSTANCE_OUTPUT_MAX });
     if (ls.timedOut || ls.code !== 0) return "unknown";
     // Le terminal de l'agent encore listé : un `hc get` en échec passager,
     // jamais une session perdue (#190, point 10).

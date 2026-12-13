@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
-import { execAsAgentArgv, incus, pullText, pushText } from "../incus/incus.ts";
+import { execAsAgentArgv, INSTANCE_LONG_MS, instanceCall, pullText, pushText } from "../incus/incus.ts";
 import { pushFile } from "./provision-parts.ts";
 import { repoRoot } from "../config/paths.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
@@ -94,8 +94,8 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
   // s'il est vide. En root, comme le reste de ces fichiers (#196).
   await mustSucceed("remove the old security hook",
-    ctx.exec(incus("exec", m.name, "--", "rm", "-f", OLD_HOOK)));
-  await ctx.exec(incus("exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR));
+    instanceCall(ctx, m.name, ["exec", m.name, "--", "rm", "-f", OLD_HOOK]));
+  await instanceCall(ctx, m.name, ["exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR]);
   const kitChanged = await installReferenceKit(ctx, m);
   const codexKitChanged = await installReferenceKit(ctx, { ...m, agent: "codex" });
   const opencodeKitChanged = await installReferenceKit(ctx, { ...m, agent: "opencode" });
@@ -219,11 +219,12 @@ export async function installPlugins(ctx: Context, m: AgentFiles): Promise<void>
   if (m.plugins.length === 0) return;
   ctx.out("Installing Claude plugins...");
   for (const market of new Set(m.plugins.map(marketplaceOf))) {
-    const added = await execAsAgentArgv(ctx, m.name, ["claude", "plugin", "marketplace", "add", MARKETPLACES[market]]);
+    const added = await execAsAgentArgv(ctx, m.name, ["claude", "plugin", "marketplace", "add", MARKETPLACES[market]],
+      { timeoutMs: INSTANCE_LONG_MS });
     if (added.code !== 0) return pluginFailure(ctx, m, added.stderr, added.code);
   }
   for (const plugin of m.plugins) {
-    const r = await execAsAgentArgv(ctx, m.name, ["claude", "plugin", "install", plugin]);
+    const r = await execAsAgentArgv(ctx, m.name, ["claude", "plugin", "install", plugin], { timeoutMs: INSTANCE_LONG_MS });
     if (r.code !== 0) return pluginFailure(ctx, m, r.stderr, r.code);
   }
 }

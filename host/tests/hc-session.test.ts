@@ -4,6 +4,8 @@ import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
 import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
+import { cloneStates } from "../src/container-api/missions.ts";
+import { parseConfig } from "../src/services/config/config.ts";
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,6 +160,12 @@ test("typeNotice retries while hc says the terminal is still starting", async ()
   assert.deepEqual(sleeps, [1000, 1000]);
 });
 
+// Reason 1: the line an executor's hc writes reaches the host's refusal; its length is the host's.
+test("typeNotice cuts the executor's error line it puts in its refusal", async () => {
+  const { ctx } = scriptedSend(withLead(), [{ code: 1, stderr: "error: " + "A".repeat(100_000) }]);
+  await assert.rejects(typeNotice(ctx, LEAD, "Fini"), (e: Error) => e.message.startsWith("delivery to agent-executor-2 failed: error: AAA") && e.message.length < 1000);
+});
+
 test("typeNotice gives up after ten attempts, and refuses a finished terminal", async () => {
   const starting = { code: 1, stderr: "error: t1 is still starting: its output has not settled" };
   const a = scriptedSend(withLead(), Array(10).fill(starting));
@@ -202,4 +210,20 @@ test("a timeout after handing a notice to hc ignores partial output and never re
 test("hc without a Forge deadline preserves the reported failure on signal exit", async () => {
   const ctx = fakeContext({ rules: [{ match: "hc send", code: 137, stderr: "connection lost" }] });
   await assert.rejects(typeNotice(ctx, LEAD, "Bonjour"), /delivery to agent-executor-2 failed: connection lost/);
+});
+
+// Reason 1 (a bug the security review found in #347 part C): one executor that
+// answers without end must not refuse the whole team's status. A probe with its
+// own bound reads that executor "unreadable" / "unknown", and nothing is thrown.
+test("an executor that answers its status probes without end reads unreadable and unknown, never a refusal", async () => {
+  const ctx = fakeContext();
+  ctx.exec = async (argv, opts) => {
+    ctx.calls.push(argv);
+    // Like the real exec: past maxOutputBytes, the result says tooLarge.
+    if (opts?.maxOutputBytes !== undefined) return { code: 125, stdout: "M x\n".repeat(8), stderr: "", tooLarge: true };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const p = parseConfig("/c.json", { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/t" } } }).project!;
+  assert.deepEqual(await cloneStates(ctx, "agent-executor-1", p), [{ repository: "web", state: "unreadable" }]);
+  assert.equal(await sessionState(ctx, "agent-executor-1", { timeoutMs: 5_000 }), "unknown");
 });

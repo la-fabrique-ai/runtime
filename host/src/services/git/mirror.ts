@@ -9,7 +9,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
-import { deviceNames, execAsAgentArgv } from "../incus/incus.ts";
+import { deviceNames, execAsAgentArgv, INSTANCE_LONG_MS } from "../incus/incus.ts";
 import { forgeHome } from "../config/paths.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
@@ -214,10 +214,11 @@ async function pinLfsMirror(ctx: Context, container: string): Promise<ExecResult
 export function cloneWorkspace(ctx: Context, container: string, lfs = false): Promise<ExecResult> {
   if (!lfs) {
     return execAsAgentArgv(ctx, container,
-      ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "clone", "--no-local", MIRROR_MOUNT, "/workspace"]);
+      ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "clone", "--no-local", MIRROR_MOUNT, "/workspace"], { timeoutMs: INSTANCE_LONG_MS });
   }
   const config = lfsMirrorConfig().flatMap(([k, v]) => ["-c", `${k}=${v}`]);
-  return execAsAgentArgv(ctx, container, ["git", "clone", ...config, "--no-local", MIRROR_MOUNT, "/workspace"]);
+  return execAsAgentArgv(ctx, container, ["git", "clone", ...config, "--no-local", MIRROR_MOUNT, "/workspace"],
+    { timeoutMs: INSTANCE_LONG_MS });
 }
 
 // A reused workspace may still point at GitHub (or anywhere): re-aim origin.

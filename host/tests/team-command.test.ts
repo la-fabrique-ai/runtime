@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { INSTANCE_CALL_MS } from "../src/services/incus/incus.ts";
 import { cmdTeam } from "../src/commands/team/index.ts";
 import { recordBranch, setBuiltOn } from "../src/services/git/branch-records.ts";
 import { recordBase } from "../src/services/git/repo-base.ts";
@@ -318,7 +319,8 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
   const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
   const exec = none.exec;
   none.exec = (argv, opts) => {
-    if (argv.includes("agent-control") && argv.includes("hc") && argv.includes("get") && opts?.timeoutMs !== undefined) {
+    // A lookup with a caller's own, shorter bound times out; converge's own (the default bound) does not.
+    if (argv.includes("agent-control") && argv.includes("hc") && argv.includes("get") && opts?.timeoutMs !== undefined && opts.timeoutMs < INSTANCE_CALL_MS) {
       return Promise.resolve({ code: 124, timedOut: true, stdout: "", stderr: "" });
     }
     return exec(argv, opts);

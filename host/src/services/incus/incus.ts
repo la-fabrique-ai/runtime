@@ -30,6 +30,48 @@ export function incus(...args: string[]): string[] {
   return ["incus", "--project", forgeProject(), ...args];
 }
 
+// Every call that runs or reads in an instance is bounded, in time and in the
+// size of its answer (#347, spec 5.7): in a VM, the agent owns the program that
+// answers the host, which may never answer or answer without end.
+export const INSTANCE_CALL_MS = 60_000;
+export const INSTANCE_OUTPUT_MAX = 4 * 1024 * 1024;
+// A clone, a package install: work that takes longer than a call, never unbounded.
+export const INSTANCE_LONG_MS = 30 * 60_000;
+// systemctl stop and restart: systemd gives a service 90 s to stop (DefaultTimeoutStopSec).
+export const SERVICE_STOP_MS = 120_000;
+
+// `timeoutMs`: a bound the caller chose (longer or shorter). With it, a timeout
+// or an answer past the size bound comes back in the result (`timedOut`,
+// `tooLarge`, a non-zero code), for the caller to decide, as before: a status
+// probe reads that one executor "unreadable", never a refusal of the whole team;
+// mustSucceed names it. Without it, the call gets INSTANCE_CALL_MS and either is
+// a refusal: a probe's code 124 or 125 must never read as "absent".
+export type InstanceCallOptions = { timeoutMs?: number; input?: string };
+
+// The words that name a call in a refusal: the command after `--`, a script
+// reduced to its first words, never its content (a node -e program, a shell line).
+function callName(args: string[]): string {
+  const sep = args.indexOf("--");
+  const words = sep >= 0 ? args.slice(sep + 1) : args.slice(0, 2);
+  return words.slice(0, 4).map((w) => (w.length > 40 || w.includes("\n") ? "…" : w)).join(" ");
+}
+
+// `args`: what follows `incus --project <p>`, `exec <name> …` or `file … <name>/…`.
+export async function instanceCall(ctx: Context, name: string, args: string[], opts: InstanceCallOptions = {}): Promise<ExecResult> {
+  const r = await ctx.exec(incus(...args), {
+    ...(opts.input === undefined ? {} : { input: opts.input }),
+    timeoutMs: opts.timeoutMs ?? INSTANCE_CALL_MS,
+    maxOutputBytes: INSTANCE_OUTPUT_MAX,
+  });
+  if (r.tooLarge && opts.timeoutMs === undefined) {
+    throw new ForgeError(`${name}: ${callName(args)} answered more than ${INSTANCE_OUTPUT_MAX / 1024 / 1024} MiB (larger than the bound): stopped`);
+  }
+  if (r.timedOut && opts.timeoutMs === undefined) {
+    throw new ForgeError(`${name}: ${callName(args)} timed out after ${INSTANCE_CALL_MS / 1000} s`);
+  }
+  return r;
+}
+
 // `incus list -f json` est analysé par JSON.parse : le CLI n'a pas besoin de
 // jq sur l'hôte. Une sonde : [] en cas d'échec.
 export async function listInstances(ctx: Context, opts: { timeoutMs?: number } = {}): Promise<Instance[]> {
@@ -160,8 +202,8 @@ export async function imageProperty(ctx: Context, alias: string, key: string): P
 // Le script est un seul élément d'argv : aucun shell hôte ne le réinterprète
 // avant `su`. La validation des noms interpolés dedans reste indispensable
 // (validate.ts).
-export function execAsAgent(ctx: Context, name: string, script: string): Promise<ExecResult> {
-  return ctx.exec(incus("exec", name, "--", "su", "-", "aiuser", "-c", script));
+export function execAsAgent(ctx: Context, name: string, script: string, opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+  return instanceCall(ctx, name, ["exec", name, "--", "su", "-", "aiuser", "-c", script], opts);
 }
 
 export function startInstance(ctx: Context, name: string, opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
@@ -280,7 +322,8 @@ export async function waitReady(
   const attempts = opts.attempts ?? 60;
   const delayMs = opts.delayMs ?? 1000;
   for (let i = 1; ; i++) {
-    const r = await ctx.exec(incus("exec", name, "--", "systemctl", "is-system-running", "--wait"));
+    // Each attempt is bounded; one that times out counts as "not yet" (no state).
+    const r = await instanceCall(ctx, name, ["exec", name, "--", "systemctl", "is-system-running", "--wait"], { timeoutMs: INSTANCE_CALL_MS });
     const state = r.stdout.trim();
     if (state === "running" || state === "degraded") return;
     if ((state !== "" && state !== "offline") || i >= attempts) {
@@ -321,9 +364,9 @@ fs.renameSync(tmp, file);
 export function writeAsAgent(
   ctx: Context, name: string, file: string, content: string, opts: { timeoutMs?: number } = {},
 ): Promise<ExecResult> {
-  const argv = incus("exec", name, "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser", "--",
-    "node", "-e", AGENT_WRITE_SCRIPT, file);
-  return ctx.exec(argv, opts.timeoutMs === undefined ? { input: content } : { input: content, timeoutMs: opts.timeoutMs });
+  const args = ["exec", name, "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser", "--",
+    "node", "-e", AGENT_WRITE_SCRIPT, file];
+  return instanceCall(ctx, name, args, { ...opts, input: content });
 }
 
 // Comme execAsAgent, mais sans shell : chaque valeur est un élément d'argv.
@@ -331,8 +374,7 @@ export function writeAsAgent(
 // accents), qui n'ont pas de jeu de caractères à valider. `timeoutMs` : un délai
 // au client incus, pour une commande que l'agent pourrait faire attendre.
 export function execAsAgentArgv(ctx: Context, name: string, argv: string[], opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
-  const argvFull = incus("exec", name, "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser", "--", ...argv);
-  return opts.timeoutMs === undefined ? ctx.exec(argvFull) : ctx.exec(argvFull, { timeoutMs: opts.timeoutMs });
+  return instanceCall(ctx, name, ["exec", name, "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser", "--", ...argv], opts);
 }
 
 export async function imageExists(ctx: Context, alias: string): Promise<boolean> {
@@ -349,11 +391,9 @@ export async function pushText(
   try {
     const src = join(dir, "content");
     writeFileSync(src, content);
-    const argv = incus(
+    return await instanceCall(ctx, instance, [
       "file", "push", src, `${instance}${dest}`,
-      "--uid", String(owner.uid), "--gid", String(owner.gid), "--mode", owner.mode, "--create-dirs");
-    const o = withTimeout(opts);
-    return await (o ? ctx.exec(argv, o) : ctx.exec(argv));
+      "--uid", String(owner.uid), "--gid", String(owner.gid), "--mode", owner.mode, "--create-dirs"], opts);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -361,7 +401,7 @@ export async function pushText(
 
 // Sonde : null si le fichier n'existe pas (ou n'est pas lisible).
 export async function pullText(ctx: Context, instance: string, path: string): Promise<string | null> {
-  const r = await ctx.exec(incus("file", "pull", `${instance}${path}`, "-"));
+  const r = await instanceCall(ctx, instance, ["file", "pull", `${instance}${path}`, "-"]);
   return r.code === 0 ? r.stdout : null;
 }
 
@@ -397,8 +437,10 @@ export function restartInstance(ctx: Context, name: string): Promise<ExecResult>
 }
 
 // Comme execAsAgentArgv mais en root, avec un environnement explicite.
-export function execArgv(ctx: Context, name: string, argv: string[], env: Record<string, string> = {}): Promise<ExecResult> {
-  return ctx.exec(incus("exec", name, ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "--", ...argv));
+export function execArgv(
+  ctx: Context, name: string, argv: string[], env: Record<string, string> = {}, opts: { timeoutMs?: number } = {},
+): Promise<ExecResult> {
+  return instanceCall(ctx, name, ["exec", name, ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "--", ...argv], opts);
 }
 
 // Récupération du travail de l'agent : `git-upload-pack` tourne dans le

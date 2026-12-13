@@ -7,7 +7,7 @@ import { loadConfig } from "../config/config.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import {
   configGet, configSetMany, execArgv, execAsAgent, forgeProject, incus, listInstances, listObjects, pullText, pushText,
-  startInstance, type Instance,
+  INSTANCE_CALL_MS, startInstance, type Instance,
 } from "../incus/incus.ts";
 import { proxyPlan, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
@@ -96,7 +96,8 @@ export async function requireStrictRuntime(ctx: Context): Promise<ProxyPlan> {
 }
 
 async function restartDocker(ctx: Context, container: string): Promise<void> {
-  const r = await execAsAgent(ctx, container, DOCKER_RESTART);
+  // Its own bound: a restart that takes too long stays a warning, as a failure does.
+  const r = await execAsAgent(ctx, container, DOCKER_RESTART, { timeoutMs: INSTANCE_CALL_MS });
   if (r.code !== 0) {
     // The ACL already enforces; only Docker's own proxy settings are late.
     ctx.err(`WARNING: could not restart Docker in ${container}: ${r.stderr.trim() || `exit code ${r.code}`}`);

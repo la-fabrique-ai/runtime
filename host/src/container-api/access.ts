@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { mustSucceed } from "../../../shared/src/system/context.ts";
 import { pushFile } from "../services/project/provision-parts.ts";
-import { deviceNames, incus } from "../services/incus/incus.ts";
+import { deviceNames, incus, instanceCall } from "../services/incus/incus.ts";
 import { repoRoot } from "../services/config/paths.ts";
 import { hostSocketPath } from "./server.ts";
 
@@ -26,7 +26,7 @@ export const ORCH_SOCKET: SocketOwner = { uid: 1002, gid: 1002 };
 
 export async function ensureApiAccess(ctx: Context, name: string, owner: SocketOwner): Promise<void> {
   const devices = await deviceNames(ctx, name);
-  await mustSucceed(`create /var/lib/forge in ${name}`, ctx.exec(incus("exec", name, "--", "mkdir", "-p", "/var/lib/forge")));
+  await mustSucceed(`create /var/lib/forge in ${name}`, instanceCall(ctx, name, ["exec", name, "--", "mkdir", "-p", "/var/lib/forge"]));
   if (!devices.includes(API_DEVICE)) {
     // `bind=instance` : la socket d'écoute est dans le container, la connexion
     // part vers la socket de l'hôte. uid, gid et mode : seul `owner` s'y connecte.
