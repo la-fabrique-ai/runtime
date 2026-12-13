@@ -12,7 +12,7 @@
 // start a VM.
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
 import { readSecret } from "../../host/src/container-api/secrets.ts";
@@ -74,16 +74,38 @@ test("a VM executor: created by converge, its forge-team reaches the API over TC
   assert.equal(config.secret, readSecret(EX1));
   // Les paquets du projet sont là.
   must("jq in the VM", await asAiuser(["jq", "--version"]));
-  // Root, dans la VM, n'écrit pas dans un miroir partagé en lecture seule, même
-  // après l'avoir remonté en écriture : le refus tient côté hôte (virtiofsd),
-  // et le fichier n'y apparaît pas.
+  // Un miroir partagé en lecture seule (règle 1) : root, dans la VM, le remonte
+  // en écriture et le monte de nouveau (virtiofs et 9p, chaque partage que la VM
+  // voit) ; ni root ni aiuser (l'utilisateur forge de l'hôte, par le raw.idmap)
+  // n'y crée un fichier ni ne change sa config. Côté hôte, rien ne bouge.
+  const asRoot = (script: string) => incus(PROJECT, ["exec", EX1, "--", "sh", "-c", script]);
+  const snapshot = (dir: string) => ({
+    names: (readdirSync(dir, { recursive: true }) as string[]).sort().join("\n"),
+    config: readFileSync(join(dir, "config"), "utf8"),
+  });
   for (const [mount, onHost] of [[`/forge/origins/${REPO}.git`, h!.origin], [`/forge/teams/${REPO}.git`, h!.teamMirror]] as const) {
-    const plain = incus(PROJECT, ["exec", EX1, "--", "sh", "-c", `touch ${mount}/forge-probe-ro`]);
-    assert.notEqual(plain.status, 0, raw(`root writes into ${mount}`, plain));
-    const remount = incus(PROJECT, ["exec", EX1, "--", "sh", "-c", `mount -o remount,rw ${mount}; touch ${mount}/forge-probe-rw`]);
-    t.diagnostic(`${mount}, remounted read-write: ${remount.stderr.trim()}`);
-    assert.notEqual(remount.status, 0, raw(`root writes into ${mount} after a remount`, remount));
-    assert.equal(existsSync(join(onHost, "forge-probe-ro")) || existsSync(join(onHost, "forge-probe-rw")), false, `a file reached ${onHost}`);
+    const before = snapshot(onHost);
+    const write = (dir: string) => `touch ${dir}/forge-probe || echo '[x]' >> ${dir}/config`;
+    assert.notEqual(asRoot(`touch ${mount}/forge-probe`).status, 0, `root writes into ${mount}`);
+    must(`remount ${mount} read-write`, asRoot(`mount -o remount,rw ${mount}`));
+    const opts = must("read the mount", asRoot(`awk -v m=${mount} '$2 == m { print $4 }' /proc/mounts`)).stdout.trim();
+    assert.match(opts, /^rw/, `the remount did not take: ${opts}`);
+    for (const [who, r] of [["root", asRoot(write(mount))], ["aiuser", await asAiuser(["sh", "-c", write(mount)])]] as const) {
+      t.diagnostic(`${mount} remounted rw, as ${who}: ${r.stderr.trim()}`);
+      assert.notEqual(r.status, 0, raw(`${who} writes into ${mount} after a remount`, r));
+    }
+    // Les partages de la VM montés de nouveau, sans ro : son tag virtiofs, et
+    // chaque tag 9p. Une écriture réussie s'écrit WROTE.
+    const remounted = asRoot(`tag=$(awk -v m=${mount} '$2 == m { print $1 }' /proc/mounts)
+      n=0; for spec in "virtiofs $tag" $(for f in /sys/bus/virtio/drivers/9pnet_virtio/*/mount_tag; do [ -e "$f" ] && echo "9p:$(tr -d '\\0' < "$f")"; done); do
+        n=$((n + 1)); d=/mnt/forge-probe-$n; mkdir -p $d
+        case $spec in 9p:*) mount -t 9p -o trans=virtio,version=9p2000.L "\${spec#9p:}" $d ;; *) mount -t virtiofs "$tag" $d ;; esac || { echo "no mount: $spec"; continue; }
+        echo "mounted: $spec"; if [ -e $d/HEAD ] && (${write("$d")}); then echo "WROTE $spec"; fi; umount $d
+      done`);
+    t.diagnostic(`${mount}, its shares mounted again: ${remounted.stdout.trim().replace(/\n/g, "; ")}`);
+    assert.doesNotMatch(remounted.stdout, /WROTE/, raw(`a share of ${mount} mounted again is writable`, remounted));
+    assert.deepEqual(snapshot(onHost), before, `${onHost} changed`);
+    must(`remount ${mount} read-only`, asRoot(`mount -o remount,ro ${mount}`));
   }
   // La table de status dit le genre.
   assert.match(must("team status", h!.forge(["team", "status"])).stdout, new RegExp(`^${EX1}\\s+executor \\(vm\\)\\s+Running`, "m"));
