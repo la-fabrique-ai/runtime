@@ -80,6 +80,13 @@ table inet forge_host {
 		# Containers on the forge bridge get DHCP and DNS from the host, nothing else.
 		iifname "{{ firewall_bridge }}" udp dport 67 accept
 		iifname "{{ firewall_bridge }}" meta l4proto { tcp, udp } th dport 53 accept
+{% if incus_vm_support | default(false, true) | bool %}
+		# The VM executors call the host's API on this port (a VM has no Unix
+		# socket from Incus). The rule cannot tell a VM from a container, both
+		# come from the bridge: the Incus ACL of the containers rejects the
+		# bridge's address, and the secret of each VM names its caller.
+		iifname "{{ firewall_bridge }}" tcp dport {{ firewall_vm_api_port }} ct state new accept
+{% endif %}
 
 		# SSH, on the {{ ssh_interface_label }} interface only.
 		iifname "{{ firewall_ssh_interface }}" tcp dport {{ forge_ssh_port }} ct state new jump ssh

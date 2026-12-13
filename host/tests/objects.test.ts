@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DEFAULT_CONFIG, type ForgeConfig, type Limits } from "../src/services/config/config.ts";
 import {
   ACL, BRIDGE, PROFILE, RAW_LXC, desiredAcl, desiredBridge, desiredProfile, desiredProject, desiredProxyAcl,
@@ -247,4 +249,11 @@ test("the VM profile: address filtering on its NIC, behind the VM ACL, and none 
     },
     root: { type: "disk", path: "/", pool: "fast", size: "80GiB" },
   });
+});
+
+// Raison 2 : le pare-feu de l'hôte ouvre, depuis le bridge, le port que l'ACL
+// des VM laisse passer et que l'API écoute : la même constante des deux côtés.
+test("the firewall role opens the VM API port that forge-host uses", () => {
+  const defaults = readFileSync(join(import.meta.dirname, "..", "ansible", "roles", "firewall", "defaults", "main.yml"), "utf8");
+  assert.equal(Number(/^firewall_vm_api_port: (\d+)$/m.exec(defaults)?.[1]), VM_API_PORT);
 });

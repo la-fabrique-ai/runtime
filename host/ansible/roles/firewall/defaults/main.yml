@@ -3,6 +3,11 @@
 # constant shared by both sub-projects. Rules match it by name only, never by
 # subnet, so they are valid before the bridge exists.
 firewall_bridge: forgebr0
+# The TCP port of the host's API for the VM executors, on the bridge's address:
+# a constant shared with forge-host (VM_API_PORT, host/src/services/incus/objects.ts;
+# host/tests/objects.test.ts checks they are equal). Opened only when the host
+# runs VMs (incus_vm_support, from the incus role's inventory variable).
+firewall_vm_api_port: 7070
 # public exposure: new SSH connections allowed per source address.
 firewall_ssh_rate: 10/minute
 firewall_ssh_burst: 5
