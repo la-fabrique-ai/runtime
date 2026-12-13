@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // forge-team : la façon dont un agent parle à forge. Une requête JSON sur une
 // ligne vers une socket, une réponse sur une ligne ; celui qui reçoit sait qui
-// appelle par la socket, pas par ce que ce script dit. Aucune dépendance. Un
+// appelle par la socket, pas par ce que ce script dit (dans une VM, par le
+// secret que l'hôte y a écrit, /var/lib/forge/api.json). Aucune dépendance. Un
 // texte (une question, un compte rendu, une spec) arrive par stdin ou par un
 // fichier, jamais par un argument.
 //
@@ -32,6 +33,22 @@ const CHANNEL_SOCKET = process.env.FORGE_CHANNEL_SOCKET || "/run/forge-orch/chan
 const MISSION_DIR = process.env.FORGE_MISSION_DIR || "/etc/forge/mission";
 const CONTROL = fs.existsSync(CHANNEL_SOCKET);
 const SOCKET = CONTROL ? CHANNEL_SOCKET : API_SOCKET;
+// Dans une VM d'exécuteur, pas de socket : l'hôte y écrit l'adresse de son
+// écoute TCP et le secret de cet exécuteur, que chaque requête porte.
+const API_CONFIG = process.env.FORGE_API_CONFIG || "/var/lib/forge/api.json";
+const VM = CONTROL ? null : readApiConfig();
+
+function readApiConfig() {
+  if (!fs.existsSync(API_CONFIG)) return null;
+  try {
+    const c = JSON.parse(fs.readFileSync(API_CONFIG, "utf8"));
+    if (typeof c.host === "string" && Number.isInteger(c.port) && typeof c.secret === "string") return c;
+  } catch {
+    // dit plus bas
+  }
+  process.stderr.write(`forge-team: cannot read ${API_CONFIG}: run forge team converge on the host\n`);
+  process.exit(2);
+}
 const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file>]
        forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
        forge-team status`;
@@ -296,17 +313,19 @@ function request() {
 // La réponse est une ligne, que l'on attend jusqu'à son saut de ligne.
 function call(req) {
   return new Promise((resolve) => {
-    const socket = net.connect(SOCKET);
+    const socket = VM ? net.connect(VM.port, VM.host) : net.connect(SOCKET);
+    const where = VM ? `${VM.host}:${VM.port}` : SOCKET;
+    const sent = VM ? { ...req, secret: VM.secret } : req;
     let out = "";
     socket.setEncoding("utf8");
-    socket.on("connect", () => socket.write(`${JSON.stringify(req)}\n`));
+    socket.on("connect", () => socket.write(`${JSON.stringify(sent)}\n`));
     socket.on("data", (chunk) => {
       out += chunk;
       if (out.includes("\n")) socket.destroy();
     });
     socket.on("error", (e) => {
       const what = CONTROL ? "the orchestrator's channel" : "the forge API";
-      process.stderr.write(`forge-team: cannot reach ${what} at ${SOCKET}: ${e.code || e.message}\n`);
+      process.stderr.write(`forge-team: cannot reach ${what} at ${where}: ${e.code || e.message}\n`);
       process.exit(2);
     });
     socket.on("close", () => resolve(out));
