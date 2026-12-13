@@ -25,6 +25,8 @@ import { readSecret } from "./secrets.ts";
 const SOCKET_PATH_MAX = 107;
 // Une connexion qui n'a pas fini sa ligne en 10 s est coupée.
 const LINE_TIMEOUT_MS = 10_000;
+// Les connexions ouvertes en même temps sur une écoute.
+const CONNECTIONS_MAX = 64;
 
 // Une écoute TCP qui n'a pas pu se lier (le bridge pas encore là au démarrage)
 // se retente à ce rythme.
@@ -112,25 +114,30 @@ function vmHandle(callers: VmCaller[]): (line: string) => Promise<ApiReply> {
 }
 
 // Une requête par connexion : la première ligne, la réponse, puis la fermeture.
+// La ligne a LINE_TIMEOUT_MS en tout pour arriver, et non entre deux morceaux :
+// un client qui envoie goutte à goutte serait sinon gardé sans fin. Le saut de
+// ligne se cherche dans le morceau reçu, et les morceaux ne se joignent qu'une
+// fois, à la fin.
 function onConnection(d: ServeDeps, caller: Listener, socket: Socket): void {
   const chunks: Buffer[] = [];
   let size = 0;
-  socket.setTimeout(d.lineTimeoutMs ?? LINE_TIMEOUT_MS, () => socket.destroy());
+  const deadline = setTimeout(() => socket.destroy(), d.lineTimeoutMs ?? LINE_TIMEOUT_MS);
+  socket.on("close", () => clearTimeout(deadline));
   socket.on("error", () => socket.destroy());
   const onData = (chunk: Buffer) => {
+    const at = chunk.indexOf(0x0a);
+    const eol = at < 0 ? -1 : size + at;
     chunks.push(chunk);
     size += chunk.length;
-    const all = Buffer.concat(chunks);
-    const eol = all.indexOf(0x0a);
     if (eol < 0 && size <= REQUEST_MAX) return;
     socket.off("data", onData);
     socket.pause();
     // La ligne est lue : le délai ne vaut plus. Armé, il couperait une demande
     // plus lente que lui (un `assign` sur un hôte chargé) qui aboutirait quand
     // même, sa réponse perdue : l'agent la croirait échouée et la referait.
-    socket.setTimeout(0);
+    clearTimeout(deadline);
     if (eol < 0 || eol > REQUEST_MAX) return reply(socket, { ok: false, error: "request too long" });
-    caller.handle(all.subarray(0, eol).toString("utf8")).then(
+    caller.handle(Buffer.concat(chunks, size).subarray(0, eol).toString("utf8")).then(
       (r) => reply(socket, r),
       (e) => {
         d.ctx.err(`forge api: ${caller.name}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
@@ -138,6 +145,19 @@ function onConnection(d: ServeDeps, caller: Listener, socket: Socket): void {
       });
   };
   socket.on("data", onData);
+}
+
+// Une écoute (la socket d'un container, le canal des VM) : au-delà de
+// CONNECTIONS_MAX connexions ouvertes en même temps, Node ferme la suivante dès
+// son arrivée. Le plafond est par écoute : un container, ou une VM, qui remplit
+// la sienne n'atteint pas celle des autres.
+function listener(d: ServeDeps, caller: Listener, track: (s: Socket) => void): Server {
+  const server = createServer((socket) => {
+    track(socket);
+    onConnection(d, caller, socket);
+  });
+  server.maxConnections = CONNECTIONS_MAX;
+  return server;
 }
 
 // Résout quand chaque socket est fermée (le signal), leurs fichiers retirés.
@@ -166,10 +186,7 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
       const path = hostSocketPath(m.name);
       // Une socket d'un arrêt brutal : listen refuserait l'adresse.
       rmSync(path, { force: true });
-      const server = createServer((socket) => {
-        track(socket);
-        onConnection(d, m, socket);
-      });
+      const server = listener(d, m, track);
       servers.push({ server, path });
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
@@ -193,10 +210,7 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
     let told = false;
     const listenVm = () => {
       retry = null;
-      const server = createServer((socket) => {
-        track(socket);
-        onConnection(d, vm, socket);
-      });
+      const server = listener(d, vm, track);
       const failed = (e: NodeJS.ErrnoException) => {
         server.close();
         if (signal.aborted) return;

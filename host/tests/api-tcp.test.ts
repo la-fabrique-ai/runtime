@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { closedWithin, crowd, drip } from "../../tests/lib/api-crowd.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { parseConfig, type ForgeConfig } from "../src/services/config/config.ts";
@@ -113,6 +114,32 @@ test("a line over REQUEST_MAX is refused at the cap, and the connection closes",
   await untilListening();
   assert.equal(await talk(Buffer.alloc(REQUEST_MAX + 1, 0x61)), '{"ok":false,"error":"request too long"}\n');
   assert.deepEqual(journal(), []);
+});
+
+// Raison 1, la voie TCP : avant tout secret, un client goutte à goutte est coupé
+// au délai total, et la connexion de trop est fermée.
+test("a TCP client sending its line drop by drop is cut at the line timeout", async () => {
+  ensureSecret("agent-executor-1");
+  await start(project("vm"), { lineTimeoutMs: 300 });
+  await untilListening();
+  const lasted = await drip(() => connect(port, "127.0.0.1"), 50, 3000);
+  assert.ok(lasted < 1500, `cut after ${lasted} ms`);
+});
+
+test("the TCP connection over the cap is closed, and the open ones are still served", async () => {
+  const secret = ensureSecret("agent-executor-1");
+  await start(project("vm"));
+  await untilListening();
+  const open = () => connect(port, "127.0.0.1");
+  const held = await crowd(open, 64);
+  try {
+    assert.equal(await closedWithin(open(), 2000), "");
+    const first = closedWithin(held[0]!, 2000);
+    held[0]!.write(line({ op: "status", secret }));
+    assert.deepEqual(JSON.parse((await first) ?? "null"), { ok: true, mission: null });
+  } finally {
+    for (const s of held) s.destroy();
+  }
 });
 
 test("another executor's secret acts as that executor, and only as it", async () => {
