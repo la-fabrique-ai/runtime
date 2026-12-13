@@ -24,7 +24,8 @@ import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
-import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
+import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, pushText, waitAgent } from "../services/incus/incus.ts";
+import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
@@ -36,7 +37,7 @@ import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/projec
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
 import { tellPilot } from "../services/sessions/pilot.ts";
-import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
@@ -49,7 +50,8 @@ import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
 
-export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date };
+// `vmStartMs` : l'attente de l'agent d'une VM dans `assign` (VM_START_MS), que les tests raccourcissent.
+export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date; vmStartMs?: number };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
 // `assign`, `release` et `done` du service passent un à la fois, tous
@@ -568,7 +570,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         throw new ForgeError(`repository ${req.mission.repository} is not declared in the project`);
       }
       const { to, mission } = req;
-      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), p, to, mission), { target: to }));
+      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), p, to, mission, d.vmStartMs), { target: to }));
       return { reply: () => ({ ok: true }) };
     }
     case "release": {
@@ -703,7 +705,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // session repart) ; la sous-tâche n'est tenue par aucun autre exécuteur. Puis,
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
-async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec): Promise<void> {
+export async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS): Promise<void> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
@@ -715,6 +717,12 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   if (mine !== null && mine.kind !== m.kind) throw new ForgeError(`${to} holds a ${mine.kind} mission on ${mine.subtask}: release it first`);
   if (mine !== null && (mine.repository !== m.repository || mine.base !== m.base)) {
     throw new ForgeError(`${m.subtask} is held with another repository or base`);
+  }
+  // Une VM qui attend un redémarrage (spec 5.5) ne reçoit pas de nouvelle
+  // mission ; la reprise de celle qu'elle tient passe (la marque attend sa libération).
+  const waits = target.config[RESTART_KEY];
+  if (mine === null && waits !== undefined) {
+    throw new ForgeError(`${to} waits for a restart (${printableText(waits)}): forge team converge restarts it`);
   }
   for (const other of executors(p)) {
     if (other.name === to) continue;
@@ -735,6 +743,10 @@ async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec
   if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
   if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
+  // Une VM démarrée à l'instant n'a pas encore d'agent : l'attente tient dans
+  // le délai de l'orchestrateur ; au-delà, un refus, rien d'écrit, et le tick
+  // suivant réessaie pendant que la VM finit de démarrer.
+  if (target.type === "virtual-machine") await waitAgent(ctx, to, { timeoutMs: vmStartMs, delayMs: Math.min(2000, vmStartMs / 4) });
   if (m.kind === "qa") {
     // Une QA ne commite rien : aucune fiche de branche.
     await prepareQa(ctx, to, m);
@@ -788,6 +800,9 @@ const SWITCH_MS = 60_000;
 const GIT_MS = 20_000;
 const MIRROR_MS = 120_000;
 const INCUS_MS = 30_000;
+// L'agent d'une VM dans `assign` : l'orchestrateur attend 120 s la réponse
+// (host-client.ts), le reste de l'assign doit y tenir.
+const VM_START_MS = 60_000;
 const STATUS_MS = 8_000;
 // La liste des instances de `status` : un hôte chargé la sert lentement, et le
 // reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.

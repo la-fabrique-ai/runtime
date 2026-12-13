@@ -22,6 +22,7 @@ import { socketHost } from "../containers/control/src/orchestrator/host-client.t
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
+import { RESTART_KEY } from "../host/src/services/incus/containers.ts";
 import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 
 // readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
@@ -281,6 +282,34 @@ test("the .claude.json an executor gets trusts every folder assign starts a sess
   for (const cwd of cwds) {
     assert.deepEqual([projects[cwd]?.hasTrustDialogAccepted, projects[cwd]?.hasCompletedProjectOnboarding], [true, true], cwd);
   }
+});
+
+// Raison 3 (spec 5.5) : une VM marquée pour un redémarrage ne reçoit pas de
+// nouvelle mission ; rien n'est écrit.
+test("assign refuses a VM executor that waits for a restart, and writes nothing", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "memory" } });
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /waits for a restart \(memory\)/);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.ok(!joined().some((c) => c.includes("hc run")), joined().join("\n"));
+});
+
+// Raison 3 : une VM arrêtée est démarrée ; un agent qui ne répond pas à temps
+// donne un refus « starting », sans mission ; une fois qu'il répond, l'assign
+// suivant passe.
+test("a stopped VM whose agent does not answer in time is refused as starting with no mission; the next assign succeeds", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true });
+  const rules = [absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")];
+  setup(rules);
+  d = { ...d, vmStartMs: 300 };
+  hangs = [`exec ${E1} -- true`];
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /starting/);
+  assert.ok(joined().some((c) => c.endsWith(`start ${E1}`)), joined().join("\n"));
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.ok(!joined().some((c) => c.includes("hc run")), joined().join("\n"));
+  hangs = [];
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
 });
 
 test("assign of a branch that is in the team mirror: git switch -C from team/<branch>", async () => {
