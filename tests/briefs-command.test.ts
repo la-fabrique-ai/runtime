@@ -176,3 +176,18 @@ test("push without a folder uses the configured one and its set, and says so; wi
   saveHost(host);
   await assert.rejects(cmdBriefs(hybridContext({ rules: [] }), ["pull"], { host: "forge-local" }), /forge project/);
 });
+
+test("a pull creates the missing folder, parents included, and fills it; a file in its place is refused, nothing written", async () => {
+  const pilot = folder("pilot", { "a.md": "a" });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["a.md"]) }] });
+  const dir = join(tmp, "deep", "er", "specs");
+  assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0);
+  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "a");
+  // A file where the folder should be, and push still refuses a missing folder.
+  const file = join(tmp, "afile");
+  writeFileSync(file, "x");
+  await assert.rejects(cmdBriefs(hybridContext(), ["pull", file], { host: "forge-local", name: "specs" }), /is not a folder/);
+  assert.equal(readFileSync(file, "utf8"), "x");
+  await assert.rejects(cmdBriefs(hybridContext(), ["push", join(tmp, "missing")], { host: "forge-local", name: "specs" }), /is not a folder/);
+  assert.ok(!existsSync(join(tmp, "missing")));
+});
