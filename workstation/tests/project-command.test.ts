@@ -99,12 +99,12 @@ test("a host that can start VMs is asked the kind: VMs write the kind, the disk 
   const { rules, host } = fakeHost(null, { vm: true });
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE(), ...GH_READY],
-    // as the first run above, then VMs, a disk of 50GiB, two packages (one refused first), then the briefs and write.
-    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "docker.io Bad_Name", "docker.io git", 1, null, null, 1],
+    // as the first run above, then VMs, a disk of 50GiB, 9 CPUs (more than the host's 4: refused), the proposal, two packages (one refused first), then the briefs and write.
+    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "9", null, "docker.io Bad_Name", "docker.io git", 1, null, null, 1],
   });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as { executors: unknown }).executors,
-    { count: 1, memory: "4GiB", kind: "vm", disk: "50GiB", packages: ["docker.io", "git"] });
+    { count: 1, memory: "4GiB", kind: "vm", cpu: 3, disk: "50GiB", packages: ["docker.io", "git"] });
 });
 
 test("a host that says vm: false is not asked the kind, and nothing of it is written", async () => {
@@ -185,15 +185,16 @@ test("an existing VM project: a change of size keeps the kind, the disk and the 
   // change the size, the executors, the first line, keep it, write, then nothing (the kind's item shifts it to 9).
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [2, 1, 1, 1, 1, 9] });
   assert.equal(await run(ctx), 0);
+  // the count changed (2 to 1): the CPUs are not asked again.
   assert.deepEqual((host.written[0] as typeof VM_PROJECT).executors, { ...VM_PROJECT.executors, count: 1 });
 });
 
 test("an existing project changed to VMs writes the kind, the disk and the packages", async () => {
   const { rules, host } = fakeHost(EXISTING, { vm: true });
-  // the kind, VMs, the profile's disk, no package, write, then nothing.
-  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, null, null, 1, 9] });
+  // the kind, VMs, the profile's disk, the proposed CPUs, no package, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, null, null, null, 1, 9] });
   assert.equal(await run(ctx), 0);
-  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", disk: null, packages: [] });
+  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", cpu: 3, disk: null, packages: [] });
 });
 
 // #333: the control container's size is set in « change the size » too; one under 2 GiB is asked again.
@@ -365,3 +366,12 @@ test("two repositories refreshed from this machine are checked by one forwarded 
   assert.ok(checks[0].includes("-A") && checks[0].join(" ").includes("'repo-check' 'web' 'app'"), checks[0].join(" "));
 });
 
+
+test("an existing VM project changed to containers keeps its CPUs, drops the disk and the packages", async () => {
+  const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
+  const { rules, host } = fakeHost(vm, { vm: true });
+  // the kind, containers, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 1, 1, 9] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof vm).executors, { ...EXISTING.executors, kind: "container", cpu: 2, disk: null, packages: [] });
+});

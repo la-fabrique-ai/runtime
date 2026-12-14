@@ -95,6 +95,10 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   the list is not uninstalled). What the agent installs itself lasts as long
   as its VM.
 - `disk`: the size of each VM's root disk; the profile's otherwise.
+- `cpu`: the CPUs of each VM. Without it, forge uses the host's `limits.cpu`
+  if the profile has one, else the host's CPUs minus one, at least 1 (7 on 8 CPUs),
+  whatever the number of VMs: they share the CPUs. See `project.executors.cpu` in
+  [Project](project.md).
 - `strict: true` is refused with `kind: vm`.
 - Changing the kind does not convert the executors already made:
   `forge team up` refuses them, named. Remove each with
@@ -103,6 +107,9 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
 
 ### What a VM costs
 
+- **Its CPUs**: each VM has a fixed number of CPUs, set at its creation
+  (`forge project` asks it). They are shared, not reserved: the VMs may
+  together have more than the host, and then compete for them.
 - **The first VM from a new image** waits while Incus unpacks the image into
   a volume, once per image: about 3 minutes, measured on a host that is
   itself a VM. The next VMs start from it at once.
