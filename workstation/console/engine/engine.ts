@@ -236,12 +236,15 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "missions.list": async () => {
         const list = await tickets(forge);
         const data = list.tickets.flatMap((line) => {
-          const { key, title, missionStage } = issueOf(line, kept(line.id).opened);
-          return missionStage ? [{ issueKey: key, title, stage: missionStage, host }] : [];
+          const { key, title, missionStage, waits, waitingSince, working, subtasks, problems, phase } = issueOf(line, kept(line.id).opened);
+          return missionStage ? [{ issueKey: key, title, stage: missionStage, host, phase,
+            ...(waits ? { waits } : {}), ...(waitingSince ? { waitingSince } : {}), ...(working ? { working } : {}), ...(subtasks ? { subtasks } : {}), ...(problems?.length ? { problems } : {}) }] : [];
         });
         return { data, problems: list.problems };
       },
       "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
+      "team.list": async () => ({ data: (await members(forge)).map(({ name, kind, present, session, mission }) => ({ name, kind, present, session,
+        mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null })) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.
         if (details.length) throw new CommandError("Le runtime ne sait pas encore ajouter une précision à un ticket : donnez-la à Pilot dans son terminal.");

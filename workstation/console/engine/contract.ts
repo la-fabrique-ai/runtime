@@ -42,6 +42,28 @@ export interface IssueSummary extends OnHost {
   sprint?: { name: string; state: string };
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
   rank?: string;
+  /** Who works on it now, as forge says (`working`): executor null when forge does not know which one. */
+  working?: Working[];
+  /** Its sub-tasks, counted by state (`subtasks`). */
+  subtasks?: SubtaskCounts;
+  /** Its preparation on a screen: whether the Pilot works on it or waits, on what, and since when (`pilot`). */
+  pilot?: { state: "working" | "waiting"; on: string | null; since: string };
+  /** Its status as forge says it (`todo`, `spec`, `dev`, `qa`, `human-review`, `pr-review`…). */
+  phase?: string;
+}
+
+export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }
+export interface SubtaskCounts { ready: number; inDev: number; done: number; cancelled: number }
+
+/** One member of a host's team (`status`): the control container (its Pilot) or an executor, with what it holds. */
+export interface TeamMember {
+  name: string;
+  kind: string;
+  present: boolean;
+  /** forge's session state: none, idle, working, done, blocked, exited, lost, unknown. */
+  session: string;
+  /** An executor's mission: its kind (dev, rebase, qa), its ticket and sub-task. Always null for the control. */
+  mission: { kind: string; ticket: string; subtask: string } | null;
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -53,6 +75,13 @@ export interface Mission extends OnHost {
   issueKey: string;
   title: string;
   stage: Stage;
+  /** What it waits for from the human and since when, who works on it, its sub-tasks and problems: as its issue says. */
+  waits?: string;
+  waitingSince?: string;
+  working?: Working[];
+  subtasks?: SubtaskCounts;
+  problems?: TicketProblem[];
+  phase?: string;
 }
 
 export interface Question {
@@ -298,6 +327,8 @@ export interface Payloads {
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
   "missions.list": OnHost;
   "missions.show": OfMission;
+  /** The host's team: its control (Pilot) and its executors, each with its session and mission (forge status). */
+  "team.list": OnHost;
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
@@ -354,6 +385,7 @@ export interface Results {
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;
+  "team.list": TeamMember[];
   "questions.validate": MissionDetail;
   "questions.reply": MissionDetail;
   "spec.write": MissionDetail;

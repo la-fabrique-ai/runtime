@@ -6,7 +6,7 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "agents";
 type Spawner = Pick<Context, "spawn">;
@@ -263,6 +263,9 @@ export interface HostLists {
   up?: boolean;
   /** Its last reading said the host runs another forge. */
   outdated?: boolean;
+  /** Its team (forge status): null until read; the reason it could not be read. */
+  team?: TeamMember[] | null;
+  teamError?: string;
 }
 
 /**
@@ -591,6 +594,57 @@ export function sinceLine(at: string, now: number): string {
   if (minutes < 1) return "à l’instant";
   if (minutes < 60) return `il y a ${minutes} min`;
   return minutes < 24 * 60 ? `il y a ${Math.floor(minutes / 60)} h` : `il y a ${Math.floor(minutes / (24 * 60))} j`;
+}
+
+/** Since when, short, as a line of the side menu says it: minutes, hours, then days. */
+export function shortSince(at: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(at)) / 60_000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return "à l’instant";
+  if (minutes < 60) return `${minutes} min`;
+  return minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / (24 * 60))} j`;
+}
+
+/**
+ * Who has a ticket in hand, said first on its line: the human (red), an agent at work (yellow), a problem forge reports
+ * while the work goes on (orange), or nobody yet (grey). Always words with the colour; read from what forge says
+ * (awaits, problems, working, the Pilot's preparation, the status), never guessed.
+ */
+export type Situation = { tone: "human" | "working" | "problem" | "queued"; text: string; since?: string };
+
+const ASKED: Record<string, string> = {
+  held: "test retenu", answer: "répondre", question: "questions du Pilote", "spec-request": "demander la spec",
+  "spec-approval": "valider la spec", "split-approval": "valider le découpage", review: "relire", merge: "fusionner la PR",
+};
+const PHASE: Record<string, string> = {
+  todo: "À préparer", spec: "En préparation", dev: "Développement en file", qa: "Test en file",
+  "human-review": "À relire", "pr-review": "PR à fusionner", done: "Terminé", cancelled: "Annulé",
+};
+
+/** An agent's short name: Pilote, exec-1… */
+export function agentName(container: string): string {
+  if (container === "agent-control") return "Pilote";
+  const executor = /^agent-executor-(\d+)$/.exec(container);
+  return executor ? `exec-${executor[1]}` : container;
+}
+
+export function situationOf(t: { waits?: string; waitingSince?: string; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string } }): Situation {
+  if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
+  if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
+  const work = t.working?.[0];
+  if (work) {
+    const verb = work.kind === "qa" ? "teste" : work.kind === "rebase" ? "rebase" : "développe";
+    const more = (t.working?.length ?? 0) > 1 ? ` +${t.working!.length - 1}` : "";
+    return { tone: "working", text: `${work.executor ? agentName(work.executor) : "Un exécuteur"} ${verb} ${work.subtask}${more}` };
+  }
+  if (t.pilot) return { tone: "working", text: t.pilot.state === "working" ? "Le Pilote prépare" : "Le Pilote attend", since: t.pilot.since };
+  return { tone: "queued", text: (t.phase && PHASE[t.phase]) || "En attente" };
+}
+
+/** A ticket already started: in development, in test, or waiting for its review or its merge. */
+export function started(t: { phase?: string; missionStage?: Stage; stage?: Stage }): boolean {
+  const stage = t.missionStage ?? t.stage;
+  return t.phase ? ["dev", "qa", "human-review", "pr-review"].includes(t.phase) : stage !== undefined && stage !== "prepare";
 }
 
 /** The line under the Inbox's name. */
@@ -2893,6 +2947,8 @@ export default class Console extends View {
       if (this.ticks % 10 === 0 || this.projectsError) this.loadProjects(cx);
       this.relist(cx);
       for (const host of this.hosts()) if (this.ticks % 5 === 0 || this.hostLists.get(host ?? "")?.up === false) this.readIssues(host, cx);
+      // The teams, while Suivi shows them: each executor's mission moves at every turn of the orchestrator.
+      if (this.page === "development") for (const host of this.hosts()) this.readTeam(host, cx);
     });
     this.refresh(cx);
   }
@@ -3259,6 +3315,22 @@ export default class Console extends View {
     });
   }
 
+  /** Reads a host's team (its Pilot and its executors) for the Suivi page. */
+  readTeam(host: string | undefined, cx: Spawner) {
+    const name = `team:${host ?? ""}`;
+    if (this.inflight.has(name)) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const reply = await call("team.list", host ? { host } : {});
+      this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
+      const lists = this.listsOf(host);
+      lists.teamError = "error" in reply ? reply.error.message : "";
+      if ("data" in reply) lists.team = reply.data;
+      cx.notify();
+    });
+  }
+
   /** A host is up when its last reading answered; until then, as `projects.list` said. */
   hostUp(project: Project): boolean {
     return this.hostLists.get(project.host)?.up ?? project.reachable;
@@ -3325,6 +3397,7 @@ export default class Console extends View {
     this.page = page;
     // The menu's entry: the project on screen, no ticket in focus.
     if (page === "agents") { this.agentsHost = undefined; this.agentsOpen = null; }
+    if (page === "development") for (const host of this.hosts()) this.readTeam(host, cx);
     this.refresh(cx);
     cx.notify();
   }
@@ -4059,9 +4132,9 @@ export default class Console extends View {
     // The rail's server narrows the projects; each keeps its place in the whole list (its colour, its id).
     const projects = all.map((project, index) => ({ project, index })).filter(({ project }) => onServer(server, project.host));
     const state = projectsState(this.projects, this.projectsError);
-    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, fold: true }, cx);
-    const opened = this.openedNow();
-    const own = () => this.scope === "project" && all.length > 1;
+    // A project's line shows its own page: what is under way, then what is to do.
+    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, page: "issues" }, cx);
+    const own = () => this.scope === "project";
     const shown = this.hostOnScreen() ?? "";
     const waiting = this.waitingItems();
     return v_flex().w(248).flex_none().h_full().bg("#161920").border_r_1().border_color("#262A33").text_size(14).text_color("#EAEDF1")
@@ -4072,8 +4145,8 @@ export default class Console extends View {
       .child(h_flex().id("tools").flex_none().w_full().gap(4).mb(10).pb(10).border_b_1().border_color("#262A33")
         .child(this.pilotEntry(pilotShown))
         .child(item("inbox", "inbox", "Inbox", waiting.length))
-        .child(item("issues", "issues", "Issues"))
-        .child(item("development", "devs", "Development"))
+        // Suivi: the work under way on every forge, team by team (it takes the place of Issues and Development).
+        .child(item("development", "issues", "Suivi : le travail en cours, par forge"))
         .child(item("agents", "models", "Modèles : l’outil, le modèle et l’effort de chaque rôle")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
@@ -4082,18 +4155,16 @@ export default class Console extends View {
       .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#9AA2AD").child("Chargement…")))
       .child(v_flex().id("projects").flex_1().min_h_0().w_full().gap(4).overflow_y_scrollbar().children((state === "list" || state === "single" ? projects : []).flatMap(({ project, index }) => {
         const mine = (this.missions ?? []).filter((mission) => (mission.host ?? "") === project.host || (!this.projects?.length));
-        // The project whose own page (or a ticket opened from it) is shown; never lit with a general entry.
-        const on = shown === project.host && all.length > 1 && own() && this.page !== "inbox";
+        // The project whose own page is shown; a ticket open under it is selected itself, and the project is not.
+        const on = shown === project.host && own() && this.page === "issues" && !pilotShown && !browserShown;
         const up = this.hostUp(project);
         const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
         const issues = this.issueCount(project.host);
-        const missionsError = Boolean(this.hostLists.get(project.host)?.missionsError);
-        const unfolded = all.length === 1 || opened.includes(project.host);
         return [
           h_flex().id(`project-${index}`).flex_none().w_full().items_center().gap(10).px(10).py(8).rounded(10).border_1().border_color(on ? "#6B6CF5" : CLEAR)
             .when(on, (el) => el.bg("#2A2B5E"))
-            .when(all.length > 1, (el) => el.cursor_pointer().on_click((_event, cx) => choose(project.host, cx)))
-            .when(all.length > 1 && !on, (el) => el.hover((style) => style.bg("#1C2029")))
+            .cursor_pointer().on_click((_event, cx) => choose(project.host, cx))
+            .when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
             .child(this.projectTile(project.name, index, 34, up))
             .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
               .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
@@ -4101,32 +4172,27 @@ export default class Console extends View {
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
-          // An unfolded project's own menu, as V4's: its issues and its developments, each with its count; the
-          // developments in progress follow, under it. Folded, a project shows its line only.
-          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError || !this.hostLists.get(project.host)?.missions ? undefined : mine.length]] as const)
-            .map(([page, picto, label, count]) => {
-              const lit = on && own() && !pilotShown && !browserShown && this.page === page;
-              return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
-                .when(lit, (el) => el.font_semibold().bg("#20242D")).when(!lit, (el) => el.hover((style) => style.bg("#20242D")))
-                .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "project", host: project.host, page }, cx))
-                .child(icon(picto, lit ? "#F4F6F8" : "#9AA2AD", 14)).child(div().flex_1().min_w_0().whitespace_nowrap().child(label))
-                .when(count !== undefined, (el) => el.child(div().flex_none().text_size(12).text_color("#9AA2AD").child(String(count))));
-            }))] : []),
-          // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
-          // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
-          ...(unfolded ? mine : []).map((mission) => {
+          // Its tickets under way (handed to the Pilot or launched), two lines each: its key and title, then who has it in
+          // hand and since when (the human's first). The one open is selected, its project is not; a click opens its page.
+          ...[...mine].sort((a, b) => Number(situationOf(b).tone === "human") - Number(situationOf(a).tone === "human")).map((mission) => {
             const open = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
-            // Selected (as Development or Pilote are) while its page is the one shown; only bold under Pilot or a browser.
+            // Selected while its page is the one shown; only bold under Pilot or a browser.
             const current = open && !pilotShown && !browserShown;
-            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().justify_between().items_center().gap(6).pl(48).pr(10).py(4).rounded(8).text_size(12.5).border_1()
+            const situation = situationOf(mission);
+            const since = situation.since ? shortSince(situation.since, Date.now()) : "";
+            return v_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().ml(12).px(10).py(7).gap(4).rounded(8).border_1()
               .border_color(current ? "#6B6CF5" : CLEAR).bg(current ? "#2A2B5E" : CLEAR)
-              .text_color(open ? "#ffffff" : "#C0C6CF").when(open, (el) => el.font_semibold())
-              .cursor_pointer().hover((style) => style.bg("#20242D").text_color("#ffffff"))
+              .cursor_pointer().hover((style) => style.bg(current ? "#2A2B5E" : "#20242D"))
               .on_click((_event, cx) => {
                 if (!open) this.navigate({ kind: "open", key: mission.issueKey, host: mission.host }, cx);
                 else if (!current) this.showConsoleTab(); // its page is under Pilot or a browser: back to it, drafts kept
               })
-              .child(mission.issueKey).child(div().flex_none().text_size(11.5).text_color(open ? "#C0C6CF" : "#9AA2AD").child(stageName(mission.stage)));
+              .child(h_flex().min_w_0().gap(8).items_center()
+                .child(div().flex_none().font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#F4F6F8").child(mission.issueKey))
+                .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(open ? "#ffffff" : "#C0C6CF").when(open, (el) => el.font_semibold()).child(mission.title)))
+              .child(h_flex().min_w_0().gap(6).items_center()
+                .child(this.situationPill(situation))
+                .when(since !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#9AA2AD").child(since))));
           }),
         ];
       }))));
@@ -4607,26 +4673,8 @@ export default class Console extends View {
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => { const mark = this.navMark(); cx.spawn(async (cx) => this.browserRun(cx, { kind: "new", mark })); }).child("+"))
       .when(this.browserError !== "", (el) => el.child(div().text_size(11.5).text_color("#F1C25B").truncate().child(this.browserError)));
-    // No "+": it had no function, and a dead control is left out.
-    // The console's own page, as a tab after PILOT (always first): the ticket open (or the list shown), selected while the page area
-    // shows it; clicked, it brings the page back from Pilot or a browser.
-    const page = this.part ? state?.page ?? "issues" : this.page;
-    const requested = this.part ? state?.requested ?? "" : this.requested;
-    const consoleOn = shownTab === "console";
-    const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
-      .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
-      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "agents" ? 10 : 18)
-        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested)))
-        // The settings close back to the tickets, as a browser's tab closes.
-        .when(page === "agents", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
-          .text_size(13).text_color("#9AA2AD").cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
-          .tooltip("Fermer les paramètres")
-          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-          .on_click((_event, cx) => this.navigate({ kind: "show", page: "issues" }, cx)).child("×"))))
-      .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#6B6CF5" : CLEAR))
-      .cursor_pointer().hover((style) => style.bg(consoleOn ? "#0F1115" : "#20242D").text_color("#ffffff"))
-      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-      .on_click(() => { if (!consoleOn) this.showConsoleTab(); });
+    // No tab for the console's own page: the side menu chooses it (a project, a ticket, Inbox, Suivi) and brings it back
+    // from Pilot or a browser.
     return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0C0E12").border_b_1().border_color("#262A33")
       .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#0F1115" : "#20242D").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -4639,7 +4687,6 @@ export default class Console extends View {
           this.openPilot(address!, `Pilot · ${name || host || ""}`);
         })
         : pilot.opacity(0.55))
-      .child(consoleTab)
       .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(browserTabs)).child(plus));
   }
 
@@ -5939,6 +5986,13 @@ export default class Console extends View {
     return this.scope === "all" && this.servers().length > 1 ? pageLine(this.projectName(host), [state]) : state;
   }
 
+  /** Who has a ticket in hand, as a small label: red the human, yellow an agent at work, orange a problem, grey nobody yet. */
+  situationPill(situation: Situation): NativeElement {
+    const [ink, back] = situation.tone === "human" ? ["#FF9B94", "#3A1B1D"] as const : situation.tone === "working" ? ["#F2D06B", "#3A321A"] as const
+      : situation.tone === "problem" ? ["#FFB27A", "#3D2717"] as const : ["#AEB5BF", "#22262D"] as const;
+    return div().flex_none().h(20).px(7).rounded(10).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(situation.text);
+  }
+
   /** A small label of the Inbox, as V4's pills: red for what blocks, amber for what is asked, green for what closes. */
   pill(tone: "inc" | "dec" | "ok", label: string): NativeElement {
     const [ink, edge, back] = tone === "inc" ? ["#FF8A7E", "#6E3129", "#2B1715"] as const : tone === "ok" ? ["#4DD4AE", "#1F5C49", "#10271F"] as const : ["#F1C25B", "#6B5218", "#2A2112"] as const;
@@ -6000,21 +6054,117 @@ export default class Console extends View {
       .when(loading, (el) => el.child(div().flex_none().px(16).py(10).text_size(12.5).text_color("#9AA2AD").child("Chargement…")))];
   }
 
+  /**
+   * A project's page (it takes the place of Issues and Development): what is under way, then what is to do (the
+   * preparations and the backlog, in its tracker's order), one under the other. What is asked of the human comes first
+   * in each, and stands out.
+   */
   issuesPage(): NativeElement[] {
     const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "issues", up);
     const issues = list.rows;
-    const missions = lists?.missions;
-    // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
-    const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
+    const asked = (issue: IssueSummary) => situationOf(issue).tone === "human";
+    const first = (rows: IssueSummary[]) => [...rows.filter(asked), ...rows.filter((issue) => !asked(issue))];
+    const going = issues ? first(issues.filter((issue) => started(issue))) : undefined;
+    const todo = issues ? first(issueSections(issues.filter((issue) => !started(issue))).flatMap((section) => section.issues)) : undefined;
+    const counts = issues ? [`${going!.length} en cours`, `${todo!.length} à faire`, ...(issues.some(asked) ? [`${issues.filter(asked).length} pour toi`] : [])]
+      : [countLine(pending?.issues ? null : issues, list.error, "ticket", "tickets")];
+    const block = (id: string, title: string, rows: IssueSummary[] | undefined, empty: string) => v_flex().flex_none().w_full().gap(8)
+      .child(div().text_size(12).font_semibold().text_color("#9AA2AD").child(rows ? `${title} · ${rows.length}` : title))
+      .child(v_flex().id(id).flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029")
+        .children(list.error ? [this.note(list.error, "#F1C25B")] : !rows ? [this.note("Chargement…")] : rows.length === 0 ? [this.note(pending?.issues ? "Chargement…" : empty)]
+          : rows.map((issue, index) => this.ticketRow(issue, index === 0))));
     return [
-      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
-      this.list("issues", "", issues ? issueSections(issues).flatMap((section, index) => [
-        ...(section.title === null ? [] : [this.sectionTitle(`issues-section-${index}`, section.title, section.issues.length, index === 0)]),
-        ...section.issues.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
-      ]) : undefined,
-        list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
+      this.header(this.listName() || "Tous les projets", h_flex().child(pageLine("", counts))),
+      v_flex().id("project-page").flex_1().min_h_0().gap(20).overflow_y_scrollbar()
+        .children(listProblems(list.problems).map((problem) => this.note(problem, "#F1C25B")))
+        .child(block("project-going", "EN COURS", going, "Aucun ticket en cours"))
+        .child(block("project-todo", "À FAIRE", todo, "Rien à faire")),
     ];
+  }
+
+  /** A ticket's line on its project's page: key, title, who has it in hand; under them, since when and its sub-tasks. */
+  ticketRow(issue: IssueSummary, first: boolean): NativeElement {
+    const situation = situationOf(issue);
+    const human = situation.tone === "human";
+    const done = issue.subtasks ? issue.subtasks.done : 0;
+    const total = issue.subtasks ? issue.subtasks.ready + issue.subtasks.inDev + issue.subtasks.done : 0;
+    const meta = [
+      ...(this.everyProject() ? [this.projectName(issue.host)] : []),
+      ...(situation.since ? [shortSince(situation.since, Date.now())] : []),
+      ...(total > 0 ? [`${done}/${total} sous-tâche${total > 1 ? "s" : ""} faite${done > 1 ? "s" : ""}`] : []),
+      ...(issue.problems ?? []).map((problem) => problem.text),
+    ];
+    return h_flex().id(`issue-${issue.host ?? ""}-${issue.key}`).w_full().items_start().gap(12).px(14).py(11).when(!first, (el) => el.border_t_1().border_color("#22262C"))
+      .when(human, (el) => el.bg("#231416").border_l_2().border_color("#FF6B62"))
+      .cursor_pointer().hover((style) => style.bg(human ? "#2A1719" : "#20242D"))
+      .on_click((_event, cx) => this.open(issue.key, cx, issue.host))
+      .child(div().flex_none().w(56).pt(1).font_family("JetBrains Mono").text_size(12.5).font_semibold().text_color("#F4F6F8").child(issue.key))
+      .child(v_flex().flex_1().min_w_0().gap(3)
+        .child(div().truncate().text_size(14).text_color("#EAEDF1").child(issue.title))
+        .when(meta.length > 0, (el) => el.child(div().truncate().text_size(12).text_color("#9AA2AD").child(meta.join(" · ")))))
+      .child(this.situationPill(situation));
+  }
+
+  /**
+   * Suivi: the work under way, forge by forge. Each forge's team (its Pilot, then its executors, as forge status lists
+   * them): what each does and on which ticket; one free says so. A click on a ticket opens it.
+   */
+  suiviPage(): NativeElement[] {
+    const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
+    const busy = forges.flatMap((project) => this.hostLists.get(project.host)?.team ?? []).filter((member) => member.kind !== "control" && member.mission).length;
+    const free = forges.flatMap((project) => this.hostLists.get(project.host)?.team ?? []).filter((member) => member.kind !== "control" && !member.mission).length;
+    return [
+      this.header("Suivi", h_flex().child(pageLine("", [`${busy} au travail`, `${free} libre${free > 1 ? "s" : ""}`]))),
+      v_flex().id("suivi").flex_1().min_h_0().gap(20).overflow_y_scrollbar().children(forges.map((project) => this.forgeTeam(project))),
+    ];
+  }
+
+  /** One forge's team, as a row of columns: its Pilot first, then each executor. */
+  forgeTeam(project: Project): NativeElement {
+    const lists = this.hostLists.get(project.host);
+    const team = lists?.team;
+    const issues = lists?.issues ?? [];
+    const issue = (key: string) => issues.find((one) => one.key === key);
+    const column = (id: string, name: string, state: { text: string; tone: Situation["tone"] }, body: NativeElement[]) =>
+      v_flex().id(id).flex_1().min_w(180).gap(8).p(10).rounded(11).border_1().border_color(name === "Pilote" ? "#34386A" : "#262A33").bg("#161920")
+        .child(h_flex().items_center().gap(6).child(div().flex_1().text_size(13.5).font_semibold().text_color("#F4F6F8").child(name)).child(this.situationPill(state)))
+        .children(body);
+    const work = (key: string, line: string, human: boolean) => {
+      const found = issue(key);
+      return v_flex().id(`suivi-work-${project.host}-${key}`).gap(3).px(10).py(8).rounded(9).border_1().border_color(human ? "#6B2B2E" : "#2A2F37").bg(human ? "#231416" : "#1C2029")
+        .cursor_pointer().hover((style) => style.border_color("#4A4F66"))
+        .on_click((_event, cx) => this.open(key, cx, project.host))
+        .child(div().font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#F4F6F8").child(key))
+        .when(found !== undefined, (el) => el.child(div().text_size(13).text_color("#EAEDF1").child(found!.title)))
+        .child(div().text_size(12).text_color("#9AA2AD").child(line));
+    };
+    const idle = (text: string) => div().px(2).py(4).text_size(12.5).text_color("#6F7883").child(text);
+    const columns: NativeElement[] = [];
+    if (team) {
+      // The Pilot: the preparations it works on or waits on, as the tickets say (its session holds no mission).
+      const preparing = issues.filter((one) => one.pilot);
+      const asked = preparing.filter((one) => situationOf(one).tone === "human");
+      columns.push(column(`suivi-pilot-${project.host}`, "Pilote",
+        asked.length ? { text: "Attend ta réponse", tone: "human" } : preparing.some((one) => one.pilot!.state === "working") ? { text: "Au travail", tone: "working" } : { text: "Libre", tone: "queued" },
+        preparing.length ? preparing.map((one) => work(one.key, `${situationOf(one).text}${one.pilot ? ` · ${shortSince(one.pilot.since, Date.now())}` : ""}`, situationOf(one).tone === "human")) : [idle("Aucune préparation")]));
+      for (const member of team.filter((one) => one.kind !== "control")) {
+        const mission = member.mission;
+        const blocked = member.session === "blocked";
+        const state = !member.present ? { text: "Absent", tone: "problem" as const } : !mission ? { text: "Libre", tone: "queued" as const }
+          : blocked ? { text: "Attend une réponse", tone: "human" as const } : member.session === "working" ? { text: "Au travail", tone: "working" as const }
+          : member.session === "lost" || member.session === "exited" ? { text: "Session arrêtée", tone: "problem" as const } : { text: "En attente", tone: "queued" as const };
+        const verb = mission?.kind === "qa" ? "test" : mission?.kind === "rebase" ? "rebase" : "dev";
+        columns.push(column(`suivi-${project.host}-${member.name}`, agentName(member.name), state,
+          mission ? [work(mission.ticket, `${mission.subtask} · ${verb}`, blocked)] : [idle("Sans mission")]));
+      }
+    }
+    return v_flex().id(`suivi-forge-${project.host}`).flex_none().w_full().gap(8)
+      .child(h_flex().items_center().gap(8)
+        .child(div().font_family("JetBrains Mono").text_size(12.5).font_semibold().text_color("#C0C6CF").child(project.host))
+        .child(div().text_size(12).text_color("#9AA2AD").child(project.name && project.name !== project.host ? project.name : "")))
+      .child(team ? h_flex().w_full().gap(10).items_stretch().children(columns)
+        : this.note(lists?.teamError ? `Équipe illisible : ${lists.teamError}` : "Chargement…", lists?.teamError ? "#F1C25B" : "#9AA2AD"));
   }
 
   // ---- the agents' settings (forge agents) ---------------------------------
@@ -8075,7 +8225,7 @@ export default class Console extends View {
         .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
     const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
-      : this.page === "agents" ? this.agentsPage() : this.developmentPage();
+      : this.page === "agents" ? this.agentsPage() : this.suiviPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);
