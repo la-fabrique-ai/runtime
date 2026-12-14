@@ -232,7 +232,9 @@ added for the host preview:
   explicit port, from 1024 to 65535, and no two services share a port. A
   list that breaks them is refused, with the service it names.
 - **A service without an address stays inside the container**: a database,
-  a mail server's SMTP side, a queue. Nothing forwards it, and nobody waits
+  a queue. A tool with a web page and another port (Mailpit: its page on
+  8025, its SMTP on 1025) gives the page's address: the page is forwarded,
+  the other port stays inside, where the services use it. Nothing forwards it, and nobody waits
   for it to answer. The services reach each other on the container's
   `127.0.0.1`, at the same ports as the browser on the Mac, so a project's
   `.env` (`API_URL=http://localhost:4000`) works on both sides.
@@ -285,12 +287,35 @@ what the host can still give: its RAM, less what Ansible reserves
 1. **Stop idle executors** (no mission, no session), without asking:
    nothing is lost. Stopped, they are `unknown`, so the orchestrator gives
    them nothing while the preview runs.
-2. **Wait for busy executors to finish**, if that is still short: the host
-   marks them `user.forge.drain` (a key of the host, like the mission
-   key). The orchestrator gives a drained executor no new mission; when its
-   mission ends (`done`, which releases it), the host stops it. The
-   terminal says who it waits for (`waiting for agent-executor-2, T-31.2 in
-   development`), and the human can cancel the preview.
+2. **Wait for a busy executor to become idle, then pause it**, if that is
+   still short. The host marks the executors it needs `user.forge.drain`
+   (a key of the host, like the mission key), the fewest that give enough,
+   those whose mission started last first. A drained executor:
+   - gets **no new mission** from the orchestrator;
+   - is **paused at the first idle point**, whichever comes first:
+     - its mission ends (`forge-team done`, which releases it): the host
+       stops the container, nothing is lost;
+     - its session is `idle` (the agent's turn is over, it waits) while it
+       still holds its mission: the host stops the container **without
+       releasing the mission**, and marks it `user.forge.paused`. The
+       clone, its uncommitted files and the mission stay on the
+       container's disk; only the agent's conversation is lost;
+   - is never stopped while its session is `working`.
+
+   The terminal says who it waits for (`waiting for agent-executor-2,
+   T-31.2 in development, working`), and the human can cancel the preview,
+   or say yes to step 3. "Pause" here is a stop, not `incus pause`: a
+   frozen container keeps all its memory.
+
+   **When the preview stops**, the host starts the paused executors again
+   and clears the marks. A paused executor still holds its mission and has
+   no terminal: the orchestrator's next tick sees a lost session and
+   resumes it on the same executor, in the same clone (`recover`,
+   `tick.ts`), with a new session that reads the mission again. The host
+   tells the orchestrator it was a pause (`paused`), so the resumption is
+   not counted among the crashes (`MAX_RESTARTS`). While it is stopped, its
+   session is `unknown`, which triggers no resumption (`LOST` is `exited`
+   and `lost` only).
 3. **Stop a busy executor now**, only on the human's yes in the terminal,
    never with `autoPreview` (which then waits, or refuses after its
    timeout): `Stop agent-executor-2 now? T-31.2 goes back to ready; what it
@@ -298,7 +323,8 @@ what the host can still give: its RAM, less what Ansible reserves
    a release, then a stop, as one gesture.
 
 When the preview stops, the host starts the executors it stopped and
-clears the drain marks; the orchestrator's next tick sees them free again.
+clears the drain marks; the orchestrator's next tick sees the idle ones
+free again, and resumes the paused ones (step 2).
 A preview that crashes leaves the marks: `forge-host team converge` clears
 those of a preview that no longer runs.
 
@@ -395,7 +421,9 @@ Under the rules of `CLAUDE.md`:
 - **State (3)**: the container's life (created, started, stopped, reset);
   one preview per project, a new one stops the one before; making room
   (idle executors stopped, busy ones drained, the drain blocking new
-  missions, the executors started again and the marks cleared at the end,
+  missions, a drained executor stopped at its mission's end or at an idle
+  session but never while working, a paused one resumed on the same
+  executor without counting a crash, the executors started again and the marks cleared at the end,
   converge clearing the marks of a dead preview).
 - **Irreversible gesture (4)**: stopping a busy executor asks, a no stops
   nothing, `autoPreview` never stops one.
