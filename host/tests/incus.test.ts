@@ -234,11 +234,15 @@ test("vmSupport is ok only with the qemu driver and /dev/kvm", async () => {
     if (withKvm) writeFileSync(kvm, ""); else rmSync(kvm, { force: true });
     return vmSupport(fakeContext({ incus: fake }), { kvm });
   };
-  for (const [drivers, withKvm] of [["lxc", true], ["lxc", false], ["lxc | qemu", false]] as const) {
-    const r = await check(drivers, withKvm);
-    assert.equal(r.ok, false, `${drivers} ${withKvm}`);
-    if (!r.ok) assert.match(r.reason, /incus_vm_support/);
+  // /dev/kvm is checked first: without it the real cause is named, whatever the driver says.
+  for (const drivers of ["lxc", "lxc | qemu"]) {
+    const r = await check(drivers, false);
+    assert.equal(r.ok, false, drivers);
+    if (!r.ok) { assert.match(r.reason, /kvm/); assert.doesNotMatch(r.reason, /incus_vm_support/); }
   }
+  const noDriver = await check("lxc", true);
+  assert.equal(noDriver.ok, false);
+  if (!noDriver.ok) assert.match(noDriver.reason, /qemu driver.*incus_vm_support/);
   assert.deepEqual(await check("lxc | qemu", true), { ok: true });
   assert.deepEqual(await check("qemu|lxc", true), { ok: true });
   // A server that cannot be read is not a server that can start VMs.
