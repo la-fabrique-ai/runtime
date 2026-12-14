@@ -31,6 +31,7 @@ const run = (address: string, entries: Entry[], extra: string[] = []) => {
 test("an address that logged in by key within the window is ignored", () => {
   assert.equal(run("198.51.100.7", [accepted("198.51.100.7", 29)]), 0);
   assert.equal(run("2001:db8::7", [accepted("2001:db8:0:0:0:0:0:7")]), 0);
+  assert.equal(run("198.51.100.7", [accepted("::ffff:198.51.100.7")]), 0);
 });
 
 test("an address whose last login is older than the window, or never seen, is not", () => {
