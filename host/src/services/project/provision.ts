@@ -486,7 +486,7 @@ async function startVm(ctx: Context, name: string): Promise<void> {
 function vmCpuKey(cfg: ForgeConfig, p: ProjectConfig): number | null {
   if (p.executors.cpu !== null) return p.executors.cpu;
   if (cfg.limits.cpu !== null) return null;
-  return defaultVmCpus(cpus().length, p.executors.count);
+  return defaultVmCpus(cpus().length);
 }
 
 // Ce qui ne s'applique à une VM qu'arrêtée : sa mémoire, ses CPU, son disque,

@@ -87,7 +87,7 @@ export async function cmdImage(
   ctx.out(`Launching ${BUILD_INSTANCE} from ${SOURCE_IMAGE}${kind === "vm" ? " as a VM" : ""}...`);
   // Without a limits.cpu (the profile's, from the host config, or ours) Incus
   // gives a VM one CPU.
-  const vmCpu = config.limits.cpu === null ? ["-c", `limits.cpu=${defaultVmCpus(cpus().length, 1)}`] : [];
+  const vmCpu = config.limits.cpu === null ? ["-c", `limits.cpu=${defaultVmCpus(cpus().length)}`] : [];
   const launch = kind === "vm"
     ? incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--vm", "--profile", profile, "-c", "environment.HOME=/root", ...vmCpu)
     : incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--profile", profile);
