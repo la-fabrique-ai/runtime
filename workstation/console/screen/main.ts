@@ -4554,7 +4554,6 @@ export default class Console extends View {
     const host = this.part ? state?.pilotHost : this.hostOnScreen();
     const name = this.part ? state?.pilotName ?? "" : this.projectName(host);
     const address = pilotAddress(terminals(), pilotOfHost(host));
-    const several = ((this.part ? state?.projects : this.projects)?.length ?? 0) > 1;
     const on = tab === "pilot";
     const live = address !== undefined || on;
     // A real tab: the whole rectangle (the strip's full height, padding included) takes the click, with the pointer,
@@ -4564,7 +4563,7 @@ export default class Console extends View {
       .text_size(12.5).text_color(on ? "#ffffff" : "#C0C6CF")
       .child(h_flex().flex_1().items_center().gap(8).px(18)
         .child(div().w(7).h(7).rounded_full().bg(address ? "#4DD4AE" : "#4A515B"))
-        .child(div().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child(several && name ? `PILOT · ${name}` : "PILOT"))
+        .child(div().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child("PILOT"))
         .when(!address, (el) => el.child(div().text_size(11.5).text_color("#9AA2AD").child("terminal de Pilot non connecté"))))
       // The selected tab's accent line, at the bottom.
       .child(div().flex_none().h(2).w_full().bg(on ? "#6B6CF5" : CLEAR));

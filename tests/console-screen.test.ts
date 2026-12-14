@@ -4410,14 +4410,12 @@ test("relecture 16 (1): the PILOT tab drawn for A, clicked once the page publish
   h.store.set("console.pilotModes", { b: "terminal" });
   h.store.set("console.state", { pilotHost: "a", pilotName: "Alpha", projects: [{}, {}] });
   const tabs = h.view({ part: "tabs" });
-  const tree = h.draw(tabs); // « PILOT · Alpha »
-  assert.match(textIn(tree), /Alpha/);
+  const tree = h.draw(tabs);
   h.store.set("console.state", { pilotHost: "b", pilotName: "Bravo", projects: [{}, {}] }); // the page publishes B
   h.act(tabs, () => find(tree, "pilot-tab")!.click!({}, h.cx)); // the click on the drawing made for A
   // Whatever is installed holds one host: its terminal and its header agree.
   for (const layout of sets) assert.equal(pilotInLayout(layout)?.startsWith(`${hostInLayout(layout)}-control/`), true, "le terminal et l’en-tête sont du même projet");
   assert.deepEqual(sets, [], "rien n’est installé depuis un onglet dessiné pour un autre projet");
-  assert.match(textIn(h.draw(tabs)), /Bravo/);
 });
 
 test("Pilote in the side menu: the page opens the Pilot of the project it shows, whatever the menu drew before", async () => {
