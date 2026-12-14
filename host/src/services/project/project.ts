@@ -108,6 +108,8 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team sync <repository>
        forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]   (the instruction is read from stdin)
        forge team release <executor>
+       forge team pause <executor>   (waits until it rests, then stops it; nothing is lost)
+       forge team resume <executor>   (starts it again, its agent back in its conversation)
        forge team remove <executor> [--force]   (an executor left after executors.count went down; --force: no question)
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>

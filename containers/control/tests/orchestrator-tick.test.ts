@@ -626,6 +626,31 @@ test("ask read again: no second request after a crash; a sub-task another execut
   assert.equal((await tickets.listRequests({ ticket: "T-2" })).length, 1);
 });
 
+// forge team pause (host/src/container-api/pause.ts) : l'humain a repris sa mémoire.
+test("a paused executor is neither free, nor resumed, nor released, nor a problem line, with or without its mission", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.executors[0].mission = { kind: "dev", ticket: "T-2", subtask: "T-2.1", repository: "web", branch: "agent/T-2.1", base: "origin/main" };
+  host.executors[0].session = "paused";
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
+  host.executors[1].session = "paused"; // b : sans mission, en pause
+  const t3 = await tickets.createTicket({ title: "t3", description: "d", priority: 3, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t3.id, status: "dev" });
+  await tickets.createSubtask({ ticket: t3.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  const silent = new Map<string, number>();
+  let t = 0;
+  for (const at of [0, SILENT_SESSION_MS * 2]) {
+    t = at;
+    const r = await turn({ tickets, host, cursor: memCursor(), silent, now: () => t });
+    assert.deepEqual(r.recovered, []);
+    assert.deepEqual(r.assigned, []);
+    assert.deepEqual(texts(r), []);
+  }
+  assert.ok(!host.calls.some((c) => c.startsWith("release") || c.startsWith("assign")), host.calls.join(","));
+  // Sa mission reste tenue : la sous-tâche n'est pas remise `ready`.
+  assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).find((s) => s.id === "T-2.1")!.status, "in-dev");
+});
+
 test("a free executor whose state is unknown is a problem line at each turn", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b", "c"]);

@@ -5,6 +5,7 @@ import { restartApiService } from "../../container-api/access.ts";
 import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
 import type { ForgeConfig } from "../../services/config/config.ts";
 import { provisioningMarker } from "../../services/incus/containers.ts";
+import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { readEnvFile } from "../../services/project/dotenv.ts";
 import { forgeProject, incus, listInstances, type Instance } from "../../services/incus/incus.ts";
 import { checkDeployKey } from "../../services/project/deploy-key.ts";
@@ -60,6 +61,12 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
     }
     if (await provisioningMarker(ctx, m.name) !== null) {
       ctx.err(`WARNING: ${m.name} is half-provisioned: left as is. Delete it (incus --project ${forgeProject()} delete ${m.name} --force) and run converge again.`);
+      continue;
+    }
+    // En pause : converge le démarrerait, et lui rendrait la mémoire qu'il a rendue.
+    // Il converge à la prochaine fois, une fois repris.
+    if (m.kind === "executor" && pauseMarked(existing.get(m.name)?.config)) {
+      ctx.out(`${m.name}: paused, left as is; forge team resume ${m.name}, then converge again, updates it`);
       continue;
     }
     ctx.out(`Updating ${m.name}...`);

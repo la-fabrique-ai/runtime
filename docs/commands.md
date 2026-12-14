@@ -78,6 +78,33 @@ of a sub-task, on its own branch `agent/<sub-task>`: not a fix (which works on
 the branch of the sub-task it fixes), a rebase or a QA, which the orchestrator
 hands out.
 
+To give an executor's memory back to the host without losing anything,
+**pause** it:
+
+```bash
+forge team pause agent-executor-2
+forge team resume agent-executor-2
+```
+
+- `pause` waits until the executor rests, and never stops an agent that is
+  working: it is free, or its mission ends, or (Claude Code) its session is
+  `idle`, its turn over. Meanwhile the orchestrator gives it no new mission,
+  and the command says what it waits for. Ctrl-C stops the wait; the
+  executor stays marked, and gets no mission until `resume`.
+- At rest, its container is **stopped, not deleted**: its memory comes back
+  to the host, and its disk keeps the clone with its uncommitted files, the
+  mission, and the agent's conversation. The orchestrator sees it `paused`:
+  not free, not lost, nothing to resume. `forge team converge` leaves it as
+  it is.
+- `resume` starts it again. An agent paused in the middle of its mission
+  goes on in its own conversation (`claude --resume`, the session id the
+  host gave it), with a line saying it was paused. Codex and OpenCode
+  sessions cannot be resumed by forge: their executor pauses only when its
+  mission ends. `resume` on a pause that is still waiting cancels it.
+- Releasing a paused executor (`forge team release`, or the orchestrator
+  for a cancelled ticket) frees its mission; it stays stopped until
+  `resume`.
+
 After the number of executors goes down (`forge project`, « change the
 size »), `forge team up` leaves the executors beyond it as they are, and names
 the command that removes each: `forge team remove agent-executor-2`. It asks
@@ -133,7 +160,7 @@ link):
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
 | `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
-| `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
+| `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `pause <executor>`, `resume <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
 | `forge team summary --json` | Every installed host's executors, one line of JSON (what the Herdr App bar reads) |
 | `forge fetch [<ticket>] [--json] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`); with a ticket, `--json` prints one line after a fetch that succeeded: the clone and the two commits of the stack (see [Reading from your machine](reading.md#forge-fetch-ticket---json)) |
 | `forge preview <ticket> [--host <name>]` | Fetch a ticket, put the top of its stack in a worktree apart from your clone, then, after a yes, install and run its web project on this machine and show its local address in the console's browser (the console's **Voir**) |
@@ -250,7 +277,7 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | Command | What it does |
 |---|---|
 | `forge-host team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
-| `forge-host team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
+| `forge-host team assign`, `release`, `pause`, `resume`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, pause it at rest and resume it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
 | `forge-host team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
 | `forge-host rpc` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine |
 | `forge-host list` | Every container: repository, mode, egress, state, image build |

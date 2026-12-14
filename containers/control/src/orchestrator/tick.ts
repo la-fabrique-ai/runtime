@@ -469,8 +469,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // 4. Distribution : la QA d'abord (§2.5 : finir avant de commencer).
-  // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre.
-  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && !failed.has(unansweredBy(e.name))).map((e) => e.name).sort();
+  // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre,
+  // ni un exécuteur en pause (`paused`) : l'humain lui a repris sa mémoire.
+  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name))).map((e) => e.name).sort();
   const t = now();
   for (const [id, until] of refusals) {
     if (until <= t) {
@@ -587,6 +588,8 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
   const seen = new Set<string>();
   for (const ex of executors) {
     const m = ex.mission;
+    // En pause : voulu par l'humain, rien à signaler ; sa mission attend sa reprise.
+    if (ex.session === "paused") continue;
     // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
     if (!m && ex.session === "unknown") {
       say(report, "executor-down", `${ex.name}: free but its state is unknown (container stopped, hc unreachable, ` +
