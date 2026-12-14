@@ -5,6 +5,8 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/container-api/reserved-channel.ts";
 import { createHash } from "node:crypto";
+import { cpus } from "node:os";
+import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
@@ -367,7 +369,8 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     "-c", "user.forge.role=executor",
   ];
   if (p.executors.memory !== null) keys.push("-c", `limits.memory=${p.executors.memory}`);
-  if (p.executors.cpu !== null) keys.push("-c", `limits.cpu=${p.executors.cpu}`);
+  const cpu = vm ? vmCpuKey(cfg, p) : p.executors.cpu;
+  if (cpu !== null) keys.push("-c", `limits.cpu=${cpu}`);
   mkdirSync(workspaceDir, { recursive: true });
   if (vm) {
     await launchVm(ctx, p, m.name, keys, workspaceDir);
@@ -404,7 +407,7 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   }
   let repos = p;
   if (vm) {
-    const shared = await convergeVm(ctx, p, m.name, opts.busy === true);
+    const shared = await convergeVm(ctx, cfg, p, m.name, opts.busy === true);
     // Une VM marquée garde ses partages d'avant : les clones des dépôts sans partage attendent son redémarrage.
     if (!shared) repos = { ...p, repositories: Object.fromEntries(Object.entries(p.repositories).filter(([name]) => !(name in added))) };
   } else {
@@ -476,12 +479,22 @@ async function startVm(ctx: Context, name: string): Promise<void> {
   await waitReady(ctx, name);
 }
 
+// Les CPU que forge pose sur une VM d'exécuteur, ou null quand le profil VM
+// porte déjà `limits.cpu` : `executors.cpu` d'abord, puis le `limits.cpu` de
+// la config de l'hôte (celui du profil), sinon la valeur par défaut. Une VM
+// sans clé n'aurait qu'un CPU.
+function vmCpuKey(cfg: ForgeConfig, p: ProjectConfig): number | null {
+  if (p.executors.cpu !== null) return p.executors.cpu;
+  if (cfg.limits.cpu !== null) return null;
+  return defaultVmCpus(cpus().length, p.executors.count);
+}
+
 // Ce qui ne s'applique à une VM qu'arrêtée : sa mémoire, ses CPU, son disque,
 // un partage qui manque. Rend leurs noms, ceux que dit la marque.
-function vmPending(p: ProjectConfig, i: Instance): string[] {
+function vmPending(p: ProjectConfig, i: Instance, cpu: number | null): string[] {
   const pending: string[] = [];
   if ((i.config["limits.memory"] ?? "") !== (p.executors.memory ?? "")) pending.push("memory");
-  if ((i.config["limits.cpu"] ?? "") !== (p.executors.cpu === null ? "" : String(p.executors.cpu))) pending.push("cpu");
+  if ((i.config["limits.cpu"] ?? "") !== (cpu === null ? "" : String(cpu))) pending.push("cpu");
   if (p.executors.disk !== null && i.devices.root?.size !== p.executors.disk) pending.push("disk");
   const shares = ["workspace", ...Object.keys(p.repositories).flatMap((r) => [originDevice(r), teamDevice(r)])];
   if (shares.some((d) => !(d in i.devices))) pending.push("shares");
@@ -492,10 +505,11 @@ function vmPending(p: ProjectConfig, i: Instance): string[] {
 // VM libre, arrêtée puis relancée ; une VM qui tient une mission n'est pas
 // touchée : elle est marquée (RESTART_KEY), assign la refuse, et la converge
 // après sa libération la redémarre. Rend vrai quand tous ses partages sont là.
-async function convergeVm(ctx: Context, p: ProjectConfig, name: string, busy: boolean): Promise<boolean> {
+async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean): Promise<boolean> {
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
   if (found === undefined) throw new ForgeError(`${name} is gone: run forge team converge again`);
-  const pending = vmPending(p, found);
+  const cpu = vmCpuKey(cfg, p);
+  const pending = vmPending(p, found, cpu);
   if (pending.length > 0 && busy) {
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, pending.join(", ")));
     ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${pending.join(", ")}), which the converge after its release does.`);
@@ -510,7 +524,7 @@ async function convergeVm(ctx: Context, p: ProjectConfig, name: string, busy: bo
       await mustSucceed(`set ${name}'s memory`, e.memory === null ? configUnset(ctx, name, "limits.memory") : configSet(ctx, name, "limits.memory", e.memory));
     }
     if (pending.includes("cpu")) {
-      await mustSucceed(`set ${name}'s cpu`, e.cpu === null ? configUnset(ctx, name, "limits.cpu") : configSet(ctx, name, "limits.cpu", String(e.cpu)));
+      await mustSucceed(`set ${name}'s cpu`, cpu === null ? configUnset(ctx, name, "limits.cpu") : configSet(ctx, name, "limits.cpu", String(cpu)));
     }
     if (pending.includes("disk") && e.disk !== null) {
       await mustSucceed(`set ${name}'s disk`, "root" in found.devices

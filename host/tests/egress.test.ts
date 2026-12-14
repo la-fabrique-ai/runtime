@@ -116,7 +116,7 @@ test("→ strict on a stopped open container: override first, then environment, 
   assert.equal(w[0], `incus --project agent-forge config device override ${NAME} eth0 security.acls=forge-egress-strict ` +
     "security.acls.default.egress.action=reject security.acls.default.ingress.action=reject");
   assert.ok(w[1].startsWith(`incus --project agent-forge config set ${NAME} environment.HTTP_PROXY=http://10.77.0.2:3128`));
-  assert.equal(w[2], `incus --project agent-forge config set ${NAME} user.forge.egress strict`);
+  assert.equal(w[2], `incus --project agent-forge config set ${NAME} user.forge.egress=strict`);
   const inst = fake.instances.get(PROJECT)!.get(NAME)!;
   assert.equal(inst.config["environment.NODE_USE_ENV_PROXY"], "1");
   assert.equal(inst.devices.eth0["security.acls"], "forge-egress-strict");
@@ -146,7 +146,7 @@ test("→ open: the marker, then the environment, then the override last", async
   assert.equal(await cmdEgress(ctx, "o/r", "open"), 0);
   const w = writes(ctx);
   assert.equal(w.length, 9);
-  assert.equal(w[0], `incus --project agent-forge config set ${NAME} user.forge.egress open`);
+  assert.equal(w[0], `incus --project agent-forge config set ${NAME} user.forge.egress=open`);
   assert.deepEqual(w.slice(1, 8), ENV_KEYS.map((k) => `incus --project agent-forge config unset ${NAME} ${k}`));
   assert.equal(w[8], `incus --project agent-forge config device remove ${NAME} eth0`);
   const inst = fake.instances.get(PROJECT)!.get(NAME)!;

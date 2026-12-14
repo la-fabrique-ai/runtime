@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { join } from "node:path";
+import { defaultVmCpus } from "../../shared/src/config/vm-cpus.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
@@ -134,6 +136,25 @@ test("a memory change restarts a free VM executor, and marks a busy one without 
   assert.ok((vm.config[RESTART_KEY] ?? "").includes("memory"), JSON.stringify(vm.config));
   // Le reste converge quand même : les fichiers de l'agent sont poussés.
   assert.ok(flat(ctx2).some((c) => c.includes(`file push`) && c.includes(`${EXEC}/usr/local/bin/forge-team`)), flat(ctx2).join("\n"));
+});
+
+// Raisons 6 et 3 : une VM sans CPU n'en aurait qu'un (Incus) ; une VM d'avant
+// ce changement, sans la clé, montre `cpu` en attente et la reçoit au redémarrage.
+test("a VM executor without executors.cpu is created with a limits.cpu, and an existing one without the key gets it", async () => {
+  vmProject({});
+  const want = String(defaultVmCpus(cpus().length, 1));
+  const fresh = vmHost();
+  const ctx = fakeContext({ incus: fresh, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM }), 0);
+  assert.ok(flat(ctx).find((c) => c.includes(`init agent-base-vm ${EXEC}`))!.includes(`-c limits.cpu=${want}`), flat(ctx).join("\n"));
+
+  const old = vmHost();
+  existingVm(old, { "limits.memory": "" });
+  const ctx2 = fakeContext({ incus: old, rules: RULES });
+  await cmdTeam(ctx2, ["converge"], { kvm: KVM });
+  const vm = old.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.config["limits.cpu"], want);
+  assert.ok(flat(ctx2).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
 });
 
 // Raison 3 : la converge suivante, la mission rendue, redémarre et retire la marque.
