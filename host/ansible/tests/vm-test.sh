@@ -138,6 +138,7 @@ elif [ -z "$HOST" ]; then
     die "needs lxc (LXD) or incus on this host, or --host to test an existing machine"
   fi
   [ -e /dev/kvm ] || die "/dev/kvm is missing: this host cannot run VMs (use --host)"
+  command -v timeout >/dev/null 2>&1 || die "timeout (coreutils) is missing"
   # A read-only command with closed input and a deadline: with Incus not
   # initialised, or no access to its socket, launch would otherwise show the
   # "incus admin init" prompt and wait for an answer forever (#379).
