@@ -38,6 +38,10 @@ FORGE_SSH_PORT=2222   # moves sshd away from 22, so the port change is exercised
 # VM (a VM executor runs it, #347). --host machines keep their own size.
 VM_CPUS=2
 VM_MEMORY=2GiB
+# How long to wait for the VM's Incus agent after launch (default path only), in
+# seconds. 600 covers a VM executor, where the test VM is nested three levels
+# deep and its agent answers after ~384 s (#386). Raise it on a slower host.
+VM_AGENT_WAIT="${VM_AGENT_WAIT:-600}"
 
 die() { echo "vm-test: $*" >&2; exit 1; }
 USAGE="usage: $0 [--exposure public|lan|local] [--keep] [--host ADDRESS --admin-key PRIVATE_KEY [--admin USER] | --lima] | --user-data PUBLIC_KEY"
@@ -134,6 +138,11 @@ elif [ -z "$HOST" ]; then
     die "needs lxc (LXD) or incus on this host, or --host to test an existing machine"
   fi
   [ -e /dev/kvm ] || die "/dev/kvm is missing: this host cannot run VMs (use --host)"
+  # A read-only command with closed input and a deadline: with Incus not
+  # initialised, or no access to its socket, launch would otherwise show the
+  # "incus admin init" prompt and wait for an answer forever (#379).
+  timeout 20 "$CLI" list </dev/null >/dev/null 2>&1 \
+    || die "$CLI does not answer without asking: initialise it ($CLI admin init) and give this user access to its socket (the incus-admin group, or lxd for LXD), then run '$CLI list' to check"
 fi
 for tool in ansible-playbook ansible-galaxy git ssh ssh-keygen ssh-agent ssh-add; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is missing"
@@ -256,9 +265,17 @@ EOF
     -c cloud-init.user-data="$(cat "$WORK/user-data")" \
     -d root,size=40GiB
 
-  # The VM agent needs a moment before `exec` works.
-  for _ in $(seq 60); do
-    "$CLI" exec "$VM" -- true >/dev/null 2>&1 && break
+  # The VM agent needs a moment before `exec` works. Give up after
+  # VM_AGENT_WAIT seconds, and say so: going on would only end in a misleading
+  # cloud-init error.
+  case "$VM_AGENT_WAIT" in
+    ''|*[!0-9]*) die "VM_AGENT_WAIT must be a number of seconds, not '$VM_AGENT_WAIT'" ;;
+  esac
+  agent_start=$SECONDS
+  until "$CLI" exec "$VM" -- true >/dev/null 2>&1; do
+    if [ $((SECONDS - agent_start)) -ge "$VM_AGENT_WAIT" ]; then
+      die "the agent of $VM did not answer in $((SECONDS - agent_start)) s: raise VM_AGENT_WAIT (now $VM_AGENT_WAIT) for a slow host such as a nested VM"
+    fi
     sleep 5
   done
   # cloud-init exits 2 for "done, with recoverable errors": accept 0 and 2.
