@@ -7,10 +7,46 @@
         cmd: fail2ban-client status sshd
       changed_when: false
 
+    # The controller logged in by key (Ansible did), so its address is spared:
+    # verify/ssh_client.yml read the count, then made one failure from it (root
+    # login), and the count must not have grown.
+    - name: Wait for fail2ban to see the controller's deliberate failure
+      ansible.builtin.pause:
+        seconds: 10
+      when: verify_negative_auth | default(false) | bool
+
+    - name: Read the jail after the controller's failure
+      ansible.builtin.command:
+        cmd: fail2ban-client status sshd
+      register: verify_jail_spared
+      changed_when: false
+      when: verify_negative_auth | default(false) | bool
+
+    - name: Check the controller's failure was not counted
+      ansible.builtin.assert:
+        that:
+          - >-
+            (verify_jail_spared.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
+            == (verify_jail_before.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
+      when: verify_negative_auth | default(false) | bool
+
     # Review focus 3: the jail must see real failures, not only accept a
-    # manual ban. verify/ssh_client.yml read the count, then made one (root
-    # login): the count must have grown.
-    - name: Check the jail counted the deliberate failed login
+    # manual ban. The host's own address never logged in by key: a root login
+    # from it, with a key it just made, must be counted.
+    - name: Make a failed login from an address that never authenticated
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          key="$(mktemp -d)/key"
+          ssh-keygen -q -t ed25519 -N '' -f "$key"
+          ssh -p {{ forge_ssh_port }} -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            root@{{ ansible_host }} true || true
+        executable: /bin/bash
+      changed_when: false
+      when: verify_negative_auth | default(false) | bool
+
+    - name: Check the jail counted that failure
       ansible.builtin.command:
         cmd: fail2ban-client status sshd
       register: verify_jail
