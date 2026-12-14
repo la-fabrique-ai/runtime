@@ -50,8 +50,13 @@ ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-inventory.yml host/ansible/s
   for container traffic.
 - **fail2ban counts your mistakes too.** With `public`, three failed logins
   within an hour (a wrong key, a wrong user) ban the address for a day, the
-  controller's included. Put your own fixed address in
-  `forge_fail2ban_ignoreip` if you have one.
+  controller's included. An address a host account logged in from by key
+  within the last 30 days (`forge_fail2ban_authenticated_days`) is never
+  banned; the role installs the root-owned program that decides, so the forge
+  user cannot write the list. The host takes keys only, so the exemption gives
+  nothing to someone without one; it does reach every machine behind a shared
+  address (a company NAT, a VPN exit) that has logged in. Put your own fixed
+  address in `forge_fail2ban_ignoreip` if you have one.
 - **sudo password.** Ubuntu 26.04's sudo is sudo-rs. A passwordless sudo admin
   needs nothing. With a password (`-K`, or `ansible_become_password` in an
   ansible-vault file), Ansible's become times out until ansible-core 2.22

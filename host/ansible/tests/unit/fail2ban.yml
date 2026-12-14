@@ -18,6 +18,9 @@
         forge_exposure: "{{ item }}"
         forge_ssh_port: 2222
         forge_fail2ban_ignoreip: [198.51.100.7]
+        forge_fail2ban_authenticated_days: 30
+        forge_fail2ban_ignore_cache_seconds: 60
+        forge_fail2ban_ignore_program: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated
 
     - name: Check the settings shared by both exposures
       ansible.builtin.assert:
@@ -28,6 +31,8 @@
           - "'port = 2222' in unit_jail"
           - "'backend = systemd' in unit_jail"
           - "'_COMM=sshd-session' in unit_jail"
+          - "'ignorecommand = /usr/local/lib/agent-forge/fail2ban-ignore-authenticated --days 30 -- <ip>' in unit_jail"
+          - "'ignorecache = key=\"<ip>\", max-time=60' in unit_jail"
       loop: [public, lan]
       vars:
         unit_jail: "{{ lookup('ansible.builtin.file', unit_tmp.path ~ '/' ~ item ~ '.local') }}"

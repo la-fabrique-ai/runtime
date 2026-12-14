@@ -22,6 +22,34 @@
       delay: 2
       when: verify_negative_auth | default(false) | bool
 
+    # The jail runs the program that spares authenticated addresses: root's, and
+    # it answers "not ignored" (exit 1) for an address that never logged in.
+    - name: Read the jail's ignorecommand
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd ignorecommand
+      register: verify_f2b_ignorecommand
+      changed_when: false
+
+    - name: Look at the program
+      ansible.builtin.stat:
+        path: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated
+      register: verify_f2b_program
+
+    - name: Ask the program about an address that never logged in
+      ansible.builtin.command:
+        cmd: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated --days 30 -- 192.0.2.1
+      register: verify_f2b_never
+      changed_when: false
+      failed_when: false
+
+    - name: Check the jail spares only authenticated addresses
+      ansible.builtin.assert:
+        that:
+          - "'fail2ban-ignore-authenticated' in verify_f2b_ignorecommand.stdout"
+          - verify_f2b_program.stat.pw_name == 'root'
+          - verify_f2b_program.stat.mode == '0755'
+          - verify_f2b_never.rc == 1
+
     - name: Ban a test address
       ansible.builtin.command:
         cmd: fail2ban-client set sshd banip 192.0.2.1
