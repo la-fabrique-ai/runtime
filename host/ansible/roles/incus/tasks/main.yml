@@ -4,7 +4,7 @@
   ansible.builtin.stat:
     path: /dev/kvm
   register: incus_kvm
-  when: incus_vm_support | default(false) | bool
+  when: incus_vm_support | default(false, true) | bool
 
 - name: Stop when VM support is asked for on a host without /dev/kvm
   ansible.builtin.fail:
@@ -13,7 +13,7 @@
       cloud VM, use an instance type with nested virtualisation, enabled when
       the instance is created.
   when:
-    - incus_vm_support | default(false) | bool
+    - incus_vm_support | default(false, true) | bool
     - not incus_kvm.stat.exists
 
 - name: Add the Zabbly Incus LTS 7.0 repository

@@ -192,15 +192,15 @@
     - name: Check the stopping condition is the one checked below
       ansible.builtin.assert:
         that:
-          - unit_stop.when == ['incus_vm_support | default(false) | bool', 'not incus_kvm.stat.exists']
-          - unit_kvm_stat.when == 'incus_vm_support | default(false) | bool'
+          - unit_stop.when == ['incus_vm_support | default(false, true) | bool', 'not incus_kvm.stat.exists']
+          - unit_kvm_stat.when == 'incus_vm_support | default(false, true) | bool'
       vars:
         unit_kvm_stat: "{{ unit_incus_tasks | selectattr('name', 'match', 'Look for /dev/kvm') | first }}"
 
     - name: Check it stops with VM support and no /dev/kvm
       ansible.builtin.assert:
         that:
-          - incus_vm_support | default(false) | bool
+          - incus_vm_support | default(false, true) | bool
           - not incus_kvm.stat.exists
       vars:
         incus_vm_support: true
@@ -209,7 +209,7 @@
     - name: Check it does not stop with /dev/kvm
       ansible.builtin.assert:
         that:
-          - incus_vm_support | default(false) | bool
+          - incus_vm_support | default(false, true) | bool
           - not incus_kvm.stat.exists
       register: unit_with_kvm
       failed_when: not unit_with_kvm.failed
@@ -223,7 +223,7 @@
     - name: Check it does not stop without VM support
       ansible.builtin.assert:
         that:
-          - incus_vm_support | default(false) | bool
+          - incus_vm_support | default(false, true) | bool
           - not incus_kvm.stat.exists
       register: unit_no_vm
       failed_when: not unit_no_vm.failed
