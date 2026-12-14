@@ -64,7 +64,7 @@ test("a typed text carries a fresh gesture", async () => {
 test("a developer's request only takes a text", async () => {
   const request = { id: "5", subtask: "T-1.1", text: "Which database?", recommended: "Postgres", answer: null };
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "request.answer", params: { request: 5 } }], { requests: [request] })),
-    rpcAnswers("request.answer", OK())], answers: [2, 1, "SQLite", 3] });
+    rpcAnswers("request.answer", OK())], answers: [2, 1, "SQLite", true, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
   assert.deepEqual(requests(ctx).find((r) => r.verb === "request.answer")!.params, { id: "T-1", request: 5, text: "SQLite" });
 });
@@ -77,6 +77,27 @@ test("a question of the Pilot may be accepted", async () => {
 });
 
 // Two questions of the Pilot, open; the menu: Read, Answer question 2, Answer question 3, Back.
+const asking = (extra: object) => {
+  const request = { id: "5", subtask: "T-1.1", text: "Which database?", recommended: null, answer: null };
+  return { rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "request.answer", params: { request: 5 } }], { requests: [request] })),
+    rpcAnswers("request.answer", OK())], ...extra };
+};
+const answersSent = (ctx: ReturnType<typeof fakeContext>) => requests(ctx).filter((r) => r.verb === "request.answer");
+
+test("an answer read and refused is not sent: back to the menu, then skipped", async () => {
+  const ctx = fakeContext(asking({ answers: [2, 1, "SQLite", false, 2, 3] }));
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  assert.equal(answersSent(ctx).length, 0);
+});
+
+test("an answer written in the editor reaches the host whole, after its confirmation", async () => {
+  const text = "first line\n\nsecond line, with more";
+  const ctx = fakeContext(asking({ editor: true, answers: [2, 2, text, true, 3] }));
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  assert.deepEqual(answersSent(ctx).map((r) => r.params), [{ id: "T-1", request: 5, text }]);
+  assert.ok(ctx.out_lines.some((l) => l.includes("second line, with more")));
+});
+
 const questions = () => whole("spec", [{ verb: "request.answer", params: { request: 2, revision: 1 } }, { verb: "request.answer", params: { request: 3, revision: 1 } }],
   { awaits: "question" });
 
