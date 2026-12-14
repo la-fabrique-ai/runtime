@@ -676,12 +676,12 @@ Both files live on the host and are optional; `forge setup` reads them.
       container, its CPU limit, none when absent. For a VM, its number of
       CPUs: Incus gives a VM one CPU without a limit, so forge always sets
       one. When `cpu` is absent, a `limits.cpu` of the VM profile
-      is used; otherwise forge picks `min(host CPUs, max(2, floor((host CPUs
-      − 1) / count)))`, which leaves one CPU to the host and shares the rest
-      among the VMs (8 CPUs: 7 for one VM, 3 for two, 2 for four).
-      `forge project` asks it for VMs, proposing that value, and refuses more
-      CPUs than the host has; `count × cpu` above the host's CPUs is said, not
-      refused (the VMs share them). A VM made before this keeps one CPU until
+      is used; otherwise forge picks the host's CPUs minus one, at least 1
+      (8 CPUs: 7), whatever the number of VMs: the VMs share the CPUs, they
+      are not divided. `forge project` asks it for VMs, proposing the
+      project's `cpu` or that value, and refuses more CPUs than the host has;
+      choosing containers afterwards keeps `cpu` (it is then a container's
+      CPU limit). A VM made before this keeps one CPU until
       its next restart, which `forge team up` plans like any other change;
     - `control`: `memory`, the control container's limit (a size; the
       profile's limit otherwise);

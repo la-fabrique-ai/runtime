@@ -96,8 +96,8 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   as its VM.
 - `disk`: the size of each VM's root disk; the profile's otherwise.
 - `cpu`: the CPUs of each VM. Without it, forge uses the host's `limits.cpu`
-  if the profile has one, else a share of the host's CPUs (one is left to the
-  host: 7 for a single VM on 8 CPUs). See `project.executors.cpu` in
+  if the profile has one, else the host's CPUs minus one, at least 1 (7 on 8 CPUs),
+  whatever the number of VMs: they share the CPUs. See `project.executors.cpu` in
   [Project](project.md).
 - `strict: true` is refused with `kind: vm`.
 - Changing the kind does not convert the executors already made:

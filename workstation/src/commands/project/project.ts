@@ -326,16 +326,15 @@ function bytesOf(size: string | null): number | null {
 const VM_COST = "In a VM the agent is root and can run Incus, Docker or Lima itself. A VM costs more than a container: " +
   "the first one made from a new image waits for the image to be unpacked, once; each takes minutes to start; " +
   "it holds all its memory while it runs; a change of memory, CPU, disk or repositories restarts it.";
-// The CPUs of each VM: the proposal is the project's, or the default for this many VMs; an empty answer takes it.
-// More than the host has is refused (Incus would not start the VM); a total above it is said, not refused.
-async function askCpus(ctx: Context, hostCpus: number, count: number, had: number | null | undefined): Promise<number> {
-  const proposal = typeof had === "number" ? had : defaultVmCpus(hostCpus, count);
+// The CPUs of each VM: the proposal is the project's, or the default for this host; an empty answer takes it.
+// More than the host has is refused (Incus would not start the VM); the VMs share the host's CPUs.
+async function askCpus(ctx: Context, hostCpus: number, had: number | null | undefined): Promise<number> {
+  const proposal = typeof had === "number" ? had : defaultVmCpus(hostCpus);
   for (;;) {
     const a = await ctx.prompt.ask(`CPUs of each VM (this host has ${hostCpus}) [${proposal}]`);
     const n = a === null ? proposal : Number(a);
     if (!Number.isInteger(n) || n < 1) { ctx.err(`${printable(a ?? "")} is not a number of CPUs such as ${proposal}.`); continue; }
     if (n > hostCpus) { ctx.err(`This host has ${hostCpus} CPUs: a VM cannot have ${n}.`); continue; }
-    if (count * n > hostCpus) ctx.err(`${count} VMs × ${n} CPUs is ${count * n}: more than the ${hostCpus} of this host, so they share them.`);
     return n;
   }
 }
@@ -344,7 +343,7 @@ async function askKind(ctx: Context, current: Executors, hostCpus: number): Prom
   ctx.err(VM_COST);
   const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"]);
   if (i === null) return null;
-  if (i === 1) return { ...current, kind: "container", cpu: null, disk: null, packages: [] };
+  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
   let disk: string | null;
   for (;;) {
     const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${current.disk ?? "the profile's"}]`);
@@ -352,7 +351,7 @@ async function askKind(ctx: Context, current: Executors, hostCpus: number): Prom
     if (disk === null || SIZE.test(disk)) break;
     ctx.err(`${printable(disk)} is not a size such as 50GiB.`);
   }
-  const cpu = await askCpus(ctx, hostCpus, current.count, current.cpu);
+  const cpu = await askCpus(ctx, hostCpus, current.cpu);
   let packages: string[];
   for (;;) {
     const had = current.packages ?? [];
@@ -404,7 +403,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   }
   const e = p.executors;
   const vm = e.kind === "vm"
-    ? `, VMs with ${typeof e.cpu === "number" ? `${e.count} VMs × ${e.cpu} CPUs = ${e.count * e.cpu} of ${read.host.cpus}, ` : ""}a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each, ` : ""}a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
@@ -626,12 +625,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (which === 1) {
         const line = await askSize(ctx, machine, read.host.reserveBytes, undefined, grow);
         if (line === null) continue;
-        let cpu = p.executors.cpu;
-        // With VMs, a new count asks the CPUs again, with the proposal for it.
-        if (p.executors.kind === "vm" && line.executors !== p.executors.count) {
-          cpu = await askCpus(ctx, read.host.cpus, line.executors, undefined);
-        }
-        const next = { ...p, executors: { ...p.executors, ...(cpu === undefined ? {} : { cpu }), count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
+        const next = { ...p, executors: { ...p.executors, count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
         if (await write(ctx, host, next)) p = next;
         continue;
       }
