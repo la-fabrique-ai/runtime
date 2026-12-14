@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 import { cmdTeam } from "../src/commands/team/index.ts";
@@ -68,7 +68,7 @@ test("project-read names the keys the guide does not know as kept, and never a k
   const r = lastJson(ctx);
   assert.deepEqual(r.project, {
     repositories: { web: { repo: "o/web", deployKey: true, base: null } },
-    executors: { count: 2, memory: "4GiB", kind: "container", disk: null, packages: [] }, control: { memory: null },
+    executors: { count: 2, memory: "4GiB", cpu: null, kind: "container", disk: null, packages: [] }, control: { memory: null },
   });
   for (const k of ["tickets.adapter", "repositories.web.specDir", "executors.plugins"]) assert.ok(r.kept.includes(k), `${k} in ${r.kept}`);
   const text = ctx.out_lines.join("\n");
@@ -125,6 +125,20 @@ test("project-write sets the kind vm with its disk and packages; kind container 
   const back = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "container", disk: null, packages: [] } }));
   assert.equal(await cmdTeam(back.ctx, ["project-write"], back.opts), 0);
   assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, { count: 1, memory: "4GiB" });
+});
+
+test("project-write accepts executors.cpu, and refuses more CPUs than the host has for VMs", async () => {
+  writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2 } } }));
+  const ok = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "vm", cpu: 1 } }));
+  assert.equal(await cmdTeam(ok.ctx, ["project-write"], ok.opts), 0);
+  assert.equal(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors.cpu, 1);
+  const before = readFileSync(cfgFile, "utf8");
+  const tooMany = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "vm", cpu: cpus().length + 1 } }));
+  await assert.rejects(() => cmdTeam(tooMany.ctx, ["project-write"], tooMany.opts), new RegExp(`${cpus().length} CPUs`));
+  assert.equal(readFileSync(cfgFile, "utf8"), before);
+  const none = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "vm", cpu: null } }));
+  assert.equal(await cmdTeam(none.ctx, ["project-write"], none.opts), 0);
+  assert.equal("cpu" in JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, false);
 });
 
 // Un guide plus ancien ne connaît pas le type d'exécuteur (#347) : une écriture sans lui le garde.

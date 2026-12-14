@@ -195,7 +195,8 @@ export function configSet(ctx: Context, name: string, key: string, value: string
   // `clé=-`) : stdin vide, valeur vide, clé retirée.
   if (value === "-") throw new Error(`incus config set ${key}: a value of "-" is read from stdin`);
   const o = withTimeout(opts);
-  return o ? ctx.exec(incus("config", "set", name, key, value), o) : ctx.exec(incus("config", "set", name, key, value));
+  const argv = incus("config", "set", name, `${key}=${value}`);
+  return o ? ctx.exec(argv, o) : ctx.exec(argv);
 }
 
 export async function imageProperty(ctx: Context, alias: string, key: string): Promise<string> {
