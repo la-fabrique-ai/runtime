@@ -296,26 +296,40 @@ what the host can still give: its RAM, less what Ansible reserves
      - its mission ends (`forge-team done`, which releases it): the host
        stops the container, nothing is lost;
      - its session is `idle` (the agent's turn is over, it waits) while it
-       still holds its mission: the host stops the container **without
-       releasing the mission**, and marks it `user.forge.paused`. The
-       clone, its uncommitted files and the mission stay on the
-       container's disk; only the agent's conversation is lost;
+       still holds its mission: the host **pauses** it (below);
    - is never stopped while its session is `working`.
+
+   **A pause destroys nothing.** The container is stopped, not deleted:
+   all its memory comes back to the host, and its disk keeps everything,
+   the clone and its uncommitted files, the mission, and the agent's
+   conversation. The host marks it `user.forge.paused` and keeps the
+   mission. "Pause" is a stop, not `incus pause`: a frozen container keeps
+   all its memory. A stateful stop (CRIU), which would keep the processes
+   themselves, is not reliable for containers and is not used.
+
+   **The conversation comes back.** For Claude Code, the host already
+   chooses the session's id and records it (`markSession`,
+   `host/src/container-api/missions.ts`), and the transcript is on the
+   container's disk (`~/.claude/projects/…/<id>.jsonl`, which
+   `agent-usage.ts` reads). To resume, the host starts the container and
+   the session again with `claude --resume <id>` in the same clone: the
+   agent finds its conversation where it left it, its mission files, and a
+   line that says it was paused for a preview and resumes. The orchestrator
+   sees the same mission, held, with a session again: no recovery, nothing
+   counted among the crashes (`MAX_RESTARTS`). While the executor is
+   stopped its session is `unknown`, which triggers no resumption (`LOST`
+   is `exited` and `lost` only).
+
+   Codex and OpenCode have no resume that forge drives today: an executor
+   that runs one of them is not paused at an idle session, only at its
+   mission's end (or stopped on the human's yes, step 3).
 
    The terminal says who it waits for (`waiting for agent-executor-2,
    T-31.2 in development, working`), and the human can cancel the preview,
-   or say yes to step 3. "Pause" here is a stop, not `incus pause`: a
-   frozen container keeps all its memory.
+   or say yes to step 3.
 
-   **When the preview stops**, the host starts the paused executors again
-   and clears the marks. A paused executor still holds its mission and has
-   no terminal: the orchestrator's next tick sees a lost session and
-   resumes it on the same executor, in the same clone (`recover`,
-   `tick.ts`), with a new session that reads the mission again. The host
-   tells the orchestrator it was a pause (`paused`), so the resumption is
-   not counted among the crashes (`MAX_RESTARTS`). While it is stopped, its
-   session is `unknown`, which triggers no resumption (`LOST` is `exited`
-   and `lost` only).
+   **When the preview stops**, the host clears the drain marks and resumes
+   the paused executors, one after the other.
 3. **Stop a busy executor now**, only on the human's yes in the terminal,
    never with `autoPreview` (which then waits, or refuses after its
    timeout): `Stop agent-executor-2 now? T-31.2 goes back to ready; what it
@@ -324,7 +338,7 @@ what the host can still give: its RAM, less what Ansible reserves
 
 When the preview stops, the host starts the executors it stopped and
 clears the drain marks; the orchestrator's next tick sees the idle ones
-free again, and resumes the paused ones (step 2).
+free again, and the host has resumed the paused ones (step 2).
 A preview that crashes leaves the marks: `forge-host team converge` clears
 those of a preview that no longer runs.
 
@@ -422,8 +436,8 @@ Under the rules of `CLAUDE.md`:
   one preview per project, a new one stops the one before; making room
   (idle executors stopped, busy ones drained, the drain blocking new
   missions, a drained executor stopped at its mission's end or at an idle
-  session but never while working, a paused one resumed on the same
-  executor without counting a crash, the executors started again and the marks cleared at the end,
+  session but never while working, a paused one resumed with its own
+  session id, its mission still held, without a recovery, the executors started again and the marks cleared at the end,
   converge clearing the marks of a dead preview).
 - **Irreversible gesture (4)**: stopping a busy executor asks, a no stops
   nothing, `autoPreview` never stops one.
@@ -456,12 +470,16 @@ Still open:
    the QA's report need to carry it (`forge-team done --qa-report-file`)?
    Until it does, the preview runs the mirror's tip, resolved once and
    printed.
-3. **The orchestrator and the drain mark**: it reads the executors through
+3. **Resuming a Claude session**: to check on a real container that
+   `claude --resume <id>` after a stop finds the whole conversation, with
+   the mission's permission mode, and that hc's terminal comes back where
+   the console looks for it.
+4. **The orchestrator and the drain mark**: it reads the executors through
    the host (`host-client.ts`); the drain needs one more field there, or
    the host can answer `unknown` for a drained executor's session, which
    the orchestrator already skips. The second needs no change in the
    control; to check that `unknown` does not trigger a resumption.
-4. **The SSH multiplexer at its limit**: what OpenSSH's mux client does
+5. **The SSH multiplexer at its limit**: what OpenSSH's mux client does
    when sshd refuses a session (fails, or opens a connection of its own),
    to check before choosing the cap.
 
