@@ -26,7 +26,7 @@ async function typed(ctx: Context, label: string): Promise<string | null> {
 // A text written in the human's editor, or null for nothing (no editor, an empty text, cancelled).
 async function edited(ctx: Context, label: string): Promise<string | null> {
   const t = (await ctx.prompt.edit?.(label)) ?? null;
-  return t === null || t.trim() === "" ? null : t;
+  return t === null || t.trim() === "" ? null : t.replace(/\s+$/, "");
 }
 
 // The answer to one question, or undefined when nothing was answered. A text is asked under the
