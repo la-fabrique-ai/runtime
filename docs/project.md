@@ -40,7 +40,7 @@ forge project
   `/dev/kvm`): containers, or VMs where the agent is root. The guide says
   what a VM costs (minutes to start, its memory held, a restart for a change
   of memory, CPU, disk or repositories), then asks each VM's root disk (the
-  profile's size by default) and the apt packages installed in it (see
+  profile's size by default), its CPUs (see below) and the apt packages installed in it (see
   [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
   offered), a folder of its own, or later, and the set's name. It is kept on
@@ -672,6 +672,17 @@ Both files live on the host and are optional; `forge setup` reads them.
       `kind` (`"container"`, the default, or `"vm"`: see
       [VM executors](executors.md#vm-executors)); with `"vm"` only,
       `disk` (a size) and `packages` (at most 64 apt package names);
+    - `executors.cpu` (a whole number, at least 1, or `null`): for a
+      container, its CPU limit, none when absent. For a VM, its number of
+      CPUs: Incus gives a VM one CPU without a limit, so forge always sets
+      one. When `cpu` is absent, a `limits.cpu` of the VM profile
+      is used; otherwise forge picks `min(host CPUs, max(2, floor((host CPUs
+      − 1) / count)))`, which leaves one CPU to the host and shares the rest
+      among the VMs (8 CPUs: 7 for one VM, 3 for two, 2 for four).
+      `forge project` asks it for VMs, proposing that value, and refuses more
+      CPUs than the host has; `count × cpu` above the host's CPUs is said, not
+      refused (the VMs share them). A VM made before this keeps one CPU until
+      its next restart, which `forge team up` plans like any other change;
     - `control`: `memory`, the control container's limit (a size; the
       profile's limit otherwise);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its

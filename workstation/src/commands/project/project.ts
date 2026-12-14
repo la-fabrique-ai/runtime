@@ -13,6 +13,7 @@ import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { MAX_PACKAGES, PACKAGE_NAME, REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
+import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
@@ -33,7 +34,7 @@ export type ProjectOptions = {
 type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
 // `kind`, `disk`, `packages` (#347) : seulement quand l'hôte les dit, ou quand le guide les a demandés ;
 // absents, l'hôte garde ce qu'il a.
-type Executors = { count: number; memory: string | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
+type Executors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
 type Project = { repositories: Record<string, Repo>; executors: Executors; control: { memory: string | null } };
 type Read = {
   // `vm` : l'hôte peut lancer une VM ; un hôte plus ancien ne le dit pas (faux).
@@ -78,6 +79,10 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
     if (e.kind !== undefined) {
       if (e.kind !== "container" && e.kind !== "vm") throw bad();
       executors.kind = e.kind;
+    }
+    if (e.cpu !== undefined) {
+      if (e.cpu !== null && (typeof e.cpu !== "number" || !Number.isInteger(e.cpu) || e.cpu < 1)) throw bad();
+      executors.cpu = e.cpu as number | null;
     }
     if (e.disk !== undefined) { if (!size(e.disk)) throw bad(); executors.disk = e.disk as string | null; }
     if (e.packages !== undefined) {
@@ -321,11 +326,25 @@ function bytesOf(size: string | null): number | null {
 const VM_COST = "In a VM the agent is root and can run Incus, Docker or Lima itself. A VM costs more than a container: " +
   "the first one made from a new image waits for the image to be unpacked, once; each takes minutes to start; " +
   "it holds all its memory while it runs; a change of memory, CPU, disk or repositories restarts it.";
-async function askKind(ctx: Context, current: Executors): Promise<Executors | null> {
+// The CPUs of each VM: the proposal is the project's, or the default for this many VMs; an empty answer takes it.
+// More than the host has is refused (Incus would not start the VM); a total above it is said, not refused.
+async function askCpus(ctx: Context, hostCpus: number, count: number, had: number | null | undefined): Promise<number> {
+  const proposal = typeof had === "number" ? had : defaultVmCpus(hostCpus, count);
+  for (;;) {
+    const a = await ctx.prompt.ask(`CPUs of each VM (this host has ${hostCpus}) [${proposal}]`);
+    const n = a === null ? proposal : Number(a);
+    if (!Number.isInteger(n) || n < 1) { ctx.err(`${printable(a ?? "")} is not a number of CPUs such as ${proposal}.`); continue; }
+    if (n > hostCpus) { ctx.err(`This host has ${hostCpus} CPUs: a VM cannot have ${n}.`); continue; }
+    if (count * n > hostCpus) ctx.err(`${count} VMs × ${n} CPUs is ${count * n}: more than the ${hostCpus} of this host, so they share them.`);
+    return n;
+  }
+}
+
+async function askKind(ctx: Context, current: Executors, hostCpus: number): Promise<Executors | null> {
   ctx.err(VM_COST);
   const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"]);
   if (i === null) return null;
-  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
+  if (i === 1) return { ...current, kind: "container", cpu: null, disk: null, packages: [] };
   let disk: string | null;
   for (;;) {
     const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${current.disk ?? "the profile's"}]`);
@@ -333,6 +352,7 @@ async function askKind(ctx: Context, current: Executors): Promise<Executors | nu
     if (disk === null || SIZE.test(disk)) break;
     ctx.err(`${printable(disk)} is not a size such as 50GiB.`);
   }
+  const cpu = await askCpus(ctx, hostCpus, current.count, current.cpu);
   let packages: string[];
   for (;;) {
     const had = current.packages ?? [];
@@ -342,7 +362,7 @@ async function askKind(ctx: Context, current: Executors): Promise<Executors | nu
     if (bad === undefined && packages.length <= MAX_PACKAGES) break;
     ctx.err(bad === undefined ? `At most ${MAX_PACKAGES} packages.` : `${printable(bad)} is not an apt package name such as git or g++.`);
   }
-  return { ...current, kind: "vm", disk, packages };
+  return { ...current, kind: "vm", cpu, disk, packages };
 }
 
 // Le dossier des briefs : dans un clone, à part, ou plus tard.
@@ -384,7 +404,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   }
   const e = p.executors;
   const vm = e.kind === "vm"
-    ? `, VMs with a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    ? `, VMs with ${typeof e.cpu === "number" ? `${e.count} VMs × ${e.cpu} CPUs = ${e.count * e.cpu} of ${read.host.cpus}, ` : ""}a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
@@ -510,7 +530,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   if (line === null) return 1;
   let executors: Executors = { count: line.executors, memory: memoryOf(line.executorBytes) };
   if (read.vm) {
-    const kind = await askKind(ctx, executors);
+    const kind = await askKind(ctx, executors, read.host.cpus);
     if (kind === null) return 1;
     executors = kind;
   }
@@ -562,7 +582,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     if (i === null || i === items.length) break;
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
-      const executors = await askKind(ctx, p.executors);
+      const executors = await askKind(ctx, p.executors, read.host.cpus);
       if (executors === null) continue;
       const next = { ...p, executors };
       if (await write(ctx, host, next)) {
@@ -606,7 +626,12 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (which === 1) {
         const line = await askSize(ctx, machine, read.host.reserveBytes, undefined, grow);
         if (line === null) continue;
-        const next = { ...p, executors: { ...p.executors, count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
+        let cpu = p.executors.cpu;
+        // With VMs, a new count asks the CPUs again, with the proposal for it.
+        if (p.executors.kind === "vm" && line.executors !== p.executors.count) {
+          cpu = await askCpus(ctx, read.host.cpus, line.executors, undefined);
+        }
+        const next = { ...p, executors: { ...p.executors, ...(cpu === undefined ? {} : { cpu }), count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
         if (await write(ctx, host, next)) p = next;
         continue;
       }
