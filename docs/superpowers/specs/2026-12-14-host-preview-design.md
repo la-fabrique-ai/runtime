@@ -38,7 +38,13 @@ Goals:
   the Mac.
 - The Mac reaches each service at the address the list gives
   (`http://localhost:3000`), through the SSH connection it already has to
-  the host. The console's browser opens it as today.
+  the host. The console's browser opens it as today, and any browser of
+  the Mac (Chrome, Safari) opens it too, while the preview runs.
+- **The preview runs only there.** Today's preview on the Mac goes: no
+  `--here`, for developers as for product owners. The Mac never runs the
+  project's code.
+- The host makes room on demand: when its memory is short, it stops idle
+  executors first, and asks before stopping a busy one (§6.1).
 - A Mac with only forge and the console can preview: **Voir**, **Lancer
   main** and `autoPreview` work on a blank machine.
 - The preview of a ticket is the code the QA tested: the top of its stack,
@@ -127,12 +133,11 @@ executors `agent-exec-<n>`). The name is fixed in code, never an argument.
   by `forge-host team converge` when the project no longer wants previews.
   Which preview runs (the ticket, the commit, the ports) is a file of the
   forge user on the host, never read from the container.
-- **Its size**: `project.preview.memory`, 2 GiB by default, counted by
-  `forge project`'s sizing (`workstation/src/services/install/sizing.ts`)
-  whenever the project offers the preview, not only while it runs:
-  `autoPreview` would otherwise overbook the host, and the memory watchdog
-  would take it from the executors. `forge project` asks whether to offer
-  the host preview, and says what it costs.
+- **Its size**: `project.preview.memory`, 2 GiB by default. It is **not**
+  reserved in `forge project`'s sizing: the memory goes to the agents
+  while nobody previews, and the preview makes its room when it starts
+  (§6.1). `forge project` says what a preview takes, and that it may stop
+  executors to get it.
 
 ## 5. The tunnel
 
@@ -190,10 +195,10 @@ without changing what crosses each boundary.
 
 ## 6. The commands
 
-- **`forge preview <ticket>`, `forge preview --main`** (the Mac): on a
-  project whose host offers the preview there (§4), ask the host to run
-  it, then forward the ports. `--here` keeps today's behaviour, on the
-  Mac, for a developer who wants it; it says what it runs where.
+- **`forge preview <ticket>`, `forge preview --main`** (the Mac): ask the
+  host to run it, then forward the ports. There is no other mode: the
+  worktree under `~/.local/share/agent-forge/previews/`, the detection of
+  `npm run dev` and the processes on the Mac go away with this design.
 - **`forge-host team preview run <ticket|--main>`** (the host, over SSH,
   attached to the terminal): checks the ticket and the launch list, starts
   the container if needed, clones the ref in it, runs the steps one after
@@ -221,18 +226,85 @@ without changing what crosses each boundary.
   preview off.
 
 The launch list does not change: a folder stays relative to the project
-and confined to it, a command is one line, an address is local. One rule
-are added for the host preview: **each service needs its address with an
-explicit port**, from 1024 to 65535, since the port to forward comes from
-it, and **no two services share a port**. A list that breaks them is
-refused for the host preview, with the service it names. The folder rule
+and confined to it, a command is one line, an address is local. Rules are
+added for the host preview:
+- **A service with an address is forwarded**: the address needs an
+  explicit port, from 1024 to 65535, and no two services share a port. A
+  list that breaks them is refused, with the service it names.
+- **A service without an address stays inside the container**: a database,
+  a mail server's SMTP side, a queue. Nothing forwards it, and nobody waits
+  for it to answer. The services reach each other on the container's
+  `127.0.0.1`, at the same ports as the browser on the Mac, so a project's
+  `.env` (`API_URL=http://localhost:4000`) works on both sides.
+- **The first service with an address** is the page the console opens;
+  the others stay reachable from any browser of the Mac. The folder rule
 is checked lexically on the host (no `..`, no absolute path): the host
 does not read inside the container (principle 7), and a link the agents'
 commit makes there stays inside the container, the boundary.
 
+An example, a portal with two front ends, their APIs, a database and a
+mail catcher (the ports are the project's own):
+
+| Service | Address | Forwarded to the Mac |
+|---|---|---|
+| Portail externe | `http://localhost:3000` | yes, opened first |
+| Portail interne | `http://localhost:3001` | yes |
+| API externe, API interne | `http://localhost:4000/health`, `:4100/health` | yes: the portals' JavaScript calls them from the browser |
+| Mailpit | `http://localhost:8025` (its SMTP on 1025) | the web page only |
+| Postgres | none | no |
+
 `launch.read` and `launch.write` stay. No verb of the protocol is added:
 the preview streams a terminal, which `forge rpc` (one answer line) is
 not made for.
+
+### 6.1 Making room
+
+What the host does today, read in the code:
+- **Nothing stops an idle executor.** A container with no mission keeps
+  running, and keeps the memory its processes hold.
+- **`forge team release agent-executor-<n>`** (`humanRelease`,
+  `host/src/container-api/missions.ts`) takes an executor of the project
+  by its name (`agent-executor-<n>`, `requireHumanTarget`). It **does not
+  wait** for the executor to be idle: it clears the mission at once,
+  stops the agent's session mid-work, and empties the mission files. It
+  **does not stop the container**, so it frees only what the session held.
+  The branch and the clone stay; the orchestrator puts the sub-task back
+  to `ready` (`tick.ts`, a release it did not make) and may hand it to
+  another executor, which starts from the branch as committed: what the
+  first one had not committed stays in its clone, not in the branch.
+- **A stopped executor is `unknown`** to the orchestrator, which gives it
+  no mission (`tick.ts`, "Un exécuteur `unknown` (container arrêté…) n'est
+  pas libre").
+
+So the preview does not use `release` to make room. Before it starts,
+`team preview run` compares what it needs (`project.preview.memory`) with
+what the host can still give: its RAM, less what Ansible reserves
+(`hostReserveBytes`), less the limits of the containers running
+(`team-memory.ts`'s arithmetic). If that is short, in this order:
+
+1. **Stop idle executors** (no mission, no session), without asking:
+   nothing is lost. Stopped, they are `unknown`, so the orchestrator gives
+   them nothing while the preview runs.
+2. **Wait for busy executors to finish**, if that is still short: the host
+   marks them `user.forge.drain` (a key of the host, like the mission
+   key). The orchestrator gives a drained executor no new mission; when its
+   mission ends (`done`, which releases it), the host stops it. The
+   terminal says who it waits for (`waiting for agent-executor-2, T-31.2 in
+   development`), and the human can cancel the preview.
+3. **Stop a busy executor now**, only on the human's yes in the terminal,
+   never with `autoPreview` (which then waits, or refuses after its
+   timeout): `Stop agent-executor-2 now? T-31.2 goes back to ready; what it
+   has not committed stays in its clone, and its session is lost.` That is
+   a release, then a stop, as one gesture.
+
+When the preview stops, the host starts the executors it stopped and
+clears the drain marks; the orchestrator's next tick sees them free again.
+A preview that crashes leaves the marks: `forge-host team converge` clears
+those of a preview that no longer runs.
+
+Never stopped: the control container (the orchestrator and the Pilot)
+and `forge-proxy`. If the executors stopped and drained cannot give
+enough, the preview refuses, with the numbers.
 
 ## 7. Security
 
@@ -278,6 +350,8 @@ By principle:
     maintainer ships, or forge says it is not.
 11. **Irreversible gestures**: stopping a preview stops processes; nothing
     is deleted but the container's working folder, which is rebuilt.
+    Stopping a busy executor loses its session: it asks, a no does
+    nothing, and `autoPreview` never says yes for the human (§6.1).
 12. **Each side on its side**: Ansible changes nothing (no sshd rule, no
     firewall rule). The container is an Incus object forge creates, as it
     creates the executors.
@@ -319,7 +393,12 @@ Under the rules of `CLAUDE.md`:
 - **Contracts (2)**: the ports the Mac forwards are those of `launch.read`;
   the commit the host prints first, which the Mac parses and shows.
 - **State (3)**: the container's life (created, started, stopped, reset);
-  one preview per project, a new one stops the one before.
+  one preview per project, a new one stops the one before; making room
+  (idle executors stopped, busy ones drained, the drain blocking new
+  missions, the executors started again and the marks cleared at the end,
+  converge clearing the marks of a dead preview).
+- **Irreversible gesture (4)**: stopping a busy executor asks, a no stops
+  nothing, `autoPreview` never stops one.
 - **One nominal and one failure per command (5)**: `forge preview` on the
   host, and a step that fails (nothing else runs, the container stops).
 - Not tested, on purpose: the wording of the terminal's lines; the real
@@ -334,15 +413,27 @@ Decided with the security review:
 - Always a container from `agent-base`, even for VM executors.
 - An idle preview stops after 30 minutes without a connection.
 
+Decided with the maintainer:
+- The preview runs only on the host; the Mac mode goes.
+- Room is made on demand (§6.1), not reserved in the sizing.
+- A service without an address stays inside the container.
+
 Still open:
-1. **Where the preview runs by default** once the host offers it: the host
-   for everyone, or a choice per machine? Proposed: the host; `--here`
-   keeps the Mac, by hand only, never from the console.
+1. **Docker**: a project that starts its database or Mailpit with
+   `docker compose` cannot do it in a container of `agent-base`. Either
+   the project's image carries the binaries (Postgres, Mailpit), or the
+   preview container gets nested containers (`security.nesting`), which is
+   a security decision of its own, to review apart.
 2. **The commit the QA tested**: does the ticket record it today, or does
    the QA's report need to carry it (`forge-team done --qa-report-file`)?
    Until it does, the preview runs the mirror's tip, resolved once and
    printed.
-3. **The SSH multiplexer at its limit**: what OpenSSH's mux client does
+3. **The orchestrator and the drain mark**: it reads the executors through
+   the host (`host-client.ts`); the drain needs one more field there, or
+   the host can answer `unknown` for a drained executor's session, which
+   the orchestrator already skips. The second needs no change in the
+   control; to check that `unknown` does not trigger a resumption.
+4. **The SSH multiplexer at its limit**: what OpenSSH's mux client does
    when sshd refuses a session (fails, or opens a connection of its own),
    to check before choosing the cap.
 
@@ -356,6 +447,9 @@ Still open:
    container, the terminal streamed.
 3. `forge-pipe` and `forge-host team preview pipe`, then the Mac's
    listener in `forge preview`.
-4. `forge project`: offering the host preview, its memory in the sizing.
-5. The docs (`docs/console.md`, `docs/commands.md`, `docs/executors.md`'s
+4. Making room (§6.1): stopping idle executors, the drain, the asked stop,
+   and starting them again.
+5. Removing the Mac preview from `forge preview`; `forge project` says
+   what a preview takes.
+6. The docs (`docs/console.md`, `docs/commands.md`, `docs/executors.md`'s
    security model) and the README's mention of the preview.
