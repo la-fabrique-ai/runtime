@@ -21,6 +21,8 @@ export type FakeOptions = {
   rules?: ExecRule[];
   answers?: (number | string | boolean | null)[];
   tty?: boolean;
+  // Vrai : le faux prompt offre un éditeur (`edit`), qui rend la prochaine réponse texte.
+  editor?: boolean;
   // Faux incus à état : reçoit tout appel `incus …` qu'aucune règle n'a pris,
   // par exec comme par attach.
   incus?: FakeIncus;
@@ -89,6 +91,12 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       const a = answers.shift();
       return typeof a === "string" ? a : null;
     },
+    ...(opts.editor ? { async edit(label: string) {
+      err_lines.push(`${label} (editor)> `);
+      if (!tty) return null;
+      const a = answers.shift();
+      return typeof a === "string" ? a : null;
+    } } : {}),
     async askSecret(label) {
       err_lines.push(`${label}: `);
       if (!tty) return null;

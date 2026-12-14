@@ -23,6 +23,12 @@ async function typed(ctx: Context, label: string): Promise<string | null> {
   return t === null || t.trim() === "" ? null : t;
 }
 
+// A text written in the human's editor, or null for nothing (no editor, an empty text, cancelled).
+async function edited(ctx: Context, label: string): Promise<string | null> {
+  const t = (await ctx.prompt.edit?.(label)) ?? null;
+  return t === null || t.trim() === "" ? null : t;
+}
+
 // The answer to one question, or undefined when nothing was answered. A text is asked under the
 // action's label (its key added when the action asks for more than one text).
 async function answer(ctx: Context, q: Question, label: string, texts: number): Promise<unknown> {
@@ -123,19 +129,28 @@ async function answerParams(ctx: Context, request: number, revision: number | nu
     if (asked.recommended !== null) ctx.out(`recommended: ${p(asked.recommended)}`);
   }
   const answerLabel = revision === null ? `Your answer to request ${request}` : `Your answer to question ${request}`;
-  if (revision !== null) {
-    const n = await ctx.prompt.pick(`Question ${request}`, ["Accept the recommended answer", "Type another answer", "Skip this question"]);
+  // The menu again after a no: nothing was sent, the human may retype, write elsewhere, accept or skip.
+  const editor = ctx.prompt.edit !== undefined;
+  const how = ["Type an answer (one line)", ...(editor ? ["Write it in my editor (several lines)"] : [])];
+  const pilotMenu = revision !== null;
+  for (;;) {
+    const items = pilotMenu ? ["Accept the recommended answer", ...how, "Skip this question"] : [...how, "Skip this request"];
+    const n = await ctx.prompt.pick(pilotMenu ? `Question ${request}` : `Request ${request}`, items);
     if (n === null) return null;
-    if (n === 1) return { request, accept: true, revision };
-    if (n === 3) return "skip";
-  } else {
-    const n = await ctx.prompt.pick(`Request ${request}`, ["Type an answer", "Skip this request"]);
-    if (n === null) return null;
-    if (n === 2) return "skip";
+    if (n === items.length) return "skip";
+    if (pilotMenu && n === 1) return { request, accept: true, revision };
+    const way = n - (pilotMenu ? 1 : 0);
+    const text = way === 1 ? await typed(ctx, answerLabel) : await edited(ctx, answerLabel);
+    if (text === null) return null;
+    // Nothing leaves unread: the whole text is shown, and a no goes back to the menu.
+    ctx.out("");
+    ctx.out("Your answer, as it will be sent:");
+    for (const l of p(text).replace(/\n+$/, "").split("\n")) ctx.out(`  ${l}`);
+    const ok = await ctx.prompt.confirm("Send this answer?");
+    if (ok === null) return null;
+    if (!ok) continue;
+    return revision === null ? { request, text } : { request, text, revision };
   }
-  const text = await typed(ctx, answerLabel);
-  if (text === null) return null;
-  return revision === null ? { request, text } : { request, text, revision };
 }
 
 async function send(ctx: Context, host: LaptopHost, verb: string, params: Record<string, unknown>, label: string): Promise<"done" | "unknown" | "refused"> {

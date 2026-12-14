@@ -37,6 +37,9 @@ export type Prompt = {
   askSecret(label: string): Promise<string | null>;
   // Oui ou non : null sans terminal, ou quand la question est abandonnée (Ctrl-C).
   confirm(label: string): Promise<boolean | null>;
+  // Un texte de plusieurs lignes écrit dans l'éditeur de l'humain ($VISUAL ou $EDITOR) : null sans terminal,
+  // sans éditeur, ou quand il est abandonné. Absente : pas d'éditeur proposé.
+  edit?(label: string): Promise<string | null>;
   // Une pause d'au plus `ms` qu'une touche abrège : vrai quand une touche l'a finie. Absente : une pause simple.
   waitKey?(ms: number): Promise<boolean>;
 };
