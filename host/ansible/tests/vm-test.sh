@@ -25,6 +25,13 @@
 set -e
 set -o pipefail
 
+# The script asks nobody anything and reads nothing from its input, so it
+# closes the one it inherited. An agent's command tool hands down an input that
+# never closes, and `incus launch` (like `incus exec`, ssh, limactl) reads a
+# non-terminal input: it waited on it for 14 hours. Every command below
+# inherits this closed input.
+exec </dev/null
+
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EXPOSURE=""   # public by default, local with --lima (set after parsing)
 KEEP=0
@@ -264,7 +271,7 @@ EOF
   "$CLI" launch "$IMAGE" "$VM" --vm \
     -c limits.cpu="$VM_CPUS" -c limits.memory="$VM_MEMORY" \
     -c cloud-init.user-data="$(cat "$WORK/user-data")" \
-    -d root,size=40GiB
+    -d root,size=40GiB </dev/null   # explicit too: launch is the command that read the input
 
   # The VM agent needs a moment before `exec` works. Give up after
   # VM_AGENT_WAIT seconds, and say so: going on would only end in a misleading
