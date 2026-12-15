@@ -329,7 +329,7 @@ does not change what it waits for.
 ### Changing a ticket's priority (optional)
 
 forge calls `setTicketPriority` when the human or the Pilot changes a ticket's
-priority after its creation (`forge ticket priority`, the console,
+priority after its creation (`forge ticket <id> priority`, the console,
 `forge-team priority`), from 0 (none) to 4, 1 being the most urgent. Change the
 priority in your manager, change nothing else, and answer the whole Ticket;
 refuse a priority outside 0 to 4 and an unknown ticket with an error. The
