@@ -12,7 +12,7 @@
 // agent when its master was opened without it, whatever the session asks.
 // The commands that want the agent (remoteAttachForwarding, remoteExecForwarding)
 // keep a connection of their own.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { sshDir } from "../install/paths.ts";
@@ -49,7 +49,10 @@ function tryLock(path: string): boolean {
     let pid = NaN;
     try { pid = Number(readFileSync(join(path, "pid"), "utf8")); } catch { /* being written */ }
     if (Number.isInteger(pid) && pid > 0 && !alive(pid)) {
-      rmSync(path, { recursive: true, force: true });
+      // Renamed away first (atomic): of two processes that see the same dead owner, one wins the
+      // rename, the other finds nothing to remove and loses nothing it just took.
+      const stale = `${path}.stale-${process.pid}`;
+      try { renameSync(path, stale); rmSync(stale, { recursive: true, force: true }); } catch { /* the other one did */ }
       return tryLock(path);
     }
     return false;

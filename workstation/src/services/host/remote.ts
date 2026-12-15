@@ -83,7 +83,7 @@ export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty
 // never gets it: its VM holds no key of the developer's.
 // Outside the shared connection (ControlPath=none): OpenSSH forwards the agent
 // to a multiplexed session only if the master connection does, and the master
-// is opened by forge without it (services/host/connection.ts) and by the alias's ForwardAgent no. This costs one key touch
+// is opened by forge without it (services/host/connection.ts). This costs one key touch
 // per command, which suits a deliberate gesture.
 export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<number> {
   if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
