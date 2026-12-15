@@ -2,7 +2,7 @@
 
 forge runs teams of Claude Code agents that work from tickets. It reads and
 writes those tickets through a **connector**: one interface, twenty-three
-operations and two optional ones. The connector that ships with forge is a folder of Markdown files
+operations and three optional ones. The connector that ships with forge is a folder of Markdown files
 (the *Markdown base*). This page tells you how to write a connector for
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
 your own, in any language, that forge runs.
@@ -250,7 +250,7 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
-## The twenty-three operations, and two optional
+## The twenty-three operations, and three optional
 
 ### Read
 
