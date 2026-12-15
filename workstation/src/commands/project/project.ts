@@ -377,8 +377,8 @@ async function askPackages(ctx: Context, had: string[]): Promise<string[]> {
       if (next.length > MAX_PACKAGES) { ctx.err(`At most ${MAX_PACKAGES} packages.`); continue; }
       list = next;
     } else if (list.length && i === 2) {
-      const j = await ctx.prompt.pick("Package to remove", list);
-      if (j !== null) list = list.filter((_, k) => k !== j - 1);
+      const j = await ctx.prompt.pick("Package to remove", [...list, "back"]);
+      if (j !== null && j <= list.length) list = list.filter((_, k) => k !== j - 1);
     } else return list;
   }
 }
