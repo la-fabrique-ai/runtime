@@ -1457,10 +1457,10 @@ test("refresh: a fetch that times out is reported under failed with its time lim
 test("base: the repository's default branch and whether the origin mirror has it, without a journal line; an executor may not ask", async () => {
   recordBase("web", "develop");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA), tipRule(repoOriginMirror("web"), "refs/heads/release", null)]);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true });
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false, fetchedAt: null });
   recordBase("api", null);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false, fetchedAt: null });
   assert.deepEqual(await call(CONTROL, { op: "base", repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
   assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
   assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);

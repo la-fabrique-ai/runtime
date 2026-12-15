@@ -12,7 +12,7 @@
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
-import { refreshKeyed } from "./refresh.ts";
+import { lastFetched, refreshKeyed } from "./refresh.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -620,7 +620,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const base = await knownBase(d.ctx, p, req.repository, origin);
       const wanted = req.branch ?? base;
       const present = wanted !== null && (await mirrorTip(d.ctx, origin, `refs/heads/${wanted}`)) !== null;
-      return { reply: () => ({ ok: true, base, present }), quiet: true };
+      // `fetchedAt` : l'instant (ms) du dernier fetch du miroir, null s'il n'y en a pas ; l'orchestrateur
+      // s'en sert pour ne lancer un ticket qui en attend un autre que sur un main rafraîchi depuis (T-12).
+      const fetched = lastFetched(origin);
+      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched }), quiet: true };
     }
     case "refresh": {
       const r = await refreshKeyed(d.ctx, p, d.now());

@@ -20,6 +20,7 @@ import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { addFix } from "./fixes.ts";
+import { mirrorStale, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -229,6 +230,9 @@ type TickDeps = {
   paused?: () => boolean;
   // Les tickets vus commencés, d'un tour à l'autre (en mémoire, comme `refusals`).
   begun?: Set<string>;
+  // Pour chaque ticket qui attend d'autres tickets, l'instant où ce tour-ci les a vus tous
+  // `done` (en mémoire : un redémarrage l'oublie, et le miroir doit alors être rafraîchi de nouveau).
+  satisfied?: Map<string, number>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -236,6 +240,60 @@ type TickDeps = {
 async function started(tickets: Connector, c: Candidate, begun: Set<string>): Promise<boolean> {
   if (begun.has(c.ticket.id)) return true;
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
+}
+
+// Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
+// le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
+// retient le ticket et le dit.
+async function retainedByWaits(
+  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[] }[], begun: Set<string>, report: TickReport,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const satisfied = d.satisfied ?? new Map<string, number>();
+  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0 && !begun.has(p.ticket.id));
+  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id)) satisfied.delete(id);
+  if (waiters.length === 0) return out;
+  let byId: Map<string, Ticket>;
+  try {
+    byId = new Map((await d.tickets.listTickets({})).tickets.map((t) => [t.id, t]));
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `tickets waited for: ${message(e)}`);
+    return new Set(waiters.map((p) => p.ticket.id));
+  }
+  const at = (d.now ?? Date.now)();
+  for (const { ticket } of waiters) {
+    try {
+      if ((await d.tickets.listRuns({ ticket: ticket.id })).length > 0) continue;
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+      out.add(ticket.id);
+      continue;
+    }
+    const w = waitsOf(ticket, byId);
+    if (w.kind !== "free") {
+      satisfied.delete(ticket.id);
+      out.add(ticket.id);
+      if (w.kind === "cancelled") {
+        say(report, "ticket-invalid", `${ticket.id}: waits for ${w.on.join(", ")}, cancelled: remove the wait or cancel ${ticket.id}`);
+      }
+      continue;
+    }
+    if (!satisfied.has(ticket.id)) satisfied.set(ticket.id, at);
+    let why: string | null;
+    try {
+      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      why = `host: ${e.message}`;
+    }
+    if (why !== null) {
+      out.add(ticket.id);
+      say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why}`);
+    }
+  }
+  return out;
 }
 
 export async function tick(d: TickDeps): Promise<TickReport> {
@@ -547,7 +605,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
 
-  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), held, waiting);
+  // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une
+  // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
+  // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
+  const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
+  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), held, waiting);
   say(report, "ticket-invalid", ...found.problems);
   const paused = d.paused?.() ?? false;
   for (const c of found.candidates) {

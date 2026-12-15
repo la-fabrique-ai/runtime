@@ -402,7 +402,8 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
   const t = await tickets.getTicket({ id });
   const same = (t.dependsOn ?? []).length === next.length && next.every((x) => (t.dependsOn ?? []).includes(x));
   if (same) return t;
-  if (t.status !== "todo" && t.status !== "spec") {
+  // Un ticket préparé et retenu (`dev`, rien de confié ni ouvert) n'est pas encore lancé : son attente se change.
+  if (t.status !== "todo" && t.status !== "spec" && !(t.status === "dev" && (await notBegun(tickets, id)))) {
     throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
   }
   if (tickets.setTicketDependsOn === undefined) {
@@ -420,6 +421,12 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
   }
   return r;
+}
+
+// Aucune sous-tâche confiée ou finie, aucun passage : le ticket n'a pas encore reçu d'exécuteur.
+async function notBegun(tickets: Connector, id: string): Promise<boolean> {
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  return subtasks.every((s) => s.status === "ready") && (await tickets.listRuns({ ticket: id })).length === 0;
 }
 
 // Avant de créer un ticket qui attend `on` : les mêmes refus, sans ticket encore.
