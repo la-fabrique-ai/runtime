@@ -7,6 +7,14 @@ operations. The connector that ships with forge is a folder of Markdown files
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
 your own, in any language, that forge runs.
 
+**Reading the changes.** A change to the connector is **optional** or
+**required** for an adapter. An optional one (a new operation, a new field) is
+one your adapter can ignore: it keeps working, and forge behaves as it did
+before; this page says what forge does without it. A required one, or a change
+that breaks an existing adapter, is never made without the maintainer's
+approval. To see what changed, read the `Contracts` lines of the merged pull
+requests of the repository: each says whether the connector changed, and how.
+
 ## Plugging it in
 
 On the forge host, in `~/.config/agent-forge/config.json`:
