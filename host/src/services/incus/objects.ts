@@ -2,6 +2,8 @@
 // like given forge's config and the caller's UID/GID (spec "forge setup →
 // Objects"). converge.ts compares them with what Incus holds; nothing here
 // talks to Incus.
+import { cpus } from "node:os";
+import { hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import { DEFAULT_PROJECT, forgeProject } from "./incus.ts";
 import { REJECTED_RANGES, dhcpRanges, parseAddress, rangeWithout, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
@@ -72,7 +74,12 @@ export function desiredAcl(): DesiredAcl {
   };
 }
 
-export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boolean }): DesiredProfile {
+// Le `limits.cpu` du profil container : celui de la config de l'hôte, sinon la
+// plage 1-(N-1) à partir de 4 CPU (le CPU 0 reste à l'hôte), sinon rien. Sur le
+// profil, la plage s'applique à chaud aux containers qui tournent (vérifié) :
+// le contrôle, les exécuteurs container et l'instance de construction d'image
+// la reçoivent d'une fois. Un `limits.cpu` posé sur l'instance l'emporte.
+export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boolean }, hostCpus: number = cpus().length): DesiredProfile {
   const config: Record<string, string> = {
     "environment.HOME": "/home/aiuser",
     "security.privileged": "false",
@@ -85,7 +92,8 @@ export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boo
     // belonging to the caller on the host, with no shift and no chown.
     "raw.idmap": `uid ${ids.uid} ${AGENT_UID}\ngid ${ids.gid} ${AGENT_UID}`,
   };
-  if (cfg.limits.cpu !== null) config["limits.cpu"] = String(cfg.limits.cpu);
+  const cpu = cfg.limits.cpu ?? hostCpuRange(hostCpus);
+  if (cpu !== null) config["limits.cpu"] = String(cpu);
   if (opts.lowLevel) {
     config["raw.lxc"] = RAW_LXC;
     // Without swap, a container's anonymous memory never goes to disk, so it

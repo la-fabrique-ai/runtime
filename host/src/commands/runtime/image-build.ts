@@ -4,7 +4,7 @@
 // v1's image script did.
 import { cpus } from "node:os";
 import { join } from "node:path";
-import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
+import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../../services/config/config.ts";
@@ -87,7 +87,7 @@ export async function cmdImage(
   ctx.out(`Launching ${BUILD_INSTANCE} from ${SOURCE_IMAGE}${kind === "vm" ? " as a VM" : ""}...`);
   // Without a limits.cpu (the profile's, from the host config, or ours) Incus
   // gives a VM one CPU.
-  const vmCpu = config.limits.cpu === null ? ["-c", `limits.cpu=${defaultVmCpus(cpus().length)}`] : [];
+  const vmCpu = config.limits.cpu === null ? ["-c", `limits.cpu=${hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length)}`] : [];
   const launch = kind === "vm"
     ? incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--vm", "--profile", profile, "-c", "environment.HOME=/root", ...vmCpu)
     : incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--profile", profile);

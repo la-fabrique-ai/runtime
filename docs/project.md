@@ -655,8 +655,10 @@ Both files live on the host and are optional; `forge setup` reads them.
 
   - `network.ipv4Address`: the bridge's address, a /27 or wider inside
     `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`;
-  - `limits`: per container. `cpu` is `null` (no limit), a number or a CPU
-    set; `memory` a size or a percentage of the host's; `rootDisk` is a guard
+  - `limits`: per container. `cpu` is `null` (the default: from 4 host CPUs,
+    forge's containers, the control container included, run on the range
+    `1-(N-1)` and CPU 0 stays with the host; below 4, no limit), a number or a
+    CPU set, which then wins; `memory` a size or a percentage of the host's; `rootDisk` is a guard
     rail, not a hard limit.
 
   - `project` (optional, `null` by default): the project of
@@ -673,12 +675,13 @@ Both files live on the host and are optional; `forge setup` reads them.
       [VM executors](executors.md#vm-executors)); with `"vm"` only,
       `disk` (a size) and `packages` (at most 64 apt package names);
     - `executors.cpu` (a whole number, at least 1, or `null`): for a
-      container, its CPU limit, none when absent. For a VM, its number of
+      container, its CPU limit (when absent, the range above, or none below 4 host CPUs). For a VM, its number of
       CPUs: Incus gives a VM one CPU without a limit, so forge always sets
       one. When `cpu` is absent, a `limits.cpu` of the VM profile
-      is used; otherwise forge picks the host's CPUs minus one, at least 1
-      (8 CPUs: 7), whatever the number of VMs: the VMs share the CPUs, they
-      are not divided. `forge project` asks it for VMs, proposing the
+      is used; otherwise, from 4 host CPUs, forge pins the VM to the range
+      `1-(N-1)` (8 CPUs: `1-7`), so CPU 0 stays with the host; below 4 CPUs it
+      picks the host's CPUs minus one, at least 1. Whatever the number of VMs:
+      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, proposing the
       project's `cpu` or that value, and refuses more CPUs than the host has;
       choosing containers afterwards keeps `cpu` (it is then a container's
       CPU limit). A VM made before this keeps one CPU until

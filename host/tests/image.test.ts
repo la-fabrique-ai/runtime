@@ -257,7 +257,7 @@ test("image build --vm builds in a VM and stamps agent-base-vm, leaving agent-ba
 test("image build --vm launches its instance with a limits.cpu", async () => {
   const { ctx, run } = vmBuild();
   assert.equal(await run(), 0);
-  assert.match(flat(ctx).find((l) => l.includes(" launch "))!, / -c limits\.cpu=[1-9][0-9]*/);
+  assert.match(flat(ctx).find((l) => l.includes(" launch "))!, / -c limits\.cpu=[1-9][0-9]*(-[1-9][0-9]*)?/);
 });
 
 test("image commit --vm reads agent-base-vm's stamp, and image commit agent-base's", async () => {
