@@ -15,10 +15,10 @@ import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } fr
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
-import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
+import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
-import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
+import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { addFix } from "./fixes.ts";
 import { mirrorStale, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
@@ -48,7 +48,7 @@ export type TickReport = {
 };
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string> };
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean };
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
 // des virgules (`12 14,15`). Un fichier absent ou illisible vaut 0 : tout est
@@ -405,9 +405,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const ticket of listed.tickets) {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
       picture.push({
         ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
-        merged: mergedOf((await tickets.listComments({ ticket: ticket.id })).comments),
+        merged: mergedOf(comments), reviewed: wasReviewed(comments),
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
@@ -572,7 +573,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // change rien.
   await watchStacks(tickets, host, report, touched);
 
-  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
+  // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
+  const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
+  const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed));
   say(report, "ticket-invalid", ...qa.problems);
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   for (const q of qa.candidates) {
@@ -609,7 +612,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
   // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
   const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
-  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), held, waiting);
+  const found = candidates(byPriority(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), reviewed), held, waiting);
   say(report, "ticket-invalid", ...found.problems);
   const paused = d.paused?.() ?? false;
   for (const c of found.candidates) {
