@@ -41,6 +41,10 @@ export async function callHost<V extends VerbName>(
   const line = r.stdout.trimEnd().split("\n").at(-1) ?? "";
   const a = r.timedOut ? null : parseAnswer(line);
   if (a !== null) {
+    // A verb this host's forge does not know: an older forge, which the human updates.
+    if (!a.ok && a.error.code === "unknown-verb") {
+      return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge that does not know ${verb}: update forge on both sides (forge update --host ${host.name})` } };
+    }
     if (!a.ok) return { ok: false, error: a.error };
     const data = spec.result.safeParse(a.data);
     if (!data.success) {

@@ -62,6 +62,10 @@ export const VERBS = {
   "ticket.revision": read(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.ticketRevisionResult, READ),
   // Un jeu, ou `<jeu>/<chemin>` ; le magasin des briefs est sur l'hôte, pas dans le contrôle.
   "brief.read": read(30_000, z.strictObject({ path: z.string().min(1).max(4096) }), r.briefReadResult, [...BASE, "not-found"]),
+  // Les jeux de briefs de l'hôte, et le projet avec la taille de la forge : deux lectures de ce que l'hôte sait,
+  // sans l'agent SSH, sans rien écrire. `project.read` répond aussi sans projet (`project: null`).
+  "briefs.list": read(30_000, z.strictObject({}), r.briefsListResult, BASE),
+  "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
   "ticket.new": write(30_000, z.strictObject({
     title: z.string().min(1).max(200), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
   }), r.gestureResult, GESTURE),

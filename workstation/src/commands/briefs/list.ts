@@ -1,6 +1,6 @@
 // forge briefs: the brief sets on the host.
-import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
-import { remoteExec } from "../../services/host/remote.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { request } from "../../services/host/answered.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { MIB, type BriefsOptions } from "../../services/briefs/local.ts";
 
@@ -8,9 +8,8 @@ export type BriefSet = { set: string; files: number; bytes: number; modified: st
 
 // The brief sets on the host (forge briefs, and the loop of forge).
 export async function readSets(ctx: Context, host: LaptopHost): Promise<BriefSet[]> {
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "briefs-list"]);
-  if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
-  return JSON.parse(r.stdout.trim() || "[]") as BriefSet[];
+  const data = await request(ctx, host, "briefs.list", {});
+  return (data?.sets ?? []) as BriefSet[];
 }
 
 export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<number> {

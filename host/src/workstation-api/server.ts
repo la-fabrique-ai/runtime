@@ -35,7 +35,7 @@ function firstIssue(issues: readonly { path: readonly PropertyKey[]; message: st
 const TIMED_OUT = Symbol("timeout");
 
 // Une ligne de réponse, sans le saut de ligne. Ne lève jamais.
-const WITHOUT_PROJECT: ReadonlySet<VerbName> = new Set(["agents.read", "agents.write"]);
+const WITHOUT_PROJECT: ReadonlySet<VerbName> = new Set(["agents.read", "agents.write", "project.read"]);
 
 export async function answerLine(ctx: Context, input: string, deps: RpcDeps): Promise<string> {
   return (await answer(ctx, input, deps)).line;

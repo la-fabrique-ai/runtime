@@ -4,7 +4,7 @@ import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { VERBS } from "../../../shared/src/workstation-api/verbs.ts";
 import type { Handlers } from "./server.ts";
 import { actionsOf } from "./actions.ts";
-import { readBrief, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
+import { readBriefSets, readBrief, readProjectVerb, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
 import { gesture } from "./ticket-workflow.ts";
 import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
 import { readAgents, writeAgents } from "./agents.ts";
@@ -25,6 +25,8 @@ export const HANDLERS: Handlers = {
   },
   "ticket.revision": (ctx, _p, params) => readRevision(ctx, params),
   "brief.read": async (_ctx, p, params) => readBrief(p, params),
+  "briefs.list": async (_ctx, p) => readBriefSets(p),
+  "project.read": (ctx) => readProjectVerb(ctx),
   // Chaque geste : son op au canal réservé, ses paramètres comme champs.
   "ticket.new": (ctx, p, params, by, deadline) => gesture(ctx, p, "new", params, by, { deadline }),
   "ticket.prepare": (ctx, p, params, by, deadline) => gesture(ctx, p, "prepare", params, by, { deadline }),

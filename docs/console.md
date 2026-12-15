@@ -393,9 +393,10 @@ Inspect the Pilot terminal before starting another fresh conversation.
 
 ## What the console still needs from forge
 
-- A JSON inventory of brief sets on the chosen host. `forge briefs` lists
-  their names for a human. `brief.read` already gives the files of a set
-  once the name is known.
+- The brief sets and the project's size now have their verbs, `briefs.list` and
+  `project.read` ([reading](reading.md#forge-briefs-briefslist)); the console's
+  pages still read them through the commands' text until a console change
+  moves them.
 - The screen's preparation gestures (spec, split, approvals, ticket
   creation): the protocol has their verbs (`ticket.*`), and `ticket.read`
   says which ones a ticket accepts (`actions`); the screen does not call

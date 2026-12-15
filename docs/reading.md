@@ -19,6 +19,8 @@ sends any of them by hand.
 | `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human | `tickets.list` |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole | `ticket.read` |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file | `brief.read` |
+| `forge briefs [--host <name>]` | the brief sets on the host, as values | `briefs.list` |
+| `forge project --json [--host <name>]` | the project and the size of the forge, without any key | `project.read` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
 | `forge` (the loop, at a terminal) | what waits for the human, a ticket and the gestures it accepts now, the Pilot's conversation, the briefs | `tickets.list`, `ticket.read`, `ticket.revision`, `pilot.messages`, `brief.read`; then the verb of each gesture ([below](#the-gestures-of-a-screen)) |
 | `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
@@ -578,44 +580,57 @@ A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most
 1 MiB, and `null` otherwise (a PDF, an image, a large file): `forge briefs
 pull` brings it to the machine.
 
-### `forge project --json`
+### `forge briefs` (`briefs.list`)
 
-The project as the host has it, from `forge team project-read`:
+`data`: the brief sets of the host, by name, as values. The size is in bytes
+and the date is ISO 8601, the screen formats them; `pilot` is the number of
+files the Pilot wrote in the set that have not been pulled.
 
 ```json
-{"version": 1,
- "project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
+{"sets": [{"set": "shop", "files": 12, "bytes": 482130, "modified": "2026-12-01T10:00:00.000Z", "pilot": 1}]}
+```
+
+`forge briefs --host` prints these values. A host older than this verb answers
+`unknown-verb`; the client says it as `host-outdated` (`forge update --host <name>`).
+Nothing is written and no agent is forwarded.
+
+### `forge project --json` (`project.read`)
+
+`data`: the project as the host has it, from the same reading as
+`forge team project-read`, without what a screen has no use for.
+
+```json
+{"project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
              "executors": {"count": 1, "memory": "4GiB", "kind": "container", "disk": null, "packages": []},
              "control": {"memory": "2GiB"}},
- "kept": ["tickets.adapter", "repositories.web.specDir"],
  "vm": false,
  "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
  "bases": {"web": "main"},
  "read": {"web": true},
- "publicKeys": {}}
+ "studio": null}
 ```
 
-- `project`: `null` when the host has none. Only the keys `forge project`
-  changes: a repository's `repo`, `deployKey` (a boolean, never the key's
-  path) and `base` (the configured one, `null` for the default branch);
-  `executors.count`, `memory`, `kind`, `disk` and `packages`; `control.memory`.
-  A size is `null` when the profile's limit applies. A host older than VM
-  executors gives no `kind`, `disk` or `packages`: a project of containers.
-- `kept`: the other keys of the host's project, by their dotted path, never
-  their value (an adapter's command or credential is a path of the host).
+- `project`: `null` when the host has none (the verb answers without a
+  project). A repository's `repo`, `deployKey` (a boolean: a key is declared,
+  never the key, its public half or its path) and `base` (the configured one,
+  `null` for the default branch); `executors.count`, `memory`, `kind`, `disk`
+  and `packages`; `control.memory`. A size is `null` when the profile's limit
+  applies. A host older than VM executors gives no `kind`, `disk` or `packages`: a project of containers.
 - `vm`: whether the host can start a VM executor (Incus's QEMU driver and
-  `/dev/kvm`), probed at each read; `forge project` asks the executors' kind
-  only when it is `true`. A host that does not give it cannot.
+  `/dev/kvm`), probed at each read.
 - `host`: the host's memory and CPUs, and what it keeps for itself
-  (`reserveBytes`, the sum of its reserved slices), from which the size lines
-  are built.
+  (`reserveBytes`, the sum of its reserved slices).
 - `bases`: each repository's base branch, the configured or the recorded one,
   `null` when none is known yet.
 - `read`: whether the host has read each repository once (its origin mirror
-  exists). `forge init` counts the project as done only when every one is
-  `true`; `forge project` checks the others again first.
-- `publicKeys`: the public half of each deploy key the host created, so that
-  the guide can show it again while the repository does not read.
+  exists). The host does not connect to GitHub to say it.
+- `studio`: the Studio bridge (`origin`, `backlog`, `epic`, `repository`), `null`
+  without one; never the token file's path.
+
+Left out of the verb, which `forge team project-read` still gives the guide:
+`version`, `kept` (the other keys of the project) and `publicKeys` (the public
+half of the deploy keys the host created). The verb is a read, forwards no
+agent and starts no connection.
 
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it

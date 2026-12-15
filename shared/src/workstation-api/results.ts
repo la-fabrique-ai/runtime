@@ -25,6 +25,28 @@ export const ticketsListResult = z.looseObject({
   problems: z.array(str),
 });
 
+// Les jeux de briefs de l'hôte : des valeurs (octets, date ISO), pas des phrases. `pilot` : les fichiers
+// que le Pilote y a écrits et qui n'ont pas été rapatriés.
+export const briefsListResult = z.looseObject({
+  sets: z.array(z.looseObject({ set: str, files: z.number(), bytes: z.number(), modified: str, pilot: z.number() })),
+});
+
+// Le projet et la taille de la forge : ce que `forge team project-read` rend, sans `version`, sans `kept`
+// (des clés de config) ni `publicKeys` (la moitié publique des clés de déploiement : la console n'en a pas
+// l'usage). `deployKey` dit seulement qu'une clé est déclarée. Aucun jeton, aucun chemin de clé.
+export const projectReadResult = z.looseObject({
+  project: z.looseObject({
+    repositories: z.record(str, z.looseObject({ repo: str, deployKey: z.boolean(), base: strOrNull })),
+    executors: z.looseObject({ count: z.number(), memory: strOrNull }),
+    control: z.looseObject({ memory: strOrNull }),
+  }).nullable(),
+  vm: z.boolean(),
+  host: z.looseObject({ memoryBytes: z.number(), cpus: z.number(), reserveBytes: z.number() }),
+  bases: z.record(str, strOrNull),
+  read: z.record(str, z.boolean()),
+  studio: z.looseObject({ origin: str, backlog: str, epic: str, repository: str }).nullable(),
+});
+
 export const ticketReadResult = z.looseObject({
   ticket: z.looseObject({ id: str, title: str, status: str }),
   subtasks: z.array(loose),
