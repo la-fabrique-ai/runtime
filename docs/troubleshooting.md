@@ -69,6 +69,23 @@ within 600 s`. `forge team status` still answers meanwhile. On the host:
 What the agent installed in its VM outside `/workspace` goes with it; the
 project's `packages` are installed again.
 
+### The host refuses the connection
+
+A host exposed publicly (`public`) that answers `Connection refused` on the SSH
+port while the machine is up has probably banned this machine's address:
+fail2ban counts SSH connections cut before authentication as failures. forge
+adds this to its message when it meets that refusal. From another address (a
+phone's hotspot, another network), as the admin account, check and lift the
+ban:
+
+```
+fail2ban-client status sshd
+fail2ban-client unban <address>
+```
+
+`status sshd` lists the banned addresses; `unban` takes this machine's. Both
+need root on the host (the admin account's `sudo`).
+
 ### Other cases
 
 - **A container was half provisioned** (provisioning stopped midway):

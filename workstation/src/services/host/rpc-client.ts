@@ -6,7 +6,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { remoteExec, remoteExecForwarding } from "./remote.ts";
+import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 
 // L'hôte n'a pas répondu (une lecture), ne dit pas si l'écriture a eu lieu, ou parle
@@ -57,7 +57,7 @@ export async function callHost<V extends VerbName>(
   }
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;
   const said = printableText(r.stderr.trim().split("\n").at(-1) ?? "");
-  const message = `${host.name} did not answer ${verb}: ${how}${said ? ` (${said})` : ""}`;
+  const message = `${host.name} did not answer ${verb}: ${how}${said ? ` (${said})` : ""}${banHint(host, r.stderr)}`;
   return spec.kind === "read"
     ? { ok: false, error: { code: "unreachable", message } }
     : { ok: false, error: { code: "outcome-unknown", message: `${message}; whether it was applied is unknown: read the ticket again before retrying` } };
