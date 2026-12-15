@@ -34,7 +34,9 @@ export class HostGate {
     return at - this.now();
   }
 
+  // One failure per blocked window: reads that were already on their way when the first one failed count with it.
   failed(host: string): void {
+    if (this.blockedFor(host) > 0) return;
     const n = (this.failures.get(host) ?? 0) + 1;
     this.failures.set(host, n);
     this.retryAt.set(host, this.now() + retryDelayMs(n));

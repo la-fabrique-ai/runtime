@@ -35,6 +35,10 @@ test("HostGate: a failed host is blocked for the ladder's delay, a success lifts
   assert.equal(gate.blockedFor("a"), 0);
   gate.failed("a");
   assert.equal(gate.blockedFor("a"), 2000);
+  // Several reads in flight failing together are one failure, not three steps of the ladder.
+  gate.failed("a");
+  gate.failed("a");
+  assert.equal(gate.blockedFor("a"), 2000);
 });
 
 test("HostGate: sessions of one host start a second apart, other hosts are not delayed", () => {

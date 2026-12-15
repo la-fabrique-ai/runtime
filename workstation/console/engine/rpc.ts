@@ -81,6 +81,7 @@ export async function call<V extends VerbName>(host: string, verb: V, params: Pa
     if (gate.blockedFor(host) > 0) throw says("unreachable", "", opts.pilot);
     const wait = gate.reserve(host);
     if (wait > 0) await sleep(wait);
+    if (gate.blockedFor(host) > 0) throw says("unreachable", "", opts.pilot); // it failed while this read waited
   }
   const a = await callHost(createContext(), known, verb, params);
   if (read) {
