@@ -122,8 +122,10 @@ class FakeHost implements HostApi {
     return this.refreshReply;
   }
   // Chaque dépôt a `main`, présente.
-  async base(): Promise<{ base: string | null; present: boolean }> {
-    return { base: "main", present: true };
+  // L'instant du dernier fetch du miroir ; `undefined` : un hôte qui ne le dit pas.
+  fetchedAt: number | null | undefined = 0;
+  async base(): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null }> {
+    return { base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }) };
   }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
@@ -1622,4 +1624,71 @@ test("squad paused in Le Studio: a new ticket waits, a started one goes on; resu
   paused = false;
   const r2 = await turn({ tickets, host, cursor, paused: () => paused });
   assert.deepEqual(r2.assigned, [{ subtask: "T-1.1", executor: "b" }]);
+});
+
+// T-12 : le lancement qui attend (règle 3, les transitions).
+async function waiter(tickets: Connector, on: string[]): Promise<void> {
+  // setup() : T-1 et T-2 sont `dev`; T-3 attend `on`, prêt, une sous-tâche.
+  const t = await tickets.createTicket({ title: "w", description: "d", priority: 4, repositories: [{ name: "web", base: "main" }] });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  await tickets.setTicketDependsOn!({ id: t.id, dependsOn: on });
+}
+const assignedTo = (r: { assigned: { subtask: string }[] }) => r.assigned.map((a) => a.subtask);
+
+test("a ticket that waits is not launched until the last ticket it waits for is done, and its mirror fetched since", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1", "T-2"]);
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  const satisfied = new Map<string, number>();
+  let clock = 1000;
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied, now: () => clock });
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  // Une seule attente satisfaite : toujours retenu.
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  // Les deux le sont, mais le miroir n'a pas été rafraîchi depuis : il ne part pas et le dit.
+  await tickets.setTicketStatus({ id: "T-2", status: "done" });
+  host.fetchedAt = 500;
+  clock = 2000;
+  const held = await run();
+  assert.equal(assignedTo(held).includes("T-3.1"), false);
+  assert.ok(held.problems.some((p) => p.ticket === "T-3" && p.code === "notice"));
+  // Le miroir est rafraîchi après : il part.
+  host.fetchedAt = 3000;
+  clock = 3500;
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+test("a ticket whose awaited ticket is cancelled does not start, and the problem names it", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = Date.now() + 1e9;
+  const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+  assert.equal(assignedTo(r).includes("T-3.1"), false);
+  assert.ok(r.problems.some((p) => p.ticket === "T-3" && p.code === "ticket-invalid" && p.text.includes("T-1")));
+});
+
+test("removing the last unsatisfied wait launches the ticket", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 1e15;
+  const satisfied = new Map<string, number>();
+  assert.equal(assignedTo(await turn({ tickets, host, cursor: memCursor(), satisfied })).includes("T-3.1"), false);
+  await tickets.setTicketDependsOn!({ id: "T-3", dependsOn: [] });
+  assert.ok(assignedTo(await turn({ tickets, host, cursor: memCursor(), satisfied })).includes("T-3.1"));
+});
+
+test("a ticket already started is not held by a wait added later", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor }); // T-2.1 to a
+  host.finish("a");
+  await tickets.setTicketDependsOn!({ id: "T-2", dependsOn: ["T-1"] });
+  const r = await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.deepEqual(assignedTo(r), ["T-2.2"]);
 });

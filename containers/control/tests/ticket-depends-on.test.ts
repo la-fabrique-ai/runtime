@@ -73,10 +73,15 @@ test("the writes refuse an unknown ticket, itself, a loop (direct or through sev
 
 test("what a ticket waits for changes only before it is launched", async () => {
   const { d, tickets } = await setup();
+  await tickets.createSubtask({ ticket: "T-3", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   await tickets.setTicketStatus({ id: "T-3", status: "dev" });
-  const r = await human(d, { op: "depends-add", id: "T-3", on: "T-1" });
+  // Préparé et retenu (rien de confié) : l'attente se change encore.
+  assert.equal((await human(d, { op: "depends-add", id: "T-3", on: "T-1" })).ok, true);
+  // Une sous-tâche confiée : le ticket est lancé, l'attente ne bouge plus.
+  await tickets.setSubtaskStatus({ id: "T-3.1", status: "in-dev" });
+  const r = await human(d, { op: "depends-add", id: "T-3", on: "T-2" });
   assert.deepEqual([r.ok, r.code], [false, "refused"]);
-  assert.equal((await tickets.getTicket({ id: "T-3" })).dependsOn, undefined);
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
 });
 
 test("the Pilot creates a ticket that waits; a refused wait creates no ticket", async () => {
