@@ -87,6 +87,8 @@ Work
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
                                     One ticket whole: briefs, sub-tasks, requests, comments
+  ticket <id> depend|undepend <ticket> [--json] [--host <name>]
+                                    Make <id> wait for another ticket, or stop (until <id> is launched)
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { checkDependsOn } from "../../../../shared/src/ticket/depends.ts";
 import { studioId, studioKey, studioOrigin, type StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
 import { StudioOutbox, outboxFolder } from "../studio/outbox.ts";
 import type { Connector } from "./connector.ts";
@@ -268,6 +269,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]),
       // Ce que le pont du Studio sait de sa planification ; absents d'un ticket qui n'en vient pas.
       ...planningOf(fields),
+      // Les tickets attendus (T-12) : `depends-on: T-3,T-5` ; absent, aucun.
+      ...(fields["depends-on"] ? { dependsOn: fields["depends-on"].split(",") } : {}),
     }), id, path);
   }
 
@@ -643,6 +646,22 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     }
   }
 
+  function listAll(status?: Ticket["status"][]): { tickets: Ticket[]; problems: Problem[] } {
+    const tickets: Ticket[] = [];
+    const problems: Problem[] = [];
+    for (const name of entries(dir)) {
+      if (!isTicketId(name) || !existsSync(join(dir, name, "ticket.md"))) continue;
+      try {
+        const t = loadTicket(name);
+        if (!status || status.includes(t.status)) tickets.push(t);
+      } catch (e) {
+        problems.push({ id: name, message: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    tickets.sort((a, b) => sortKey(a) - sortKey(b) || idNumber(a.id) - idNumber(b.id));
+    return { tickets, problems };
+  }
+
   return {
     studioTargets(origin) {
       const imports = studioImports(origin);
@@ -775,19 +794,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return imports.resume(uuid)!;
     },
     async listTickets({ status }) {
-      const tickets: Ticket[] = [];
-      const problems: Problem[] = [];
-      for (const name of entries(dir)) {
-        if (!isTicketId(name) || !existsSync(join(dir, name, "ticket.md"))) continue;
-        try {
-          const t = loadTicket(name);
-          if (!status || status.includes(t.status)) tickets.push(t);
-        } catch (e) {
-          problems.push({ id: name, message: e instanceof Error ? e.message : String(e) });
-        }
-      }
-      tickets.sort((a, b) => sortKey(a) - sortKey(b) || idNumber(a.id) - idNumber(b.id));
-      return { tickets, problems };
+      return listAll(status);
     },
     async getTicket({ id }) {
       return loadTicket(id);
@@ -828,6 +835,18 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // Les lignes d'en-tête existantes sont gardées ; seul le statut change.
       const current = readDocument(path);
       replaceFile(path, formatDocument({ ...current.fields, status: t.status }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketDependsOn({ id, dependsOn }) {
+      loadTicket(id);
+      if (!Array.isArray(dependsOn) || new Set(dependsOn).size !== dependsOn.length || !dependsOn.every(isTicketId)) {
+        throw new ConnectorError("dependsOn must be a list of ticket ids, without duplicates");
+      }
+      checkDependsOn(id, dependsOn, listAll().tickets);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { "depends-on": _old, ...keep } = current.fields;
+      replaceFile(path, formatDocument({ ...keep, ...(dependsOn.length > 0 ? { "depends-on": dependsOn.join(",") } : {}) }, current.body));
       return loadTicket(id);
     },
     async createSubtask({ ticket: ticketId, repository, position, rank, kind, fixes, title, text }) {

@@ -73,6 +73,9 @@ export const VERBS = {
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Un ticket attendu de plus ou de moins (T-12), tant que `id` n'est pas lancé.
+  "ticket.depends-add": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
+  "ticket.depends-remove": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
   // `accept` ou `text`) : les deux formes d'une réponse en un verbe.
