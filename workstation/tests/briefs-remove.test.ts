@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { rpcAnswers } from "../../tests/lib/fake-rpc.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { remove } from "../src/commands/briefs/remove.ts";
 import { recordPath } from "../src/services/briefs/local.ts";
@@ -23,7 +24,7 @@ afterEach(() => {
   delete process.env.FORGE_HOME;
 });
 
-const SETS = { match: "briefs-list", stdout: JSON.stringify([{ set: "notes", files: 2, bytes: 10, modified: "2026-12-01T10:00:00.000Z", pilot: 1 }]) };
+const SETS = rpcAnswers("briefs.list", { sets: [{ set: "notes", files: 2, bytes: 10, modified: "2026-12-01T10:00:00.000Z", pilot: 1 }] });
 
 test("forge briefs remove: a no or no answer sends nothing; a yes removes the set on the host, then the record here", async () => {
   const record = recordPath("forge-local", "notes");

@@ -236,6 +236,16 @@ function store(d: ChannelDeps): string {
   return d.briefs;
 }
 
+function linkPaths(store: string | null | undefined, id: string): string[] {
+  if (store === undefined || store === null) return [];
+  try {
+    return readLinks(store, id).map((b) => b.path);
+  } catch (e) {
+    if (e instanceof ConnectorError) return [];
+    throw e;
+  }
+}
+
 // Des chemins du dossier des briefs (`<jeu>/<chemin>`), chacun un fichier, avec
 // leur hash de maintenant.
 function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLink[] {
@@ -596,6 +606,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
             // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
             createdBy: t.createdBy,
+            // Les chemins des briefs dont il vient (`<jeu>/<fichier>`), comme `ticket` les rend, sans leurs empreintes.
+            // Un fichier de liens abîmé ne coûte que ses briefs à ce ticket : la liste des autres reste lisible (`ticket` le dit).
+            briefs: linkPaths(d.briefs, t.id),
             // Son sprint et son rang dans le backlog, tels que son gestionnaire les dit (le pont du Studio) ; null sinon.
             sprint: t.sprint ?? null, rank: t.rank ?? null,
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.

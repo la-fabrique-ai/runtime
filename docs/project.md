@@ -84,8 +84,8 @@ it; when the tickets cannot be read (the control container stopped), it asks
 first. A repository removed leaves the project only: its two mirrors stay on
 the host, and each container keeps its clone under `/workspace` and the
 mounts of both mirrors; the next converge neither uses nor removes them.
-`forge project --json` prints the project as the host has it,
-without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
+`forge project --json` prints the protocol's answer for the project (`project.read`),
+without any key or key path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
 
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the
 settings of [Configuration](#configuration), which stays the reference: the

@@ -21,6 +21,8 @@ import { openClone } from "../../services/git/clone.ts";
 import { setClone } from "../../services/git/clones.ts";
 import { readTickets } from "../../services/host/reading.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
+import { callHost } from "../../services/host/rpc-client.ts";
+import { Answered, answerLine, exitOf } from "../../services/host/answered.ts";
 import { hostLine } from "../../services/host/host-line.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
@@ -691,10 +693,17 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
 
 export async function cmdProject(ctx: Context, opts: ProjectOptions = {}): Promise<number> {
   const host = await selectHost(ctx, opts.host);
-  const { raw, value } = await hostLine(ctx, host, ["project-read"]);
+  // --json: the protocol's answer (project.read), as forge call prints it, without the keys' public halves.
+  if (opts.json) {
+    const a = await callHost(ctx, host, "project.read", {});
+    ctx.out(answerLine(a));
+    if (!a.ok) throw new Answered(exitOf(a));
+    if (a.data.project !== null) remember(host, a.data.project as unknown as Project);
+    return 0;
+  }
+  const { value } = await hostLine(ctx, host, ["project-read"]);
   const read = checkRead(host, value);
   if (read.project !== null) remember(host, read.project);
-  if (opts.json) { ctx.out(raw); return 0; }
   const tty = opts.tty ?? process.stdin.isTTY === true;
   if (!tty) {
     ctx.err(`forge project asks its questions at a terminal: run it in one (forge project --json prints the project of ${host.name}).`);

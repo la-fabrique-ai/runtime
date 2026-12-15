@@ -6,7 +6,7 @@ import { answerLine, type RpcDeps } from "../src/workstation-api/server.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
@@ -17,7 +17,7 @@ import { configPath } from "../src/services/config/paths.ts";
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "request.answer", "status",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
     "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
@@ -343,4 +343,70 @@ test("agents.write: a settings file that cannot be written is internal, not usag
   mkdirSync(join(home, "agent-forge", `agents.json.new-${process.pid}`), { recursive: true });
   const a = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "dev", profile: { agent: "claude", model: null, effort: null } } });
   assert.equal(a.error?.code, "internal", JSON.stringify(a));
+});
+
+// Les lectures de la console : briefs.list et project.read (T-16).
+test("the new reads are reads that forward no agent; project.read answers without a project", () => {
+  for (const v of ["briefs.list", "project.read"] as const) {
+    assert.equal(VERBS[v].kind, "read");
+    assert.equal("forwardAgent" in VERBS[v], false);
+  }
+});
+test("briefs.list: each set as values; a folder with no set is an empty list", async () => {
+  const f = { ctx: fakeContext() };
+  assert.deepEqual((await rpc(f, { v: 1, verb: "briefs.list" })).data, { sets: [] });
+  const store = join(home, "briefs");
+  mkdirSync(join(store, "notes"), { recursive: true });
+  writeFileSync(join(store, "notes", "a.md"), "12345");
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.briefs = { dir: store };
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const a = await rpc(f, { v: 1, verb: "briefs.list" });
+  assert.equal(a.data.sets.length, 1, JSON.stringify(a));
+  assert.deepEqual({ ...a.data.sets[0], modified: typeof a.data.sets[0].modified }, { set: "notes", files: 1, bytes: 5, modified: "string", pilot: 0 });
+  assert.equal(VERBS["briefs.list"].result.safeParse(a.data).success, true);
+  assert.equal((await rpc(f, { v: 1, verb: "briefs.list", params: { x: 1 } })).error.code, "usage");
+});
+test("project.read: the project's size and reading, shaped by its schema; no project is project: null", async () => {
+  const f = { ctx: fakeContext() };
+  const a = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(VERBS["project.read"].result.safeParse(a.data).success, true, JSON.stringify(a));
+  assert.deepEqual(a.data.project.repositories.web, { repo: "o/web", deployKey: false, base: null });
+  assert.equal(a.data.project.executors.count, 2);
+  assert.equal(typeof a.data.host.memoryBytes, "number");
+  assert.equal((await rpc(f, { v: 1, verb: "project.read", params: { x: 1 } })).error.code, "usage");
+  // A host with no project: the verb answers, project is null.
+  writeFileSync(join(home, "agent-forge", "config.json"), "{}");
+  const none = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(none.ok, true, JSON.stringify(none));
+  assert.equal(none.data.project, null);
+  assert.equal(VERBS["project.read"].result.safeParse(none.data).success, true);
+  writeFileSync(join(home, "agent-forge", "config.json"), "{ not json");
+  assert.equal((await rpc(f, { v: 1, verb: "project.read" })).error.code, "internal");
+});
+// Une frontière : un secret de l'hôte n'est pas dans la réponse.
+test("project.read gives no key of the host: not the deploy key, not its public half, not its path, no token", async () => {
+  const keyDir = join(home, "agent-forge", "deploy-keys");
+  mkdirSync(keyDir, { recursive: true });
+  const key = join(keyDir, "web");
+  writeFileSync(key, "PRIVATE-KEY-MATERIAL\n", { mode: 0o600 });
+  writeFileSync(`${key}.pub`, "ssh-ed25519 AAAAPUBLICKEYMATERIAL forge-deploy\n");
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.repositories.web.deployKey = key;
+  cfg.project.tickets = { studio: { origin: "https://studio.example", backlog: "BK", epic: "BK-1", repository: "web", credential: "/secret/token-path" } };
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const f = { ctx: fakeContext() };
+  const text = await answerLine(f.ctx, JSON.stringify({ v: 1, verb: "project.read" }),
+    { handlers: HANDLERS, project: () => loadConfig(configPath()).project, commit: () => null });
+  const a = JSON.parse(text);
+  assert.equal(a.ok, true, text);
+  assert.equal(a.data.project.repositories.web.deployKey, true);
+  for (const secret of ["PRIVATE-KEY-MATERIAL", "AAAAPUBLICKEYMATERIAL", "ssh-ed25519", key, "credential", "token-path"]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+  assert.equal(a.data.studio.origin, "https://studio.example");
+  assert.equal(a.data.publicKeys, undefined);
+  assert.equal(a.data.kept, undefined);
+  // No connection to GitHub, no agent: the host ran nothing that reaches a remote.
+  assert.ok(!f.ctx.calls.some((c) => /ls-remote|SSH_AUTH_SOCK|github/.test(c.join(" "))), JSON.stringify(f.ctx.calls));
 });

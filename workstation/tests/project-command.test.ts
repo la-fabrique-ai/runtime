@@ -214,12 +214,18 @@ test("an existing project: change the size sets the control container's, the exe
 
 test("--json prints the host's line and asks nothing", async () => {
   const { rules } = fakeHost(EXISTING);
-  const ctx = fakeContext({ rules });
+  const ctx = fakeContext({ rules: [rpcAnswers("project.read", { project: EXISTING, vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: {}, read: {}, studio: null }), ...rules] });
   assert.equal(await run(ctx, { json: true }), 0);
-  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).version, 1);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).ok, true);
   assert.equal(ctx.err_lines.filter((l) => l.endsWith("> ") || l.includes("> [")).length, 0);
   // The project read is remembered for forge hosts (#240, lot 2).
   assert.deepEqual(loadHosts()[0]!.project, { repositories: Object.keys(EXISTING.repositories) });
+});
+
+test("--json of a host without the verb prints the answer line and exits 1", async () => {
+  const ctx = fakeContext({ rules: [rpcRefuses("project.read", "unknown-verb", "this forge does not know the verb project.read")] });
+  await assert.rejects(run(ctx, { json: true }), (e: { code?: number }) => e.code === 1);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).error.code, "host-outdated");
 });
 
 test("without a terminal nothing is asked", async () => {

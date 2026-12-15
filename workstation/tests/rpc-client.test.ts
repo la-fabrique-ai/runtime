@@ -113,3 +113,9 @@ test("forge call exits 2 for every unknown outcome of the design", async () => {
   }
   assert.equal(await cmdCall(answering('{"v":1,"ok":false,"error":{"code":"stale","message":"m"}}'), "tickets.list", {}), 1);
 });
+
+test("a host that does not know a verb is host-outdated, in words the human can act on", async () => {
+  const ctx = answering('{"v":1,"ok":false,"error":{"code":"unknown-verb","message":"this forge does not know the verb briefs.list"}}');
+  const a = await callHost(ctx, host, "briefs.list", {});
+  assert.ok(!a.ok && a.error.code === "host-outdated" && a.error.message.includes("forge update"), JSON.stringify(a));
+});

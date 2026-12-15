@@ -8,6 +8,9 @@ import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/
 import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { listSets } from "../services/briefs/receive.ts";
+import { readProject } from "../services/project/write.ts";
+import { configPath } from "../services/config/paths.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
@@ -246,4 +249,23 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
   if (f === null) throw new RpcError("not-found", `${printableText(raw)} is not a file of the brief store`);
   const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw));
   return { path: raw, bytes: f.bytes, text };
+}
+
+// briefs.list : ce que `forge team briefs-list` sait, en valeurs.
+export const readBriefSets = (p: ProjectConfig): Result<"briefs.list"> => ({ sets: listSets(briefsDir(p)) });
+
+// project.read : ce que `forge team project-read` rend, moins ce que la console n'a pas à voir : `kept`, `publicKeys`
+// (jamais une clé de déploiement, pas même sa moitié publique) et `version`. Par liste blanche, pour qu'un champ
+// ajouté plus tard à project-read ne sorte pas sans qu'on le relise. Aucune connexion à GitHub : readProject ne lit
+// que la config, les miroirs de l'hôte et le système.
+export async function readProjectVerb(ctx: Context): Promise<Result<"project.read">> {
+  const r = await readProject(ctx, configPath());
+  const project = r.project === null ? null : {
+    repositories: Object.fromEntries(Object.entries(r.project.repositories).map(([n, x]) =>
+      [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base }])),
+    executors: { count: r.project.executors.count, memory: r.project.executors.memory, kind: r.project.executors.kind,
+      cpu: r.project.executors.cpu, disk: r.project.executors.disk, packages: r.project.executors.packages },
+    control: { memory: r.project.control.memory },
+  };
+  return { project, vm: r.vm, host: r.host, bases: r.bases, read: r.read, studio: r.studio } as Result<"project.read">;
 }
