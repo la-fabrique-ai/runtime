@@ -574,7 +574,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
 export async function restartFreeVm(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
   await convergeExecutor(ctx, cfg, m, { busy: false });
   // La VM a rétréci : ce qui attendait de la place (T-18) est créé, sans geste de l'humain.
-  await createWaitingExecutors(ctx, cfg).catch(() => {});
+  await createWaitingExecutors(ctx, cfg).catch((e) => ctx.err(`WARNING: creating the executors that waited for memory failed (${printableText(e instanceof Error ? e.message : "internal error").slice(0, 300)}): run forge team converge`));
 }
 
 // Les créations une à une dans ce processus : deux VM libérées en même temps ne
@@ -589,14 +589,15 @@ export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig): Promise<
   const run = creating.then(async () => {
     const p = cfg.project;
     if (p === null) return;
-    const members = projectMembers(p);
-    const ram = totalmem();
-    const instances = await listInstancesOrFail(ctx);
-    const { entries, outsideBytes } = memoryInputs(cfg, members, instances, ram, (i) => (i.config["user.forge.mission"] ?? "").trim() !== "");
-    const plan = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx));
-    for (const m of members) {
-      const d = plan.decisions.get(m.name);
-      if (m.kind !== "executor" || d === undefined || d.wait || instances.some((i) => i.name === m.name)) continue;
+    for (const m of projectMembers(p)) {
+      if (m.kind !== "executor") continue;
+      // L'état relu avant chaque création : un converge de l'humain a pu passer entre-temps.
+      const instances = await listInstancesOrFail(ctx);
+      if (instances.some((i) => i.name === m.name)) continue;
+      const ram = totalmem();
+      const { entries, outsideBytes } = memoryInputs(cfg, projectMembers(p), instances, ram, (i) => (i.config["user.forge.mission"] ?? "").trim() !== "");
+      const d = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx)).decisions.get(m.name);
+      if (d === undefined || d.wait) continue;
       await provisionExecutor(ctx, cfg, m);
     }
   });
