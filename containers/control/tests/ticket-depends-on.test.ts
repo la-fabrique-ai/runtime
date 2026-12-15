@@ -1,0 +1,112 @@
+// Les tickets qu'un ticket attend (T-12, sous-tâche 1) : les refus à l'écriture
+// (règle 7), la donnée dans les verbes qui lisent et écrivent un ticket (règle 2),
+// et un adaptateur qui ne la connaît pas.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execAdapter, serveLine } from "../src/tickets/adapter-protocol.ts";
+import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
+import type { Connector } from "../src/tickets/connector.ts";
+import { fakeContext } from "../../../tests/lib/fake-context.ts";
+
+type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
+
+async function setup(n = 3) {
+  const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-depends-")));
+  for (let i = 0; i < n; i++) await tickets.createTicket({ title: `t${i + 1}`, description: "", repositories: [{ name: "web", base: "main" }] });
+  const d = { tickets, problems: () => [], log: () => {} } as ChannelDeps;
+  return { d, tickets };
+}
+const human = async (d: ChannelDeps, req: object) => (await handleChannel(d, JSON.stringify(req), "human")) as Reply;
+const pilot = async (d: ChannelDeps, req: object) => (await handleChannel(d, JSON.stringify(req), "pilot")) as Reply;
+
+test("a ticket keeps the tickets it waits for, and reads them back through the adapter protocol", async () => {
+  const { d, tickets } = await setup();
+  assert.deepEqual(await human(d, { op: "depends-add", id: "T-3", on: "T-1" }), { ok: true, dependsOn: ["T-1"] });
+  assert.deepEqual(await human(d, { op: "depends-add", id: "T-3", on: "T-2" }), { ok: true, dependsOn: ["T-1", "T-2"] });
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1", "T-2"]);
+  // Un ticket qui n'attend rien ne porte pas la donnée.
+  assert.equal("dependsOn" in (await tickets.getTicket({ id: "T-1" })), false);
+  // Servi comme adaptateur, puis relu par le client : la même donnée.
+  const ctx = fakeContext();
+  ctx.exec = async (_a, o) => ({ code: 0, stdout: (await serveLine(tickets, o!.input!)) + "\n", stderr: "" });
+  const c = execAdapter(ctx, { argv: ["adapter"] });
+  assert.deepEqual((await c.getTicket({ id: "T-3" })).dependsOn, ["T-1", "T-2"]);
+  assert.deepEqual((await c.setTicketDependsOn!({ id: "T-3", dependsOn: [] })).dependsOn, undefined);
+  // Le ticket lu ne porte rien d'autre que ce qu'il portait, le statut compris.
+  assert.equal((await tickets.getTicket({ id: "T-3" })).status, "todo");
+});
+
+test("removing a ticket it does not wait for is refused; removing one keeps the others", async () => {
+  const { d, tickets } = await setup();
+  await pilot(d, { op: "set-depends-on", id: "T-3", on: ["T-1", "T-2"] });
+  assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, dependsOn: ["T-2"] });
+  const r = await human(d, { op: "depends-remove", id: "T-3", on: "T-1" });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-2"]);
+});
+
+test("the writes refuse an unknown ticket, itself, a loop (direct or through several tickets) and a cancelled one", async () => {
+  const { d, tickets } = await setup(4);
+  await tickets.setTicketStatus({ id: "T-4", status: "cancelled" });
+  const refused = async (id: string, on: string[]) => {
+    const r = await pilot(d, { op: "set-depends-on", id, on });
+    assert.equal(r.ok, false, `${id} on ${on}`);
+    assert.equal(r.code, "refused");
+    return r.error!;
+  };
+  assert.match(await refused("T-1", ["T-99"]), /not found/);
+  assert.match(await refused("T-1", ["T-1"]), /itself/);
+  assert.match(await refused("T-1", ["T-4"]), /cancelled/);
+  // T-2 attend T-1 ; T-1 attendre T-2 est une boucle directe.
+  await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  assert.match(await refused("T-1", ["T-2"]), /already waits/);
+  // T-3 attend T-2 : T-1 attendre T-3 boucle par deux tickets.
+  await pilot(d, { op: "set-depends-on", id: "T-3", on: ["T-2"] });
+  assert.match(await refused("T-1", ["T-3"]), /already waits/);
+  // Rien n'a été écrit par un refus.
+  assert.equal((await tickets.getTicket({ id: "T-1" })).dependsOn, undefined);
+});
+
+test("what a ticket waits for changes only before it is launched", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-3", status: "dev" });
+  const r = await human(d, { op: "depends-add", id: "T-3", on: "T-1" });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.equal((await tickets.getTicket({ id: "T-3" })).dependsOn, undefined);
+});
+
+test("the Pilot creates a ticket that waits; a refused wait creates no ticket", async () => {
+  const { d, tickets } = await setup(1);
+  const ok = await pilot(d, { op: "create-ticket", from: "T-1", title: "after", text: "x\n", on: ["T-1"] });
+  assert.equal(ok.ok, true);
+  assert.deepEqual((await tickets.getTicket({ id: ok.id as string })).dependsOn, ["T-1"]);
+  const before = (await tickets.listTickets({})).tickets.length;
+  const bad = await pilot(d, { op: "create-ticket", from: "T-1", title: "never", text: "x\n", on: ["T-77"] });
+  assert.deepEqual([bad.ok, bad.code], [false, "refused"]);
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+});
+
+test("an adapter that does not know the data: nothing waits, and a wait is refused with a message that says so", async () => {
+  const { tickets } = await setup(2);
+  // Un adaptateur sans l'opération : la requête reçoit `unknown op`, comme pour briefWritten.
+  const ctx = fakeContext();
+  ctx.exec = async () => ({ code: 0, stdout: '{"ok":false,"error":"unknown op \\"setTicketDependsOn\\""}\n', stderr: "" });
+  const bare = execAdapter(ctx, { argv: ["adapter"] });
+  const connector = { ...tickets, setTicketDependsOn: bare.setTicketDependsOn } as Connector;
+  const d = { tickets: connector, problems: () => [], log: () => {} } as ChannelDeps;
+  const r = await human(d, { op: "depends-add", id: "T-2", on: "T-1" });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.match(r.error!, /does not keep what a ticket waits for/);
+  // Un connecteur qui n'a pas la méthode du tout : le même refus.
+  const none = { ...tickets, setTicketDependsOn: undefined } as Connector;
+  const r2 = await pilot({ ...d, tickets: none }, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  assert.match(r2.error!, /does not keep what a ticket waits for/);
+  // Sans rien à attendre, tout continue comme avant : un ticket se lit, sans la donnée.
+  assert.equal((await none.getTicket({ id: "T-2" })).dependsOn, undefined);
+  // Et la liste vide n'est pas une écriture.
+  assert.deepEqual(await pilot({ ...d, tickets: none }, { op: "set-depends-on", id: "T-2", on: [] }), { ok: true });
+});

@@ -2,7 +2,7 @@
 
 forge runs teams of Claude Code agents that work from tickets. It reads and
 writes those tickets through a **connector**: one interface, twenty-three
-operations. The connector that ships with forge is a folder of Markdown files
+operations and two optional ones. The connector that ships with forge is a folder of Markdown files
 (the *Markdown base*). This page tells you how to write a connector for
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
 your own, in any language, that forge runs.
@@ -75,7 +75,7 @@ user on the host: converge refuses otherwise, before touching the container.
 {"op": "getTicket", "args": {"id": "T-12"}}
 ```
 
-`op` is one of the twenty-three operations below; `args` is always an object, with
+`op` is one of the operations below; `args` is always an object, with
 the fields of that operation.
 
 ### The two responses
@@ -145,6 +145,7 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `gesture` | string or `null`: the identifier of the screen's gesture that created it, 1 to 64 characters of `[A-Za-z0-9._-]`; `null` for a ticket not created by a screen. forge finds a ticket by it, to create it once |
 | `createdBy` | string or `null`: the name the screen gave, one line of 64 bytes at most without control characters; `null` when none was given |
 | `sprint` | optional, `{name, state}` or `null`: the sprint your manager put it in (`name` one line of 200 bytes at most, `state` a lower-case word such as `active` or `planned`), `null` outside any sprint. Leave it out when your manager has no sprints |
+| `dependsOn` | optional, a list of ticket ids without duplicates, never the ticket's own: the tickets it waits for. Leave it out when the ticket waits for nothing, and always when your manager does not keep the data (see [what a ticket waits for](#what-a-ticket-waits-for-optional)) |
 | `rank` | optional, string or `null`: its rank in your manager's backlog order, 1 to 255 visible ASCII characters, compared byte by byte between the tickets of your manager only. Leave it out when your manager has no such order |
 
 **Sub-task**
@@ -249,7 +250,7 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
-## The twenty-three operations, and one optional
+## The twenty-three operations, and two optional
 
 ### Read
 
@@ -292,6 +293,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `op` | `args` | `result` |
 |---|---|---|
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
+| `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
 
 forge calls `briefWritten` when the Pilot writes a brief (a Markdown file of a
 brief set, `path` inside the set `set`), with its whole text. Do what you want
@@ -301,6 +303,27 @@ file. An adapter that does not know the operation answers
 `{"ok": false, "error": "unknown op \"briefWritten\""}`, and forge carries on:
 a brief is never lost because a connector ignores it. Any other failure is
 logged by the orchestrator, and the brief stays in the store.
+
+### What a ticket waits for (optional)
+
+A ticket may wait for other tickets: the list is the ticket's `dependsOn`, and
+`setTicketDependsOn` replaces it as a whole. A ticket waited for is satisfied
+once it is `done`; nothing else is enough.
+
+The data is **optional for an adapter**. An adapter that does not know it
+leaves `dependsOn` out of every Ticket and answers
+`{"ok": false, "error": "unknown op \"setTicketDependsOn\""}` to the write.
+For such an adapter no ticket waits for anything, and forge behaves as it did
+before the data existed. A request to make a ticket wait (the Pilot's, or the
+human's `forge ticket <id> depend <ticket>`) is **refused**, with a message
+that says the ticket base does not keep what a ticket waits for; it is never
+ignored in silence.
+
+The refusals of the rule (a ticket that does not exist, a ticket that waits for
+itself, a loop, directly or through several tickets, a cancelled ticket) are
+made by forge before it calls your adapter, so you do not have to repeat them;
+the Markdown base makes them too. A ticket that is launched (`dev` or later)
+does not change what it waits for.
 
 ## The vocabulary of statuses
 

@@ -18,7 +18,7 @@ import { configPath } from "../src/services/config/paths.ts";
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
     "agents.read", "agents.write", "brief.read", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
+    "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
 });
@@ -172,6 +172,8 @@ test("each write verb sends its op", async () => {
   assert.equal(await sent("ticket.approve", { id: "T-1", file: "split", revision: 1 }), "approve");
   assert.equal(await sent("ticket.cancel", { id: "T-1" }), "cancel");
   assert.equal(await sent("ticket.retry", { id: "T-1" }), "retry");
+  assert.equal(await sent("ticket.depends-add", { id: "T-2", on: "T-1" }), "depends-add");
+  assert.equal(await sent("ticket.depends-remove", { id: "T-2", on: "T-1" }), "depends-remove");
   assert.equal(await sent("request.answer", { id: "T-1", request: 2, text: "x" }), "answer");
 });
 

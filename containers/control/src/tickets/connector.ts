@@ -91,4 +91,8 @@ export interface Connector {
   // est donné au connecteur, qui en fait ce qu'il veut. La base Markdown ne la
   // définit pas : le dossier des briefs tient déjà le fichier.
   briefWritten?(a: { set: string; path: string; text: string }): Promise<void>;
+  // Facultative (T-12) : la liste complète des tickets que `id` attend (`dependsOn` du
+  // Ticket), qui remplace l'ancienne. Un adaptateur qui ne la connaît pas ne donne
+  // pas `dependsOn` : aucun ticket n'y attend rien, et poser une attente y est refusé.
+  setTicketDependsOn?(a: { id: string; dependsOn: string[] }): Promise<Ticket>;
 }

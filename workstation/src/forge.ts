@@ -38,6 +38,7 @@ import { cmdCall } from "./commands/call.ts";
 import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
+import { cmdTicketDepends } from "./commands/ticket/depends.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
 import { exitWhenWritten } from "../../shared/src/system/exit.ts";
@@ -114,6 +115,11 @@ function dispatch(
       if (b === "prs") {
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> prs [--json] [--host <name>]");
         return cmdTicketPrs(ctx, a, { host: laptop.host, json: relay.json });
+      }
+      // forge ticket <id> depend|undepend <ticket> (T-12): a ticket it waits for, added or removed.
+      if (b === "depend" || b === "undepend") {
+        if (positionals.length !== 4) throw new UsageError(`forge ticket <id> ${b} <ticket> [--json] [--host <name>]`);
+        return cmdTicketDepends(ctx, a, b, positionals[3], { host: laptop.host, json: relay.json });
       }
       if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
       return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
