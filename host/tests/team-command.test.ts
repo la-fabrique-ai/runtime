@@ -37,7 +37,7 @@ const NO_CLONE: ExecRule[] = [{ match: "-- test -d /workspace/", code: 1 }, { ma
 
 test("converge of a fresh project creates both mirrors of each repository, then the control and two executors, then restarts the API", async () => {
   const { fake, ctx } = project(undefined, NO_CLONE);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const calls = ctx.calls.map((c) => c.join(" "));
   const launches = ctx.calls.filter((c) => c.includes("launch")).map((c) => c[c.indexOf("launch") + 2]);
   assert.deepEqual(launches, ["agent-control", "agent-executor-1", "agent-executor-2"]);
@@ -57,7 +57,7 @@ test("converge of a project converges the present members, never deletes a stray
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(!ctx.calls.some((c) => c.includes("launch") || c.includes("delete")), ctx.calls.map((c) => c.join(" ")).join("\n"));
 });
 
@@ -239,7 +239,7 @@ test("sync <repository> of a project refreshes that repository's origin mirror f
 
 test("without a project, every subcommand says to declare one; for-repo answers nothing, exit 1", async () => {
   writeFileSync(join(home, "agent-forge", "config.json"), "{}");
-  await assert.rejects(() => cmdTeam(fakeContext(), ["converge"]), /no project in .*config\.json/);
+  await assert.rejects(() => cmdTeam(fakeContext(), ["converge"], { hostMemory: 2 ** 40 }), /no project in .*config\.json/);
   const ctx = fakeContext();
   assert.equal(await cmdTeam(ctx, ["for-repo", "o/web"]), 1);
   assert.deepEqual(ctx.out_lines, []);
@@ -253,6 +253,7 @@ test("converge warns, without refusing, when the containers' limits add up to mo
   const fake = FakeIncus.withRuntime();
   for (const n of ["agent-control", "agent-executor-1", "agent-executor-2"]) fake.addInstance("agent-forge", n, { status: "Running" });
   const { ctx } = project(fake);
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: PROJECT.project }));
   assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 4 * GIB }), 0);
   const warning = ctx.err_lines.find((l) => l.startsWith("WARNING: the 3 containers' memory limits add up to 9.0 GiB"));
   assert.ok(warning?.includes("4.0 GiB of RAM, 0.0 GiB kept for the host"), ctx.err_lines.join("\n"));
@@ -358,7 +359,7 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake, [LIVE_IDLE]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   // Not a line of converge's output: the workstation reads it in status and writes it in its final block.
   assert.ok(!ctx.out_lines.some((l) => l.includes("Pilot's instructions changed")), ctx.out_lines.join("\n"));
   assert.equal(pilotInstructionsStale(), true);
@@ -373,7 +374,7 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
     }
     return exec(argv, opts);
   };
-  assert.equal(await cmdTeam(none, ["converge"]), 0);
+  assert.equal(await cmdTeam(none, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.equal(pilotInstructionsStale(), false, "a started session reads the new instructions");
   assert.ok(none.calls.some((c) => c.join(" ").includes("exec agent-control") && c.join(" ").includes("-- hc run ")), none.calls.map((c) => c.join(" ")).join("\n"));
   } finally {
@@ -984,7 +985,7 @@ test("converge creates the origin mirror of a repository with a deploy key, and 
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: {
     repositories: { web: { repo: "o/web", lfs: true, deployKey: key } }, executors: { count: 1 },
   } }));
-  await cmdTeam(ctx, ["converge"]).catch(() => 1);
+  await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }).catch(() => 1);
   for (const what of ["clone --bare", "lfs fetch"]) {
     const i = ctx.calls.findIndex((c) => c.join(" ").includes(what));
     assert.ok(i >= 0, `${what}: ${ctx.calls.map((c) => c.join(" ")).join("\n")}`);
@@ -1011,7 +1012,7 @@ test("status says when a ticket's base moved", async () => {
 // Première installation, plan 1, tâche 1 : un dépôt vide est dit, les autres convergent.
 test("converge warns of a repository with no commit, and still creates the other's mirrors", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "repo-web.git for-each-ref --count=1", stdout: "" }]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: web (o/web) has no commit yet")), ctx.err_lines.join("\n"));
   const calls = ctx.calls.map((c) => c.join(" "));
   assert.ok(calls.some((c) => c.includes("clone --bare") && c.endsWith("/repo-api.git")), calls.join("\n"));
@@ -1021,7 +1022,7 @@ test("converge warns of a repository with no commit, and still creates the other
 test("team repositories says each repository's base: the remote's default branch, or null for an empty one", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "ref: refs/heads/develop\tHEAD\nabc\tHEAD\n" },
     { match: "repo-api.git for-each-ref --count=1", stdout: "" }]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const r = project().ctx;
   assert.equal(await cmdTeam(r, ["repositories"]), 0);
   const out = JSON.parse(r.out_lines.at(-1)!) as { repositories: { name: string; base: string | null }[] };
@@ -1038,7 +1039,7 @@ test("team sync of an empty repository warns, and exits 0", async () => {
 // Un distant qu'on ne peut pas lire (pas d'agent transmis) n'arrête pas converge : un avertissement, et la base d'avant.
 test("converge with a remote it cannot read warns and goes on, keeping the base it knew", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: cannot read the default branch of o/web: Permission denied (publickey)")), ctx.err_lines.join("\n"));
 });
 
@@ -1061,7 +1062,7 @@ test("converge with a recorded base still in the mirror does not read the remote
   recordBase("web", "main");
   recordBase("api", "main");
   const { ctx } = project(undefined, NO_CLONE);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.deepEqual(ctx.calls.filter((c) => c.includes("ls-remote")).map((c) => c.join(" ")), []);
 });
 
@@ -1109,7 +1110,7 @@ test("converge says when the instructions of an executor that holds a mission ch
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake, [LIVE_IDLE]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const notes = ctx.out_lines.filter((l) => l.startsWith("NOTE: agent-executor"));
   assert.deepEqual(notes.map((l) => l.split(":")[1]!.trim().split(" ")[0]), ["agent-executor-1"], ctx.out_lines.join("\n"));
   assert.match(notes[0]!, /T-1\.2/);

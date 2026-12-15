@@ -160,7 +160,7 @@ export function waitingLines(plan: MemoryPlan, entries: MemoryEntry[]): string[]
     lines.push(held.length > 0
       ? `${held.join(", ")} keep${held.length === 1 ? "s" : ""} the size in place while on a mission: once free, the host restarts ${held.length === 1 ? "it" : "them"} ` +
         `with the new size and creates what waits; if that does not happen, run forge team converge again.`
-      : "Free memory (shrink or remove an instance), then run forge team converge again.");
+      : "Lower an instance's memory (project.executors.memory, project.control.memory) or executors.count, or free memory, then run forge team converge again.");
   }
   return lines;
 }

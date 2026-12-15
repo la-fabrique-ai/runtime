@@ -60,7 +60,7 @@ export const RULES: ExecRule[] = [
   { match: "git config --global --includes user.email", stdout: "host@example.com\n" },
 ];
 
-export const PROJECT = { project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } } };
+export const PROJECT = { limits: { memory: "1GiB" }, project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } } };
 
 // The rules a control built by inControl(opts) brings with it.
 const controlRules = new WeakMap<FakeIncus, ExecRule[]>();
