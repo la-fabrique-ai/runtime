@@ -67,6 +67,14 @@
       changed_when: false
       failed_when: false
 
+    # The cache that spares the program a log read for each failure: the jail
+    # must have started with the ignorecache option, so a real fail2ban parsed it.
+    - name: Read the jail's ignorecache
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd ignorecache
+      register: verify_f2b_ignorecache
+      changed_when: false
+
     - name: Check the jail spares only authenticated addresses
       ansible.builtin.assert:
         that:
@@ -74,6 +82,7 @@
           - verify_f2b_program.stat.pw_name == 'root'
           - verify_f2b_program.stat.mode == '0755'
           - verify_f2b_never.rc == 1
+          - "'max-time' in verify_f2b_ignorecache.stdout"
 
     - name: Ban a test address
       ansible.builtin.command:
