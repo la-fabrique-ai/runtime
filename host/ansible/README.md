@@ -53,7 +53,8 @@ ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-inventory.yml host/ansible/s
   controller's included. An address a host account logged in from by key
   within the last 30 days (`forge_fail2ban_authenticated_days`) is never
   banned; the role installs the root-owned program that decides, so the forge
-  user cannot write the list. The host takes keys only, so the exemption gives
+  user cannot write the list. The program reads sshd's journal, so the window
+  is never longer than the journal's retention. The host takes keys only, so the exemption gives
   nothing to someone without one; it does reach every machine behind a shared
   address (a company NAT, a VPN exit) that has logged in. Put your own fixed
   address in `forge_fail2ban_ignoreip` if you have one.
