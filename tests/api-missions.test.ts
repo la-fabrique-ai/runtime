@@ -14,7 +14,7 @@ import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
 import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
-import { createContext } from "../shared/src/system/context.ts";
+import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
 import { recordBase } from "../host/src/services/git/repo-base.ts";
@@ -22,7 +22,7 @@ import { socketHost } from "../containers/control/src/orchestrator/host-client.t
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
-import { RESTART_KEY } from "../host/src/services/incus/containers.ts";
+import { RESTART_FAILED_KEY, RESTART_KEY } from "../host/src/services/incus/containers.ts";
 import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 
 // readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
@@ -292,6 +292,111 @@ test("assign refuses a VM executor that waits for a restart, and writes nothing"
   refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /waits for a restart \(memory\)/);
   assert.equal(keys(E1)[MISSION_KEY], undefined);
   assert.ok(!joined().some((c) => c.includes("hc run")), joined().join("\n"));
+});
+
+// T-13, raison 3 : l'hôte redémarre lui-même une VM libre marquée, puis lui donne la mission.
+// Le faux redémarreur fait ce que le converge fait : retire la marque.
+const absentBranch = () => [absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")];
+function restarter(fail: string | null = null): { calls: string[] } {
+  const seen = { calls: [] as string[] };
+  d = {
+    ...d,
+    restartWaitMs: 2_000,
+    restartVm: async (_c, _cfg, m) => {
+      seen.calls.push(m.name);
+      if (fail !== null) throw new ForgeError(fail);
+      delete keys(m.name)[RESTART_KEY];
+    },
+  };
+  return seen;
+}
+
+test("a free VM that waits for a restart is restarted by the host, then receives the mission", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  const seen = restarter();
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.deepEqual(seen.calls, [E1]);
+  assert.equal(keys(E1)[RESTART_KEY], undefined);
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+});
+
+test("a VM that holds a mission is never restarted, and its mission resumes", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter();
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  // Releasing it makes it free: only then does the host restart it.
+  assert.deepEqual(seen.calls, []);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+});
+
+// Bug arrivé (raison 6) : après la libération d'une VM marquée, l'attribution suivante passait
+// seulement après `forge team converge`.
+test("after the release of a marked VM, the next assign goes through without a converge", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter();
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(seen.calls, [E1]);
+  assert.equal(keys(E1)[RESTART_KEY], undefined);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ ticket: "T-2", subtask: "T-2.1", branch: "agent/T-2.1" }) }), { ok: true });
+});
+
+test("a failed restart keeps the mark, is refused with the executor named, and is not tried again", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  const seen = restarter("the VM did not come back");
+  for (let i = 0; i < 3; i++) {
+    const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+    refused(r, new RegExp(`${E1}.*could not restart it \\(the VM did not come back\\)`));
+  }
+  assert.equal(seen.calls.length, 1);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+  assert.match(keys(E1)[RESTART_FAILED_KEY], /did not come back/);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+test("a restart that fails at the release keeps the mark, records the reason and is not tried at the next assign", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter("the VM did not come back");
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.match(keys(E1)[RESTART_FAILED_KEY], /did not come back/);
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /did not come back/);
+  assert.equal(seen.calls.length, 1);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+});
+
+test("two concurrent assigns to a marked VM start one restart", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  const seen = restarter();
+  const inner = d.restartVm!;
+  d = { ...d, restartVm: async (...a) => { await new Promise((r) => setTimeout(r, 100)); await inner(...a); } };
+  const [a, b] = await Promise.all([
+    call(CONTROL, { op: "assign", to: E1, mission: spec() }),
+    call(CONTROL, { op: "assign", to: E1, mission: spec({ ticket: "T-2", subtask: "T-2.1", branch: "agent/T-2.1" }) }),
+  ]);
+  assert.equal(seen.calls.length, 1);
+  assert.equal([a, b].filter((r) => (r as { ok: boolean }).ok).length, 1);
+});
+
+test("a restart longer than the assign waits is refused once; the restart goes on and the next assign passes", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  restarter();
+  const inner = d.restartVm!;
+  d = { ...d, restartWaitMs: 50, restartVm: async (...a) => { await new Promise((r) => setTimeout(r, 300)); await inner(...a); } };
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /is restarting/);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
 });
 
 // Raison 3 : une VM arrêtée est démarrée ; un agent qui ne répond pas à temps
