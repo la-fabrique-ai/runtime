@@ -2420,7 +2420,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -2452,7 +2452,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.depend", "tickets.undepend", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2473,7 +2473,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "agents.restartPilot") return data === null;
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -2653,6 +2653,9 @@ export default class Console extends View {
   closing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   /** Why the last Close failed, or that its result is not known; shown beside the button. */
   closeError = "";
+  /** What a ticket waits for (T-12): the ticket whose list of tickets to wait for is open, and why the last change failed. */
+  waitsMenu: { key: string; host: string | undefined } | null = null;
+  waitsError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -7967,7 +7970,8 @@ export default class Console extends View {
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
     const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
-      h_flex().flex_none().items_center().gap(10).when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
+      h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, issue)!))
+      .when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
       : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
     if (created && tab !== "request") {
@@ -8014,6 +8018,52 @@ export default class Console extends View {
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
       }));
+  }
+
+  /**
+   * What the ticket waits for (T-12), beside Close: each ticket it waits for, with a way to stop (ticket.depends-remove), and
+   * a way to wait for another open ticket of the same host (ticket.depends-add). forge refuses what the rule refuses (a loop,
+   * a cancelled ticket, a ticket already launched) and the screen says it as forge does. Not drawn for a ticket done or cancelled.
+   */
+  waitsControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
+    const waits = issue.dependsOn ?? [];
+    const chip = (id: string, label: string, color: `#${string}`, act: (cx: Context) => void) => h_flex().id(id).flex_none().h(30).px(10).items_center().rounded(8)
+      .border_1().border_color("#3A4049").text_size(12.5).text_color(color).cursor_pointer().hover((style) => style.text_color("#ffffff"))
+      .on_click((_event, cx) => act(cx)).child(label);
+    // A menu or an error left by another ticket is not this one's.
+    if (this.waitsMenu !== null && this.waitsMenu.key !== key) { this.waitsMenu = null; this.waitsError = ""; }
+    const open = this.waitsMenu?.key === key;
+    // The other tickets still open on this host that it does not wait for yet.
+    const offer = !open ? [] : (this.issues ?? []).filter((one) => one.key !== key && one.host === issue.host && !closedStatus(one.status)
+      && !waits.some((w) => w.key === one.key)).slice(0, 8);
+    return h_flex().flex_none().items_center().gap(6)
+      .when(this.waitsError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.waitsError)))
+      .children(waits.map((w) => chip(`ticket-undepend-${w.key}`, `Attend ${w.key} · ${w.satisfied ? "fusionné" : w.status} ✕`, w.satisfied ? "#7FD3A0" : "#F1C25B",
+        (cx) => this.changeWaits(key, host, w.key, false, cx))))
+      .children(offer.map((one) => chip(`ticket-depend-${one.key}`, `+ ${one.key}`, "#C0C6CF", (cx) => this.changeWaits(key, host, one.key, true, cx))))
+      .child(chip("ticket-depend-menu", open ? "Fermer" : "Attendre un ticket", "#C0C6CF", (cx) => {
+        this.waitsMenu = open ? null : { key, host }; this.waitsError = ""; cx.notify();
+      }));
+  }
+
+  /** One change of what the ticket waits for, then the ticket read again, whatever the answer. */
+  changeWaits(key: string, host: string | undefined, on: string, add: boolean, cx: Context) {
+    if (this.page !== "request" || this.requested !== key) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify();
+    this.waitsError = "";
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call(add ? "tickets.depend" : "tickets.undepend", { issueKey: key, on, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return;
+      this.waitsMenu = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.waitsError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
+      else if ("error" in reply) this.waitsError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
   }
 
   /** The confirmed Close: ticket.cancel, then the ticket read again, whatever the answer. */

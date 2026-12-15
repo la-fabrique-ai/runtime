@@ -115,5 +115,7 @@ export type StatusTicketLine = {
   id: string; title: string; status: string; priority: number; waiting: number; held?: boolean;
   // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
+  // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux. Absents d'un contrôle d'avant.
+  dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
 };
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null };

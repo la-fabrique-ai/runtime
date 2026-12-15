@@ -233,13 +233,15 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `createdBy` | string or `null` | the name a screen gave when it created the ticket (`ticket.new`'s `by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
 | `sprint` | `{name, state}` or `null` | the sprint its ticket manager put it in (the Studio bridge): `state` `active`, `planned`, or a newer word to show as it is; `null` outside any sprint, or when the manager says nothing of sprints; absent from an older host |
 | `rank` | string or `null` | its rank in its manager's backlog order: sort by it byte by byte (`<` in JavaScript), and only between tickets of one host; `null` when the manager gives none; absent from an older host |
+| `dependsOn` | list of `{id, status, satisfied}` | the tickets it waits for ([a ticket waits for other tickets](tickets.md#a-ticket-waits-for-other-tickets)): each ticket's status, and `satisfied`, true when it is `done` (its pull requests merged), nothing else; `[]` when it waits for nothing, and when its ticket base does not keep the data; absent from an older host |
+| `retained` | boolean | `true` for a ticket ready to launch but held back: `dev`, nothing handed to an executor yet, and a ticket it waits for not satisfied. It has no executor and awaits none: forge launches it when the last one is `done` and the mirror is refreshed (a waited ticket that is `cancelled` is a problem of the ticket instead, and the human removes the wait or cancels). Tell it from a `dev` ticket that waits for an executor by this field; absent from an older host |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing` and `pilot` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn` and `retained` are absent from an older host's answer.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -325,6 +327,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   never works the ticket's state machine out again.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the

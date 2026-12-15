@@ -135,6 +135,25 @@ forge ticket T-3 --spec        # one of its mission files (--answers, --split); 
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
 ```
 
+### A ticket waits for other tickets
+
+A ticket can wait for others: `forge ticket T-5 depend T-3` (and `undepend`),
+while T-5 is not launched. Its preparation goes on as usual; its launch waits
+until every ticket it waits for is `done` (merged), then forge refreshes the
+mirrors and launches it by itself, from the main that holds that work. Until
+then `forge tickets`, `forge ticket`, `forge team status` and the console say
+`held back, not launched: waits for T-3 dev`, which is not the same as a
+ticket waiting for an executor. (For the moment between the last wait
+being merged and the mirror being refreshed, the ticket reads as waiting
+for tickets that are all `done`, and the orchestrator's notice says why it is
+not launched yet.) A waited ticket that is cancelled launches
+nothing: the ticket shows a problem naming it, and you remove the wait
+(`undepend`) or cancel. Removing the last wait that was not satisfied launches
+the ticket. In the console, the ticket's page lists what it waits for, each
+with a way to stop, and a way to wait for another open ticket. The fields are in
+[reading](reading.md); a ticket base that does not keep the data is in
+[the connector](connector.md#what-a-ticket-waits-for-optional).
+
 What waits for you, in this order: a ticket held after two failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
 `forge ticket` prints each open request, and where to answer it. At a

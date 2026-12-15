@@ -1464,7 +1464,7 @@ test("base: the repository's default branch and whether the origin mirror has it
   assert.deepEqual(await call(CONTROL, { op: "base", repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
   assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
   assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);
-  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true }));
+  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null }));
 });
 
 test("assign on a base missing from the executor's origin says so, with the command to run, in place of git's message", async () => {

@@ -23,7 +23,7 @@ import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
-import { checkDependsOn } from "../../../../shared/src/ticket/depends.ts";
+import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
 import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
@@ -526,6 +526,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les sous-tâches de chaque ticket, lues une fois : `more`, puis `working`.
       const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const commentsOf = new Map<string, Comment[]>();
+      const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
           held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
@@ -536,6 +537,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           commentsOf.set(t.id, comments);
           const subs = await tickets.listSubtasks({ ticket: t.id });
           subsOf.set(t.id, subs);
+          runsOf.set(t.id, (await tickets.listRuns({ ticket: t.id })).length);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
           // du dépôt, que l'hôte compare à son miroir d'origine ; `rebasing` : une
@@ -573,6 +575,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
       // nomment aucun restent dans la liste de la réponse seulement.
       const now = d.problems();
+      const byId = new Map(r.tickets.map((t) => [t.id, t]));
+      // Un ticket attendu hors de la sélection (un autre statut) se lit à part : son état dit s'il est satisfait.
+      const unseen = [...new Set(r.tickets.flatMap((t) => t.dependsOn ?? []))].filter((x) => !byId.has(x));
+      if (unseen.length > 0) for (const t of (await tickets.listTickets({})).tickets) byId.set(t.id, t);
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
@@ -592,6 +598,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             createdBy: t.createdBy,
             // Son sprint et son rang dans le backlog, tels que son gestionnaire les dit (le pont du Studio) ; null sinon.
             sprint: t.sprint ?? null, rank: t.rank ?? null,
+            // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
+            dependsOn: waitLines(t, byId),
+            retained: isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0),
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -613,8 +622,11 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const revisions = await tickets.listRevisions({ ticket: id });
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
       const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
+      // Ce qu'il attend (T-12) : l'état de chaque ticket attendu, et s'il est retenu par eux.
+      const waits = waitLines(ticket, new Map((ticket.dependsOn ?? []).length === 0 ? [] : (await tickets.listTickets({})).tickets.map((t) => [t.id, t])));
+      const retained = isRetained(ticket, waits, subtasks.some((s) => s.status === "in-dev" || s.status === "done") || runs.length > 0);
       return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
-        questions: questionsOf(requests), revisions };
+        questions: questionsOf(requests), revisions, dependsOn: waits, retained };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };

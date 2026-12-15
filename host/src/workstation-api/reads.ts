@@ -16,6 +16,7 @@ import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
+import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
@@ -151,6 +152,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     problems?: { text: string; retryAt: string | null }[];
     // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
+    // Ce que le ticket attend (T-12) ; absents d'un contrôle d'avant.
+    dependsOn?: WaitLine[]; retained?: boolean;
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
@@ -182,6 +185,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     awaits, waitingSince,
+    // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
+    dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,

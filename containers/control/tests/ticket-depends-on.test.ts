@@ -115,3 +115,24 @@ test("an adapter that does not know the data: nothing waits, and a wait is refus
   // Et la liste vide n'est pas une écriture.
   assert.deepEqual(await pilot({ ...d, tickets: none }, { op: "set-depends-on", id: "T-2", on: [] }), { ok: true });
 });
+
+test("the tickets and ticket reads say what a ticket waits for, which wait is satisfied, and whether it is held back", async () => {
+  const { d, tickets } = await setup(3);
+  await pilot(d, { op: "set-depends-on", id: "T-3", on: ["T-1", "T-2"] });
+  // Prêt (`dev`, ses sous-tâches créées, rien de confié) : retenu par T-1 et T-2, qui ne sont pas `done`.
+  await tickets.setTicketStatus({ id: "T-3", status: "dev" });
+  await tickets.createSubtask({ ticket: "T-3", repository: "web", position: 1, rank: 1, kind: "implementation", title: "s", text: "s" });
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  const list = (await pilot(d, { op: "tickets", status: ["dev"] })).tickets as { id: string; dependsOn: unknown; retained: boolean }[];
+  assert.deepEqual(list.map((t) => [t.id, t.retained]), [["T-3", true]]);
+  // T-1 est hors de la sélection par statut, et se lit tout de même.
+  assert.deepEqual(list[0]!.dependsOn, [{ id: "T-1", status: "done", satisfied: true }, { id: "T-2", status: "todo", satisfied: false }]);
+  const one = await pilot(d, { op: "ticket", id: "T-3" });
+  assert.equal(one.retained, true);
+  assert.deepEqual(one.dependsOn, list[0]!.dependsOn);
+  // Tout `done` : plus retenu ; un ticket qui n'attend rien n'est jamais retenu.
+  await tickets.setTicketStatus({ id: "T-2", status: "done" });
+  assert.equal((await pilot(d, { op: "ticket", id: "T-3" })).retained, false);
+  const none = await pilot(d, { op: "ticket", id: "T-1" });
+  assert.deepEqual([none.dependsOn, none.retained], [[], false]);
+});

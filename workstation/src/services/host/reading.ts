@@ -33,7 +33,11 @@ export type TicketLine = {
   sprint?: { name: string; state: string } | null; rank?: string | null;
   // A ticket prepared on a screen (lot 4): its phase until its launch, and who owes the next step; absent from an older host.
   preparing?: string | null; pilot?: PilotLine | null;
+  // The tickets it waits for, each with its status and whether it is satisfied (done); `retained`: ready but held back by them,
+  // with no executor (T-12). Absent from an older host.
+  dependsOn?: WaitLine[]; retained?: boolean;
 };
+export type WaitLine = { id: string; status: string; satisfied: boolean };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
 export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null };
 export type SplitItemLine = { repository: string; title: string; text: string; covers: string[] };
@@ -60,6 +64,8 @@ export type TicketWhole = {
   held: boolean; lastQa: "ok" | "ko" | null;
   // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
   awaits?: string | null; waitingSince?: string | null;
+  // What it waits for, and whether that holds it back (T-12); absent from an older host.
+  dependsOn?: WaitLine[]; retained?: boolean;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
@@ -176,11 +182,15 @@ const PROBLEM_CODE = /^[a-z][a-z0-9-]{0,39}$/;
 const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p.retryAt) &&
   (p.code === undefined || (str(p.code) && PROBLEM_CODE.test(p.code)));
 
+const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
+const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
+const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean");
+
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
   str(t.id) && str(t.title) && str(t.status) && int(t.priority) && int(t.waiting) && typeof t.held === "boolean" && qa(t.lastQa) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
-  baseOk(t) &&
+  baseOk(t) && waitsOk(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
   awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) && (t.createdBy === undefined || strOrNull(t.createdBy)) &&
   (t.sprint === undefined || t.sprint === null || (isObj(t.sprint) && str(t.sprint.name) && str(t.sprint.state))) &&
@@ -203,7 +213,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
     !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base)) || !dateOk(t.updatedAt) ||
     !(t.createdBy === undefined || strOrNull(t.createdBy))) throw bad();
-  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince)) throw bad();
+  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !waitsOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text) &&
@@ -265,6 +275,15 @@ export function waitsFor(t: TicketLine): string | null {
   if (t.status === "human-review") return "waits for your review";
   if (t.status === "pr-review") return "waits for the merge";
   return null;
+}
+
+// What the ticket waits for (T-12), one clause; null: nothing. A ticket held back says so, which tells it from a
+// `dev` ticket that waits for an executor.
+export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean }): string | null {
+  const on = t.dependsOn ?? [];
+  if (on.length === 0) return null;
+  const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
+  return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
 }
 
 // Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.

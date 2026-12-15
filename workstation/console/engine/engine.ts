@@ -214,7 +214,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const whole = await ticket(forge, id(key));
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
@@ -231,6 +231,15 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       // Le geste de l'humain, confirmé sur l'écran.
       "tickets.cancel": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
+      "tickets.depend": async ({ issueKey, on }) => {
+        const { warnings } = await gesture(forge, "ticket.depends-add", { id: id(issueKey), on: id(on) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "tickets.undepend": async ({ issueKey, on }) => {
+        const { warnings } = await gesture(forge, "ticket.depends-remove", { id: id(issueKey), on: id(on) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "missions.list": async () => {
