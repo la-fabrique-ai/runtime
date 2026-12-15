@@ -197,6 +197,17 @@ need root on the host (the admin account's `sudo`).
   this checkout is newer than the forge the host runs, and a command asked it
   for something it does not know yet. `forge update --host <host>` deploys
   this checkout's forge there.
+- **`limactl start` fails with `copy_file_range failed: invalid argument` while it "downloads" the VM image:**
+  the download worked; the failure is the copy of the image into the VM's
+  directory, which limactl does with `copy_file_range(2)` — unsupported on the
+  filesystem of `~/.lima` (or of Lima's download cache, `~/.cache/lima`),
+  typically a shared or encrypted mount (ecryptfs home, virtiofs, 9p, NFS, SMB;
+  `df -T ~/.lima` shows the type). Point `LIMA_HOME` at a directory on a local
+  filesystem (`sudo mkdir -p /srv/forge-lima && sudo chown "$USER" /srv/forge-lima`,
+  then `export LIMA_HOME=/srv/forge-lima`, added to your shell's rc file), then
+  run `forge install` again. forge detects this before starting the VM, and
+  when only `~/.cache` is on such a mount it keeps Lima's download cache under
+  `LIMA_HOME` for its own `limactl` calls.
 - **`forge remove` says it cannot tell whether work was left on a host:** the
   host, or its control container, did not answer (exit code 2). Start it (a
   local VM after a reboot: `limactl start forge-local`), check with

@@ -53,6 +53,13 @@ export function laptopStateDir(): string {
   return configDir();
 }
 
+// The agent that runs the forge, chosen once by `forge init` (spec
+// 2026-12-14-opencode-first-init-design): <config>/agent.json, a laptop-level
+// preference asked before any host exists. Holds no secret.
+export function agentChoicePath(): string {
+  return join(configDir(), "agent.json");
+}
+
 export function laptopDataDir(): string {
   return dataDir();
 }
@@ -65,6 +72,13 @@ export function sshDir(): string {
 
 export function limaHome(): string {
   return process.env.LIMA_HOME ?? join(forgeHome(), ".lima");
+}
+
+// The root of Lima's download cache on Linux (limactl caches downloaded images
+// in $XDG_CACHE_HOME/lima). An empty XDG_CACHE_HOME counts as unset, as the
+// XDG spec says.
+export function limaCacheDir(): string {
+  return process.env.XDG_CACHE_HOME || join(forgeHome(), ".cache");
 }
 
 // Données de forge. Un XDG_DATA_HOME vide compte comme absent.

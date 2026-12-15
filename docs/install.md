@@ -25,10 +25,18 @@ build. Each step first reads whether it is done; run again, it prints
 is not. A step that fails stops there, with the command that resumes. In
 order:
 
+Before step 1, `forge init` asks once which agent runs the forge — `claude`
+(the default), `codex` or `opencode` — unless `--agent <kind>` gives it, and
+stores the choice on this machine (`~/.config/agent-forge/agent.json`); every
+later step reads it. In order:
+
 1. **Tools**: one table of everything, up to shipping: git, ssh and a key
    GitHub accepts in your SSH agent (seen in the agent, without connecting to
    GitHub), Lima for a VM on this machine, Ansible, Herdr App's `hc`, the
-   GitHub CLI logged in, `gh-stack` (optional), `claude`, `terminal-browser` (the console's
+   GitHub CLI logged in, `gh-stack` (optional), the chosen agent's CLI
+   (`claude` by default; `opencode` with `--agent opencode`; `codex` needs no
+   binary, its login is a file), the other two agent CLIs (optional),
+   `terminal-browser` (the console's
    browser). What Homebrew can
    install, it offers in one question that shows the whole command
    (`brew install lima ansible gh terminal-browser`), run only after a yes. For the rest (Herdr
@@ -51,12 +59,16 @@ order:
 5. **Project**: `forge project`'s first run (see
    [Set up a project](project.md#set-up-a-project)).
 6. **Team**: what `forge team up` does.
-7. **Console** (macOS): after a yes, the [console](console.md) is set up in
+7. **Agents**: pilot, dev and qa are set to the chosen agent on the host
+   (`agents.json`, written through the protocol), so the first mission already
+   runs it; with `opencode`, the model is asked once (`provider/model`, empty
+   for OpenCode's own default).
+8. **Console** (macOS): after a yes, the [console](console.md) is set up in
    a separate Herdr App (`~/.mc1`, a copy of your `Herdr.app`; yours is not
    touched), then opened on the Pilot: you tell it there what you want to
-   build, and step 8 is not asked. Asked again at the next run while it is not
+   build, and step 9 is not asked. Asked again at the next run while it is not
    set up; once set up, `forge init` only opens it.
-8. **What to build**, without the console: when the project has a briefs
+9. **What to build**, without the console: when the project has a briefs
    folder, a few lines typed there (ended by a line holding only a dot) become
    your first brief, written to the folder (`first-brief.md`, never over a
    file), deposited (`forge briefs push`) and named to the Pilot. The guide
@@ -172,12 +184,16 @@ It asks little:
   of that file kept; a refusal is asked again on every run);
 - while Herdr App runs, whether to copy the layout it shows, when the app ships
   that layout and it has no forge bar (a refusal is asked again on every run);
-- the Claude token, once: either forge runs `claude setup-token` in your
-  terminal (it opens your browser to sign in) and reads the token it prints,
-  in memory, never in a file; or you paste one you already have (it is not
-  echoed). If forge finds no token in what it printed, it asks you to paste
-  it. The token lasts a year, covers model requests only and is revocable in
-  claude.ai.
+- the chosen agent's login, once: for `claude`, either forge runs
+  `claude setup-token` in your terminal (it opens your browser to sign in) and
+  reads the token it prints, in memory, never in a file; or you paste one you
+  already have (it is not echoed). If forge finds no token in what it printed,
+  it asks you to paste it. The token lasts a year, covers model requests only
+  and is revocable in claude.ai. For `opencode` or `codex`, forge copies the
+  `auth.json` of this machine when it exists, or runs `opencode auth login` /
+  `codex login` in your terminal and copies what it wrote; "none" is offered
+  too (OpenCode's free models, or a Codex-only host). The file travels through
+  ssh's stdin, mode 600 on the host, never in an argv or a printed line.
 
 In between it does, in order:
 
@@ -192,8 +208,9 @@ In between it does, in order:
    (`~/.config/agent-forge/known_hosts`);
 5. gives the host your git identity (`user.name`, `user.email`), the one the
    agents' commits carry;
-6. stores your Claude token on the host, unless it is already there
-   (`~/.config/agent-forge/claude-token`, mode 600); every new container gets
+6. stores the chosen agent's login on the host, unless it is already there
+   (`~/.config/agent-forge/claude-token`, `codex-auth.json` or
+   `opencode-auth.json`, mode 600); every new container gets
    its own copy, as a file only the agent can read;
 7. runs `forge setup` there: forge's Incus objects, the egress proxy and its
    allowlist when Incus is recent enough (see
@@ -312,7 +329,11 @@ Host forge-local
 
 The tools write their own files: Lima keeps the VM in `~/.lima/forge-local`
 (and its SSH key, which the inventory uses, in `~/.lima/_config`), and
-Ansible its own in `~/.ansible`.
+Ansible its own in `~/.ansible`. Set `LIMA_HOME` to keep them elsewhere — on a
+local filesystem, not a shared or encrypted mount (ecryptfs, virtiofs, 9p,
+NFS, SMB): limactl copies
+the downloaded image into the VM's directory with `copy_file_range(2)`, which
+such mounts do not support (see [Troubleshooting](troubleshooting.md)).
 
 #### To undo
 

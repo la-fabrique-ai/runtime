@@ -33,6 +33,8 @@ downloads.claude.ai    # Claude Code's apt repository (refresh at provisioning) 
 # above, OpenAI through the hosts of Codex above; OpenCode Zen, OpenRouter and
 # GitHub Copilot through these. The last one is OpenCode's model catalog:
 # optional, OpenCode falls back on the copy it ships with.
+# Mistral login of \`forge add opencode\` (opencode auth login, Mistral account or API key)
+#api.mistral.ai
 #opencode.ai
 #openrouter.ai
 #api.githubcopilot.com
@@ -157,6 +159,7 @@ export function allowlistReaches(entries: readonly string[], host: string): bool
 // what it needs is up to the person who chose it.
 const OPENCODE_PROVIDER_HOSTS: Record<string, string[]> = {
   anthropic: ["api.anthropic.com"],
+  mistral: ["api.mistral.ai"],
   opencode: ["opencode.ai"],
   openrouter: ["openrouter.ai"],
   "github-copilot": ["api.githubcopilot.com"],

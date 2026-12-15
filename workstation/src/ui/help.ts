@@ -33,9 +33,12 @@ The loop
                                     briefs and the Pilot; a gesture the host offers appears there
 
 Start
-  init [--json] [--host <name>]     From nothing to a Pilot that knows what to build: the tools, the machine,
-                                    its size, the install, the project, the team, the first brief; run again,
-                                    it resumes at the first step not done (--json: each step's state)
+  init [--json] [--host <name>] [--agent <claude|codex|opencode>]
+                                    From nothing to a Pilot that knows what to build: the tools, the machine,
+                                    its size, the install, the project, the team, the agents (pilot, dev and
+                                    qa run the chosen agent from the first mission), the first brief; run again,
+                                    it resumes at the first step not done (--json: each step's state). --agent
+                                    chooses the agent that runs the forge and stores the choice on this machine
   start [--fresh [--bypass-permissions]] [--host <name>]
                                     Back to your forge after closing everything: start the VM if it is stopped,
                                     bring the team up if it is not, sync Le Studio (tickets and briefs, the
