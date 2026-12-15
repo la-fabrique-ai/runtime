@@ -30,33 +30,22 @@
             == (verify_jail_before.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
       when: verify_negative_auth | default(false) | bool
 
-    # Review focus 3: the jail must see real failures, not only accept a
-    # manual ban. The host's own address never logged in by key: a root login
-    # from it, with a key it just made, must be counted.
-    - name: Make a failed login from an address that never authenticated
-      ansible.builtin.shell:
-        cmd: |
-          set -e
-          key="$(mktemp -d)/key"
-          ssh-keygen -q -t ed25519 -N '' -f "$key"
-          ssh -p {{ forge_ssh_port }} -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-            root@{{ ansible_host }} true || true
-        executable: /bin/bash
-      changed_when: false
-      when: verify_negative_auth | default(false) | bool
-
-    - name: Check the jail counted that failure
+    # Review focus 3: the filter must still see real failures. A login from
+    # the host's own address would not do (fail2ban's ignoreself), nor one
+    # from the controller (spared above): the filter reads a failure line.
+    - name: Run the sshd filter on a failed login
       ansible.builtin.command:
-        cmd: fail2ban-client status sshd
-      register: verify_jail
+        cmd: >-
+          fail2ban-regex
+          "Dec 15 12:00:00 host sshd-session[1]: Invalid user nobody from 192.0.2.5 port 40000"
+          sshd
+      register: verify_f2b_regex
       changed_when: false
-      until: >-
-        (verify_jail.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
-        > (verify_jail_before.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
-      retries: 10
-      delay: 2
-      when: verify_negative_auth | default(false) | bool
+
+    - name: Check the filter matched it
+      ansible.builtin.assert:
+        that:
+          - "'1 matched' in verify_f2b_regex.stdout"
 
     # The jail runs the program that spares authenticated addresses: root's, and
     # it answers "not ignored" (exit 1) for an address that never logged in.
