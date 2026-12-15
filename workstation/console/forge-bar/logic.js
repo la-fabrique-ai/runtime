@@ -42,7 +42,7 @@ export function spaceRenames(spaces, hosts) {
 
 // The wait after the n-th poll in a row where a host did not answer: 2 s, 5 s, 15 s, 60 s, then 60 s (the same
 // ladder as workstation/src/services/host/backoff.ts; the mod is installed alone, so it keeps its own copy,
-// which tests/forge-mod.test.ts compares with that one).
+// which workstation/tests/host-backoff.test.ts compares with that one).
 export const RETRY_LADDER_MS = [2000, 5000, 15000, 60000];
 export function retryDelayMs(failures) {
   return failures <= 0 ? 0 : RETRY_LADDER_MS[Math.min(failures, RETRY_LADDER_MS.length) - 1];
