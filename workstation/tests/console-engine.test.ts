@@ -414,6 +414,13 @@ test("retry and cancel send their gesture once for the selected ticket and host"
   assert.deepEqual(r.calls().map((c) => [c.host, c.verb, c.params]), [["forge-dev", "ticket.retry", { id: "T-7" }], ["forge-local", "ticket.cancel", { id: "T-7" }]]);
 });
 
+test("adding and removing a wait send their gesture once, with the ticket waited for", async (t) => {
+  const r = runtime(t, ["forge-local"]);
+  assert.deepEqual(await r.action("tickets.depend", { issueKey: "T-7", on: "T-2", host: "forge-local" }), { data: null });
+  assert.deepEqual(await r.action("tickets.undepend", { issueKey: "T-7", on: "T-2", host: "forge-local" }), { data: null });
+  assert.deepEqual(r.calls().map((c) => [c.verb, c.params]), [["ticket.depends-add", { id: "T-7", on: "T-2" }], ["ticket.depends-remove", { id: "T-7", on: "T-2" }]]);
+});
+
 test("a message to the Pilot goes with its conversation, and a refusal keeps its code", async (t) => {
   const r = runtime(t);
   const conversation = "00000000-0000-4000-8000-000000000001";

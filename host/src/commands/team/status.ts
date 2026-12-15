@@ -81,8 +81,10 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
     for (const t of tickets) {
       const waits = t.held === true ? "  (waits for you after two failed QAs)"
         : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
+      const on = t.dependsOn ?? [];
+      const dep = on.length === 0 ? "" : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
       const b = t.base === "behind" ? `  (behind ${t.baseBranch})` : t.base === "rebasing" ? `  (rebasing on ${t.baseBranch})` : "";
-      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${b}`));
+      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${b}`));
     }
   }
   if (problems === null) {

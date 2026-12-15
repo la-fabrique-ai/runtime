@@ -33,3 +33,22 @@ export function checkDependsOn(id: string, next: string[], tickets: Ticket[]): v
     }
   }
 }
+
+// Ce qu'un ticket attend, tel que les lectures le disent (`forge tickets`, `forge ticket`, l'état de
+// l'hôte, la console) : chaque ticket attendu, son état, et s'il est satisfait (`done`, rien d'autre).
+// Un ticket attendu qui n'existe plus n'est jamais satisfait (état `unknown`).
+export type WaitLine = { id: string; status: string; satisfied: boolean };
+
+export function waitLines(ticket: Ticket, byId: Map<string, Ticket>): WaitLine[] {
+  return (ticket.dependsOn ?? []).map((id) => {
+    const status = byId.get(id)?.status ?? "unknown";
+    return { id, status, satisfied: status === "done" };
+  });
+}
+
+// Un ticket prêt mais retenu : préparé (`dev`), rien de confié ni de fini, et une attente pas
+// satisfaite. Il n'a pas d'exécuteur et n'en attend pas : l'orchestrateur le lance à la dernière
+// attente satisfaite. Se distingue d'un ticket `dev` qui attend un exécuteur.
+export function isRetained(ticket: Ticket, waits: WaitLine[], begun: boolean): boolean {
+  return ticket.status === "dev" && !begun && waits.some((w) => !w.satisfied);
+}
