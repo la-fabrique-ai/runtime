@@ -40,10 +40,22 @@ export function spaceRenames(spaces, hosts) {
   return renames;
 }
 
+// The wait after the n-th poll in a row where a host did not answer: 2 s, 5 s, 15 s, 60 s, then 60 s (the same
+// ladder as workstation/src/services/host/backoff.ts; the mod is installed alone, so it keeps its own copy,
+// which tests/forge-mod.test.ts compares with that one).
+export const RETRY_LADDER_MS = [2000, 5000, 15000, 60000];
+export function retryDelayMs(failures) {
+  return failures <= 0 ? 0 : RETRY_LADDER_MS[Math.min(failures, RETRY_LADDER_MS.length) - 1];
+}
+
+// Whether a report says a host did not answer.
+export const hasFailure = (report) => report.hosts.some((h) => h.error !== null);
+
 // Never while a call is running, and at most every 30 s: a slow host must not
-// pile up SSH sessions.
-export function shouldPoll(inFlight, lastStartMs, nowMs) {
+// pile up SSH sessions. After `failures` polls in a row that found a host down,
+// never sooner than the retry ladder says either.
+export function shouldPoll(inFlight, lastStartMs, nowMs, failures = 0) {
   if (inFlight) return false;
   if (lastStartMs === null) return true;
-  return nowMs - lastStartMs >= POLL_EVERY_MS;
+  return nowMs - lastStartMs >= Math.max(POLL_EVERY_MS, retryDelayMs(failures));
 }

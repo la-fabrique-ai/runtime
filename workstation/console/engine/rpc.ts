@@ -5,6 +5,7 @@
 import { createContext } from "../../../shared/src/system/context.ts";
 import { callHost, type ClientCode } from "../../src/services/host/rpc-client.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
+import { HostGate } from "../../src/services/host/backoff.ts";
 import type { ErrorCode as ProtocolCode, Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { type PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
@@ -65,11 +66,27 @@ export function says(code: ProtocolCode | ClientCode, message: string, pilot = f
 /** A verb's data, and the warnings its answer carried (not shown by the screen yet). */
 export type Called<V extends VerbName> = { data: Result<V>; warnings: Warning[] };
 
+// A host that did not answer is not read again at once, and a host's reads do not start in the same second: the
+// screen's ticks read every 3 s, and each failed ssh counts against this machine's address on a public host
+// (fail2ban). Writes are the human's gestures: they always go out.
+const gate = new HostGate();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 /** One call of a verb on a host of this checkout's hosts.json; a failure is a CommandError. */
 export async function call<V extends VerbName>(host: string, verb: V, params: Params<V>, opts: { pilot?: boolean } = {}): Promise<Called<V>> {
   const known = loadHosts().find((h) => h.name === host);
   if (!known) throw new CommandError("Hôte inconnu.");
+  const read = VERBS[verb].kind !== "write";
+  if (read) {
+    if (gate.blockedFor(host) > 0) throw says("unreachable", "", opts.pilot);
+    const wait = gate.reserve(host);
+    if (wait > 0) await sleep(wait);
+  }
   const a = await callHost(createContext(), known, verb, params);
+  if (read) {
+    if (a.ok || a.error.code !== "unreachable") gate.succeeded(host);
+    else gate.failed(host);
+  }
   if (!a.ok) {
     const e = says(a.error.code, a.error.message, opts.pilot, VERBS[verb].kind === "write");
     // The protocol's code and the host's sentence travel with the error, for the engine's own decisions.
