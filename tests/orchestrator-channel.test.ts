@@ -540,6 +540,13 @@ test("tickets lists each ticket's brief paths, as ticket returns them; none with
   assert.deepEqual(linked["T-1"], []);
   d.briefs = null;
   assert.deepEqual((await lines())[id!], []);
+  // A damaged links file costs its ticket its briefs, not the whole list.
+  const store = briefStore();
+  useStore(d, store);
+  mkdirSync(join(store, ".forge", "links"), { recursive: true });
+  writeFileSync(linksPath(store, id!), "{ not json");
+  const damaged = await lines();
+  assert.deepEqual([damaged[id!], damaged["T-1"]], [[], []]);
 });
 
 // Plan b des briefs, tâche 3 : le Pilote écrit un brief.

@@ -272,7 +272,6 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
   await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", }), /not a ticket/);
 });
 
-
 test("tickets.list briefs: paths pass, absent (an older host) passes and stays absent, a wrong form is refused", async () => {
   const ok = { id: "T-2", title: "Asks", status: "dev", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts };
   const list = (t: object) => fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [t], problems: [] }))] });
