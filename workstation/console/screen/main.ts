@@ -5117,8 +5117,8 @@ export default class Console extends View {
       .child(h_flex().w(44).h(44).flex_none().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center().child(icon(picto, "#B7B8FF", 20)))
       .child(v_flex().flex_1().min_w_0().h(44).justify_center().gap(1)
         .child(h_flex().flex_none().min_w_0().items_center().gap(6)
-          .when(pin !== undefined, (el) => el.child(this.pinMark(pin!)))
-          .child(div().min_w_0().text_size(19).font_semibold().truncate().child(title)))
+          .child(div().min_w_0().text_size(19).font_semibold().truncate().child(title))
+          .when(pin !== undefined, (el) => el.child(this.pinMark(pin!))))
         .child(sub.flex_none().text_size(13).text_color("#9AA2AD")))
       .when(right !== undefined, (el) => el.child(right!));
   }
