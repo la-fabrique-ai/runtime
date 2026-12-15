@@ -375,6 +375,12 @@ test("project.read: the project's size and reading, shaped by its schema; no pro
   assert.equal(a.data.project.executors.count, 2);
   assert.equal(typeof a.data.host.memoryBytes, "number");
   assert.equal((await rpc(f, { v: 1, verb: "project.read", params: { x: 1 } })).error.code, "usage");
+  // A host with no project: the verb answers, project is null.
+  writeFileSync(join(home, "agent-forge", "config.json"), "{}");
+  const none = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(none.ok, true, JSON.stringify(none));
+  assert.equal(none.data.project, null);
+  assert.equal(VERBS["project.read"].result.safeParse(none.data).success, true);
   writeFileSync(join(home, "agent-forge", "config.json"), "{ not json");
   assert.equal((await rpc(f, { v: 1, verb: "project.read" })).error.code, "internal");
 });

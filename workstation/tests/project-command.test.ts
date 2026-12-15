@@ -222,6 +222,12 @@ test("--json prints the host's line and asks nothing", async () => {
   assert.deepEqual(loadHosts()[0]!.project, { repositories: Object.keys(EXISTING.repositories) });
 });
 
+test("--json of a host without the verb prints the answer line and exits 1", async () => {
+  const ctx = fakeContext({ rules: [rpcRefuses("project.read", "unknown-verb", "this forge does not know the verb project.read")] });
+  await assert.rejects(run(ctx, { json: true }), (e: { code?: number }) => e.code === 1);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).error.code, "host-outdated");
+});
+
 test("without a terminal nothing is asked", async () => {
   const { rules, host } = fakeHost(null);
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], tty: false });
