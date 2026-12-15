@@ -263,8 +263,9 @@ export async function readProjectVerb(ctx: Context): Promise<Result<"project.rea
   const project = r.project === null ? null : {
     repositories: Object.fromEntries(Object.entries(r.project.repositories).map(([n, x]) =>
       [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base }])),
-    executors: r.project.executors,
-    control: r.project.control,
+    executors: { count: r.project.executors.count, memory: r.project.executors.memory, kind: r.project.executors.kind,
+      cpu: r.project.executors.cpu, disk: r.project.executors.disk, packages: r.project.executors.packages },
+    control: { memory: r.project.control.memory },
   };
   return { project, vm: r.vm, host: r.host, bases: r.bases, read: r.read, studio: r.studio } as Result<"project.read">;
 }
