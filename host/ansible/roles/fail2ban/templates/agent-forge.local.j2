@@ -16,11 +16,11 @@ backend = systemd
 # sshd-session. Ubuntu's fail2ban 1.1.0 already matches both; pinning the
 # journalmatch here keeps the jail working if a later filter changes it.
 journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd + _COMM=sshd-session
-# An address that logged in by key within the last {{ forge_fail2ban_authenticated_days }} days is never
+# An address that logged in by key within the last {{ fail2ban_authenticated_days }} days is never
 # banned: the program exits 0 for it, and fail2ban ignores the failure. The
-# answer is kept {{ forge_fail2ban_ignore_cache_seconds }} s per address, so a burst asks once.
-ignorecommand = {{ forge_fail2ban_ignore_program }} --days {{ forge_fail2ban_authenticated_days }} -- <ip>
-ignorecache = key="<ip>", max-time={{ forge_fail2ban_ignore_cache_seconds }}
+# answer is kept {{ fail2ban_ignore_cache_seconds }} s per address, so a burst asks once.
+ignorecommand = {{ fail2ban_ignore_program }} --days {{ fail2ban_authenticated_days }} -- <ip>
+ignorecache = key="<ip>", max-time={{ fail2ban_ignore_cache_seconds }}
 {% if forge_exposure == 'public' %}
 mode = aggressive
 maxretry = 3

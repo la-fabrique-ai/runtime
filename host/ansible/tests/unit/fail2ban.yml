@@ -18,9 +18,9 @@
         forge_exposure: "{{ item }}"
         forge_ssh_port: 2222
         forge_fail2ban_ignoreip: [198.51.100.7]
-        forge_fail2ban_authenticated_days: 30
-        forge_fail2ban_ignore_cache_seconds: 60
-        forge_fail2ban_ignore_program: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated
+        fail2ban_authenticated_days: 30
+        fail2ban_ignore_cache_seconds: 60
+        fail2ban_ignore_program: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated
 
     - name: Check the settings shared by both exposures
       ansible.builtin.assert:

@@ -10,17 +10,17 @@
     - name: Check the authenticated-address settings
       ansible.builtin.assert:
         that:
-          - forge_fail2ban_authenticated_days | int(0) > 0
-          - forge_fail2ban_ignore_cache_seconds | int(-1) >= 0
-          - forge_fail2ban_ignore_dir is match('^/[A-Za-z0-9._/-]+$')
+          - fail2ban_authenticated_days | int(0) > 0
+          - fail2ban_ignore_cache_seconds | int(-1) >= 0
+          - fail2ban_ignore_dir is match('^/[A-Za-z0-9._/-]+$')
         fail_msg: >-
-          forge_fail2ban_authenticated_days must be a positive number of days
-          and forge_fail2ban_ignore_cache_seconds a number of seconds.
+          fail2ban_authenticated_days must be a positive number of days
+          and fail2ban_ignore_cache_seconds a number of seconds.
         quiet: true
 
     - name: Create the program's directory
       ansible.builtin.file:
-        path: "{{ forge_fail2ban_ignore_dir }}"
+        path: "{{ fail2ban_ignore_dir }}"
         state: directory
         mode: "0755"
         owner: root
@@ -31,7 +31,7 @@
     - name: Install the program that spares authenticated addresses
       ansible.builtin.copy:
         src: fail2ban-ignore-authenticated
-        dest: "{{ forge_fail2ban_ignore_program }}"
+        dest: "{{ fail2ban_ignore_program }}"
         mode: "0755"
         owner: root
         group: root

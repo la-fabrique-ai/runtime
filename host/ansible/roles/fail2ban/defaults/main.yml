@@ -4,12 +4,12 @@
 # console's dropped connections, counted as failures by the public exposure's
 # aggressive mode, must not ban the maintainer. The host accepts keys only, so
 # the exemption gives nothing to someone without a key.
-forge_fail2ban_authenticated_days: 30
+fail2ban_authenticated_days: 30
 
 # The program fail2ban's ignorecommand runs (as root) with the address, and
 # where it goes. The unit's settings, copied into the jail's command line.
-forge_fail2ban_ignore_dir: /usr/local/lib/agent-forge
-forge_fail2ban_ignore_program: "{{ forge_fail2ban_ignore_dir }}/fail2ban-ignore-authenticated"
+fail2ban_ignore_dir: /usr/local/lib/agent-forge
+fail2ban_ignore_program: "{{ fail2ban_ignore_dir }}/fail2ban-ignore-authenticated"
 # How long fail2ban keeps an answer for an address, in seconds: the program
 # reads the whole journal window, and a burst of failures asks it once.
-forge_fail2ban_ignore_cache_seconds: 60
+fail2ban_ignore_cache_seconds: 60

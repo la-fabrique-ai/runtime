@@ -51,7 +51,7 @@ ANSIBLE_PIPELINING=True ansible-playbook -i ~/forge-inventory.yml host/ansible/s
 - **fail2ban counts your mistakes too.** With `public`, three failed logins
   within an hour (a wrong key, a wrong user) ban the address for a day, the
   controller's included. An address a host account logged in from by key
-  within the last 30 days (`forge_fail2ban_authenticated_days`) is never
+  within the last 30 days (`fail2ban_authenticated_days`) is never
   banned; the role installs the root-owned program that decides, so the forge
   user cannot write the list. The program reads sshd's journal, so the window
   is never longer than the journal's retention. The host takes keys only, so the exemption gives
