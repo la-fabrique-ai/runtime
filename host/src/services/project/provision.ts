@@ -6,7 +6,7 @@
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/container-api/reserved-channel.ts";
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
-import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
+import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
@@ -481,17 +481,19 @@ async function startVm(ctx: Context, name: string): Promise<void> {
 
 // Les CPU que forge pose sur une VM d'exécuteur, ou null quand le profil VM
 // porte déjà `limits.cpu` : `executors.cpu` d'abord, puis le `limits.cpu` de
-// la config de l'hôte (celui du profil), sinon la valeur par défaut. Une VM
-// sans clé n'aurait qu'un CPU.
-function vmCpuKey(cfg: ForgeConfig, p: ProjectConfig): number | null {
+// la config de l'hôte (celui du profil), sinon la plage 1-(N-1) à partir de
+// 4 CPU de l'hôte, sinon le défaut (CPU de l'hôte moins un). Une VM sans clé
+// n'aurait qu'un CPU. La plage va sur l'instance, pas sur le profil VM : Incus
+// refuse un changement de `limits.cpu` du profil sur une VM qui tourne.
+function vmCpuKey(cfg: ForgeConfig, p: ProjectConfig): number | string | null {
   if (p.executors.cpu !== null) return p.executors.cpu;
   if (cfg.limits.cpu !== null) return null;
-  return defaultVmCpus(cpus().length);
+  return hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length);
 }
 
 // Ce qui ne s'applique à une VM qu'arrêtée : sa mémoire, ses CPU, son disque,
 // un partage qui manque. Rend leurs noms, ceux que dit la marque.
-function vmPending(p: ProjectConfig, i: Instance, cpu: number | null): string[] {
+function vmPending(p: ProjectConfig, i: Instance, cpu: number | string | null): string[] {
   const pending: string[] = [];
   if ((i.config["limits.memory"] ?? "") !== (p.executors.memory ?? "")) pending.push("memory");
   if ((i.config["limits.cpu"] ?? "") !== (cpu === null ? "" : String(cpu))) pending.push("cpu");

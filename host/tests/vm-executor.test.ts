@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
-import { defaultVmCpus } from "../../shared/src/config/vm-cpus.ts";
+import { defaultVmCpus, hostCpuRange } from "../../shared/src/config/vm-cpus.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
@@ -142,7 +142,7 @@ test("a memory change restarts a free VM executor, and marks a busy one without 
 // ce changement, sans la clé, montre `cpu` en attente et la reçoit au redémarrage.
 test("a VM executor without executors.cpu is created with a limits.cpu, and an existing one without the key gets it", async () => {
   vmProject({});
-  const want = String(defaultVmCpus(cpus().length));
+  const want = String(hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length));
   const fresh = vmHost();
   const ctx = fakeContext({ incus: fresh, rules: [...NO_CLONE, ...RULES] });
   assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM }), 0);
