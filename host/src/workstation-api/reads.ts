@@ -10,7 +10,7 @@ import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/br
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
-import { RESTART_KEY } from "../services/incus/containers.ts";
+import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
@@ -74,6 +74,13 @@ export async function memberStatuses(
     if (waits !== undefined) row.restart = waits;
     members.push(row);
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
+    // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
+    const failed = inst?.config[RESTART_FAILED_KEY];
+    if (failed !== undefined) {
+      text = `${text}; its restart failed`;
+      warn?.(`WARNING: ${m.name} waits for a restart and the host could not do it (${printableText(failed)}): it gets no mission until ` +
+        `that is fixed and forge team converge restarts it.`);
+    }
     rows.push([m.name, vm ? `${m.kind} (vm)` : m.kind, inst?.status ?? "Missing", session, text]);
   }
   return { members, rows, controlUp: instances.get(CONTROL)?.status === "Running" };

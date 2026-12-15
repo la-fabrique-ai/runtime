@@ -48,10 +48,14 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
+import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
+import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
 
 // `vmStartMs` : l'attente de l'agent d'une VM dans `assign` (VM_START_MS), que les tests raccourcissent.
-export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date; vmStartMs?: number };
+export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date; vmStartMs?: number;
+  // Le redémarrage d'une VM libre marquée (restarts.ts), et l'attente de l'assign : les tests les remplacent.
+  restartVm?: VmRestarter; restartWaitMs?: number };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
 // `assign`, `release` et `done` du service passent un à la fois, tous
@@ -558,6 +562,9 @@ function notifyPilot(ctx: Context, line: string): void {
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
 type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean };
 
+const restarter = (d: ApiDeps) => ({ ctx: d.ctx, cfg: d.cfg, restartVm: d.restartVm ?? restartFreeVm });
+const member = (p: ProjectConfig, name: string): ProjectMember => projectMembers(p).find((m) => m.name === name)!;
+
 async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Promise<Outcome> {
   const p = requireProject(d);
   const requireExecutor = (to: string) => {
@@ -570,6 +577,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         throw new ForgeError(`repository ${req.mission.repository} is not declared in the project`);
       }
       const { to, mission } = req;
+      // Une VM libre qui attend un redémarrage est redémarrée d'abord, hors de la file et du verrou.
+      await restartBeforeAssign(restarter(d), member(p, to), d.restartWaitMs ?? RESTART_WAIT_MS);
       await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), p, to, mission, d.vmStartMs), { target: to }));
       return { reply: () => ({ ok: true }) };
     }
@@ -577,6 +586,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       requireExecutor(req.to);
       const { to } = req;
       await exclusive(() => withMissionLock(() => release(bounded(d.ctx), to), { target: to }));
+      // Libre, elle repart redémarrer si elle attendait (au mieux, sans attendre).
+      restartAfterRelease(restarter(d), member(p, to));
       return { reply: () => ({ ok: true }) };
     }
     case "status":
@@ -722,7 +733,8 @@ export async function assign(ctx: Context, p: ProjectConfig, to: string, m: Miss
   // mission ; la reprise de celle qu'elle tient passe (la marque attend sa libération).
   const waits = target.config[RESTART_KEY];
   if (mine === null && waits !== undefined) {
-    throw new ForgeError(`${to} waits for a restart (${printableText(waits)}): forge team converge restarts it`);
+    throw new ForgeError(`${to} waits for a restart (${printableText(waits)}): the host restarts it when it is free, ` +
+      `at the latest at an assign; if that failed, forge team converge restarts it`);
   }
   for (const other of executors(p)) {
     if (other.name === to) continue;

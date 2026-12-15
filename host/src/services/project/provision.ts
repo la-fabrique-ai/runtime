@@ -14,7 +14,7 @@ import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/syst
 import { hostPath, realPath, within } from "../config/host-paths.ts";
 import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
-import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_KEY } from "../incus/containers.ts";
+import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
   AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
   type Instance,
@@ -505,8 +505,11 @@ function vmPending(p: ProjectConfig, i: Instance, cpu: number | string | null): 
 
 // Une VM d'exécuteur au converge. Ce qui demande un redémarrage s'applique à une
 // VM libre, arrêtée puis relancée ; une VM qui tient une mission n'est pas
-// touchée : elle est marquée (RESTART_KEY), assign la refuse, et la converge
-// après sa libération la redémarre. Rend vrai quand tous ses partages sont là.
+// touchée : elle est marquée (RESTART_KEY), assign la refuse tant qu'elle tient
+// la marque, et l'hôte la redémarre (restartFreeVm, ce même code) dès qu'elle
+// est libre, au plus tard à l'attribution suivante. La marque ne part qu'une fois
+// la VM revenue, pour qu'aucune mission n'arrive pendant le redémarrage.
+// Rend vrai quand tous ses partages sont là.
 async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean): Promise<boolean> {
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
   if (found === undefined) throw new ForgeError(`${name} is gone: run forge team converge again`);
@@ -514,7 +517,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
   const pending = vmPending(p, found, cpu);
   if (pending.length > 0 && busy) {
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, pending.join(", ")));
-    ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${pending.join(", ")}), which the converge after its release does.`);
+    ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${pending.join(", ")}); the host restarts it once the mission is released, at the latest when the next one is assigned to it.`);
     await startVm(ctx, name);
     return !pending.includes("shares");
   }
@@ -535,9 +538,19 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     }
     await addShares(ctx, p, name, join(workspacesDir(), name), new Set(Object.keys(found.devices)));
   }
-  if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
   await startVm(ctx, name);
+  // La marque part en dernier : une VM qui n'est pas revenue reste refusée.
+  if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
+  if (found.config[RESTART_FAILED_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart failure`, configUnset(ctx, name, RESTART_FAILED_KEY));
   return true;
+}
+
+// Le redémarrage d'une VM d'exécuteur libre marquée, fait par l'hôte (le service
+// de l'API) : le converge de cet exécuteur, sans mission, donc le même code que
+// `forge team converge` (réglages, partages, jeton, réglages de l'agent). Le
+// service tourne sous le même utilisateur et lit les mêmes fichiers de l'hôte.
+export async function restartFreeVm(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
+  await convergeExecutor(ctx, cfg, m, { busy: false });
 }
 
 // Un arrêt propre, borné ; puis forcé : la VM est libre, et l'agent, root, peut
