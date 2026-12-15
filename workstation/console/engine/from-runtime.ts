@@ -108,6 +108,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
         id: subtask.id, key: subtask.id, status: subtask.status, kind: subtask.kind, fixes,
         title: title || subtask.id, change: rest, how: "", covers: [],
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
+        ...(subtask.repository ? { repository: subtask.repository } : {}),
       };
     }),
   };
@@ -227,7 +228,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
       const before = last.get(item.repository);
       last.set(item.repository, id);
       return { id, title: item.title, change: item.text, how: "", covers: item.covers, after: before ? [before] : [], minutes: 0, sensitive: false,
-        parallel: { dev: 1, step: index + 1 } };
+        parallel: { dev: 1, step: index + 1 }, ...(item.repository ? { repository: item.repository } : {}) };
     }),
   };
 }

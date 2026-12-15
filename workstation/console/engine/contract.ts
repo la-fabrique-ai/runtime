@@ -64,6 +64,30 @@ export interface TeamMember {
   session: string;
   /** An executor's mission: its kind (dev, rebase, qa), its ticket and sub-task. Always null for the control. */
   mission: { kind: string; ticket: string; subtask: string } | null;
+  /** The control only: the state of forge's orchestrator service (active, failed, inactive, unknown). */
+  orchestrator?: string;
+  /** An executor that is a VM, and what waits for its restart (its memory, a share…) while it holds a mission. */
+  vm?: true;
+  restart?: string;
+}
+
+/**
+ * The size of a forge, as `forge project --json` says it: its executors (how many, the memory, CPUs and disk of each,
+ * container or VM), the control's memory, and the machine under them. null: forge leaves it to its default.
+ */
+export interface HostSize {
+  executors: { count: number | null; memory: string | null; cpu: number | null; kind: string | null; disk: string | null };
+  control: { memory: string | null };
+  /** The machine: its memory, its CPUs, and what forge keeps aside for the system. Absent when forge does not say. */
+  machine?: { memoryBytes: number; cpus: number; reserveBytes?: number };
+  /** Whether forge says the host is a VM. */
+  vm: boolean;
+  /** The project's repositories: its GitHub name, the base its tickets start from, whether the host can read it (null: not said), its deploy key. */
+  repositories: { name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean }[];
+  /** The system packages added to the executors. */
+  packages: string[];
+  /** The Studio the tickets come from, when the project is connected to one. */
+  studio?: { origin: string; backlog: string | null; epic: string | null };
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -158,6 +182,8 @@ export interface PlanTicket {
   parallel: { dev: 1 | 2; step: number };
   /** Same runtime ID as `id`. */
   key?: string;
+  /** The repository the sub-task changes, as forge names it. */
+  repository?: string;
 }
 
 export interface Plan {
@@ -299,6 +325,24 @@ export interface BriefSet {
   set: string;
 }
 
+/** A brief folder of a host, as `forge briefs` lists it: `size` and `modified` in forge's own words ("739 KiB", "2026-12-14"). */
+export interface BriefFolder {
+  set: string;
+  files: number;
+  size: string;
+  modified: string;
+  /** Files the Pilot wrote there that were not pulled to this machine. */
+  pilot: number;
+}
+
+/** A ticket that comes from brief files (`forge ticket <id> --json`, its `briefs`): each path is `<set>/<file>`. */
+export interface BriefTicket {
+  key: string;
+  title: string;
+  status: string;
+  paths: string[];
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -309,6 +353,9 @@ export interface Payloads {
   "briefs.push": OnHost & { folder: string; name?: string };
   /** List a named set's files. Omitting set requests the host inventory, currently brief_inventory_unavailable. */
   "briefs.list": OnHost & { set?: string };
+  "briefs.sets": OnHost;
+  "briefs.file": OnHost & { path: string };
+  "briefs.tickets": OnHost;
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
@@ -329,6 +376,8 @@ export interface Payloads {
   "missions.show": OfMission;
   /** The host's team: its control (Pilot) and its executors, each with its session and mission (forge status). */
   "team.list": OnHost;
+  /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
+  "host.size": OnHost;
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
@@ -372,6 +421,11 @@ export interface Results {
   "briefs.push": BriefSet & { pilotNotified?: false };
   /** text indicates a text file. Only metadata is returned. */
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean }[] };
+  "briefs.sets": { host: string; sets: BriefFolder[] };
+  /** `text`: the file's content, or `null` for what forge does not give (an image, a PDF, a file over 1 MiB). */
+  "briefs.file": { host: string; path: string; bytes: number; text: string | null };
+  /** `unread`: how many tickets could not be read, so that a list that may be short says so. */
+  "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
   "agents.read": AgentsView;
@@ -386,6 +440,7 @@ export interface Results {
   "missions.list": Mission[];
   "missions.show": MissionDetail;
   "team.list": TeamMember[];
+  "host.size": HostSize;
   "questions.validate": MissionDetail;
   "questions.reply": MissionDetail;
   "spec.write": MissionDetail;

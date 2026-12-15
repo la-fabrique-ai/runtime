@@ -6,7 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { answer as answerTicket, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { webRun } from "../../src/services/git/preview.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
@@ -205,6 +205,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       },
       "briefs.push": async ({ folder, name }) => ({ data: await pushBriefs(forge, folder, name) }),
       "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
+      "briefs.sets": async () => ({ data: await briefSets(forge) }),
+      "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
+      "briefs.tickets": async () => ({ data: await briefTickets(forge) }),
       "issues.list": async () => {
         const list = await tickets(forge);
         const notes = readSyncNotes(host);
@@ -243,8 +246,10 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         return { data, problems: list.problems };
       },
       "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
-      "team.list": async () => ({ data: (await members(forge)).map(({ name, kind, present, session, mission }) => ({ name, kind, present, session,
-        mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null })) }),
+      "team.list": async () => ({ data: (await members(forge)).map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
+        mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
+        ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) })) }),
+      "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.
         if (details.length) throw new CommandError("Le runtime ne sait pas encore ajouter une précision à un ticket : donnez-la à Pilot dans son terminal.");

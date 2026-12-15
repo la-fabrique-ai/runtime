@@ -4514,12 +4514,100 @@ test("the Inbox lists the tickets forge says wait for the human and those a prob
   assert.equal(waitLabel("constructor").text, "constructor");
 });
 
-test("the rail: every server first, then one per forge host by what tells it apart, its state and what waits there", () => {
+test("the Inbox groups its notifications by the day they arrived and says when, in this computer's time", () => {
+  const { dayGroup, receivedText, waitsLong, inboxDays } = inboxRules;
+  const now = new Date(2026, 11, 15, 15, 0).getTime();
+  const at = (...parts: [number, number, number, number, number]) => new Date(...parts).toISOString();
+  assert.equal(dayGroup(at(2026, 11, 15, 0, 5), now), "Aujourd’hui");
+  assert.equal(dayGroup(at(2026, 11, 14, 23, 50), now), "Hier");
+  assert.equal(dayGroup(at(2026, 11, 9, 9, 41), now), "Cette semaine");
+  assert.equal(dayGroup(at(2026, 11, 8, 9, 41), now), "Plus ancien");
+  assert.equal(dayGroup(undefined, now), "Sans date");
+  assert.equal(dayGroup("not a date", now), "Sans date");
+  assert.equal(receivedText(at(2026, 11, 15, 14, 32), now), "14:32");
+  assert.equal(receivedText(at(2026, 11, 9, 9, 41), now), "mer. 9 déc. · 09:41");
+  assert.equal(receivedText(at(2025, 0, 2, 8, 5), now), "jeu. 2 janv. 2025 · 08:05");
+  assert.equal(waitsLong(at(2026, 11, 13, 15, 0), now), false);
+  assert.equal(waitsLong(at(2026, 11, 12, 15, 0), now), true);
+  const days = inboxDays([{ id: "a", since: at(2026, 11, 9, 9, 41) }, { id: "b" }, { id: "c", since: at(2026, 11, 15, 14, 32) }, { id: "d", since: at(2026, 11, 10, 8, 0) }], now);
+  assert.deepEqual(days.map((group: any) => [group.day, group.items.map((item: any) => item.id)]), [["Sans date", ["b"]], ["Aujourd’hui", ["c"]], ["Cette semaine", ["a", "d"]]]);
+});
+
+test("Suivi says a forge's size and each member's agent, memory and kind, only as forge gives them", () => {
+  const { sizeText, bytesText, machineFacts, memberFacts } = inboxRules;
+  assert.equal(sizeText("20GiB"), "20 Go");
+  assert.equal(sizeText("512MiB"), "512 Mo");
+  assert.equal(sizeText("big"), "big");
+  assert.equal(bytesText(25187364864), "23,5 Go");
+  assert.equal(bytesText(671088640), "640 Mo");
+  const size = { executors: { count: 2, memory: "2GiB", cpu: null, kind: "container", disk: null }, control: { memory: null }, machine: { memoryBytes: 6189182976, cpus: 4, reserveBytes: 671088640 }, vm: false,
+    repositories: [{ name: "demo", repo: "org/demo", base: "main", readable: true, deployKey: false }], packages: ["jq"], studio: { origin: "https://studio.example", backlog: "DEMO", epic: null } };
+  assert.deepEqual(machineFacts(size), [["4", "CPU"], ["5,8 Go", "de mémoire"], ["640 Mo", "gardés pour le système"], ["2", "exécuteurs"]]);
+  assert.deepEqual(machineFacts({ ...size, machine: undefined, vm: true, executors: { ...size.executors, count: 1 } }), [["1", "exécuteur"], ["VM", "machine virtuelle"]]);
+  const claude = { agent: "claude", model: null, effort: null };
+  const agents = { host: "a", roles: { pilot: claude, dev: { agent: "codex", model: "gpt-x", effort: "high" }, qa: claude }, tickets: {}, credentials: {}, running: { "agent-control": claude } };
+  assert.deepEqual(memberFacts({ name: "agent-control", kind: "control", orchestrator: "active" }, size, agents), [
+    ["Outil", "Claude Code · modèle par défaut"], ["Session lancée avec", "Claude Code · modèle par défaut"], ["Mémoire", "aucune limite réglée"], ["Orchestrateur", "actif"]]);
+  assert.deepEqual(memberFacts({ name: "agent-executor-1", kind: "executor", restart: "memory" }, size, agents), [
+    ["Développement", "Codex · gpt-x · effort haut"], ["QA", "Claude Code · modèle par défaut"], ["Mémoire", "2 Go"], ["CPU", "sans limite : les 4 CPU de la machine"], ["Disque", "aucune limite réglée"], ["Type", "conteneur"],
+    ["Attend son redémarrage", "memory"]]);
+  assert.deepEqual(inboxRules.forgeFacts(size, { ...agents, credentials: { claude: true, codex: false, opencode: false }, tickets: { "T-3": { qa: claude } } }), [
+    ["Dépôt", "org/demo · base main · lisible par la forge · sans clé de déploiement"],
+    ["Connexions", "Claude Code : oui · Codex : non · OpenCode : non"],
+    ["Réglage d’un ticket", "T-3 QA : Claude Code · modèle par défaut"],
+    ["Paquets ajoutés", "jq"], ["Studio", "https://studio.example · backlog DEMO"]]);
+  assert.deepEqual(inboxRules.forgeFacts(undefined, undefined), []);
+  // A role's tools: the one it has, those the host can run, those it cannot; a change leaves the model to its default.
+  const choices = inboxRules.toolChoices({ ...agents, credentials: { claude: true, codex: true, opencode: false } }, "dev");
+  assert.deepEqual(choices.map((one: any) => [one.tool, one.on, one.held]), [["claude", false, true], ["codex", true, true], ["opencode", false, true]]); // OpenCode runs without a login
+  assert.deepEqual(choices[0].next, { agent: "claude", model: null, effort: "high" });
+  // Nothing read: nothing said.
+  assert.deepEqual(memberFacts({ name: "agent-executor-1", kind: "executor" }, undefined, undefined), []);
+});
+
+test("an Inbox line carries what forge says of the ticket: status, sub-tasks, who works on it, sprint", () => {
+  const { inboxItems, subtasksDone } = inboxRules;
+  const working = [{ subtask: "T-2.1", executor: "exec-1", kind: "dev" }];
+  const [full, bare] = inboxItems([
+    { key: "T-2", host: "a", title: "Deux", status: "x", waits: "answer", phase: "dev", subtasks: { ready: 1, inDev: 1, done: 1, cancelled: 2 }, working, sprint: { name: "Sprint 4", state: "active" } },
+    { key: "T-3", host: "a", title: "Trois", status: "x", waits: "review" },
+  ]);
+  assert.equal(full.phase, "dev");
+  assert.deepEqual(full.working, working);
+  assert.equal(full.sprint, "Sprint 4");
+  assert.equal(subtasksDone(full.subtasks), "1/3 sous-tâches faite");
+  // Nothing forge did not say.
+  assert.deepEqual(Object.keys(bare).sort(), ["host", "id", "issueKey", "problems", "title", "waits"]);
+  assert.equal(subtasksDone(undefined), "");
+  assert.equal(subtasksDone({ ready: 0, inDev: 0, done: 0, cancelled: 1 }), "");
+});
+
+test("the Plan's header: every executor of the forge with what it holds, from forge's team and nothing guessed", () => {
+  const { planExecutors } = inboxRules;
+  const member = (name: string, more: object = {}) => ({ name, kind: name === "agent-control" ? "control" : "executor", present: true, session: "idle", mission: null, ...more });
+  const team = [member("agent-control"),
+    member("agent-executor-1", { session: "working", mission: { kind: "dev", ticket: "T-12", subtask: "T-12.2" } }),
+    member("agent-executor-2", { session: "blocked", mission: { kind: "dev", ticket: "T-12", subtask: "T-12.4" } }),
+    member("agent-executor-3", { session: "working", mission: { kind: "qa", ticket: "T-7", subtask: "" } }),
+    member("agent-executor-4"), member("agent-executor-5", { present: false })];
+  assert.deepEqual(planExecutors(team, "T-12").map((one: any) => [one.badge, one.name, one.doing, one.tone]), [
+    ["E1", "exec-1", "T-12.2", "working"], ["E2", "exec-2", "T-12.4", "human"], ["E3", "exec-3", "T-7", "elsewhere"],
+    ["E4", "exec-4", "libre", "free"], ["E5", "exec-5", "absent", "problem"]]);
+  // A QA of this ticket holds no sub-task: its kind is said. The Pilot is never an executor.
+  assert.deepEqual(planExecutors([member("agent-executor-1", { session: "working", mission: { kind: "qa", ticket: "T-12", subtask: "" } })], "T-12")[0].doing, "qa");
+  // The team not read yet, or unreadable: nothing is drawn from it.
+  assert.deepEqual([planExecutors(null, "T-12"), planExecutors(undefined, "T-12")], [[], []]);
+});
+
+test("the rail: one per forge host by what tells it apart, its state and what waits there; no entry for all of them", () => {
   const { railModel, onServer } = inboxRules;
   const rail = railModel([{ host: "forge-ai-dev" }, { host: "forge-demo" }], "forge-demo", (host: string) => host === "forge-demo", [{ host: "forge-ai-dev" }, { host: "forge-ai-dev" }]);
   assert.deepEqual(rail.map((entry: any) => [entry.key, entry.on, entry.state, entry.badge]), [
-    [null, false, undefined, 0], ["forge-ai-dev", false, "off", 2], ["forge-demo", true, "ok", 0]]);
-  assert.equal(railModel([{ host: "forge-a" }], "forge-gone", () => true, [])[0].on, true); // a server no longer offered: all of them
+    ["forge-ai-dev", false, "off", 2], ["forge-demo", true, "ok", 0]]);
+  // None chosen, or one no longer offered: the first server is the one shown.
+  assert.deepEqual(railModel([{ host: "forge-a" }, { host: "forge-b" }], "forge-gone", () => true, []).map((entry: any) => entry.on), [true, false]);
+  assert.deepEqual(railModel([{ host: "forge-a" }, { host: "forge-b" }], null, () => true, []).map((entry: any) => entry.on), [true, false]);
+  assert.deepEqual(railModel(null, null, () => true, []), []);
   assert.deepEqual([onServer(null, "a"), onServer("a", "a"), onServer("a", "b"), onServer("a", undefined)], [true, true, false, false]);
 });
 
@@ -4536,17 +4624,21 @@ function twoServers(h: ReturnType<typeof harness>, part?: string) {
   return page;
 }
 
-test("the Inbox page: the waiting ticket with its reason, counted in the side menu and on the rail; a server chosen narrows it", () => {
+test("the Inbox page: the waiting ticket with its reason, counted in the side menu and on the rail; one server at a time, the first until another is chosen", () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
   page.page = "inbox";
   const drawn = h.draw(page);
-  assert.ok(find(drawn, "console-rail") && find(drawn, "server-forge-a") && find(drawn, "server-all"));
+  assert.ok(find(drawn, "console-rail") && find(drawn, "server-forge-a") && find(drawn, "server-forge-b"));
+  assert.equal(find(drawn, "server-all"), undefined); // no entry for all of them
+  assert.deepEqual([page.server, page.serverNow()], [null, "forge-a"]); // none chosen: the first is the one shown
   assert.match(textIn(find(drawn, "inbox")), /T-2/);
   assert.doesNotMatch(textIn(find(drawn, "inbox")), /T-1|T-9/);
   assert.match(textIn(find(drawn, "nav-inbox")), /^\s*1\s*$/); // a picto: its count only
   assert.match(textIn(find(drawn, "server-forge-a")), /1/);
+  assert.ok(find(drawn, "project-0"));
+  assert.equal(find(drawn, "project-1"), undefined); // the side menu shows the project of the server shown only
   h.click(page, "server-forge-b");
   assert.equal(page.server, "forge-b");
   assert.equal(page.project, "forge-b");
@@ -4554,26 +4646,44 @@ test("the Inbox page: the waiting ticket with its reason, counted in the side me
   assert.equal(find(narrowed, "inbox"), undefined);
   assert.doesNotMatch(textIn(find(narrowed, "nav-inbox")), /1/);
   assert.equal(find(narrowed, "project-0"), undefined); // the side menu shows the chosen server's project only
-  h.click(page, "server-all");
-  assert.equal(page.server, null);
+  assert.match(textIn(find(narrowed, "server-forge-a")), /1/); // what waits on the other server stays counted on the rail
+  h.click(page, "server-forge-a");
+  assert.deepEqual([page.server, page.project], ["forge-a", "forge-a"]);
   assert.ok(find(h.draw(page), "inbox"));
 });
 
-test("the Inbox never says « rien » before every server shown answered: it loads, or says what it could not read", () => {
+test("the Inbox never says « rien » before the server shown answered: it loads, or says what it could not read", () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
   page.page = "inbox";
-  page.listsOf("forge-a").issues = [];
-  page.listsOf("forge-b").issues = null;
+  // A is the server shown: its list is not read yet, whatever B answered.
+  page.listsOf("forge-a").issues = null;
+  page.listsOf("forge-b").issues = [];
   page.rebuild();
   assert.match(textIn(h.draw(page)), /Chargement…/);
   assert.doesNotMatch(textIn(h.draw(page)), /Aucun ticket|Rien à traiter/);
-  page.listsOf("forge-b").issuesError = "ssh refusé";
-  const failed = textIn(h.draw(page));
+  page.listsOf("forge-a").issuesError = "ssh refusé";
+  let failed = textIn(h.draw(page));
+  assert.match(failed, /Lecture incomplète/);
+  assert.match(failed, /forge-a : ssh refusé/);
+  assert.doesNotMatch(failed, /Aucun ticket|Rien à traiter/);
+  // A answered an empty list: « rien » is said for A, the reading of a server not shown neither holds it nor is said.
+  page.listsOf("forge-a").issuesError = ""; page.listsOf("forge-a").issues = [];
+  page.listsOf("forge-b").issues = null; page.listsOf("forge-b").issuesError = "ssh refusé";
+  page.rebuild();
+  const whole = textIn(h.draw(page));
+  assert.match(whole, /Rien à traiter/);
+  assert.doesNotMatch(whole, /Chargement…|Lecture incomplète|ssh refusé/);
+  // B chosen on the rail: the same rules, for B.
+  h.click(page, "server-forge-b");
+  failed = textIn(h.draw(page));
   assert.match(failed, /Lecture incomplète/);
   assert.match(failed, /forge-b : ssh refusé/);
   assert.doesNotMatch(failed, /Aucun ticket|Rien à traiter/);
+  page.listsOf("forge-b").issuesError = "";
+  assert.match(textIn(h.draw(page)), /Chargement…/);
+  assert.doesNotMatch(textIn(h.draw(page)), /Aucun ticket|Rien à traiter/);
 });
 
 test("the rail and the side menu are copies: they draw what the page told and send their gestures to it", () => {
@@ -4612,21 +4722,23 @@ test("the rail and the side menu are copies: they draw what the page told and se
   } finally { delete (globalThis as any).consoleStarts; }
 });
 
-test("a server the fresh inventory no longer lists is no longer offered, chosen nor counted", () => {
+test("a server the fresh inventory no longer lists is no longer offered, shown nor counted: the first still offered takes its place", () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
   page.server = "forge-a";
   page.freshHosts = ["forge-b"];
-  assert.equal(page.serverNow(), null);
+  assert.equal(page.serverNow(), "forge-b");
   assert.deepEqual(page.inbox(), []);
   assert.equal(find(h.draw(page), "server-forge-a"), undefined);
   h.click(page, "server-forge-b");
+  // The circle of A, from a rail drawn before it left: refused, B stays the server shown and the project on screen.
+  page.refused = false;
   page.carryOut({ kind: "server", host: "forge-a" }, { notify() {}, spawn() {} });
-  assert.equal(page.server, null);
+  assert.deepEqual([page.refused, page.server, page.serverNow(), page.project], [true, "forge-b", "forge-b", "forge-b"]);
 });
 
-test("the side menu: every project with its tickets under way, the human's first; a project's line shows its own page, a ticket's line selects the ticket and not its project", async () => {
+test("the side menu: the project of the server shown with its tickets under way, the human's first; a project's line shows its own page, a ticket's line selects the ticket and not its project", async () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
@@ -4638,25 +4750,35 @@ test("the side menu: every project with its tickets under way, the human's first
   page.page = "inbox";
   const lit = (el: any) => el.bg === "#2A2B5E";
   let drawn = h.draw(page);
-  // No Issues nor Development under a project any more: its tickets under way, every project's, the human's first.
+  // No Issues nor Development under a project any more: its tickets under way, the human's first. A is the server
+  // shown: B's project and its ticket are not listed.
   assert.equal(find(drawn, "sub-0"), undefined);
   assert.equal(find(drawn, "nav-issues"), undefined);
-  assert.deepEqual(textIn(find(drawn, "projects")).match(/T-\d(?![.\d])/g), ["T-3", "T-2", "T-9"]);
+  assert.deepEqual(textIn(find(drawn, "projects")).match(/T-\d(?![.\d])/g), ["T-3", "T-2"]);
+  assert.deepEqual([find(drawn, "project-1"), find(drawn, "menu-mission-forge-b-T-9")], [undefined, undefined]);
+  // B chosen on the rail: its project and its ticket, A's no longer.
+  h.click(page, "server-forge-b");
+  page.page = "inbox";
+  drawn = h.draw(page);
+  assert.deepEqual(textIn(find(drawn, "projects")).match(/T-\d(?![.\d])/g), ["T-9"]);
   assert.ok(find(drawn, "menu-mission-forge-b-T-9"));
+  assert.equal(find(drawn, "project-0"), undefined);
   // A project's line: its own page, of that project; the project is the lit line, not a general entry.
   await h.click(page, "project-1");
   drawn = h.draw(page);
   assert.deepEqual([page.page, page.project, page.scope, lit(find(drawn, "project-1"))], ["issues", "forge-b", "project", true]);
   assert.doesNotMatch(textIn(find(drawn, "project-page")), /T-1|T-2/); // its tickets only
   // A ticket's line: the ticket is selected, its project no longer is.
+  h.click(page, "server-forge-a");
+  h.draw(page);
   await h.click(page, "menu-mission-forge-a-T-2");
   drawn = h.draw(page);
-  assert.deepEqual([page.page, page.requestedHost, lit(find(drawn, "menu-mission-forge-a-T-2")), lit(find(drawn, "project-0")), lit(find(drawn, "project-1"))], ["request", "forge-a", true, false, false]);
+  assert.deepEqual([page.page, page.requestedHost, lit(find(drawn, "menu-mission-forge-a-T-2")), lit(find(drawn, "project-0")), find(drawn, "project-1")], ["request", "forge-a", true, false, undefined]);
   // From the menu's own copy, a project's line goes to the page copy with the project's page.
   const nav = twoServers(h, "nav");
   h.click(nav, "project-0");
   assert.deepEqual({ ...(h.store.get("console.command") as any[]).at(-1), seq: 0 }, { kind: "project", host: "forge-a", page: "issues", seq: 0 });
-  // Suivi is a general entry: every forge's; no project's line is lit over it.
+  // Suivi is a general entry (of the server shown); no project's line is lit over it.
   await h.click(page, "nav-development");
   drawn = h.draw(page);
   assert.deepEqual([page.page, page.scope, lit(find(drawn, "nav-development")), lit(find(drawn, "project-0"))], ["development", "all", true, false]);
@@ -4680,7 +4802,7 @@ test("who has a ticket in hand: the human first, then a problem, then an agent a
   assert.equal(situationOf({ working }).since, undefined);
 });
 
-test("Suivi: each forge's team, its Pilot first then each executor; one on a mission shows its ticket and opens it, a free one says so", async () => {
+test("Suivi: the team of the forge shown, its Pilot first then each executor; one on a mission shows its ticket and opens it, a free one says so", async () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
@@ -4699,14 +4821,20 @@ test("Suivi: each forge's team, its Pilot first then each executor; one on a mis
   assert.ok(find(drawn, "suivi-forge-a-agent-executor-1") && find(drawn, "suivi-work-forge-a-T-5"));
   assert.ok(find(drawn, "suivi-forge-a-agent-executor-2"));
   assert.equal(textIn(find(drawn, "suivi-forge-a-agent-executor-2")).includes("T-"), false); // free: no ticket
-  // B's team not read yet: said, never drawn as an empty team.
-  assert.equal(find(drawn, "suivi-pilot-forge-b"), undefined);
-  page.listsOf("forge-b").teamError = "ne répond pas";
-  drawn = h.draw(page);
-  assert.match(textIn(find(drawn, "suivi-forge-forge-b")), /ne répond pas/);
+  // One forge at a time: B's is not drawn under A.
+  assert.equal(find(drawn, "suivi-forge-forge-b"), undefined);
   // A ticket clicked: its page.
   await h.click(page, "suivi-work-forge-a-T-5");
   assert.deepEqual([page.page, page.requested, page.requestedHost], ["request", "T-5", "forge-a"]);
+  // B chosen on the rail: its team, A's no longer. Not read yet: said, never drawn as an empty team.
+  h.click(page, "server-forge-b");
+  page.page = "development"; page.scope = "all";
+  drawn = h.draw(page);
+  assert.ok(find(drawn, "suivi-forge-forge-b"));
+  assert.deepEqual([find(drawn, "suivi-forge-forge-a"), find(drawn, "suivi-pilot-forge-a"), find(drawn, "suivi-pilot-forge-b")], [undefined, undefined, undefined]);
+  page.listsOf("forge-b").teamError = "ne répond pas";
+  drawn = h.draw(page);
+  assert.match(textIn(find(drawn, "suivi-forge-forge-b")), /ne répond pas/);
 });
 
 test("a project's page: what is under way, then what is to do, what waits for the human first in each", () => {
@@ -4847,7 +4975,7 @@ test("Pilote then Inbox, sent before the page took either: the Inbox is the page
   assert.deepEqual(runs.filter(([action]) => action === "layout.select").at(-1), ["layout.select", "console-content"]);
 });
 
-test("a line still drawn is not followed once its server left or another was chosen; every project's list is honest while it is read", async () => {
+test("a line still drawn is not followed once its server left or another was chosen; the list of the server shown is honest while it is read", async () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
@@ -4861,23 +4989,27 @@ test("a line still drawn is not followed once its server left or another was cho
   page.open("T-2", h.cx, "forge-a");
   assert.equal(page.page, "issues");
   page.freshHosts = ["forge-a", "forge-b"]; page.project = "forge-a";
-  // One server answered an empty list, the other has not answered: neither « 0 » nor « aucune ».
-  page.listsOf("forge-a").issues = []; page.listsOf("forge-b").issues = null;
+  // A, the server shown, has not answered while the other answered an empty list: neither « 0 » nor « aucune ».
+  page.listsOf("forge-a").issues = null; page.listsOf("forge-b").issues = [];
   let drawn = textIn(h.draw(page));
   assert.match(drawn, /Chargement…/);
   assert.doesNotMatch(drawn, /Rien à faire|Aucun ticket en cours|0 à faire/);
-  // One in error while the other is read: the error known is said, with its alias.
-  page.listsOf("forge-a").issues = null; page.listsOf("forge-a").issuesError = "ne répond pas";
-  assert.match(textIn(find(h.draw(page), "project-page")), /forge-a: ne répond pas[\s\S]*Chargement…/);
-  // A reading that fails after one that succeeded: its older rows are no longer listed nor counted.
-  page.listsOf("forge-a").issues = [{ key: "T-1", host: "forge-a", title: "Un", status: "todo" }];
+  // Its reading failed: the error is said; the other server's rows are neither listed nor counted in its place.
+  page.listsOf("forge-a").issuesError = "ne répond pas";
   page.listsOf("forge-b").issues = [{ key: "T-9", host: "forge-b", title: "Neuf", status: "todo" }];
   drawn = textIn(h.draw(page));
-  assert.match(drawn, /forge-a: ne répond pas/);
-  assert.match(drawn, /1 à faire/);
+  assert.match(textIn(find(h.draw(page), "project-page")), /ne répond pas/);
+  assert.doesNotMatch(drawn, /Chargement…|Rien à faire|Aucun ticket en cours|\d à faire|T-9/);
+  // A reading that fails after one that succeeded: its older rows are no longer listed nor counted.
+  page.listsOf("forge-a").issues = [{ key: "T-1", host: "forge-a", title: "Un", status: "todo" }];
+  drawn = textIn(h.draw(page));
+  assert.match(drawn, /ne répond pas/);
+  assert.doesNotMatch(drawn, /1 à faire/);
   assert.doesNotMatch(textIn(find(h.draw(page), "project-page")), /T-1/);
-  // A ticket opened from every project's list: neither Development nor its project's line is lit over it.
+  // A ticket opened from the list of B, once chosen: neither Development nor its project's line is lit over it.
   page.listsOf("forge-a").issuesError = "";
+  page.carryOut({ kind: "server", host: "forge-b" }, h.cx);
+  page.scope = "all";
   page.open("T-9", h.cx, "forge-b");
   const lit = (el: any) => el.bg === "#2A2B5E";
   const shown = h.draw(page);
@@ -4889,24 +5021,27 @@ test("a line still drawn is not followed once its server left or another was cho
   assert.doesNotMatch(drawn, /Chargement…|^A /);
 });
 
-test("every project's lists: each count waits for its own reading, each failure is said by its alias; a line without an alias is not followed once the aliases are known", () => {
+test("the lists of the server shown: its count waits for its own reading, its failure is said and never another server's; a line without an alias is not followed once the aliases are known", () => {
   const h = harness();
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h);
   page.missions = null;
   page.listsOf("forge-b").missions = [{ issueKey: "T-9", host: "forge-b", title: "Neuf", stage: "develop" }];
-  // The issues answered on both servers, a list of missions still read: the page is whole, nothing loads.
-  page.listsOf("forge-a").issues = []; page.listsOf("forge-a").missions = null;
+  // The issues of A, the server shown, answered, its list of missions still read: the page is whole, nothing loads.
+  // B's ticket is not counted with A's.
+  page.listsOf("forge-a").issues = [{ key: "T-1", host: "forge-a", title: "Un", status: "todo" }]; page.listsOf("forge-a").missions = null;
   page.page = "issues";
   let drawn = textIn(h.draw(page));
   assert.match(drawn, /1 à faire/);
+  assert.doesNotMatch(drawn, /T-9/);
   assert.doesNotMatch(textIn(find(h.draw(page), "project-page")), /Chargement…/);
-  // Each server failed on another list, the other readings on their way: A's failure is said, not « hôte injoignable ».
+  // Each server failed on another list, the other readings on their way: A's failure is said, not « hôte injoignable »
+  // nor B's.
   page.listsOf("forge-a").issues = null; page.listsOf("forge-a").issuesError = "panne A"; page.listsOf("forge-a").up = false;
   page.listsOf("forge-b").issues = null; page.listsOf("forge-b").missions = null; page.listsOf("forge-b").missionsError = "panne B"; page.listsOf("forge-b").up = false;
   drawn = textIn(find(h.draw(page), "project-page"));
-  assert.match(drawn, /forge-a: panne A[\s\S]*Chargement…/);
-  assert.doesNotMatch(drawn, /injoignable/);
+  assert.match(drawn, /panne A/);
+  assert.doesNotMatch(drawn, /injoignable|panne B|Rien à faire|Aucun ticket en cours/);
   // A line drawn by an engine without projects, clicked once the hosts are known by their alias: it could be another project's.
   page.open("T-8", h.cx);
   assert.equal(page.page, "issues");
@@ -4974,7 +5109,8 @@ test("a ticket without an alias is left as soon as aliases are usable, saved one
   // A's terminal mounted under B (the button of A's ticket, clicked after B was chosen): B's takes its place, in terminal mode too.
   h.state.engine = () => new Promise(() => {});
   const page = twoServers(h, "page");
-  page.project = "forge-b";
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx)); // B chosen on the rail
+  assert.deepEqual([page.server, page.project], ["forge-b", "forge-b"]);
   h.act(page, () => { page.openPilot("forge-a-control/t1", "Pilot · A"); page.leavePilot(); });
   assert.equal(pilotInLayout(tree), "forge-b-control/t1");
   // B's Pilot is not seen and the terminal mounted is A's: the console's page comes back rather than A's terminal under B.
@@ -4986,6 +5122,64 @@ test("a ticket without an alias is left as soon as aliases are usable, saved one
   page.opened = [];
   page.carryOut({ kind: "project", host: "forge-b", fold: true }, h.cx);
   assert.deepEqual([page.page, page.requested], ["request", "T-9"]);
+});
+
+test("the Valider column: the rebase is said only from forge's team; an executor's badge comes from its name", () => {
+  const { rebaseHolder, executorBadge } = inboxRules;
+  const member = (name: string, mission: object | null, more: object = {}) => ({ name, kind: name === "agent-control" ? "control" : "executor", present: true, session: "working", mission, ...more });
+  const team = [member("agent-control", null), member("agent-executor-1", { kind: "dev", ticket: "T-3", subtask: "T-3.1" }),
+    member("agent-executor-2", { kind: "rebase", ticket: "T-3", subtask: "" })];
+  assert.equal(rebaseHolder(team, "T-3"), "exec-2");
+  // Another ticket's rebase, an absent executor, a team not read: nothing is said.
+  assert.deepEqual([rebaseHolder(team, "T-4"), rebaseHolder([member("agent-executor-2", { kind: "rebase", ticket: "T-3", subtask: "" }, { present: false })], "T-3"), rebaseHolder(null, "T-3")],
+    [undefined, undefined, undefined]);
+  assert.deepEqual(["exec-1", "agent-executor-12", "Pilote", undefined].map(executorBadge), ["E1", "E12", "E", "E"]);
+});
+
+test("the macro line: one group per repository, in the order they first appear; one group when forge names none", () => {
+  const { macroGroups } = inboxRules;
+  const ticket = (id: string, repository?: string) => ({ id, title: id, repository });
+  assert.deepEqual(macroGroups([ticket("T-1.1", "acme/api"), ticket("T-1.2", "acme/web"), ticket("T-1.3", "acme/api")]),
+    [{ key: "acme/api", name: "api", ids: ["T-1.1", "T-1.3"] }, { key: "acme/web", name: "web", ids: ["T-1.2"] }]);
+  assert.deepEqual(macroGroups([ticket("1"), ticket("2")]), [{ key: "", name: "Sous-tâches", ids: ["1", "2"] }]);
+  assert.deepEqual(macroGroups([]), []);
+});
+
+test("the Plan's lines: a sub-task is on the line of the executor holding it now, else on the first", () => {
+  const { laneOf } = inboxRules;
+  const atWork = [{ executor: "exec-1", ticketId: "T-1.3" }, { executor: "exec-2", ticketId: "T-1.4" }];
+  assert.deepEqual(["T-1.1", "T-1.3", "T-1.4"].map((id) => laneOf(id, atWork)), [0, 0, 1]);
+  assert.equal(laneOf("T-1.1", []), 0);
+});
+
+test("the rail: each server keeps the page it was left on, the ticket included; a first visit keeps the page shown", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h, "page");
+  const go = (host: string) => h.act(page, () => page.carryOut({ kind: "server", host }, h.cx));
+  go("forge-a");
+  page.open("T-3", h.cx, "forge-a");
+  // First visit of B from a ticket of A: the ticket belongs to A, B shows its project's page.
+  go("forge-b");
+  assert.deepEqual([page.server, page.page], ["forge-b", "issues"]);
+  page.page = "inbox";
+  // Back on A: its ticket again. Back on B: its Inbox again.
+  go("forge-a");
+  assert.deepEqual([page.server, page.page, page.requested, page.requestedHost], ["forge-a", "request", "T-3", "forge-a"]);
+  go("forge-b");
+  assert.deepEqual([page.server, page.page], ["forge-b", "inbox"]);
+  // The server already shown, clicked again: nothing moves.
+  go("forge-b");
+  assert.deepEqual([page.server, page.page], ["forge-b", "inbox"]);
+  // A general page left on A is found again too, and a first visit keeps the page shown.
+  go("forge-a");
+  page.page = "development";
+  go("forge-b");
+  go("forge-a");
+  assert.equal(page.page, "development");
+  page.left.clear();
+  go("forge-b");
+  assert.equal(page.page, "development");
 });
 
 test("A's terminal, alone connected and in terminal mode, does not stay under B once A left; Close names the host the ticket was read from", async () => {
@@ -5182,4 +5376,66 @@ test("Issues: the sprint under way first in backlog order, then the one to come,
   ])), [["T-4", "T-3", "T-5"], ["T-2"], ["T-1", "T-6"]]);
   // Two projects: one sprint each.
   assert.deepEqual(keys(issueSections([{ key: "A-1", host: "a", sprint: active }, { key: "B-1", host: "b", sprint: active }])), [["A-1"], ["B-1"]]);
+});
+
+test("Briefs: what forge gives is said as it is, and a folder's state comes from its tickets alone", async () => {
+  const { briefSize, fileSize, briefDay, briefContents, mainDocument, briefTitle, ticketsOfBrief, briefState } = inboxRules;
+  assert.equal(briefSize("739 KiB"), "739 Kio");
+  assert.equal(briefSize("4.1 MiB"), "4,1 Mio");
+  assert.equal(briefSize("?"), "?"); // another shape: as it came
+  assert.equal(fileSize(4959), "4,8 Kio");
+  assert.equal(fileSize(238981), "233 Kio");
+  assert.equal(fileSize(2 * 1024 * 1024), "2,0 Mio");
+  assert.equal(fileSize(12), "12 o");
+  assert.equal(briefDay("2026-12-14"), "14 déc. 2026");
+  assert.equal(briefDay("hier"), "hier");
+  const files = [
+    { path: "maquette.html", bytes: 68458, text: true }, { path: "brief.md", bytes: 4959, text: true },
+    { path: "maquette-phase.png", bytes: 238981, text: false }, { path: "plan.pdf", bytes: 10, text: false },
+  ];
+  assert.equal(briefContents(files), "2 documents · 1 image · 1 autre fichier");
+  assert.equal(briefContents([]), "");
+  // The Markdown file first, whatever the order; without one, the first text; none for images alone.
+  assert.equal(mainDocument(files), "brief.md");
+  assert.equal(mainDocument([files[0]!]), "maquette.html");
+  assert.equal(mainDocument([files[2]!]), undefined);
+  assert.equal(briefTitle("intro\n# Console : la page\n\n## Ce qu'on veut"), "Console : la page");
+  assert.equal(briefTitle("## Pas de titre"), undefined);
+  const tickets = [
+    { key: "T-1", title: "a", status: "done", paths: ["shop/stories/1.md"] },
+    { key: "T-2", title: "b", status: "dev", paths: ["shop/stories/2.md", "notes/x.md"] },
+    { key: "T-3", title: "c", status: "cancelled", paths: ["old/a.md"] },
+  ];
+  assert.deepEqual(ticketsOfBrief("shop", tickets).map((t: { key: string }) => t.key), ["T-1", "T-2"]);
+  assert.deepEqual(ticketsOfBrief("sho", tickets), []); // a name that only begins another's
+  assert.equal(briefState("shop", tickets), "open");
+  assert.equal(briefState("old", tickets), "done");
+  assert.equal(briefState("nothing", tickets), "none");
+});
+
+test("Briefs: the lines of `forge briefs` are read one folder each, and an unknown line is never guessed", async () => {
+  const { parseBriefSets } = await import("../workstation/console/engine/forge.ts");
+  assert.deepEqual(parseBriefSets("No brief set on forge-local: forge briefs push <folder>\n"), []);
+  assert.deepEqual(parseBriefSets("console-ticket-v4  5 files  739 KiB  2026-12-14\nnotes  1 file  4.1 MiB  2026-12-02  (2 written by the Pilot, not pulled)\n"), [
+    { set: "console-ticket-v4", files: 5, size: "739 KiB", modified: "2026-12-14", pilot: 0 },
+    { set: "notes", files: 1, size: "4.1 MiB", modified: "2026-12-02", pilot: 2 },
+  ]);
+  assert.throws(() => parseBriefSets("console-ticket-v4 five files\n"));
+});
+
+test("A title's pin makes its page a tab of the strip, a second click takes it away; the tab is lit on its page only", () => {
+  const { togglePin, pinsOf, pinShown } = inboxRules;
+  const inbox = { label: "INBOX", go: { kind: "show", page: "inbox" } }, ticket = { label: "T-3", go: { kind: "open", key: "T-3", host: "forge-local" } };
+  assert.deepEqual(togglePin([], inbox), [inbox]);
+  assert.deepEqual(togglePin([inbox, ticket], inbox), [ticket]);
+  assert.deepEqual(togglePin([inbox], ticket), [inbox, ticket]);
+  // What is kept is read back with care: another shape is left out, Pilot is never a pin.
+  assert.deepEqual(pinsOf([inbox, { label: "x" }, null, { label: "P", go: { kind: "pilot" } }, "t"]), [inbox]);
+  assert.deepEqual(pinsOf(undefined), []);
+  const state = { page: "request", requested: "T-3", requestedHost: "forge-local", project: "forge-local" };
+  assert.equal(pinShown(ticket, state), true);
+  assert.equal(pinShown(ticket, { ...state, requestedHost: "forge-ai-dev" }), false);
+  assert.equal(pinShown(inbox, state), false);
+  assert.equal(pinShown(inbox, { ...state, page: "inbox" }), true);
+  assert.equal(pinShown(inbox, undefined), false);
 });
