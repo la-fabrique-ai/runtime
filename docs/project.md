@@ -39,7 +39,8 @@ forge project
 - **the executors' kind**, only on a host that can start a VM (QEMU and
   `/dev/kvm`): containers, or VMs where the agent is root. The guide says
   what a VM costs (minutes to start, its memory held, a restart for a change
-  of memory, CPU, disk or repositories), then asks each VM's root disk (the
+  of memory, CPU, disk or repositories). The question opens on the kind in
+  place; keeping it asks nothing more. Going to VMs asks each VM's root disk (the
   profile's size by default), its CPUs (see below) and the apt packages installed in it (see
   [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
@@ -67,7 +68,10 @@ and offers to add a repository, change the size, change how a repository is
 refreshed, change a clone's path, change the briefs folder or remove a
 repository; on a host that can start a VM, or for a project of VMs, also
 change the executors' kind (the executors already made stay as they are
-until removed: [VM executors](executors.md#vm-executors)). While a repository does not read, it ends on 1, and `forge init`
+until removed: [VM executors](executors.md#vm-executors)). A project of VMs
+has one entry per setting of its own: the CPUs of each VM, the root disk, and
+the apt packages, which are added or removed one at a time (the others stay,
+and nothing else is asked). Every question opens on the value in place. While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. « Change the size »
 asks which: the executors (their number and size, beside the control
 container's size as it is set) or the control container (2 GiB by default and

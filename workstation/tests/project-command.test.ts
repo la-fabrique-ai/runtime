@@ -100,7 +100,7 @@ test("a host that can start VMs is asked the kind: VMs write the kind, the disk 
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE(), ...GH_READY],
     // as the first run above, then VMs, a disk of 50GiB, 9 CPUs (more than the host's 4: refused), the proposal, two packages (one refused first), then the briefs and write.
-    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "9", null, "docker.io Bad_Name", "docker.io git", 1, null, null, 1],
+    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "9", null, 1, "docker.io Bad_Name", 1, "docker.io git", 3, 1, null, null, 1],
   });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as { executors: unknown }).executors,
@@ -380,4 +380,34 @@ test("an existing VM project changed to containers keeps its CPUs, drops the dis
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 1, 1, 9] });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as typeof vm).executors, { ...EXISTING.executors, kind: "container", cpu: 2, disk: null, packages: [] });
+});
+
+// Bugs that happened (rule 6): the packages hid under the kind, the kind's question opened on « containers »,
+// and the packages question replaced the list. A setting is now changed alone, from the value in place.
+test("the kind's question opens on the kind in place, and keeping it asks and writes nothing", async () => {
+  const { rules, host } = fakeHost(VM_PROJECT, { vm: true });
+  // the kind, VMs (the one in place), then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, 12] });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith("The executors are>") && l.endsWith("(opens on 2)")), ctx.err_lines.join("\n"));
+  assert.equal(host.written.length, 0);
+});
+
+test("adding a package keeps the others, and changes neither the kind, the disk nor the CPUs", async () => {
+  const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
+  const { rules, host } = fakeHost(vm, { vm: true });
+  // the packages entry, add, one name, done, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 1, "vim", 3, 1, 12] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof vm).executors, { ...vm.executors, packages: ["git", "vim"] });
+  assert.equal(ctx.err_lines.filter((l) => l.startsWith("Root disk") || l.startsWith("CPUs")).length, 0);
+});
+
+test("removing a package takes only the one picked", async () => {
+  const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, packages: ["git", "vim", "curl"] } };
+  const { rules, host } = fakeHost(vm, { vm: true });
+  // the packages entry, remove, the second one, done, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 2, 2, 3, 1, 12] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof vm).executors.packages, ["git", "curl"]);
 });

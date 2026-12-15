@@ -30,9 +30,12 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
     tty.pause();
   }
   return {
-    async pick(label, items) {
+    async pick(label, items, initial) {
       if (items.length === 0 || !input.isTTY) return null;
-      return answered<number>(await select<number>({ message: label, options: items.map((item, i) => ({ value: i + 1, label: item })), output }));
+      return answered<number>(await select<number>({
+        message: label, options: items.map((item, i) => ({ value: i + 1, label: item })), output,
+        ...(initial === undefined ? {} : { initialValue: initial }),
+      }));
     },
     async ask(label) {
       if (!input.isTTY) return null;

@@ -341,28 +341,60 @@ async function askCpus(ctx: Context, hostCpus: number, had: number | null | unde
   }
 }
 
-async function askKind(ctx: Context, current: Executors, hostCpus: number): Promise<Executors | null> {
-  ctx.err(VM_COST);
-  const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"]);
-  if (i === null) return null;
-  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
-  let disk: string | null;
+// The root disk of each VM: a typed size, the one in place proposed; an empty answer keeps it.
+async function askDisk(ctx: Context, had: string | null | undefined): Promise<string | null> {
   for (;;) {
-    const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${current.disk ?? "the profile's"}]`);
-    disk = a === null ? current.disk ?? null : a;
-    if (disk === null || SIZE.test(disk)) break;
+    const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${had ?? "the profile's"}]`);
+    const disk = a === null ? had ?? null : a;
+    if (disk === null || SIZE.test(disk)) return disk;
     ctx.err(`${printable(disk)} is not a size such as 50GiB.`);
   }
-  const cpu = await askCpus(ctx, hostCpus, current.cpu);
-  let packages: string[];
+}
+
+// The packages typed in one answer, separated by spaces: null when one is not a package name.
+function parsePackages(ctx: Context, text: string): string[] | null {
+  const names = text.split(/\s+/).filter((n) => n !== "");
+  const bad = names.find((n) => !PACKAGE_NAME.test(n));
+  if (bad === undefined) return names;
+  ctx.err(`${printable(bad)} is not an apt package name such as git or g++.`);
+  return null;
+}
+
+// The apt packages (#347), changed by themselves: added or removed one gesture at a time, the others kept.
+// Returns the list as it stands; nothing else is asked.
+async function askPackages(ctx: Context, had: string[]): Promise<string[]> {
+  let list = [...had];
   for (;;) {
-    const had = current.packages ?? [];
-    const a = await ctx.prompt.ask(`apt packages installed as root in each VM, separated by spaces [${had.length ? had.join(" ") : "none"}]`);
-    packages = a === null ? had : a.split(/\s+/).filter((n) => n !== "");
-    const bad = packages.find((n) => !PACKAGE_NAME.test(n));
-    if (bad === undefined && packages.length <= MAX_PACKAGES) break;
-    ctx.err(bad === undefined ? `At most ${MAX_PACKAGES} packages.` : `${printable(bad)} is not an apt package name such as git or g++.`);
+    const i = await ctx.prompt.pick(`apt packages installed as root in each VM: ${list.length ? list.join(" ") : "none"}`, [
+      "add packages", ...(list.length ? ["remove a package"] : []), "done",
+    ]);
+    if (i === null) return list;
+    if (i === 1) {
+      const a = await ctx.prompt.ask("Packages to add, separated by spaces");
+      const names = a === null ? [] : parsePackages(ctx, a);
+      if (names === null) continue;
+      const next = [...list, ...names.filter((n) => !list.includes(n))];
+      if (next.length > MAX_PACKAGES) { ctx.err(`At most ${MAX_PACKAGES} packages.`); continue; }
+      list = next;
+    } else if (list.length && i === 2) {
+      const j = await ctx.prompt.pick("Package to remove", list);
+      if (j !== null) list = list.filter((_, k) => k !== j - 1);
+    } else return list;
   }
+}
+
+// The kind asked from the one in place. Answering the same kind changes nothing and asks nothing more;
+// going to VMs asks what a VM needs (disk, CPUs, packages), each from its value in place.
+async function askKind(ctx: Context, current: Executors, hostCpus: number): Promise<Executors | null> {
+  ctx.err(VM_COST);
+  const was = current.kind === "vm" ? 2 : 1;
+  const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"], was);
+  if (i === null) return null;
+  if (i === was) return current;
+  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
+  const disk = await askDisk(ctx, current.disk);
+  const cpu = await askCpus(ctx, hostCpus, current.cpu);
+  const packages = await askPackages(ctx, current.packages ?? []);
   return { ...current, kind: "vm", cpu, disk, packages };
 }
 
@@ -574,17 +606,26 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     // The executors' kind (#347): offered on a host that can start a VM, or to go back from VMs.
     const kindItem = read.vm || p.executors.kind === "vm";
+    const e = p.executors;
+    const isVm = e.kind === "vm";
+    // One entry per setting of the executors, named for what it changes: the kind, then (VMs) the CPUs, the disk, the packages.
     const items = [
       "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder",
       "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection",
-      ...(kindItem ? [`change the executors' kind (${p.executors.kind === "vm" ? "VMs" : "containers"})`] : []), "nothing",
+      ...(kindItem ? [`change the executors' kind (${isVm ? "VMs" : "containers"})`] : []),
+      ...(isVm ? [
+        `change the CPUs of each VM${typeof e.cpu === "number" ? ` (${e.cpu})` : ""}`,
+        `change the root disk of each VM (${e.disk ?? "the profile's"})`,
+        `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
+      ] : []),
+      "nothing",
     ];
     const i = await ctx.prompt.pick("What do you want to change?", items);
     if (i === null || i === items.length) break;
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
       const executors = await askKind(ctx, p.executors, read.host.cpus);
-      if (executors === null) continue;
+      if (executors === null || executors === p.executors) continue;
       const next = { ...p, executors };
       if (await write(ctx, host, next)) {
         p = next;
@@ -594,6 +635,16 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
             `Remove each with forge team remove <executor> (its workspace stays), then run forge team up --host ${host.name}.`);
         }
       }
+      continue;
+    }
+    // A VM setting changed alone: the executors as they are, with this one field.
+    if (isVm && i >= 9 && i <= 11) {
+      const executors: Executors = i === 9 ? { ...e, cpu: await askCpus(ctx, read.host.cpus, e.cpu) }
+        : i === 10 ? { ...e, disk: await askDisk(ctx, e.disk) }
+        : { ...e, packages: await askPackages(ctx, e.packages ?? []) };
+      if (JSON.stringify(executors) === JSON.stringify(e)) continue;
+      const next = { ...p, executors };
+      if (await write(ctx, host, next)) p = next;
       continue;
     }
     const names = Object.keys(p.repositories);
