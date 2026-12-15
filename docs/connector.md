@@ -294,6 +294,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 |---|---|---|
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
+| `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
 
 forge calls `briefWritten` when the Pilot writes a brief (a Markdown file of a
 brief set, `path` inside the set `set`), with its whole text. Do what you want
@@ -324,6 +325,19 @@ itself, a loop, directly or through several tickets, a cancelled ticket) are
 made by forge before it calls your adapter, so you do not have to repeat them;
 the Markdown base makes them too. A ticket that is launched (`dev` or later)
 does not change what it waits for.
+
+### Changing a ticket's priority (optional)
+
+forge calls `setTicketPriority` when the human or the Pilot changes a ticket's
+priority after its creation (`forge ticket priority`, the console,
+`forge-team priority`), from 0 (none) to 4, 1 being the most urgent. Change the
+priority in your manager, change nothing else, and answer the whole Ticket;
+refuse a priority outside 0 to 4 and an unknown ticket with an error. The
+Markdown base writes it in the ticket's header. An adapter that does not know
+the operation answers `{"ok": false, "error": "unknown op \"setTicketPriority\""}`:
+forge then refuses the gesture, and says that the priority is changed in the
+ticket manager itself. It never makes the operation mandatory: without it, the
+priority stays whatever `createTicket` was given.
 
 ## The vocabulary of statuses
 
@@ -357,6 +371,8 @@ The conformance suite checks each of them:
 
 - `listTickets` sorts by priority 1 to 4, then 0, then by the id's number;
   `listSubtasks` by `rank`.
+- `setTicketPriority`, when you have it, changes the priority and nothing else
+  of the ticket, and the next `listTickets` sorts by the new one.
 - **A text is read back to the byte**: a sub-task's text, a comment, a
   request and its answer, a mission file, a description. The final newline is
   kept (and none is added), blank lines and leading spaces too, and a line

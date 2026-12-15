@@ -249,6 +249,20 @@ test("control: cancel-subtasks sends the ticket and the sub-tasks; without a sub
   assert.equal((await control(["cancel-subtasks", "T-1"])).code, 64);
 });
 
+// T-15 : la priorité d'un ticket, de 0 à 4.
+test("control: priority sends the ticket and the number, and create-ticket its optional priority; 5 exits 64", async () => {
+  answer = '{"ok":true,"already":false}';
+  const r = await control(["priority", "T-1", "2"]);
+  assert.deepEqual([r.code, r.stdout], [0, "ok\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "priority", id: "T-1", priority: 2 }));
+  assert.equal((await control(["priority", "T-1", "5"])).code, 64);
+  assert.equal((await control(["priority", "T-1"])).code, 64);
+  answer = '{"ok":true,"id":"T-2"}';
+  await control(["create-ticket", "T-1"], JSON.stringify({ title: "Urgent", text: "x", priority: 1 }));
+  assert.equal(received[1], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Urgent", text: "x", priority: 1 }));
+  assert.equal(received.length, 2);
+});
+
 // Un brief s'écrit tel quel : son saut de ligne final compris.
 test("control: write-brief sends its stdin verbatim, the final newline kept", async () => {
   answer = '{"ok":true,"tickets":[]}';

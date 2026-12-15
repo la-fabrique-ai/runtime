@@ -18,12 +18,17 @@ import { configPath } from "../src/services/config/paths.ts";
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
     "agents.read", "agents.write", "brief.read", "briefs.list", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
+    "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
 });
 test("no verb of the reserved channel that belongs to ship, comments, sync or the brief deposit", () => {
   for (const v of Object.keys(VERBS)) assert.doesNotMatch(v, /shipped|merged|peer|pr-states|brief-changed/);
+});
+test("ticket.priority takes an integer from 0 to 4 and nothing else", () => {
+  const ok = (priority: unknown) => VERBS["ticket.priority"].params.safeParse({ id: "T-1", priority }).success;
+  assert.deepEqual([0, 4].map(ok), [true, true]);
+  assert.deepEqual([5, -1, 1.5, "2"].map(ok), [false, false, false, false]);
 });
 test("params are strict: an unknown field is refused", () => {
   assert.equal(VERBS["ticket.approve"].params.safeParse({ id: "T-1", file: "spec", revision: 1, extra: 1 }).success, false);
@@ -171,6 +176,7 @@ test("each write verb sends its op", async () => {
   assert.equal(await sent("ticket.request-change", { id: "T-1", file: "spec", revision: 1, text: "x", gesture: "g" }), "request-change");
   assert.equal(await sent("ticket.approve", { id: "T-1", file: "split", revision: 1 }), "approve");
   assert.equal(await sent("ticket.cancel", { id: "T-1" }), "cancel");
+  assert.equal(await sent("ticket.priority", { id: "T-1", priority: 2 }), "priority");
   assert.equal(await sent("ticket.retry", { id: "T-1" }), "retry");
   assert.equal(await sent("ticket.depends-add", { id: "T-2", on: "T-1" }), "depends-add");
   assert.equal(await sent("ticket.depends-remove", { id: "T-2", on: "T-1" }), "depends-remove");

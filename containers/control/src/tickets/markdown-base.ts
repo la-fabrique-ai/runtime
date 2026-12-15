@@ -849,6 +849,14 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       replaceFile(path, formatDocument({ ...keep, ...(dependsOn.length > 0 ? { "depends-on": dependsOn.join(",") } : {}) }, current.body));
       return loadTicket(id);
     },
+    async setTicketPriority({ id, priority }) {
+      const t = parseTicket({ ...loadTicket(id), priority });
+      const path = join(ticketDir(id), "ticket.md");
+      // Comme le statut : les autres lignes d'en-tête sont gardées.
+      const current = readDocument(path);
+      replaceFile(path, formatDocument({ ...current.fields, priority: str(t.priority) }, current.body));
+      return loadTicket(id);
+    },
     async createSubtask({ ticket: ticketId, repository, position, rank, kind, fixes, title, text }) {
       const t = loadTicket(ticketId);
       if (!isTitle(title)) throw new ConnectorError("a sub-task title must be one non-empty line");

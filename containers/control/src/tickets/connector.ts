@@ -47,6 +47,11 @@ export interface Connector {
     by?: string | null;
   }): Promise<Ticket>;
   setTicketStatus(a: { id: string; status: TicketStatus }): Promise<Ticket>;
+  // Facultative (spec T-15) : la priorité d'un ticket change après sa création, de
+  // 0 (aucune) à 4 ; le ticket rendu porte la nouvelle. Un adaptateur qui ne la
+  // connaît pas répond `unknown op` : l'appelant refuse le geste, et dit où
+  // changer la priorité. `undefined` rendu par le client = l'adaptateur ne l'a pas.
+  setTicketPriority?(a: { id: string; priority: 0 | 1 | 2 | 3 | 4 }): Promise<Ticket>;
   createSubtask(a: {
     ticket: string;
     repository: string;

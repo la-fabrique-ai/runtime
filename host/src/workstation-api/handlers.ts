@@ -38,6 +38,7 @@ export const HANDLERS: Handlers = {
   "ticket.cancel": (ctx, p, params, by, deadline) => gesture(ctx, p, "cancel", params, by, { deadline }),
   "ticket.depends-add": (ctx, p, params, by, deadline) => gesture(ctx, p, "depends-add", params, by, { deadline }),
   "ticket.depends-remove": (ctx, p, params, by, deadline) => gesture(ctx, p, "depends-remove", params, by, { deadline }),
+  "ticket.priority": (ctx, p, params, by, deadline) => gesture(ctx, p, "priority", params, by, { deadline }),
   "ticket.retry": (ctx, p, params, by, deadline) => gesture(ctx, p, "retry", params, by, { deadline }),
   "request.answer": (ctx, p, params, by, deadline) => gesture(ctx, p, "answer", params, by, { deadline }),
   // Le Pilote : son délai sur l'horloge de l'hôte, 5 s avant la fin du budget, pour
