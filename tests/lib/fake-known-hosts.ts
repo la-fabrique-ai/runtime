@@ -15,6 +15,14 @@ export function withKnownHosts(ctx: FakeContext, file: () => string): FakeContex
   const { exec, attach } = ctx;
   const lines = (): string[] => (existsSync(file()) ? readFileSync(file(), "utf8").split("\n").filter((l) => l !== "") : []);
   ctx.exec = async (argv, opts) => {
+    // A master opened to a new machine records its key, as ssh does when the human accepts it.
+    if (argv[0] === "ssh" && argv.includes("-fN") && argv.at(-1)!.includes("@")) {
+      const address = argv.at(-1)!.split("@")[1];
+      if (!lines().some((l) => l.split(" ")[0] === address)) {
+        mkdirSync(dirname(file()), { recursive: true });
+        appendFileSync(file(), `${address} ${hostKeyOf(address)}\n`);
+      }
+    }
     if (argv[0] !== "ssh-keygen" || !["-F", "-R"].includes(argv[1]) || argv[3] !== "-f" || argv[4] !== file()) {
       return exec(argv, opts);
     }

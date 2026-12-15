@@ -14,8 +14,9 @@
 // keep a connection of their own.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { sshDir } from "../install/paths.ts";
+import { agentRefused, agentRefusedSentence } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 
 // A touch can take a while to come: another forge waits this long for the one that opens.
@@ -61,6 +62,17 @@ function tryLock(path: string): boolean {
   return true;
 }
 
+// Opens a master with `argv` (an ssh command that ends in -fN) and says why it did not open. The
+// output is captured, so that "agent refused operation" can be told from a host that never answered;
+// a PIN or a host-key question is still asked in the terminal (ssh reads /dev/tty), and what ssh
+// printed is shown, cleaned. `failure` makes the error of an ssh that failed for another reason.
+export async function spawnMaster(ctx: Context, argv: string[], name: string, failure: (code: number) => Error): Promise<void> {
+  const r = await ctx.exec(argv);
+  if (r.stderr.trim() !== "") ctx.err(answerText(r.stderr));
+  if (r.code === 255 && agentRefused(r.stderr)) throw new ForgeError(agentRefusedSentence(name));
+  if (r.code !== 0) throw failure(r.code);
+}
+
 async function open(ctx: Context, host: LaptopHost): Promise<void> {
   const lock = lockPath(host);
   mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
@@ -76,8 +88,8 @@ async function open(ctx: Context, host: LaptopHost): Promise<void> {
     // in the background (the alias's ControlPersist says for how long); -M: this one is the master.
     // With no terminal on stdin (the console's engine) nothing can be typed: BatchMode.
     const batch = process.stdin.isTTY ? [] : ["-o", "BatchMode=yes"];
-    const code = await ctx.attach(["ssh", ...batch, "-o", "ForwardAgent=no", "-o", "ControlMaster=yes", "-fN", host.name]);
-    if (code !== 0) throw new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})`);
+    await spawnMaster(ctx, ["ssh", ...batch, "-o", "ForwardAgent=no", "-o", "ControlMaster=yes", "-fN", host.name], host.name,
+      (code) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})`));
     if (!(await connectionOpen(ctx, host))) throw new ForgeError(`the connection to ${host.name} opened but does not answer: ssh -O check ${host.name} fails`);
   } finally {
     rmSync(lock, { recursive: true, force: true });

@@ -69,6 +69,13 @@ within 600 s`. `forge team status` still answers meanwhile. On the host:
 What the agent installed in its VM outside `/workspace` goes with it; the
 project's `packages` are installed again.
 
+### The agent refused to sign (`agent refused operation`)
+
+The host is there; your SSH agent said no: the PIN of a hardware key was not
+entered, or its touch was missed. forge says so instead of "does not answer".
+Run the command again, enter the PIN if one is asked and touch the key when it
+blinks (`ssh-add -L` shows whether the agent still holds the key).
+
 ### The host refuses the connection
 
 A host exposed publicly (`public`) that answers `Connection refused` on the SSH

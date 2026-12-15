@@ -223,8 +223,17 @@ A run that fails stops with the step to fix; run `forge install` again and it
 resumes. `forge install` refuses a `forge-local` Lima VM or a `Host` entry it
 did not create, and says what to remove.
 
-With a touch-to-use hardware key, a first install asks for about a dozen
-touches: one per SSH connection. Once installed, one touch opens a connection
+With a touch-to-use hardware key, a first install asks for a few touches, each
+in front of a message that says so. When the key you choose comes from a card
+(its comment says `cardno:`), forge says so before it starts. The admin
+account's connection is opened once, before the playbook (the touch), and the
+playbook and every call of forge to the admin account reuse it until the
+install ends, where it is closed (for a cloud host, the relay's has its own).
+The setting goes through Ansible's environment (`ANSIBLE_SSH_ARGS`), not the
+inventory, and the agent is never forwarded to the admin account. A Lima VM
+keeps its own connections: its key is a file, with no touch to save. If a
+connection is refused with `agent refused operation`, the PIN was not entered
+or a touch was missed: run the command again. Once installed, one touch opens a connection
 that every later command reuses for 8 hours after its last use
 (`forge install --ssh-persist 2h` changes the duration). forge opens that
 connection itself, once, before anything else reaches the host (two commands

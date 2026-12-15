@@ -56,6 +56,9 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
   const out_lines: string[] = [];
   const err_lines: string[] = [];
 
+  // The shared SSH connections ssh keeps (-fN opens one, -O exit closes it, -O check asks), by destination:
+  // a master is there only once an open asked for it. A rule of the test comes first.
+  const masters = new Set<string>();
   const exec = async (argv: string[], callOpts?: ExecOptions): Promise<ExecResult> => {
     calls.push(argv);
     execOptions.push(callOpts);
@@ -65,6 +68,12 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
         rule.respond?.(callOpts);
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
+    }
+    if (argv[0] === "ssh") {
+      const dest = argv.at(-1)!;
+      if (argv.includes("-fN")) { masters.add(dest); return { code: 0, stdout: "", stderr: "" }; }
+      if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "check") return { code: masters.has(dest) ? 0 : 255, stdout: "", stderr: "" };
+      if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "exit") { masters.delete(dest); return { code: 0, stdout: "", stderr: "" }; }
     }
     // Après les règles : un test peut toujours forcer la réponse d'un appel
     // précis, le faux à état répond au reste.

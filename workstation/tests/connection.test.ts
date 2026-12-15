@@ -11,20 +11,20 @@ const host = (name: string): LaptopHost => ({
   name, kind: "remote", address: "203.0.113.10", port: 22, user: "forge", admin: "ubuntu", adminKey: "/k", exposure: "public", done: ["vm"],
 });
 
-// ssh -O check fails until the master was opened by an attach; the open is slow, as a touch is.
+// ssh -O check fails until the master was opened by an -fN; the open is slow, as a touch is.
 function scripted() {
   const ctx = fakeContext();
   let master = false;
   const opens: string[][] = [];
   ctx.exec = async (argv) => {
     ctx.calls.push(argv);
+    if (argv.includes("-fN")) {
+      opens.push(argv);
+      await new Promise((r) => setTimeout(r, 50));
+      master = true;
+      return { code: 0, stdout: "", stderr: "" };
+    }
     return { code: argv.includes("check") && !master ? 255 : 0, stdout: "", stderr: "" };
-  };
-  ctx.attach = async (argv) => {
-    opens.push(argv);
-    await new Promise((r) => setTimeout(r, 50));
-    master = true;
-    return 0;
   };
   return { ctx, opens };
 }
