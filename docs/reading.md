@@ -522,6 +522,7 @@ and never checked; the loop sends none).
 | `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
 | `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
 | `ticket.cancel` `{id}` | any status but `done` | cancels the ticket; whoever sends it asked the human first. A `done` ticket is refused with `phase` |
+| `ticket.depends-add` `{id, on}`, `ticket.depends-remove` `{id, on}` | `todo` or `spec` (not launched) | makes the ticket wait for the ticket `on`, or stop; refused with `refused`: an unknown ticket, the ticket itself, a loop, a cancelled ticket, a ticket base that does not keep the data, or removing what it does not wait for |
 | `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 
 `ticket.read` lists, in `actions`, the gestures a ticket accepts now, their

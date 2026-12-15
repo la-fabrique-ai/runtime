@@ -285,7 +285,6 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `op` | `args` | `result` |
 |---|---|---|
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
-
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
 
 forge calls `briefWritten` when the Pilot writes a brief (a Markdown file of a
