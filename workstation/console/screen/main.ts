@@ -8031,6 +8031,8 @@ export default class Console extends View {
     const chip = (id: string, label: string, color: `#${string}`, act: (cx: Context) => void) => h_flex().id(id).flex_none().h(30).px(10).items_center().rounded(8)
       .border_1().border_color("#3A4049").text_size(12.5).text_color(color).cursor_pointer().hover((style) => style.text_color("#ffffff"))
       .on_click((_event, cx) => act(cx)).child(label);
+    // A menu or an error left by another ticket is not this one's.
+    if (this.waitsMenu !== null && this.waitsMenu.key !== key) { this.waitsMenu = null; this.waitsError = ""; }
     const open = this.waitsMenu?.key === key;
     // The other tickets still open on this host that it does not wait for yet.
     const offer = !open ? [] : (this.issues ?? []).filter((one) => one.key !== key && one.host === issue.host && !closedStatus(one.status)

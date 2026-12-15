@@ -143,7 +143,10 @@ until every ticket it waits for is `done` (merged), then forge refreshes the
 mirrors and launches it by itself, from the main that holds that work. Until
 then `forge tickets`, `forge ticket`, `forge team status` and the console say
 `held back, not launched: waits for T-3 dev`, which is not the same as a
-ticket waiting for an executor. A waited ticket that is cancelled launches
+ticket waiting for an executor. (For the moment between the last wait
+being merged and the mirror being refreshed, the ticket reads as waiting
+for tickets that are all `done`, and the orchestrator's notice says why it is
+not launched yet.) A waited ticket that is cancelled launches
 nothing: the ticket shows a problem naming it, and you remove the wait
 (`undepend`) or cancel. Removing the last wait that was not satisfied launches
 the ticket. In the console, the ticket's page lists what it waits for, each

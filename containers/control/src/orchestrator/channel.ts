@@ -526,6 +526,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les sous-tâches de chaque ticket, lues une fois : `more`, puis `working`.
       const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const commentsOf = new Map<string, Comment[]>();
+      const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
           held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
@@ -536,6 +537,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           commentsOf.set(t.id, comments);
           const subs = await tickets.listSubtasks({ ticket: t.id });
           subsOf.set(t.id, subs);
+          runsOf.set(t.id, (await tickets.listRuns({ ticket: t.id })).length);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
           // du dépôt, que l'hôte compare à son miroir d'origine ; `rebasing` : une
@@ -598,7 +600,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             sprint: t.sprint ?? null, rank: t.rank ?? null,
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
             dependsOn: waitLines(t, byId),
-            retained: isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0),
+            retained: isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0),
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
