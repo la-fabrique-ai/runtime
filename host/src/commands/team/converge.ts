@@ -1,6 +1,7 @@
 // forge team converge (hôte) : un projet converge en entier, le contrôle, les exécuteurs, le Pilote.
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { totalmem } from "node:os";
 import { restartApiService } from "../../container-api/access.ts";
 import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
 import type { ForgeConfig } from "../../services/config/config.ts";
@@ -15,7 +16,7 @@ import { ensurePilot, markPilotInstructionsStale } from "../../services/sessions
 import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
-import { hostReserveBytes, memoryWarning } from "../../services/project/team-memory.ts";
+import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
 // La mission que tient un exécuteur (MISSION_KEY), lue comme l'API la lit ;
@@ -50,9 +51,22 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   if (p.executors.kind === "vm" && wanted.some((m) => m.kind === "executor" && !existing.has(m.name))) await requireVmRuntime(ctx, opts.kvm);
   await ensureRepoMirrors(ctx, p);
 
+  // La règle de la mémoire (T-18) : la somme des limites en place plus la réserve
+  // ne passe jamais la RAM. Ce qui rétrécit passe d'abord ; ce qui ne tient pas
+  // (créer, démarrer, agrandir) attend, le contrôle jamais.
+  const ram = opts.hostMemory ?? totalmem();
+  const { entries, outsideBytes } = memoryInputs(cfg, wanted, [...existing.values()], ram, (i) => heldMission(i) !== null);
+  const plan = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx));
+  const waiting = new Set([...plan.decisions].filter(([, d]) => d.wait).map(([n]) => n));
+  const byName = new Map(wanted.map((m) => [m.name, m]));
+
   // Le contrôle, prêt pour la session du Pilote ; ses instructions ont-elles changé ?
   let control: { changed: boolean } | null = null;
-  for (const m of wanted) {
+  for (const m of plan.order.map((n) => byName.get(n)!)) {
+    const decision = plan.decisions.get(m.name)!;
+    const held = decision.wait && decision.what === "grow";
+    // Une instance à créer ou à démarrer qui ne tient pas : on n'y touche pas.
+    if (decision.wait && !held) continue;
     if (!existing.has(m.name)) {
       if (m.kind === "control") await provisionControl(ctx, cfg, m);
       else await provisionExecutor(ctx, cfg, m, { kvm: opts.kvm });
@@ -74,13 +88,15 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
     ctx.out(`Updating ${m.name}...`);
     const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
     // Une mission illisible n'est pas libre : une VM qui la porte ne redémarre pas.
-    const r = m.kind === "control" ? await convergeControl(ctx, cfg, m) : await convergeExecutor(ctx, cfg, m, { busy: holding !== null });
+    const r = m.kind === "control" ? await convergeControl(ctx, cfg, m)
+      : await convergeExecutor(ctx, cfg, m, { busy: holding !== null, holdMemory: held });
     if (m.kind === "control") control = { changed: r.instructionsChanged };
     // Une session lancée ne relit pas ses instructions (#190, point 9).
     if (r.instructionsChanged && holding !== null && holding !== "unreadable") {
       ctx.out(`NOTE: ${m.name}: its instructions changed; its session on ${holding.subtask} keeps the old ones until its next mission.`);
     }
   }
+  for (const line of waitingLines(plan, entries)) ctx.err(line);
   // Le service ne connaît que les membres de la config qu'il a lue au démarrage.
   await restartApiService(ctx);
   if (control !== null) await pilotSession(ctx, control.changed);
@@ -96,7 +112,7 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
     if (role === "executor") ctx.out(`${i.name}: not in the config, left as is; forge team remove ${i.name} removes it`);
     if (role === "control") ctx.out(`${i.name}: not in the config, left as is`);
   }
-  // Un avertissement, jamais un refus : les limites ne sont pas toutes atteintes en même temps.
+  // Les limites voulues, pas celles en place : un avertissement, jamais un refus.
   const overbooked = memoryWarning(cfg, await hostReserveBytes(ctx), opts.hostMemory);
   if (overbooked !== null) ctx.err(overbooked);
   return 0;

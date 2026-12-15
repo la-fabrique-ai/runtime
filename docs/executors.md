@@ -136,6 +136,17 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   does; no command is needed. If that restart fails, `forge team status`
   says so, the host does not try again, and the executor gets no mission
   until the cause is fixed and `forge team up` restarts it.
+- **The memory in place never passes the host.** At every step of
+  `forge team up`, the sum of the memory limits *in place* (an executor that
+  waits for a restart still has its old, larger one) plus the host's reserve
+  stays within the host's RAM. What does not fit waits instead of being
+  created, started or enlarged: a VM that shrinks goes first, the control
+  container never waits. `forge team up` prints `WAITING: <instance>…` with
+  the memory that is missing. Once the shrinking VM is free and restarted, the
+  host creates what waited; if it cannot (no SSH agent for the mirrors, say),
+  run `forge team up` again. Incus counts a VM's whole `limits.memory` (it ends up
+  touching all of it) and a container's limit (the profile's when it has none);
+  a stopped instance counts for nothing.
 
 ### The VM image
 
