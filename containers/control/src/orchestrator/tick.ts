@@ -199,6 +199,15 @@ const REFUSALS_PER_EXECUTOR = 2;
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
+// Une session `working` sur la même sous-tâche depuis ce délai est signalée
+// (`session-stalled`) : l'état de l'hôte ne donne aucun signe d'avancement
+// (ni écran, ni commit), donc seule la durée compte. Plus long que la
+// vérification la plus longue connue (`vm-test.sh`, ~45 min en VM). L'orchestrateur
+// ne tue ni ne relance rien. `working` garde, d'un tour à l'autre, depuis quand
+// chaque mission travaille ; en mémoire : un redémarrage de l'orchestrateur
+// repart de zéro.
+export const STALLED_SESSION_MS = 90 * 60_000;
+
 // Un agent qui plante (#190, point 12) : une sous-tâche dont la session est
 // perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
 // reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
@@ -212,7 +221,7 @@ export const MAX_RESTARTS = 3;
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>;
+  restarts?: Map<string, number>; working?: Map<string, number>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
   // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
@@ -247,6 +256,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
   const restarts = d.restarts ?? new Map<string, number>();
+  const working = d.working ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -389,7 +399,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // n'a plus de reprises comptées : « de suite » s'arrête avec sa mission.
   const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
   for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
-  watchSessions(executors, silent, now(), report);
+  watchSessions(executors, silent, working, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.
@@ -583,8 +593,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 // reprend : une session `blocked` (l'agent attend à son écran), signalée à
 // chaque tour ; une session `unknown` depuis SILENT_SESSION_MS. Signaler ne
 // change rien à la mission.
-function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>, t: number, report: TickReport): void {
+function watchSessions(
+  executors: ExecutorStatus[], silent: Map<string, number>, working: Map<string, number>, t: number, report: TickReport,
+): void {
   const seen = new Set<string>();
+  const busy = new Set<string>();
   for (const ex of executors) {
     const m = ex.mission;
     // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
@@ -597,8 +610,19 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     if (ex.session === "blocked") {
       say(report, "session-blocked", `${where}: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
     }
-    if (ex.session !== "unknown") continue;
     const key = `${ex.name} ${m.subtask}`;
+    if (ex.session === "working") {
+      busy.add(key);
+      const from = working.get(key) ?? t;
+      working.set(key, from);
+      // Le texte ne change pas d'un tour à l'autre (l'instant de départ, pas une durée) :
+      // la console ne le journalise qu'une fois.
+      if (t - from >= STALLED_SESSION_MS) {
+        say(report, "session-stalled", `${where}: the agent's session has been working without finishing since ${new Date(from).toISOString()} ` +
+          `(over ${STALLED_SESSION_MS / 60_000} minutes), forge does not stop it: read its screen with hc read ${ex.name}/agent`);
+      }
+    }
+    if (ex.session !== "unknown") continue;
     seen.add(key);
     const since = silent.get(key) ?? t;
     silent.set(key, since);
@@ -608,6 +632,7 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     }
   }
   for (const key of silent.keys()) if (!seen.has(key)) silent.delete(key);
+  for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
 }
 
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur

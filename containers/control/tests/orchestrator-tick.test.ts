@@ -9,7 +9,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
+import { clearWaits, fileCursor, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -354,6 +354,41 @@ test("une mission dont la session n'annonce aucun état est signalée passé le 
   host.executors[0].session = "unknown";
   t += 60_000;
   assert.deepEqual(texts(await turn({ tickets, host, cursor, silent, now })), []);
+});
+
+test("une session working qui ne change pas de sous-tâche est signalée passé le délai, une fois, puis oubliée quand elle change d'état ou rend sa mission", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const working = new Map<string, number>();
+  let t = 0;
+  const now = () => t;
+  const stalled = async () => (await turn({ tickets, host, cursor, working, now })).problems.filter((p) => p.code === "session-stalled");
+  await turn({ tickets, host, cursor, working, now });
+  host.executors[0].session = "working";
+  t = 1_000;
+  assert.deepEqual(await stalled(), []);
+  t = 1_000 + STALLED_SESSION_MS - 1;
+  assert.deepEqual(await stalled(), []);
+  t = 1_000 + STALLED_SESSION_MS;
+  const first = await stalled();
+  assert.deepEqual(first.map((p) => [p.code, p.ticket]), [["session-stalled", "T-2"]]);
+  // Une fois : le texte ne change pas d'un tour à l'autre.
+  t += 10 * 60_000;
+  assert.deepEqual((await stalled()).map((p) => p.text), first.map((p) => p.text));
+  assert.ok(!host.calls.some((c) => c.startsWith("release")));
+  // Elle avance (un autre état) : le signal disparaît et le compte repart de zéro.
+  host.executors[0].session = "idle";
+  assert.deepEqual(await stalled(), []);
+  host.executors[0].session = "working";
+  t += 60_000;
+  assert.deepEqual(await stalled(), []);
+  t += STALLED_SESSION_MS;
+  assert.equal((await stalled()).length, 1);
+  // Elle rend sa mission : plus de signal.
+  host.executors[0].mission = null;
+  assert.deepEqual(await stalled(), []);
+  assert.equal(working.size, 0);
 });
 
 test("une session none ne déclenche pas de reprise ; un exécuteur unknown n'est ni libre ni libéré", async () => {
