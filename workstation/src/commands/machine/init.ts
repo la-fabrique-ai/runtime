@@ -12,7 +12,11 @@ import { cpus, totalmem } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isAgentKind, modelFits, ROLES, type AgentKind, type AgentProfile, type Role } from "../../../../shared/src/config/agent.ts";
 import { SIZE } from "../../../../shared/src/config/config-fields.ts";
+import type { AgentsRead } from "../../../../shared/src/workstation-api/results.ts";
+import { readAgentChoice, writeAgentChoice } from "../../services/config/agent-choice.ts";
+import { request } from "../../services/host/answered.ts";
 import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../../services/install/sizing.ts";
 import { limaInstance, LIMA_NAME, resizeLimaVm, type LimaSize } from "../../services/install/lima.ts";
 import { consoleDir, consoleReady as realConsoleReady, herdrAppSource, openConsole as realOpenConsole, setUpConsole as realSetUpConsole } from "../../services/herdr/console.ts";
@@ -32,8 +36,8 @@ import { teamReady } from "../team/up.ts";
 // Les étapes, remplaçables par les tests.
 export type InitDeps = {
   machine(): { memoryBytes: number; cpus: number };
-  prerequisites(ctx: Context, kind: HostKind, platform: NodeJS.Platform): Promise<Prerequisite[]>;
-  installMissing(ctx: Context, list: Prerequisite[], kind: HostKind, platform: NodeJS.Platform): Promise<Prerequisite[]>;
+  prerequisites(ctx: Context, kind: HostKind, platform: NodeJS.Platform, agent: AgentKind): Promise<Prerequisite[]>;
+  installMissing(ctx: Context, list: Prerequisite[], kind: HostKind, platform: NodeJS.Platform, agent: AgentKind): Promise<Prerequisite[]>;
   limaVm(ctx: Context): Promise<{ memoryBytes: number; cpus: number } | null>;
   resizeVm(ctx: Context, size: LimaSize): Promise<void>;
   install(ctx: Context, opts: InstallOptions): Promise<number>;
@@ -43,6 +47,10 @@ export type InitDeps = {
   project(ctx: Context, opts: ProjectOptions): Promise<number>;
   teamReady(ctx: Context, host: LaptopHost): Promise<boolean>;
   teamUp(ctx: Context, host: LaptopHost): Promise<number>;
+  // Les rôles pilot/dev/qa qui ne nomment pas l'agent choisi (agents.read) :
+  // vide quand l'étape est faite.
+  agentsToWrite(ctx: Context, host: LaptopHost, agent: AgentKind): Promise<Role[]>;
+  agentsWrite(ctx: Context, host: LaptopHost, role: Role, profile: AgentProfile): Promise<void>;
   briefsPush(ctx: Context, host: LaptopHost): Promise<number>;
   pilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number>;
   // Le texte tapé, jusqu'à une ligne « . » ou la fin de l'entrée.
@@ -55,12 +63,12 @@ export type InitDeps = {
   openConsole(): string;
 };
 
-export type InitOptions = { host?: string; json?: boolean; tty?: boolean; platform?: NodeJS.Platform; deps?: Partial<InitDeps> };
+export type InitOptions = { host?: string; json?: boolean; tty?: boolean; platform?: NodeJS.Platform; agent?: string; deps?: Partial<InitDeps> };
 
 const realDeps: InitDeps = {
   machine: () => ({ memoryBytes: totalmem(), cpus: cpus().length }),
-  prerequisites: (ctx, kind, platform) => allPrerequisites(ctx, kind, platform),
-  installMissing: (ctx, list, kind, platform) => realInstallMissing(ctx, list, kind, platform),
+  prerequisites: (ctx, kind, platform, agent) => allPrerequisites(ctx, kind, platform, agent),
+  installMissing: (ctx, list, kind, platform, agent) => realInstallMissing(ctx, list, kind, platform, agent),
   limaVm: async (ctx) => {
     const vm = await limaInstance(ctx, LIMA_NAME);
     return vm === null ? null : { memoryBytes: vm.memoryBytes, cpus: vm.cpus };
@@ -72,6 +80,18 @@ const realDeps: InitDeps = {
   project: (ctx, opts) => cmdProject(ctx, opts),
   teamReady: (ctx, host) => teamReady(ctx, host),
   teamUp: (ctx, host) => cmdTeamLaptop(ctx, ["up"], { host: host.name }),
+  agentsToWrite: async (ctx, host, agent) => {
+    try {
+      const data = await request(ctx, host, "agents.read", {});
+      const read = data as unknown as AgentsRead;
+      return ROLES.filter((r) => read.settings.roles[r].agent !== agent);
+    } catch {
+      return [...ROLES];
+    }
+  },
+  agentsWrite: async (ctx, host, role, profile) => {
+    await request(ctx, host, "agents.write", { target: role, profile });
+  },
   briefsPush: (ctx, host) => cmdBriefs(ctx, ["push"], { host: host.name }),
   pilot: (ctx, host, brief) => startPilot(ctx, host, brief),
   typeText: async () => {
@@ -170,10 +190,32 @@ async function knownHost(ctx: Context, wanted: string | undefined): Promise<Lapt
   return hosts.find((h) => h.name === LIMA_NAME) ?? (hosts.length === 1 ? hosts[0] : selectHost(ctx));
 }
 
+// The agent that runs the forge, resolved before the Tools step (spec
+// 2026-12-14-opencode-first-init-design): --agent validates and stores it;
+// otherwise the stored choice is read; asked once when nothing is stored
+// (never without a terminal, where the default claude applies).
+async function resolveAgent(ctx: Context, opts: InitOptions, tty: boolean): Promise<AgentKind> {
+  if (opts.agent !== undefined) {
+    if (!isAgentKind(opts.agent)) {
+      throw new ForgeError(`--agent takes claude, codex or opencode, not ${opts.agent}`);
+    }
+    writeAgentChoice(opts.agent);
+    return opts.agent;
+  }
+  const stored = readAgentChoice();
+  if (stored !== null) return stored;
+  if (!tty) return "claude";
+  const i = await ctx.prompt.pick("Which agent runs the forge?", ["claude (Claude Code)", "codex (Codex)", "opencode (OpenCode)"]);
+  if (i === null) throw new ForgeError("no agent chosen: run forge init again, or pass --agent <claude|codex|opencode>");
+  const kind: AgentKind = (["claude", "codex", "opencode"] as const)[i - 1];
+  writeAgentChoice(kind);
+  return kind;
+}
+
 // Ce que chaque étape trouve, sans rien demander ni lancer.
-async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform: NodeJS.Platform): Promise<Step[]> {
+async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform: NodeJS.Platform, agent: AgentKind): Promise<Step[]> {
   const host = opts.host !== undefined ? await selectHost(ctx, opts.host) : loadHosts().find((h) => h.kind !== "cloud") ?? null;
-  const tools = forKind(await deps.prerequisites(ctx, host?.kind ?? "lima", platform), host !== null);
+  const tools = forKind(await deps.prerequisites(ctx, host?.kind ?? "lima", platform, agent), host !== null);
   const missing = lacking(tools);
   const steps: Step[] = [{ id: "tools", label: "Tools", done: missing.length === 0,
     detail: missing.length ? `missing: ${missing.map((p) => p.label).join(", ")}` : `${tools.filter((p) => p.state === "present").length} present` }];
@@ -188,6 +230,8 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   steps.push({ id: "project", label: "Project", done: project, detail: project ? `a project on ${host!.name}, every repository read` : "none yet, or a repository not read" });
   const team = project ? await deps.teamReady(ctx, host!) : false;
   steps.push({ id: "team", label: "Team", done: team, detail: team ? "every container is up" : "not up" });
+  const agents = team ? (await deps.agentsToWrite(ctx, host!, agent)).length === 0 : false;
+  steps.push({ id: "agents", label: "Agents", done: agents, detail: agents ? `pilot, dev and qa run ${agent}` : `pilot, dev or qa does not run ${agent} yet` });
   if (platform === "darwin") {
     const ready = deps.consoleReady();
     steps.push({ id: "console", label: "Console", done: ready, detail: ready ? `set up in ${consoleDir()}, opened on the Pilot at the end` : `a separate Herdr App in ${consoleDir()}, asked at the end` });
@@ -200,8 +244,9 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
   const deps: InitDeps = { ...realDeps, ...opts.deps };
   const platform = opts.platform ?? process.platform;
   const tty = opts.tty ?? process.stdin.isTTY === true;
+  const agent = await resolveAgent(ctx, opts, tty);
   if (opts.json || !tty) {
-    ctx.out(JSON.stringify({ version: 1, steps: (await survey(ctx, deps, opts, platform)).map(({ id, done, detail }) => ({ id, done, detail })) }));
+    ctx.out(JSON.stringify({ version: 1, steps: (await survey(ctx, deps, opts, platform, agent)).map(({ id, done, detail }) => ({ id, done, detail })) }));
     return 0;
   }
   const already = (label: string, what: string) => ctx.out(`${label}: already done (${what})`);
@@ -215,11 +260,11 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
   // 1. Les outils : tous listés d'abord, puis ce qui manque, installé après un oui.
   let host = await knownHost(ctx, opts.host);
   let kind: HostKind = host?.kind ?? "lima";
-  let tools = forKind(await deps.prerequisites(ctx, kind, platform), host !== null);
+  let tools = forKind(await deps.prerequisites(ctx, kind, platform, agent), host !== null);
   if (lacking(tools).length === 0) already("Tools", `${tools.filter((p) => p.state === "present").length} present`);
   else {
     printPrerequisites(ctx, tools);
-    tools = forKind(await deps.installMissing(ctx, tools, kind, platform), host !== null);
+    tools = forKind(await deps.installMissing(ctx, tools, kind, platform, agent), host !== null);
     if (lacking(tools).length > 0) {
       ctx.err(`forge init stops at the tools: ${lacking(tools).map((p) => p.label).join(", ")} still missing. Run forge init again once they are there.`);
       return 1;
@@ -323,7 +368,33 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     }
   }
 
-  // 7. La console, sur macOS : préparée une fois, après un oui. Avec elle,
+  // 7. Les agents : pilot, dev et qa tournent l'agent choisi, dès la première
+  // mission (agents.json sur l'hôte, par le verbe agents.write). Un rôle qui
+  // tourne déjà l'agent choisi n'est pas réécrit : une reprise après un échec
+  // entre deux écritures continue là où elle s'est arrêtée.
+  const toWrite = await deps.agentsToWrite(ctx, host, agent);
+  if (toWrite.length === 0) already("Agents", `pilot, dev and qa run ${agent}`);
+  else {
+    let model: string | null = null;
+    if (agent === "opencode") {
+      for (;;) {
+        const a = (await ctx.prompt.ask("OpenCode model (provider/model, empty for OpenCode's own default; suggestion: mistral/devstral-2512)"))?.trim() ?? "";
+        if (a === "") { model = null; break; }
+        if (!modelFits("opencode", a)) {
+          ctx.err(`${a} is not provider/model, such as mistral/devstral-2512.`);
+          continue;
+        }
+        model = a;
+        break;
+      }
+    }
+    for (const role of toWrite) {
+      await deps.agentsWrite(ctx, host, role, { agent, model, effort: null }).catch(stop);
+    }
+    ctx.out(`Agents: ${toWrite.join(", ")} set to ${agent}${model ? ` (${model})` : ""}.`);
+  }
+
+  // 8. La console, sur macOS : préparée une fois, après un oui. Avec elle,
   // l'humain dit au Pilote ce qu'il veut construire dans la console : aucune
   // question ici. Sans elle (refusée, Herdr App absent, un autre système), le
   // premier brief se demande ici, puis le Pilote est dans Herdr App.
@@ -351,7 +422,7 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     return 0;
   }
 
-  // 8. Ce qu'il faut construire : le premier brief, puis le Pilote.
+  // 9. Ce qu'il faut construire : le premier brief, puis le Pilote.
   let brief: string | undefined;
   if (host.briefs) {
     ctx.out("What do you want to build? A few lines, ended by a line holding only a dot; a dot alone to write it with the Pilot:");

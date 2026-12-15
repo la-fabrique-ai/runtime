@@ -20,8 +20,9 @@ import {
   loadCloudSettings, saveCloudSettings,
 } from "../../services/install/cloud.ts";
 import {
-  ensureClaudeToken, ensureGitIdentity, ensureImage, ensureRelayCredentials, runSetup,
+  ensureClaudeToken, ensureCodexAuth, ensureGitIdentity, ensureImage, ensureOpencodeAuth, ensureRelayCredentials, runSetup,
 } from "../../services/install/host-steps.ts";
+import { loadAgentChoice } from "../../services/config/agent-choice.ts";
 import { renderInventory, renderRelayInventory, writeInventoryOnce } from "../../services/install/inventory.ts";
 import { chooseKey, githubAgent, keyLabel, listAgentKeys } from "../../services/install/keys.ts";
 import {
@@ -80,9 +81,14 @@ const CLOUD_ADMIN = "ubuntu";
 const SSH_WAIT_MS = 5000;
 const SSH_TRIES = 36;
 
-// A remote's VM step is its first connection (it has no VM to create).
-const label = (step: InstallStep, kind: LaptopHost["kind"]): string =>
-  step === "vm" && kind === "remote" ? "first SSH connection" : LABELS[step];
+// A remote's VM step is its first connection (it has no VM to create). The
+// credential step keeps its id "claude" in the done list (resume
+// compatibility); its label names the chosen agent (spec
+// 2026-12-14-opencode-first-init-design).
+const label = (step: InstallStep, kind: LaptopHost["kind"], agent: string): string =>
+  step === "vm" && kind === "remote" ? "first SSH connection"
+    : step === "claude" ? `credential: ${agent}`
+    : LABELS[step];
 
 // The command that resumes a host's install.
 export const resumeCommand = (host: LaptopHost): string =>
@@ -95,7 +101,10 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   if (opts.sshPersist !== undefined && !PERSIST.test(opts.sshPersist)) {
     throw new ForgeError(`--ssh-persist takes a number and s, m, h, d or w (30m, 8h, 2d), not ${opts.sshPersist}`);
   }
-  // 1-3. Which host, the laptop's tools, the key GitHub accepts.
+  // 1-3. Which host, the laptop's tools, the key GitHub accepts. The agent the
+  // forge runs, chosen by forge init and stored on this machine: the
+  // credential step reads it (a standalone forge install does not ask).
+  const agentKind = loadAgentChoice();
   const target = await whichHost(ctx, opts);
   await checkPrerequisites(ctx, target.kind);
   // A remote only. A cloud host is never forgotten (its directory holds the
@@ -138,7 +147,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
       const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
-      throw new Failure(`${e.message}\nThe ${label(s, host.kind)} step failed: ${next(s)}`);
+      throw new Failure(`${e.message}\nThe ${label(s, host.kind, agentKind)} step failed: ${next(s)}`);
     }
     host.done = steps.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
@@ -190,10 +199,16 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   await step("ssh", () => sshConfig(ctx, host), true);
   // 10. The host's account and runtime, over the alias.
   await step("identity", async () => ((await ensureGitIdentity(ctx, host)) === "set" ? "done" : "already there"));
-  // Every run: a host installed before the token has this step recorded done
-  // with a login and no token file. The call probes first, so a host that has
-  // its token is not asked again.
-  await step("claude", async () => ((await ensureClaudeToken(ctx, host)) === "stored" ? "done" : "already there"), true);
+  // Every run: a host installed before the credential has this step recorded
+  // done with a login and no file. The call probes first, so a host that has
+  // its credential is not asked again. Which credential: the agent chosen by
+  // forge init and stored on this machine (default claude).
+  await step("claude", async () => {
+    const r = agentKind === "opencode" ? await ensureOpencodeAuth(ctx, host)
+      : agentKind === "codex" ? await ensureCodexAuth(ctx, host)
+      : await ensureClaudeToken(ctx, host);
+    return r === "stored" ? "done" : "already there";
+  }, true);
   await step("setup", async () => { await runSetup(ctx, host); return "done"; });
   await step("image", async () => ((await ensureImage(ctx, host, checkout)) === "built" ? "done" : "already there"));
   // A cloud host's relay: the bot's token, then its setup, as the admin.
@@ -212,7 +227,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   // 12. What was done, what was already there, what was declined; then what
   // comes next. Nothing is opened (decision 59).
   ctx.out(`${host.name}:`);
-  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind)}: ${outcome}`);
+  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind, agentKind)}: ${outcome}`);
   ctx.out(`  Herdr App telemetry: ${telemetry}`);
   ctx.out(`  Herdr App forge mod: ${mod}`);
   ctx.out(`  Herdr App forge bar: ${bar}`);

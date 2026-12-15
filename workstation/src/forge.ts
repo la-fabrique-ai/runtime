@@ -61,6 +61,8 @@ const FROM_HERE: Record<string, string> = {
 
 type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  // forge init.
+  agent?: string;
   // forge call.
   by?: string; paramsFile?: string;
 };
@@ -99,7 +101,7 @@ function dispatch(
     case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
-    case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json });
+    case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
     case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions });
     case "console":
       if (a !== undefined) throw new UsageError(`forge console takes nothing: forge console\n${usage()}`);
@@ -180,6 +182,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
+      agent: { type: "string" },
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
@@ -245,12 +248,13 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     throw new ForgeError("--pid, --rss-kib, --count, --limit-kib and --peak-kib only go with notify");
   }
   if (values["ask-again"] && cmd !== "install") throw new ForgeError("--ask-again only goes with install: forge install --ask-again");
+  if (values.agent !== undefined && cmd !== "init") throw new ForgeError("--agent only goes with init: forge init --agent <claude|codex|opencode>");
   if (values["ssh-persist"] !== undefined && cmd !== "install") {
     throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
   }
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
-    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
+    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
     by: values.by, paramsFile: values["params-file"],
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,

@@ -582,11 +582,15 @@ OpenCode needs no login: without one, it runs only its free models
 (`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them
 when no model is set. For your own providers, sign in on your machine with
 `opencode auth login` (one provider or several: an API key, or an OAuth
-login), then run `forge add opencode`: it copies OpenCode's `auth.json`
+login — a Mistral account gives the `mistral` provider, `mistral/devstral-2512`
+for example), then run `forge add opencode`: it copies OpenCode's `auth.json`
 (`~/.local/share/opencode/auth.json`, or under `$XDG_DATA_HOME`) to the host
 (`~/.config/agent-forge/opencode-auth.json`, mode 600), and converge copies it
-into each container that has none. An OpenCode model is written
-`provider/model` (`anthropic/claude-sonnet-5-5`, `openrouter/…`), as
+into each container that has none. `forge init --agent opencode` does all of
+this at the first install and sets pilot, dev and qa to OpenCode. An OpenCode
+model is written
+`provider/model` (`anthropic/claude-sonnet-5-5`, `mistral/devstral-2512`,
+`openrouter/…`), as
 `opencode models` lists them; without one, OpenCode picks its own default. Its
 effort is a variant of the model (`opencode run --variant`): `forge agents
 models` shows the ones each model has, and OpenCode 1.19 ignores, without a
@@ -607,7 +611,8 @@ OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
 executors, a mission set to OpenCode is refused until the allowlist reaches
 the providers of its login that forge knows, and `opencode.ai` without a
 login or for an `opencode/…` model (`api.anthropic.com`, the OpenAI
-hosts above, `opencode.ai`, `openrouter.ai`, `api.githubcopilot.com`: all but
+hosts above, `api.mistral.ai`, `opencode.ai`, `openrouter.ai`,
+`api.githubcopilot.com`: all but
 the first commented out in the default list). This is experimental.
 
 ### The base branch

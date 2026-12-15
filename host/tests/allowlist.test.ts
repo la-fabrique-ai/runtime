@@ -41,8 +41,8 @@ test("every commented entry of the default list is valid once uncommented, Docke
   const entries = parseAllowlist("f", uncommented);
   assert.ok(entries.includes("docker-images-prod.s3.dualstack.us-east-1.amazonaws.com"));
   assert.ok(["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"].every((e) => entries.includes(e)));
-  // 3 Anthropic, 3 OpenAI (Codex), 4 OpenCode, 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
-  assert.equal(entries.length, 24);
+  // 3 Anthropic, 3 OpenAI (Codex), 5 OpenCode (Mistral included), 1 claude.ai connectors, 4 GitHub, 1 npm, 2 PyPI, 4 Docker Hub, 2 telemetry.
+  assert.equal(entries.length, 25);
   assert.ok(entries.includes("mcp-proxy.anthropic.com"));
 });
 
@@ -85,4 +85,13 @@ test("OpenCode's login: the hosts of its known providers, and its secrets", () =
   };
   assert.deepEqual(opencodeHosts(auth), ["api.anthropic.com", "chatgpt.com", "auth.openai.com"]);
   assert.deepEqual(opencodeSecrets(auth), ["sk-ant-one", "acc-two", "ref-three", "tok-four"]);
+});
+
+// A Mistral login (opencode auth login with a Mistral account, or an API key
+// entry) reaches api.mistral.ai on strict executors (spec
+// 2026-12-14-opencode-first-init-design, §6.5).
+test("a mistral entry in OpenCode's auth.json yields api.mistral.ai", () => {
+  assert.deepEqual(opencodeHosts({ mistral: { type: "api", key: "sk-mistral" } }), ["api.mistral.ai"]);
+  assert.deepEqual(opencodeHosts({ mistral: { type: "oauth", access: "a", refresh: "r" }, anthropic: { type: "api", key: "k" } }),
+    ["api.mistral.ai", "api.anthropic.com"]);
 });

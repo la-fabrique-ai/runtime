@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
+import { realAncestor } from "../src/services/install/lima-fs.ts";
 import { ensureLimaVm, freePort, limaInstance, resizeLimaVm, LIMA_DEFAULT_PORT, LIMA_NAME } from "../src/services/install/lima.ts";
 
 const TEMPLATE = "/repo/ansible/lima/forge.yaml";
@@ -23,11 +24,12 @@ const ABSENT: ExecRule = {
 // Isolated Lima home and state: nothing touches the real ones.
 function withTmpEnv<T>(fn: () => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "forge-lima-"));
-  const saved = { l: process.env.LIMA_HOME, x: process.env.XDG_CONFIG_HOME };
+  const saved = { l: process.env.LIMA_HOME, x: process.env.XDG_CONFIG_HOME, c: process.env.XDG_CACHE_HOME };
   process.env.LIMA_HOME = join(dir, "lima");
   process.env.XDG_CONFIG_HOME = join(dir, "config");
+  process.env.XDG_CACHE_HOME = join(dir, "cache");
   return fn().finally(() => {
-    for (const [k, v] of [["LIMA_HOME", saved.l], ["XDG_CONFIG_HOME", saved.x]] as const) {
+    for (const [k, v] of [["LIMA_HOME", saved.l], ["XDG_CONFIG_HOME", saved.x], ["XDG_CACHE_HOME", saved.c]] as const) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   });
@@ -257,3 +259,50 @@ test("resizeLimaVm stops, edits and starts the VM", async () => {
     ["limactl", "start", "--tty=false", LIMA_NAME],
   ]);
 });
+
+// A Lima home on a filesystem without copy_file_range(2) (a shared mount such
+// as virtiofs): limactl fails at "copy_file_range failed: invalid argument"
+// when it copies the downloaded image into the VM's directory — forge says so
+// before downloading anything.
+test("ensureLimaVm refuses a Lima home on a filesystem without copy_file_range", () => withTmpEnv(async () => {
+  const mounts = `overlay / overlay rw 0 0\nnone ${realAncestor(process.env.LIMA_HOME!)} virtiofs rw 0 0\n`;
+  const ctx = statefulCtx({ status: "Stopped", port: 61234 });
+  await assert.rejects(
+    ensureLimaVm(ctx, TEMPLATE, { sleep: noSleep, freePort: fixedPort(61234), procMounts: mounts }),
+    (e: Error) => e instanceof ForgeError && /copy_file_range/.test(e.message) && /virtiofs/.test(e.message) && /LIMA_HOME/.test(e.message),
+  );
+  assert.deepEqual(ctx.attachCalls, []);
+}));
+
+// Only the download cache on such a filesystem: forge points XDG_CACHE_HOME at
+// the VM's own filesystem for its limactl calls, so the cache-to-VM copy works.
+test("ensureLimaVm keeps the download cache next to the VM when the cache's filesystem is shared", () => withTmpEnv(async () => {
+  mkdirSync(process.env.XDG_CACHE_HOME!, { recursive: true });
+  const mounts = [
+    "overlay / overlay rw 0 0",
+    `none ${realAncestor(process.env.LIMA_HOME!)} ext4 rw 0 0`,
+    `none ${realAncestor(process.env.XDG_CACHE_HOME!)} virtiofs rw 0 0`,
+  ].join("\n") + "\n";
+  const ctx = statefulCtx({ status: "Stopped", port: 61234 });
+  await ensureLimaVm(ctx, TEMPLATE, { sleep: noSleep, freePort: fixedPort(61234), procMounts: mounts });
+  assert.ok(ctx.attachCalls.length > 0);
+  for (const a of ctx.attachCalls) assert.equal(a.opts?.env?.XDG_CACHE_HOME, join(process.env.LIMA_HOME!, ".cache"));
+  assert.ok(ctx.err_lines.some((l) => /virtiofs/.test(l) && /XDG_CACHE_HOME/.test(l)));
+}));
+
+// Both directories on a local filesystem: no XDG_CACHE_HOME override.
+test("ensureLimaVm passes no XDG_CACHE_HOME when both directories are local", () => withTmpEnv(async () => {
+  const mounts = `overlay / overlay rw 0 0\nnone ${realAncestor(process.env.LIMA_HOME!)} ext4 rw 0 0\n`;
+  const ctx = statefulCtx({ status: "Stopped", port: 61234 });
+  await ensureLimaVm(ctx, TEMPLATE, { sleep: noSleep, freePort: fixedPort(61234), procMounts: mounts });
+  assert.ok(ctx.attachCalls.length > 0);
+  assert.ok(ctx.attachCalls.every((a) => a.opts?.env === undefined));
+}));
+
+// A VM already running downloads nothing: its filesystem is not probed.
+test("ensureLimaVm does not probe the filesystem of a VM that is already running", () => withTmpEnv(async () => {
+  const mounts = `none ${realAncestor(process.env.LIMA_HOME!)} virtiofs rw 0 0\n`;
+  const ctx = fakeContext({ rules: [{ match: "limactl list --json", stdout: inst("Running", 60022) }] });
+  await ensureLimaVm(ctx, TEMPLATE, { sleep: noSleep, procMounts: mounts });
+  assert.deepEqual(ctx.attachCalls, []);
+}));
