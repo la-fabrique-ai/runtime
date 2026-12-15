@@ -130,6 +130,7 @@ link):
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge-host setup`, then what `forge team up` does (see [Updating](updating.md)) |
 | `forge hosts [--json]` | The forge hosts of this computer and their project, read on this machine without connecting (see [Reading from your machine](reading.md#forge-hosts---json)) |
+| `forge connection open\|close [--host <name>]` | The shared SSH connection to the host(s): open it once, without your agent, before anything else (the console's launcher does), or close it; `open` also brings the SSH alias up to date (`ForwardAgent no`) on a host installed by an earlier forge. Commands that reach a host open it first by themselves |
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
 | `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
@@ -268,7 +269,7 @@ A bracketed argument left out is asked for, as a numbered menu.
 ship, machines); `forge-host help`, on the host, the ones a human runs there.
 `forge help host` says where those are (`ssh <host> forge-host help`).
 `forge help internal` and `forge-host help internal` list the commands each
-program calls itself (on your machine `hc-via`, `call`, the screen's gestures;
+program calls itself (on your machine `hc-via`, `call`, `connection`, the screen's gestures;
 on the host `api serve`, `notify`, `upload-pack`, `hc-exec`, the `forge team`
 verbs your machine's commands read). A host command typed on your machine says
 where it runs and what does it for you from here.

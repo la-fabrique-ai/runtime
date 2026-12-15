@@ -102,9 +102,10 @@ need root on the host (the admin account's `sudo`).
   nothing else records the key. Then `forge install --host forge-acme`. For
   the local VM, `forge install` handles it when it recreates the VM.
 - **The host cannot clone** (`Permission denied (publickey)` or
-  `Error connecting to agent`): the agent is not forwarded. Check
-  `ForwardAgent yes` and `IdentityAgent` in your SSH config, and that you are
-  attached: with no client attached, the host has no agent.
+  `Error connecting to agent`): the agent is not forwarded. The alias says
+  `ForwardAgent no` on purpose; `forge team up` and `forge team sync` forward it
+  on a connection of their own. Check `IdentityAgent` in your SSH config, and that
+  your agent runs and holds the key.
 - **`forge team up` refuses your hc:** your `hc` is missing, older than
   forge's minimum, of a line after 0.x, or prints a version forge cannot
   read. Do what the message says (update herdr-core from https://herdr.dev,

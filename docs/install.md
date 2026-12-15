@@ -226,9 +226,14 @@ did not create, and says what to remove.
 With a touch-to-use hardware key, a first install asks for about a dozen
 touches: one per SSH connection. Once installed, one touch opens a connection
 that every later command reuses for 8 hours after its last use
-(`forge install --ssh-persist 2h` changes the duration). `forge team up` and
-`forge team sync`, which forward your agent, open their own connection: one
-touch each.
+(`forge install --ssh-persist 2h` changes the duration). forge opens that
+connection itself, once, before anything else reaches the host (two commands
+started together share it: the second waits for the first), and without your
+agent. `forge team up` and `forge team sync`, which forward your agent, open
+their own connection: one touch each. The console's launcher opens it before
+the app starts and closes it when no console of its installation runs any more.
+A host installed by an earlier forge gets the current alias at the next command
+that reaches it, or with `forge connection open`; no reinstall.
 
 #### What `forge install` changes on your machine
 
@@ -263,7 +268,7 @@ Host forge-local
   UserKnownHostsFile ~/.config/agent-forge/known_hosts
   IdentityFile ~/.config/agent-forge/hosts/forge-local/forge-key.pub
   IdentitiesOnly yes
-  ForwardAgent yes
+  ForwardAgent no
   ControlMaster auto
   ControlPath ~/.ssh/forge-cm/%C
   ControlPersist 8h
@@ -282,11 +287,11 @@ Host forge-local
   time `ControlPersist` says (`forge install --ssh-persist` sets it). While it
   lives, a program running under your account can open sessions on the host
   without a touch. Signatures with your forwarded agent still ask for one each.
-- `ForwardAgent yes`: the host clones and fetches your repositories with your
-  agent. Containers never get it. forge's own commands turn it off, except
-  `forge team up` and `forge team sync`, which keep out of the shared
-  connection: OpenSSH forwards the agent through it only if the command that
-  opened it did.
+- `ForwardAgent no`: the alias never hands your agent to the host, and the
+  shared connection is opened without it (OpenSSH gives a session through a
+  connection only the agent the connection was opened with: none). The commands
+  that need it, `forge team up` and `forge team sync`, ask for it themselves, on
+  a connection of their own. Containers never get it.
 
 The tools write their own files: Lima keeps the VM in `~/.lima/forge-local`
 (and its SSH key, which the inventory uses, in `~/.lima/_config`), and

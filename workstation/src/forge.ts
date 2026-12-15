@@ -25,6 +25,8 @@ import { cmdStart } from "./commands/machine/start.ts";
 import { cmdConnect } from "./commands/project/connect-studio.ts";
 import { cmdAdd } from "./commands/project/add.ts";
 import { cmdAgents } from "./commands/project/agents.ts";
+import { cmdConnection, openConnections } from "./commands/machine/connection.ts";
+import { loadHosts } from "./services/host/state.ts";
 import { cmdHosts } from "./commands/machine/hosts.ts";
 import { cmdTickets } from "./commands/ticket/list.ts";
 import { cmdTicket } from "./commands/ticket/show.ts";
@@ -68,10 +70,25 @@ type LaptopOptions = {
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
-function dispatch(
+// The commands that reach a forge host: the shared connection is opened first, once, without the
+// agent (services/host/connection.ts), so that what follows reuses it instead of each opening its own.
+const REACHES_HOST = ["start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "team", "pilot", "preview", "call"];
+
+// The host is the --host one or the only one installed; with several and no --host the command
+// asks which, and the connection then opens as its first ssh does. A failure here is the command's
+// own to report: it meets the same host.
+async function openFirst(ctx: Context, cmd: string | undefined, host: string | undefined): Promise<void> {
+  if (cmd === undefined || !REACHES_HOST.includes(cmd)) return;
+  const wanted = host ?? (loadHosts().length === 1 ? loadHosts()[0].name : undefined);
+  if (wanted === undefined) return;
+  try { await openConnections(ctx, wanted); } catch { /* the command reports it */ }
+}
+
+async function dispatch(
   ctx: Context, positionals: string[], force: boolean, laptop: LaptopOptions, relay: RelayArgs, notice: NoticeArgs,
 ): Promise<number> {
   const [cmd, a, b] = positionals;
+  await openFirst(ctx, cmd, laptop.host);
   switch (cmd) {
     case "team": return cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
     case "call":
@@ -125,6 +142,7 @@ function dispatch(
       return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
     }
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
+    case "connection": return cmdConnection(ctx, positionals.slice(1), { host: laptop.host });
     case "hosts": return cmdHosts(ctx, { json: relay.json });
     case "help": {
       // forge help [all|host|internal] : l'aide courte, toutes les commandes de la machine, ou une autre liste.
@@ -217,7 +235,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.model !== undefined || values.effort !== undefined) && cmd !== "agents") {
     throw new ForgeError("--model and --effort only go with agents set: forge agents set dev codex --model <name> --effort high");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call"].includes(cmd)) {
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call", "connection"].includes(cmd)) {
     throw new ForgeError("--host only goes with forge alone (the loop), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }

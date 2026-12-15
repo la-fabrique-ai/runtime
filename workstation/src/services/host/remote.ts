@@ -31,8 +31,8 @@ export function banHint(host: { name: string; exposure?: string }, stderr: strin
 // word is quoted so it arrives as one.
 export const remoteCommand = (argv: string[]): string => argv.map(shellQuote).join(" ");
 
-// The alias forwards the agent, for the agents' clones under herdr; none of
-// install's steps on the host needs it, so they turn it off.
+// The alias says ForwardAgent no (ssh-config.ts); the option stays explicit here, so a
+// `Host *` of the developer's that says yes never reaches a command that must not forward.
 const NO_AGENT = ["-o", "ForwardAgent=no"];
 
 // A host older than this checkout answers a `forge team` verb it does not know
@@ -83,7 +83,7 @@ export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty
 // never gets it: its VM holds no key of the developer's.
 // Outside the shared connection (ControlPath=none): OpenSSH forwards the agent
 // to a multiplexed session only if the master connection does, and the master
-// is often opened by a command without it (NO_AGENT). This costs one key touch
+// is opened by forge without it (services/host/connection.ts) and by the alias's ForwardAgent no. This costs one key touch
 // per command, which suits a deliberate gesture.
 export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<number> {
   if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
