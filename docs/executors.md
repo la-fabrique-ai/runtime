@@ -125,8 +125,12 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
 - **A change restarts it**: memory, CPU, disk, or the repositories (each is
   a share of the VM). `forge team up` restarts a free executor at once. One
   that holds a mission keeps it: `forge team status` shows
-  `waits for a restart (<what>)`, it gets no new mission, and the next
-  `forge team up` after its release restarts it.
+  `waits for a restart (<what>)`, and it gets no new mission until it is
+  restarted. The host restarts it itself once the mission is released, and at
+  the latest when a mission is assigned to it, the same way `forge team up`
+  does; no command is needed. If that restart fails, `forge team status`
+  says so, the host does not try again, and the executor gets no mission
+  until the cause is fixed and `forge team up` restarts it.
 
 ### The VM image
 

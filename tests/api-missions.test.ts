@@ -360,6 +360,19 @@ test("a failed restart keeps the mark, is refused with the executor named, and i
   assert.equal(keys(E1)[MISSION_KEY], undefined);
 });
 
+test("a restart that fails at the release keeps the mark, records the reason and is not tried at the next assign", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter("the VM did not come back");
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.match(keys(E1)[RESTART_FAILED_KEY], /did not come back/);
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /did not come back/);
+  assert.equal(seen.calls.length, 1);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+});
+
 test("two concurrent assigns to a marked VM start one restart", async () => {
   fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
   setup(absentBranch());
