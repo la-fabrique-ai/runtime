@@ -596,6 +596,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
             // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
             createdBy: t.createdBy,
+            // Les chemins des briefs dont il vient (`<jeu>/<fichier>`), comme `ticket` les rend, sans leurs empreintes.
+            briefs: d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, t.id).map((b) => b.path),
             // Son sprint et son rang dans le backlog, tels que son gestionnaire les dit (le pont du Studio) ; null sinon.
             sprint: t.sprint ?? null, rank: t.rank ?? null,
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.

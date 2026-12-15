@@ -21,7 +21,8 @@ export const statusResult = z.looseObject({
 });
 
 export const ticketsListResult = z.looseObject({
-  tickets: z.array(z.looseObject({ id: str, title: str, status: str })),
+  // `briefs` : les chemins `<dossier>/<fichier>` des briefs du ticket ; absent d'un hôte plus ancien.
+  tickets: z.array(z.looseObject({ id: str, title: str, status: str, briefs: z.array(str).optional() })),
   problems: z.array(str),
 });
 

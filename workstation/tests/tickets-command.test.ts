@@ -272,3 +272,17 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
   await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", }), /not a ticket/);
 });
 
+
+test("tickets.list briefs: paths pass, absent (an older host) passes and stays absent, a wrong form is refused", async () => {
+  const ok = { id: "T-2", title: "Asks", status: "dev", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts };
+  const list = (t: object) => fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [t], problems: [] }))] });
+  for (const good of [{ ...ok, briefs: ["shop/stories/1.2.md"] }, { ...ok, briefs: [] }, ok]) {
+    const ctx = list(good);
+    assert.equal(await cmdTickets(ctx, [], { host: "forge-local", json: true }), 0, JSON.stringify(good));
+    const t = JSON.parse(ctx.out_lines.at(-1)!).data.tickets[0];
+    assert.equal(Object.hasOwn(t, "briefs"), Object.hasOwn(good, "briefs"));
+  }
+  for (const bad of [{ briefs: "shop/a.md" }, { briefs: [{ path: "shop/a.md" }] }, { briefs: null }]) {
+    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local" }), /another shape|not a list of tickets/, JSON.stringify(bad));
+  }
+});

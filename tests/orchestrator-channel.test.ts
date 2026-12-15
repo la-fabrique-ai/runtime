@@ -528,6 +528,20 @@ test("link-briefs replaces a ticket's links; ticket returns them", async () => {
   assert.equal((await ask(d, { op: "link-briefs", id, briefs: ["shop/none.md"] })).ok, false);
 });
 
+test("tickets lists each ticket's brief paths, as ticket returns them; none without links or without a store", async () => {
+  const { d } = await setup();
+  useStore(d, briefStore());
+  const { tickets: [id] } = await ask(d, { op: "create-tickets", tickets: [TWO[0]] }) as unknown as { tickets: string[] };
+  await ask(d, { op: "link-briefs", id, briefs: ["shop/stories/s2.md"] });
+  const lines = async () => Object.fromEntries(((await ask(d, { op: "tickets" })) as unknown as { tickets: { id: string; briefs: string[] }[] })
+    .tickets.map((t) => [t.id, t.briefs]));
+  const linked = await lines();
+  assert.deepEqual(linked[id!], ["shop/stories/s2.md"]);
+  assert.deepEqual(linked["T-1"], []);
+  d.briefs = null;
+  assert.deepEqual((await lines())[id!], []);
+});
+
 // Plan b des briefs, tâche 3 : le Pilote écrit un brief.
 test("write-brief: a new brief lands in the store, marked as the Pilot's; on a file two tickets point to, their links follow", async () => {
   const { d, logs } = await setup();

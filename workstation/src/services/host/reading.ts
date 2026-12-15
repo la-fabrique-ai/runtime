@@ -31,6 +31,8 @@ export type TicketLine = {
   createdBy?: string | null;
   // Its sprint and its rank in the backlog, as its ticket manager says them (the Studio bridge); absent from an older host.
   sprint?: { name: string; state: string } | null; rank?: string | null;
+  // The brief files it comes from, `<folder>/<file>`; absent from an older host (not the same as no brief).
+  briefs?: string[];
   // A ticket prepared on a screen (lot 4): its phase until its launch, and who owes the next step; absent from an older host.
   preparing?: string | null; pilot?: PilotLine | null;
   // The tickets it waits for, each with its status and whether it is satisfied (done); `retained`: ready but held back by them,
@@ -194,7 +196,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
   awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) && (t.createdBy === undefined || strOrNull(t.createdBy)) &&
   (t.sprint === undefined || t.sprint === null || (isObj(t.sprint) && str(t.sprint.name) && str(t.sprint.state))) &&
-  (t.rank === undefined || strOrNull(t.rank)) &&
+  (t.rank === undefined || strOrNull(t.rank)) && (t.briefs === undefined || list(t.briefs, str)) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
