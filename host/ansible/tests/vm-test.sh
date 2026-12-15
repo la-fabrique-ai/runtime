@@ -27,7 +27,7 @@ set -o pipefail
 
 # The script asks nobody anything and reads nothing from its input, so it
 # closes the one it inherited. An agent's command tool hands down an input that
-# never closes, and `incus launch` (like `incus exec`, ssh, limactl) reads a
+# never closes, and `incus launch` (like `incus exec` and ssh) reads a
 # non-terminal input: it waited on it for 14 hours. Every command below
 # inherits this closed input.
 exec </dev/null
