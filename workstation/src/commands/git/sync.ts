@@ -13,6 +13,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { VersionMismatch } from "../../ui/diagnostic.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
+import { retryDelayMs } from "../../services/host/backoff.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
@@ -58,6 +59,7 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   // Between two refreshes, a line is written only when it changed: the log
   // keeps about one line a minute, not one per pass.
   let refreshedAt = -Infinity;
+  let failures = 0;
   const last = new Map<string, string>();
   for (;;) {
     const refresh = Date.now() - refreshedAt >= 60_000;
@@ -67,8 +69,11 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
       if (refresh || last.get(key) !== l) stamped(l);
       last.set(key, l);
     };
-    await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
-    await new Promise((r) => setTimeout(r, seconds * 1000));
+    const code = await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
+    // A failed pass is retried later and later (2 s, 5 s, 15 s, 60 s, then 60 s), never sooner than the interval:
+    // a host that does not answer, or refuses a banned address, is not asked every few seconds.
+    failures = code === 0 ? 0 : failures + 1;
+    await new Promise((r) => setTimeout(r, Math.max(seconds * 1000, retryDelayMs(failures))));
   }
 }
 

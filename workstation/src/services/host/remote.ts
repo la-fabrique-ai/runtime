@@ -12,9 +12,19 @@ export class HostUnreachable extends ForgeError {}
 
 // ssh's own failure (255, the host never answered) as HostUnreachable; any
 // other result as it is.
-export function answered<T extends { code: number }>(host: { name: string }, r: T): T {
-  if (r.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+export function answered<T extends { code: number; stderr?: string }>(host: { name: string; exposure?: string }, r: T): T {
+  if (r.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)${banHint(host, r.stderr ?? "")}`);
   return r;
+}
+
+// A public host that refuses the connection on the SSH port may have banned this machine's address
+// (fail2ban, docs/troubleshooting.md): the sentence says how to check and lift it, instead of
+// letting a healthy host pass for down. Empty for any other host or failure.
+export function banHint(host: { name: string; exposure?: string }, stderr: string): string {
+  if (host.exposure !== "public" || !/connection refused/i.test(stderr)) return "";
+  return `\n${host.name} is public and refused the connection: this machine's address may be banned by fail2ban. `
+    + "From another address, as the admin account, run `fail2ban-client status sshd` as root to see the banned addresses, "
+    + "then `fail2ban-client unban <address>` (see docs/troubleshooting.md, \"The host refuses the connection\").";
 }
 
 // ssh joins its arguments with spaces and hands them to the remote shell: each

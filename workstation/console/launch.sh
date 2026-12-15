@@ -26,11 +26,15 @@ start_watch() {
   if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then return 0; fi
   (
     pids=""
+    n_host=0
     for host in $("$forge" hosts --json 2>/dev/null | node -e '
       let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
         try { for (const h of JSON.parse(s).hosts) if (/^[A-Za-z0-9._-]+$/.test(h.host)) console.log(h.host); } catch {}
       });' || true); do
-      "$forge" sync --watch 10s --host "$host" >>"$install/sync-$host.log" 2>&1 &
+      # Not all in the same second: each host's watch starts two seconds after the previous one.
+      ( [ "$n_host" -eq 0 ] || sleep $((n_host * 2))
+        exec "$forge" sync --watch 10s --host "$host" >>"$install/sync-$host.log" 2>&1 ) &
+      n_host=$((n_host + 1))
       pids="$pids $!"
     done
     trap '[ -z "$pids" ] || kill $pids 2>/dev/null || true' EXIT
