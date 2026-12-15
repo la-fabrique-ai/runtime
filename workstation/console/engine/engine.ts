@@ -242,6 +242,12 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const { warnings } = await gesture(forge, "ticket.depends-remove", { id: id(issueKey), on: id(on) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      // Le geste de l'humain : la priorité compte à la prochaine distribution ; un adaptateur qui ne la change pas la refuse, avec où la changer.
+      "tickets.priority": async ({ issueKey, priority }) => {
+        if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new CommandError("La priorité va de 0 (aucune) à 4.");
+        const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
       "missions.list": async () => {
         const list = await tickets(forge);
         const data = list.tickets.flatMap((line) => {
