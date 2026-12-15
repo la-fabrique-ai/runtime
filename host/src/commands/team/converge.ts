@@ -64,9 +64,10 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   let control: { changed: boolean } | null = null;
   for (const m of plan.order.map((n) => byName.get(n)!)) {
     const decision = plan.decisions.get(m.name)!;
-    const held = decision.wait && decision.what === "grow";
+    // Un instance qui tourne et dont l'agrandissement attend : le reste converge, pas sa limite.
+    const growWaits = decision.wait && decision.what === "grow";
     // Une instance à créer ou à démarrer qui ne tient pas : on n'y touche pas.
-    if (decision.wait && !held) continue;
+    if (decision.wait && !growWaits) continue;
     if (!existing.has(m.name)) {
       if (m.kind === "control") await provisionControl(ctx, cfg, m);
       else await provisionExecutor(ctx, cfg, m, { kvm: opts.kvm });
@@ -89,7 +90,7 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
     const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
     // Une mission illisible n'est pas libre : une VM qui la porte ne redémarre pas.
     const r = m.kind === "control" ? await convergeControl(ctx, cfg, m)
-      : await convergeExecutor(ctx, cfg, m, { busy: holding !== null, holdMemory: held });
+      : await convergeExecutor(ctx, cfg, m, { busy: holding !== null, holdMemory: growWaits });
     if (m.kind === "control") control = { changed: r.instructionsChanged };
     // Une session lancée ne relit pas ses instructions (#190, point 9).
     if (r.instructionsChanged && holding !== null && holding !== "unreadable") {

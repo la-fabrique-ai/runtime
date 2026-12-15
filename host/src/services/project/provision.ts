@@ -572,7 +572,13 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
 // `forge team converge` (réglages, partages, jeton, réglages de l'agent). Le
 // service tourne sous le même utilisateur et lit les mêmes fichiers de l'hôte.
 export async function restartFreeVm(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
-  await convergeExecutor(ctx, cfg, m, { busy: false });
+  // Une VM marquée pour autre chose ne s'agrandit pas si la place manque (T-18).
+  const p = requireProject(cfg);
+  const members = projectMembers(p);
+  const ram = totalmem();
+  const { entries, outsideBytes } = memoryInputs(cfg, members, await listInstancesOrFail(ctx), ram, (i) => (i.config["user.forge.mission"] ?? "").trim() !== "");
+  const d = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx)).decisions.get(m.name);
+  await convergeExecutor(ctx, cfg, m, { busy: false, holdMemory: d !== undefined && d.wait });
   // La VM a rétréci : ce qui attendait de la place (T-18) est créé, sans geste de l'humain.
   await createWaitingExecutors(ctx, cfg).catch((e) => ctx.err(`WARNING: creating the executors that waited for memory failed (${printableText(e instanceof Error ? e.message : "internal error").slice(0, 300)}): run forge team converge`));
 }
