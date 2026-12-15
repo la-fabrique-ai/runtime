@@ -75,6 +75,10 @@
       register: verify_f2b_ignorecache
       changed_when: false
 
+    - name: Show the jail's ignorecache
+      ansible.builtin.debug:
+        var: verify_f2b_ignorecache.stdout
+
     - name: Check the jail spares only authenticated addresses
       ansible.builtin.assert:
         that:
@@ -82,7 +86,9 @@
           - verify_f2b_program.stat.pw_name == 'root'
           - verify_f2b_program.stat.mode == '0755'
           - verify_f2b_never.rc == 1
-          - "'max-time' in verify_f2b_ignorecache.stdout"
+          # fail2ban prints the key and the delay in its own form: look for both.
+          - "'<ip>' in verify_f2b_ignorecache.stdout"
+          - "'60' in verify_f2b_ignorecache.stdout"
 
     - name: Ban a test address
       ansible.builtin.command:
