@@ -3161,7 +3161,12 @@ export default class Console extends View {
     if (!host) return;
     cx.spawn(async (cx) => {
       const reply = await call("sync.mirrors", { host });
-      if ("data" in reply && Array.isArray(reply.data.manual)) { this.mirrorsState(host).manual = reply.data.manual.filter((n) => typeof n === "string"); cx.notify(); }
+      if ("data" in reply && Array.isArray(reply.data.manual)) {
+        const state = this.mirrorsState(host);
+        state.manual = reply.data.manual.filter((n) => typeof n === "string");
+        if (state.manual.length === 0 && !state.busy) state.note = ""; // nothing left to refresh by hand: the last sync's note goes
+        cx.notify();
+      }
     });
   }
 
