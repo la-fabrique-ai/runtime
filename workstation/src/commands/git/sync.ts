@@ -159,7 +159,7 @@ async function run(
       continue;
     }
     // Level 3. A note that this machine pushes it no longer holds: the host reads it again by itself.
-    if (r.pushed === true && !watch) {
+    if (r.pushed === true) {
       const ended = await endPushed(ctx, host, r.name);
       if (ended !== null) say(`${r.name}: ${ended}`);
     }
