@@ -1,7 +1,7 @@
 // Les verbes du Pilote (le protocole d'un écran, §4), déplacés de `forge pilot` :
 // chacun rend ses données ou lève une RpcError. `expiresAt` est sur l'horloge de
 // l'hôte (son uptime), comme ensurePilot et tellPilot la prennent.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
 import { SessionStartUnconfirmed, sessionInfo } from "../services/sessions/hc-session.ts";
 import { execAsAgentArgv, instanceStatus } from "../services/incus/incus.ts";
@@ -15,7 +15,9 @@ import { pilotConversation } from "../../../shared/src/workstation-api/pilot-rea
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
-import { CONTROL, refreshOriginMirror } from "../services/project/project.ts";
+import { CONTROL, refreshOriginMirror, repoOriginMirror } from "../services/project/project.ts";
+import { mirrorRefreshedAt } from "../services/git/mirror-age.ts";
+import { pushedNote } from "../services/project/pushed.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { RpcError, type ErrorCode, type Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
@@ -46,7 +48,9 @@ export async function refreshPilotClones(
   }
 }
 
-// Seule l'ouverture d'un ticket rafraîchit les miroirs, avec l'agent SSH de l'humain.
+// Seule l'ouverture d'un ticket rafraîchit les miroirs : l'hôte lit ceux qui ont une clé de déploiement (ou,
+// transmis, l'agent SSH de l'humain pour les autres) ; un dépôt qu'il ne peut pas rafraîchir est un
+// avertissement `pilot-mirror-stale` avec la date de son dernier rafraîchissement, un refus seulement sans aucun miroir.
 const TICKET_MS = 15_000;
 async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig, warn: (w: Warning) => void): Promise<void> {
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id, "--json"], { timeoutMs: TICKET_MS });
@@ -77,11 +81,24 @@ async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig
       "the Pilot's terminal stays open in Herdr App to talk it over");
   }
   for (const repo of Object.keys(project.repositories)) {
+    const mirror = repoOriginMirror(repo);
+    // Niveau 2 : la machine de l'humain pousse ce miroir avant l'ouverture ; l'hôte n'en lit rien. Aucune
+    // poussée reçue, c'est aucun miroir de ce dépôt.
+    const pushed = pushedNote(project, repo);
+    if (pushed !== null) {
+      if (!existsSync(mirror) || pushed.pushedAt === null) {
+        throw new RpcError("refused", `${repo} has no mirror yet: nothing of it was pushed by your machine. Run forge sync from your machine.`);
+      }
+      continue;
+    }
     try {
       await refreshOriginMirror(ctx, project, repo, warn);
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
-      throw new RpcError("refused", e.message);
+      // Aucun miroir : rien à lire, le Pilote ne s'ouvre pas. Un miroir en retard : il s'ouvre, et le dit.
+      if (!existsSync(mirror)) throw new RpcError("refused", e.message);
+      const why = printableText(e.message.split("\n")[0] ?? "");
+      warn({ code: "pilot-mirror-stale", message: `${repo} is not up to date: ${why}; last refreshed ${mirrorRefreshedAt(mirror) ?? "never"}` });
     }
   }
 }

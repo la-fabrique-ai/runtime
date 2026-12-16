@@ -12,6 +12,8 @@ import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
+import { repoOriginMirror } from "../src/services/project/project.ts";
+import { markPushed, markPushReceived } from "../src/services/project/pushed.ts";
 
 // Le protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md).
 
@@ -273,6 +275,54 @@ test("pilot.open: one warning code per case, an empty mirror, a LFS fetch left s
   ], true), ["pilot-mirror-lfs"]);
   // Sans base de repli, learnBase rend null, que refreshOriginMirror dit vide (comme avant).
   assert.equal((await code([{ match: "ls-remote --symref", code: 2, stderr: "no route\n" }]))[0], "pilot-mirror-base");
+});
+// Règle 3 : un dépôt en retard n'empêche plus d'ouvrir le Pilote (un avertissement, avec la date de son dernier
+// rafraîchissement) ; un dépôt sans aucun miroir reste un refus.
+const FETCH_FAILS: ExecRule = { match: "fetch --prune", code: 128, stderr: "fatal: could not read from remote\n" };
+test("pilot.open: a repository the host cannot refresh is a warning with its last refresh, and the Pilot opens", async () => {
+  process.env.FORGE_MIRRORS = join(home, "mirrors");
+  try {
+    for (const name of ["web", "api"]) {
+      mkdirSync(repoOriginMirror(name), { recursive: true });
+      writeFileSync(join(repoOriginMirror(name), "HEAD"), "ref: refs/heads/main\n");
+    }
+    const f = pilotUp(undefined, [FETCH_FAILS]);
+    const a = await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    const w = a.data.warnings.find((x: { code: string }) => x.code === "pilot-mirror-stale");
+    assert.match(w.message, /^(web|api) is not up to date.*last refreshed \d{4}-\d\d-\d\dT/, JSON.stringify(a));
+    assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+  } finally {
+    delete process.env.FORGE_MIRRORS;
+  }
+});
+test("pilot.open: a repository with no mirror at all is refused, and the Pilot is not told", async () => {
+  process.env.FORGE_MIRRORS = join(home, "mirrors-none");
+  try {
+    const f = pilotUp(undefined, [FETCH_FAILS]);
+    const a = await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(a.ok, false);
+    assert.equal(a.error.code, "refused");
+    assert.deepEqual(typed(f), []);
+  } finally {
+    delete process.env.FORGE_MIRRORS;
+  }
+});
+test("pilot.open: a repository pushed by the human's machine is never read by the host, and refused until something was pushed", async () => {
+  process.env.FORGE_MIRRORS = join(home, "mirrors-pushed");
+  try {
+    for (const name of ["web", "api"]) mkdirSync(repoOriginMirror(name), { recursive: true });
+    markPushed("web", new Date("2026-12-01T10:00:00.000Z"));
+    const before = pilotUp();
+    assert.equal((await rpc(before, { v: 1, verb: "pilot.open", params: { id: "T-1" } })).error.code, "refused");
+    markPushReceived("web", new Date("2026-12-01T11:00:00.000Z"));
+    const after = pilotUp(undefined, [FETCH_FAILS]);
+    const a = await rpc(after, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.ok(!after.ctx.calls.some((c) => c.join(" ").includes("fetch --prune") && c.join(" ").includes("repo-web")), "the host reads nothing of it");
+  } finally {
+    delete process.env.FORGE_MIRRORS;
+  }
 });
 test("pilot.start: the Pilot's tool without its login, or unreadable agent settings, each its code", async () => {
   const settings = join(home, "agent-forge", "agents.json");
