@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach } from "node:test";
+import { requests, rpcAnswers } from "../../tests/lib/fake-rpc.ts";
 
 let tmp: string;
 beforeEach(() => {
@@ -195,4 +196,33 @@ test("remove asks first: a no sends nothing, a yes sends the host's remove with 
   const ctx = fakeContext({ answers: [true], rules: [{ match: "'forge-host' 'team' 'remove'", stdout: "Removed agent-executor-2.\n" }] });
   assert.equal(await cmdTeamLaptop(ctx, ["remove", "agent-executor-2"]), 0);
   assert.equal(ctx.calls[0].at(-1), "'forge-host' 'team' 'remove' 'agent-executor-2' '--force'");
+});
+
+// forge team abandon (T-19.2): irreversible, so it reads what the clone carries, asks, and only a yes sends
+// executor.abandon, with the tip it showed.
+const SEEN = { executor: "agent-executor-1", repository: "web", branch: "agent/T-1.1", tip: "a".repeat(40), commits: 3, behind: 1, onBranch: true, dirty: 0, marked: false, held: null };
+const abandonCtx = (answers: (boolean | null)[], seen: object = SEEN) => fakeContext({
+  answers, rules: [rpcAnswers("executor.branch", seen), rpcAnswers("executor.abandon", { ...SEEN, abandoned: 3 })],
+});
+const abandonVerbs = (ctx: ReturnType<typeof fakeContext>) => requests(ctx).map((r) => r.verb);
+
+test("abandon asks before it acts: a no, or no terminal, sends nothing but the read; a yes sends the tip it showed", async () => {
+  const no = abandonCtx([false]);
+  assert.equal(await cmdTeamLaptop(no, ["abandon", "agent-executor-1", "agent/T-1.1"], { repository: "web" }), 1);
+  assert.deepEqual(abandonVerbs(no), ["executor.branch"]);
+  const none = abandonCtx([null]);
+  assert.equal(await cmdTeamLaptop(none, ["abandon", "agent-executor-1", "agent/T-1.1"], { repository: "web" }), 1);
+  assert.deepEqual(abandonVerbs(none), ["executor.branch"]);
+  const yes = abandonCtx([true]);
+  assert.equal(await cmdTeamLaptop(yes, ["abandon", "agent-executor-1", "agent/T-1.1"], { repository: "web" }), 0);
+  assert.deepEqual(requests(yes)[1], { v: 1, verb: "executor.abandon", params: { executor: "agent-executor-1", repository: "web", branch: "agent/T-1.1", tip: SEEN.tip } });
+});
+
+test("abandon never asks about an executor that holds a mission, or a branch with nothing to drop", async () => {
+  const held = abandonCtx([true], { ...SEEN, held: "T-1.1" });
+  await assert.rejects(() => cmdTeamLaptop(held, ["abandon", "agent-executor-1", "agent/T-1.1"], { repository: "web" }), /holds T-1.1/);
+  assert.deepEqual(abandonVerbs(held), ["executor.branch"]);
+  const nothing = abandonCtx([true], { ...SEEN, commits: 0 });
+  assert.equal(await cmdTeamLaptop(nothing, ["abandon", "agent-executor-1", "agent/T-1.1"], { repository: "web" }), 1);
+  assert.deepEqual(abandonVerbs(nothing), ["executor.branch"]);
 });

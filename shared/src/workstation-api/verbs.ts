@@ -11,6 +11,10 @@ import { launchSchema } from "./launch.ts";
 // dossier n'importe que node:* et zod.
 const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
 const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
+// Un exécuteur, une branche de sous-tâche et une pointe (le sha d'un objet git) : executor.branch et executor.abandon.
+const executor = z.string().regex(/^agent-executor-[1-9][0-9]*$/, "an executor such as agent-executor-1");
+const subtaskBranch = z.string().regex(/^agent\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "a branch such as agent/T-1.1").refine((b) => !b.includes("..") && !b.endsWith(".lock") && !b.endsWith("."), "a branch name git accepts");
+const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, "a commit id");
 const seq = z.number().int().min(1).max(999_999_999);
 // CHANNEL_TEXT_MAX (containers/control/src/orchestrator/channel.ts) ; le canal compte en octets et refuse au-delà.
 const text = z.string().min(1).max(65_536);
@@ -67,6 +71,13 @@ export const VERBS = {
   // sans l'agent SSH, sans rien écrire. `project.read` répond aussi sans projet (`project: null`).
   "briefs.list": read(30_000, z.strictObject({}), r.briefsListResult, BASE),
   "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
+  // La branche du clone d'un exécuteur (ce qu'un refus d'attribution « has commits that … and the reverse » nomme), et
+  // le geste qui l'abandonne : executor.abandon ne fait que ce que `tip` (lu par executor.branch) dit, jamais sur une
+  // branche qui a bougé (`stale`). Irréversible : l'écran demande d'abord.
+  "executor.branch": read(60_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch }),
+    r.executorBranchResult, [...BASE, "not-found", "refused"]),
+  "executor.abandon": write(90_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch, tip: sha }),
+    r.executorAbandonResult, [...BASE, "not-found", "stale", "refused"]),
   "ticket.new": write(30_000, z.strictObject({
     title: z.string().min(1).max(200), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
   }), r.gestureResult, GESTURE),

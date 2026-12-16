@@ -27,6 +27,7 @@ sends any of them by hand.
 | `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting | none |
 | `forge fetch <ticket> [--json] [--host <name>]` | fetches a ticket's stack into its working clone, then says which commits it reviewed | none |
+| `forge team abandon <executor> <branch> [--repository <name>] [--host <name>]` | what an executor's clone carries on a branch, then, after a yes, drops it ([below](#forge-team-abandon-executorbranch-executorabandon)) | `executor.branch`, `executor.abandon` |
 | `forge ticket <id> prs [--json] [--host <name>]` | the state of each pull request of a ticket, read with `gh` on this machine ([below](#forge-ticket-id-prs---json)) | `ticket.read` |
 
 `<status>` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
@@ -572,6 +573,44 @@ preparation or `forge pilot`):
 and not kept), and never wake the Pilot: `already` is `true` for a ticket
 already cancelled, or when nothing was waiting; `ticket.retry` adds
 `cleared`, the number of waits forgotten.
+
+### `forge team abandon` (`executor.branch`, `executor.abandon`)
+
+The way out of an assignment the host refuses with « has commits that
+`team/<branch>` does not have, and the reverse »: the branch of the clone holds
+work the team mirror never received, and the host will not overwrite it by
+itself. (An interrupted *replacement* — a rebase mission stopped, or finished
+and not handed back — resumes alone and never reaches this refusal; it is
+about new work of a development or fix mission.) The refusal names the
+command. Two verbs, so that a screen shows what goes before it acts:
+
+`executor.branch` `{executor, repository, branch}` reads, and changes nothing
+(the host only fetches the team mirror). `data`: `tip` (the branch's tip in the
+clone), `commits` (its commits the team mirror does not have: what the gesture
+abandons), `behind` (the mirror's it does not have), `onBranch`, `dirty`
+(tracked changes in the clone), `marked` (the branch is the interrupted
+replacement of a rebase mission) and `held` (the sub-task the executor holds,
+or `null`).
+
+`executor.abandon` `{executor, repository, branch, tip}` writes, and is
+**irreversible**: the commits are no longer on any branch of the clone (its
+reflog keeps them for a while, nothing more). It moves the branch onto the
+team mirror's tip and clears the host's marks on it; the next assign of the
+sub-task starts from the mirror. `tip` is the one `executor.branch` gave: a
+branch that moved since is refused `stale`, and the screen reads again. A
+screen shows `commits` and the branch, asks, and sends this verb only after a
+yes; a no sends nothing. `data`: `abandoned` (the commits dropped) and `tip`
+(the one the branch had). Refused (`refused`) when the executor holds a
+mission (release it first: `release` alone never abandons a branch), when the
+clone has tracked changes, when the branch has no commit beyond the mirror, or
+when the mirror never had the branch (an assign resumes it as it is);
+`not-found` for an executor or repository the project does not have, or a
+branch the clone lacks. A rebase stopped in the clone is aborted first. Each
+call is journaled under the caller `human`, refusals included.
+
+`forge team abandon` runs both: it reads, says the branch, the executor and the
+number of commits, asks, then sends the tip it showed (`--repository` may be
+left out when the project has one).
 
 ### `forge briefs show <set> --json` and `<set>/<path> --json` (`brief.read`)
 

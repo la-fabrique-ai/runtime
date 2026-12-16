@@ -516,7 +516,8 @@ test("on the branch, dirty, team/<branch> ahead: refused, nothing changed", asyn
   assert.deepEqual(readBranchRecords(), []);
 });
 
-const DIVERGED = `agent/T-1.1 in ${E1} has commits that ${TEAM} does not have, and the reverse: resolve by hand (release, inspect the clone)`;
+const DIVERGED = `agent/T-1.1 in ${E1} has commits that ${TEAM} does not have, and the reverse: ` +
+  `forge team abandon ${E1} agent/T-1.1 --repository web drops the clone's branch (it says what, and asks first), then assign again`;
 
 test("on the branch, diverged from team/<branch>: refused", async () => {
   setup([onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM)]);
