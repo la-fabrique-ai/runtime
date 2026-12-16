@@ -6,7 +6,8 @@
 import { basename, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { agentRef, githubRef, realStartsFrom, refExists } from "../../services/git/ship-plan.ts";
+import { checkedStartsFrom } from "../../services/git/starts-from.ts";
+import { agentRef, githubRef, refExists } from "../../services/git/ship-plan.ts";
 import { readTicket } from "../../services/host/stack.ts";
 import { laptopDataDir } from "../../services/install/paths.ts";
 import { loadReviewCommand, reviewArgv, reviewSettingsPath, wantsTree } from "../../services/review/command.ts";
@@ -34,7 +35,7 @@ export async function cmdReview(ctx: Context, id: string | undefined, opts: { ho
   // T-23: a ticket that starts from another ticket's branch is reviewed from that branch's top (the team mirror,
   // fetched above), so the awaited ticket is not read twice.
   const branch = t.base.slice("origin/".length);
-  const from = await realStartsFrom(ctx, root, remote, t.startsFrom, t.subtasks[0]);
+  const from = await checkedStartsFrom(ctx, root, remote, host, team, t, "base");
   if (from === null) {
     await mustSucceed(`git fetch origin ${printable(branch)}`,
       ctx.exec(["git", "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));

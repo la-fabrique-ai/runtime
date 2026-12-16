@@ -710,3 +710,24 @@ test("a ticket that starts from another says what to do when that ticket's branc
   await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
   assert.equal(pushes(ctx).length, 0);
 });
+
+// T-23.11, raison 1: the control announces the branch a ticket starts from; the clone checks it against the
+// awaited ticket's stack as it reads it, one case per way in. Nothing is signed or pushed.
+test("a ticket whose announced branch is not the top of the awaited ticket's stack is refused", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  // The control announces agent/T-1.1, the middle of T-1's stack (T-1.2 is the top).
+  const rules = stacked("pr-review").map((r) => r.match.includes("'T-2'")
+    ? { ...r, stdout: r.stdout!.replace('"branch":"agent/T-1.2"', '"branch":"agent/T-1.1"') } : r);
+  const ctx = teamContext({ rules, answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /not the top of T-1's stack/.test(e.message));
+  assert.ok(!ran(ctx, "cherry-pick") && pushes(ctx).length === 0);
+});
+
+test("a ticket whose announced branch is absent from the clone is refused", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  await fetched();
+  git(layout.clone, "update-ref", "-d", `refs/remotes/${C}/agent/T-1.2`);
+  const ctx = teamContext({ rules: stacked("pr-review"), answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});

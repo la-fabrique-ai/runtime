@@ -8,13 +8,14 @@ import { selectHost } from "../../services/host/state.ts";
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
+import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
 import { cleanPrText, isBlockName } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
-import { agentRef, githubRef, notShipped, planTask, prBaseFor, realStartsFrom, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
@@ -230,10 +231,9 @@ async function startingPoint(
   ctx: Context, root: string, remote: string, ownerRepo: string, host: Parameters<typeof readTicket>[1], team: string, t: TicketStack,
 ): Promise<{ base: Base; below?: { prBase: string; merged: boolean } } | null> {
   // Only when the ticket stands on that branch, as this clone sees it (the host's reading says "merged" too).
-  const from = await realStartsFrom(ctx, root, remote, t.startsFrom, t.subtasks[0]);
+  const from = await checkedStartsFrom(ctx, root, remote, host, team, t, "refuse");
   if (from === null) return null;
-  const { ticket, branch } = from;
-  const waited = await readTicket(ctx, host, ticket, team);
+  const { ticket, branch, stack: waited } = from;
   if (waited.status !== "pr-review" && waited.status !== "done") {
     throw new ForgeError(`${t.id} starts from ${ticket}'s branch (${branch}), and ${ticket} is ${printable(waited.status)}, not shipped: ` +
       `ship ${ticket} first, nothing shipped`);

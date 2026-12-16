@@ -247,6 +247,12 @@ test("a single-agent remote from before teams stays in the clone", async () => {
 
 // ------------------------------------------------- forge fetch <ticket> (plan 3d, tâche 3)
 
+// T-23.11: the awaited ticket T-2, whose stack the clone reads to check the branch announced for T-3.
+const awaitedReply = { match: "'forge-host' 'team' 'ticket' 'T-2'", stdout: JSON.stringify({
+  id: "T-2", title: "Sort", status: "pr-review", stacks: [{ repository: T, base: "origin/main", specDir: null,
+    subtasks: [{ id: "T-2.1", branch: "agent/T-2.1", text: "The sort", pr: null }] }],
+  fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null }) };
+
 const ticketReply = (over: Record<string, unknown> = {}) => ({
   match: "'forge-host' 'team' 'ticket' 'T-3'",
   stdout: JSON.stringify({
@@ -390,7 +396,7 @@ test("forge fetch T-3 --json: a ticket that starts from another ticket's branch 
   git(layout.container, "add", "c.txt");
   git(layout.container, "commit", "-q", "-m", "c");
   git(layout.container, "checkout", "-q", "main");
-  const ctx = teamContext({ rules: [taskBase(""), ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
+  const ctx = teamContext({ rules: [taskBase(""), awaitedReply, ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
     startsFrom: { ticket: "T-2", branch: "agent/T-2.1" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
   assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
   const sha = (ref: string) => git(layout.clone, "rev-parse", ref).trim();
@@ -413,9 +419,24 @@ test("forge review of a ticket that starts from another's branch reviews from th
   writeFileSync(join(tmp, ".config", "agent-forge", "review.json"), JSON.stringify({
     command: ["sh", "-c", 'printf "%s\\n" "$@" > "$0"', seen, "--range={base}...{head}"],
   }));
-  const ctx = teamContext({ rules: [taskBase(""), ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
+  const ctx = teamContext({ rules: [taskBase(""), awaitedReply, ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
     startsFrom: { ticket: "T-2", branch: "agent/T-2.1" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
   assert.equal(await cmdReview(ctx, "T-3", { cwd: layout.clone }), 0);
   assert.equal(readFileSync(seen, "utf8").trim(), `--range=refs/remotes/${C}/agent/T-2.1...refs/remotes/${C}/agent/T-3.1`);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes("refs/remotes/origin/main")), "the base branch of the repository is not fetched");
+});
+
+// T-23.11, raison 1: a read does not take the announced branch on trust; it falls back to the base and says so.
+test("forge fetch T-3: an announced branch that is not the top of the awaited ticket's stack reads from the base", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-2.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.1", "agent/T-2.1");
+  layout.commit(layout.container, "agent/T-3.1", "c.txt");
+  git(layout.container, "checkout", "-q", "main");
+  const moved = { ...awaitedReply, stdout: awaitedReply.stdout.replace('"branch":"agent/T-2.1"', '"branch":"agent/T-2.2"') };
+  const ctx = teamContext({ rules: [taskBase(""), moved, ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
+    startsFrom: { ticket: "T-2", branch: "agent/T-2.1" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
+  assert.equal(JSON.parse(ctx.out_lines[0]!).baseSha, git(layout.clone, "rev-parse", "refs/remotes/origin/main").trim());
+  assert.ok(ctx.err_lines.some((l) => /not the top of T-2's stack/.test(l)), ctx.err_lines.join("\n"));
 });
