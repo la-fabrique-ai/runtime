@@ -22,6 +22,7 @@ Your clone is on the top of the ticket's stack, on a detached commit: it holds e
 6. Write each defect so that it stands alone: what is wrong, how to see it (the command, the page, the input), and what the spec says instead (quote it). The developer of the fix gets only that text and the mission files.
 7. Write two files in a fresh folder of this mission, outside the clone: `dir=$(mktemp -d)`, never a fixed path of `/tmp` (a file a previous mission left there is not yours; `forge-team done` refuses a file older than the mission):
    - the free report, in Markdown: what you ran and what you saw, check by check; what stays open;
+   - in it, the sections the review report is assembled from, with these exact `##` headings: `## Needs your attention` (what you could not run and why, what only the human can prove), `## What was verified` (each thing you ran, with its result). When the pull request text a developer proposed in their report is wrong against what you saw (what the PR says it changes or verifies), correct it with a `## Pull request <sub-task id>` section: the title on its first line, then an empty line, then the body, following the target repository's own rules; leave it out when it is right.
    - the structured report, JSON, exactly one of:
      - `{"ticket":"<this mission's ticket>","verdict":"ok","defects":[],"ran":["<what you ran and exercised, one line>", …]}`
      - `{"ticket":"<this mission's ticket>","verdict":"ko","defects":[{"subtask":"<sub-task id or null>","text":"<the defect, standing alone>"}],"ran":[…]}`

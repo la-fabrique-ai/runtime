@@ -9366,6 +9366,10 @@ export default class Console extends View {
         : detail.delivery || detail.stage === "validate" ? "Le test est passé. La suite est à vous : relire, livrer, fusionner."
         : "Elle vient quand le test est passé : rien n’est livré sans vous."),
       ...(detail.delivery === "held" ? [h_flex().px(10).mt(4).child(this.pilotButton(detail))] : []),
+      // The review report first: what needs the human, then what was done and verified (the comments stay on the ticket).
+      ...(detail.reviewReport ? verbatim("COMPTE RENDU DE RELECTURE", detail.reviewReport) : []),
+      ...(detail.prProposals?.length ? verbatim("TEXTE PROPOSÉ POUR LES PR (livrer le montre, et le laisse corriger)",
+        detail.prProposals.map((x) => `${x.subtask} · ${x.title}`).join("\n")) : []),
       ...(detail.delivery === "pr-review" ? prList() : []),
       this.label("VOS TROIS GESTES"),
       this.line("1", "Relire", "les branches arrivent dans votre clone", detail.delivery === "pr-review" ? "done" : "todo"),

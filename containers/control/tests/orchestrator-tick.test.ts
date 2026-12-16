@@ -1029,7 +1029,7 @@ async function backInQa(tickets: Connector, host: FakeHost): Promise<void> {
 }
 const KO = (text: string) => ({ verdict: "ko" as const, defects: [{ subtask: "T-2.1", text }, { subtask: null, text: `${text}, again` }] });
 const verdicts = async (tickets: Connector) =>
-  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator").map((c) => c.text.split("\n")[0]);
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge qa]")).map((c) => c.text.split("\n")[0]);
 
 test("QA bound: a first ko creates its fixes; a second ko in a row creates none, keeps its defects and sends the ticket to human-review", async () => {
   const { tickets, host, cursor } = await inQa();
@@ -1047,7 +1047,7 @@ test("QA bound: a first ko creates its fixes; a second ko in a row creates none,
   assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 4, "no fix created");
   assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes", "[forge qa] ko event 2: held for the human"]);
   // Each defect kept with its sub-task, readable by the Pilot.
-  const held = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator").at(-1)!.text;
+  const held = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge qa]")).at(-1)!.text;
   assert.ok(held.includes("- T-2.1: still empty") && held.includes("- (transverse): still empty, again"), held);
   assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "ko" }]);
   assert.ok(host.calls.includes("release a"));
@@ -1794,4 +1794,60 @@ test("ordre : une mission en cours n'est jamais retirée quand une autre priorit
   // L'exécuteur libéré, la nouvelle priorité décide.
   host.executors[0].mission = null;
   assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: "T-2.1", executor: "a" }]);
+});
+
+// ------------------------------------------------- le compte rendu de relecture et les propositions de PR (T-24)
+
+const REPORT = (title: string) => `## What was done\nthe list\n\n## What was verified\ntests\n\n## Needs your attention\nnot run here: the e2e\n\n## Pull request\n${title}\n\nBody of ${title}`;
+const proposals = async (tickets: Connector) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge pr] ")).map((c) => [c.author, c.subtask, c.text]);
+
+async function devDone(tickets: Connector, host: FakeHost, subtask: string, report: string): Promise<void> {
+  await tickets.setSubtaskStatus({ id: subtask, status: "in-dev" });
+  host.executors[0].mission = { kind: "dev", ticket: "T-2", subtask, repository: "web", branch: `agent/${subtask}`, base: "origin/main" };
+  host.executors[0].session = "working";
+  host.finish("a", { report });
+}
+
+test("T-24: a dev report's Pull request section becomes the proposal of its PR, written by the orchestrator; a fix's replaces it on the fixed PR", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await devDone(tickets, host, "T-2.1", REPORT("feat: the list"));
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await proposals(tickets), [["orchestrator", "T-2.1", "[forge pr] T-2.1\n\nfeat: the list\n\nBody of feat: the list"]]);
+  // A fix of T-2.1 (done on its branch): the proposal of T-2.1's PR is the fix's, not a new PR.
+  const fix = await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-2.1", title: "fix", text: "x" });
+  await devDone(tickets, host, fix.id, REPORT("feat: the list, fixed"));
+  await turn({ tickets, host, cursor });
+  const all = await proposals(tickets);
+  assert.deepEqual(all.map((p) => p[1]), ["T-2.1", "T-2.1"]);
+  assert.ok(String(all[1][2]).includes("feat: the list, fixed"));
+});
+
+test("T-24: a report whose proposal is the PR's last one writes nothing more", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  await devDone(tickets, host, "T-2.1", REPORT("feat: x"));
+  await turn({ tickets, host, cursor: memCursor() });
+  await devDone(tickets, host, "T-2.2", REPORT("feat: y"));
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal((await proposals(tickets)).length, 2);
+});
+
+test("T-24: a QA ok writes one review report, the human's attention first; a replay does not write it twice; a QA corrects a proposal", async () => {
+  const { tickets, host, cursor } = await inQa();
+  await tickets.addComment({ ticket: "T-2", author: "a", kind: "note", subtask: "T-2.1", text: `[forge report] T-2.1\n\n${REPORT("feat: wrong")}` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, "## What was verified\nran it\n\n## Pull request T-2.1\nfeat: right\n\nbody");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  const reviews = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  assert.equal(reviews.length, 1);
+  const t = reviews[0].text;
+  assert.ok(t.indexOf("## Needs your attention") < t.indexOf("## What was done") && t.indexOf("## What was done") < t.indexOf("## What was verified"), t);
+  assert.ok(t.includes("not run here: the e2e"), t);
+  assert.ok(String((await proposals(tickets)).at(-1)?.[2]).includes("feat: right"));
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]")).length, 1);
 });

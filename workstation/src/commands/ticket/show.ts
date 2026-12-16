@@ -60,6 +60,11 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   const dep = dependsNote(reply);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
   for (const l of stuckLines(reply.problems)) ctx.out(l);
+  // The review report first (spec T-24): what the human must look at, then what was done and verified.
+  if (reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review")) {
+    ctx.out("");
+    for (const l of p(reply.reviewReport.text).replace(/\n$/, "").split("\n")) ctx.out(l);
+  }
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
   const prep = reply.preparation ?? null;
@@ -95,6 +100,14 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     const title = s.title ?? s.text.split("\n", 1)[0] ?? "";
     ctx.out(`  ${s.id}  ${s.status}  ${kind}  ${s.branch ?? "-"}  ${p(title)}`);
     if (s.pr !== null) ctx.out(`      ${p(s.pr)}`);
+  }
+  if ((reply.prProposals ?? []).length > 0) {
+    ctx.out("");
+    ctx.out("Proposed pull requests (shown, and editable, by forge ship):");
+    for (const pr of reply.prProposals ?? []) {
+      ctx.out(`  ${pr.subtask}: ${p(pr.title)}`);
+      for (const l of p(pr.body).replace(/\n$/, "").split("\n")) if (l !== "") ctx.out(`      ${l}`);
+    }
   }
   const open = reply.requests.filter((r) => r.answer === null);
   if (open.length > 0) {

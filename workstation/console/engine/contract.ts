@@ -293,6 +293,10 @@ export interface MissionDetail extends Mission {
   /** Oldest first, as recorded on the ticket. */
   qaRuns?: QaRun[];
   delivery?: "human-review" | "held" | "pr-review";
+  /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
+  reviewReport?: string;
+  /** The proposed title of each sub-task's pull request, as the host reads them. */
+  prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
    * Run fetch for inspection. Run ship only on a subsequent operator action. `preview` (fetch, then the web project
    * run on this machine) only when the ticket's clone holds a web project. */

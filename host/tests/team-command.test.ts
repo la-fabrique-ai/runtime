@@ -794,7 +794,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "preparation", "actions"]);
+  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
   assert.equal(out.preparation, null);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);
@@ -802,6 +802,8 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
   assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "title", "text", "runs"]);
   assert.deepEqual([out.held, out.lastQa, out.requests, out.comments, out.qa], [false, null, [], [], []]);
+  // A ticket without a review report or a proposal (spec T-24): null and none, the mechanical text.
+  assert.deepEqual([out.reviewReport, out.prProposals], [null, []]);
 });
 
 // Lot 4 : un ticket préparé sur un écran, tel que le canal le rend.

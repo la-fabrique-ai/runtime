@@ -19,6 +19,7 @@ import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError,
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
+import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix } from "./fixes.ts";
 import { mirrorStale, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
@@ -703,6 +704,17 @@ function watchSessions(
   for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
 }
 
+// Les propositions de pull request d'un compte rendu (spec T-24), gardées en
+// notes `[forge pr] <sous-tâche>` de l'orchestrateur : l'auteur est le sien,
+// jamais celui d'un exécuteur, pour qu'un texte d'agent ne se fasse pas passer
+// pour une proposition. Une proposition déjà la dernière de sa PR n'est pas réécrite.
+async function writeProposals(tickets: Connector, ticket: string, subtasks: Subtask[], report: string, own: string | null): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket });
+  for (const w of proposalsToWrite(subtasks, comments, report, own)) {
+    await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", subtask: w.subtask, text: w.text });
+  }
+}
+
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
 async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
@@ -724,7 +736,11 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
   // sous-tâche en première ligne (#240, lot 2).
-  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
+  if (ev.report !== null) {
+    await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
+    // Un rebase ne change pas ce que fait la PR : sa proposition reste.
+    if (s.reason !== "rebase") await writeProposals(tickets, ev.ticket, subtasks, ev.report, s.id);
+  }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
@@ -781,6 +797,22 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+  // La QA corrige une proposition qu'elle a trouvée fausse ; puis, à l'entrée en
+  // human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
+  const subs = await tickets.listSubtasks({ ticket: ev.ticket });
+  await writeProposals(tickets, ev.ticket, subs, text, null);
+  if (outcome !== "fixes") {
+    const notes = outcome === "held for the human"
+      ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
+      : [];
+    const body = assembleReview({
+      ticket: ev.ticket, subtasks: subs, comments: (await tickets.listComments({ ticket: ev.ticket })).comments,
+      qa: { subtask: ev.subtask, text }, notes,
+    });
+    if (reviewOf((await tickets.listComments({ ticket: ev.ticket })).comments)?.text !== body) {
+      await tickets.addComment({ ticket: ev.ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+    }
+  }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
