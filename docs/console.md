@@ -182,16 +182,17 @@ brings it back from the Pilot or a browser.
 | Questions | Open the Pilot's terminal when it appears and answer its preparation questions there. **Revenir à la console** closes the terminal window and leaves the session running. |
 | Spec | Read the Pilot's spec in the console. Ask for changes or give your approval in the Pilot's terminal. |
 | Plan | Agree on the split with the Pilot. The plan shows the sub-tasks forge has published, their descriptions and their dependencies. |
-| Development | The plan groups the sub-tasks by repository: click a repository's name to open its group, then a line to open its sub-task, or select a sub-task in the plan, to see its branch and current executor when known. Each arrow asks for the column before or after the last one the arrows showed, wherever the bar was dragged since; a column already in view does not move. The cards **Rebase sur la base**, **QA** and **Votre relecture** each open their panel, and the time spent, at the right, comes back to what is under way now. Open an executor's request to accept its recommendation or type an answer. If the orchestrator reports a problem, read the reason and retry the ticket. |
+| Development | The plan groups the sub-tasks by repository: click a repository's name to open its group, then a line to open its sub-task, or select a sub-task in the plan, to see its branch and current executor when known. Each arrow asks for the column before or after the one last brought into view (by an arrow, or by the plan itself when the ticket moves to another step), wherever the bar was dragged since; a column already in view does not move. The cards **Rebase sur la base**, **QA** and **Votre relecture** each open their panel, and the time spent, at the right, comes back to what is under way now. Open an executor's request to accept its recommendation or type an answer. If the orchestrator reports a problem, read the reason and retry the ticket. |
 | Test | Read each QA report and verdict as it arrives. QA tests the ticket's stack. You can reopen **Tester** after a failed pass sends work back to development. |
 | Validation | See whether the ticket awaits your review, is held after QA, or has pull requests awaiting merge. Review the changes locally and merge the pull requests on GitHub. A fix uses the branch of the implementation it corrects. |
 
 A ticket prepared on a screen is answered in its own page instead: its
 questions, then the approval of its spec and of its split, or a change
 request, are the gestures the ticket offers there. The Pilot's terminal stays
-open for a discussion. A ticket done or cancelled is only read, even when a
-request of an executor was left open on it: its page offers neither
-**Valider la demande** nor **Close**.
+open for a discussion. A ticket done or cancelled can no longer be handed to
+the Pilot nor closed, even when a request of an executor was left open on it:
+its page offers neither **Valider la demande** nor **Close**. Such an open
+request can still be answered there.
 
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation

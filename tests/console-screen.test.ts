@@ -5426,6 +5426,24 @@ test("a ticket done or cancelled is read, never handed to Pilot: no Valider, and
   h.draw(page);
   page.issue = { ...page.issue, status: "Annulé", phase: "cancelled" };
   assert.match(textIn(h.draw(page)), /Pour mardi/);
+  assert.doesNotMatch(textIn(find(h.draw(page), "precision-kept")), /Donnez-la au Pilote/);
+});
+
+test("a ticket cancelled while its opening is unknown keeps the two ways out, then says it is closed", async () => {
+  const h = harness();
+  const page = h.view({ part: "page" });
+  Object.assign(page, { page: "request", requested: "T-1", requestedHost: "a" });
+  page.issue = { key: "T-1", host: "a", title: "Un", status: "À faire", description: "" };
+  h.state.engine = (action) => action === "missions.create" ? unknownOutcome : failed;
+  await h.click(page, "validate");
+  page.issue = { ...page.issue, status: "Attend votre réponse", phase: "cancelled" }; // read again, cancelled meanwhile
+  const unsettled = h.draw(page);
+  assert.ok(find(unsettled, "recheck-opening") && find(unsettled, "abandon-opening"));
+  assert.equal(find(unsettled, "request-closed"), undefined);
+  await h.click(page, "abandon-opening");
+  const after = h.draw(page);
+  assert.match(textIn(find(after, "request-closed")), /clos/);
+  assert.equal(find(after, "validate"), undefined);
 });
 
 test("a brief folder open on a server gives way to the list once another server is chosen", () => {

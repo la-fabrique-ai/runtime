@@ -7494,7 +7494,10 @@ export default class Console extends View {
           .when(!this.inflight.has("opening"), (el) => el.cursor_pointer().on_click((_event, cx) => this.recheckOpening([[key!, entry.attempt]], cx)))
           .child(this.inflight.has("opening") ? "Relecture…" : "Relire le ticket")))
       // Done or cancelled: read, never handed to Pilot. After an opening on its way or unknown, whose ways out stay.
-      : closed ? this.footer("Ce ticket est clos : il ne peut plus être transmis au Pilote.", null)
+      // Its mention stays whatever the page's notice says (a way out just taken advises to hand the ticket again).
+      : closed ? div().id("request-closed").flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
+        .child(h_flex().rounded(14).border_1().border_color("#3A4049").bg("#1C2029").items_center().pl(18).pr(10).py(10)
+          .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color("#9AA2AD").child("Ce ticket est clos : il ne peut plus être transmis au Pilote.")))
       : handed
       ? this.composer("request", "Pilot a votre demande · la suite est à l’étape Questions", "Demande validée", null)
       : (this.bindPrecision(), this.composer("request", "ou validez la demande · Pilot prépare ensuite ses questions", "✓  Valider la demande",
@@ -7524,7 +7527,7 @@ export default class Console extends View {
         ...(typed.trim() ? [v_flex().id("precision-kept").mt(14).px(12).py(10).gap(6).rounded(10).border_1().border_color("#6B5218").bg("#2A2112")
           .child(div().text_size(12).font_semibold().text_color("#F1C25B").child("VOTRE PRÉCISION, NON TRANSMISE AU PILOTE"))
           .child(TextView.markdown("precision-kept-text", fenced(typed)).selectable(true))
-          .child(div().text_size(13).text_color("#C0C6CF").child("Donnez-la au Pilote dans son terminal."))
+          .when(!closed, (el) => el.child(div().text_size(13).text_color("#C0C6CF").child("Donnez-la au Pilote dans son terminal.")))
           .child(div().id("precision-kept-drop").text_size(13).text_color("#B7B8FF").cursor_pointer().on_click((_event, cx) => {
             keepTyped(precisionOwner(here), "");
             if (this.requestFor === here) { this.inputs.request?.set_value(""); this.requestFor = undefined; }
