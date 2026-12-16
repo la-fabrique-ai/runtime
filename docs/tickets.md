@@ -406,7 +406,8 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
   a github.com URL) and what looks like a secret are refused, and the
   question then offers no way to publish it as it is. A text that closes an
-  issue of the repository (`Fixes #12`, `Closes #12`) is not refused: forge
+  issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
+  or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge
   says so apart (`this text closes #12`) before it asks. A pull request that is
   already open: if the proposal differs from its title and body on GitHub,
   forge shows both and asks before replacing the text there; keeping GitHub's

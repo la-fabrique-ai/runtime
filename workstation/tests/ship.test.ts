@@ -475,6 +475,20 @@ test("a text that closes an issue says so before publishing; a no publishes noth
   assert.ok(yes.out_lines.some((l) => l.includes("this text closes #12")));
 });
 
+test("a text that closes an issue by its full address says so too; another repository's address is refused", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = (body: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  for (const body of [`Fixes https://github.com/${OR}/issues/12`, `closes: www.github.com/${OR}/issues/12`, `Resolves github.com/${OR}/issues/12`]) {
+    const no = teamContext({ rules: rules(body), answers: [4] });
+    await assert.rejects(ship(no), ForgeError);
+    assert.ok(no.out_lines.some((l) => l.includes("this text closes #12")), `${body}: ${JSON.stringify(no.out_lines)}`);
+    assert.ok(!ran(no, "create"));
+  }
+  const other = teamContext({ rules: rules("Fixes https://github.com/other/repo/issues/12"), answers: [3] });
+  await assert.rejects(ship(other), ForgeError);
+  assert.ok(other.out_lines.some((l) => l.includes("refused: it refers to another repository")));
+});
+
 test("an edited text is checked again before it is published", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({

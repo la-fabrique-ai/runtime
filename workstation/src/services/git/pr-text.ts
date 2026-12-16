@@ -113,14 +113,19 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
 }
 
 // The issues of the repository itself that GitHub closes when the pull request
-// is merged: a closing keyword followed by `#N` (or `owner/repo#N`, `owner/repo`
-// being this repository: the other repositories are refused above). Not refused,
-// an agent's text may close an issue, but forge ship shows it apart so that the
-// human sees it before publishing (spec T-24, review of 2026-12-16).
-const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#(\d+)/gi;
+// is merged: a closing keyword followed by `#N`, `owner/repo#N` or the full
+// address of the issue (`owner/repo` being this repository: the other
+// repositories are refused above). Not refused, an agent's text may close an
+// issue, but forge ship shows it apart so that the human sees it before
+// publishing (spec T-24, review of 2026-12-16). The address of an issue (`https://github.com/<org>/<repo>/issues/12`, with or
+// without the scheme or `www.`) closes it like `#12` does.
+const CLOSING = new RegExp(
+  String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#(\d+)|(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/(\d+)(?!\w))`,
+  "gi",
+);
 
 export function closedIssues(t: PrText): string[] {
   const found = new Set<string>();
-  for (const m of `${t.title}\n${t.body}`.matchAll(CLOSING)) found.add(`#${m[1]}`);
+  for (const m of `${t.title}\n${t.body}`.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
   return [...found];
 }
