@@ -75,6 +75,36 @@ test("control and invisible characters do not hide a mention from the checks", (
   assert.doesNotMatch(t.body, /[\x00-\x08\x1b​‮]/);
   assert.equal(prTextProblems(t, OR).length, 2);
 });
+// Rule 1, one case per category: each invisible character is removed, so the checks read what GitHub reads.
+test("invisible characters of every category are removed, in the title as in the body", () => {
+  const cases: Record<string, string> = {
+    "format (zero-width space)": "\u200B",
+    "format (soft hyphen)": "\u00AD",
+    "format (Arabic letter mark)": "\u061C",
+    "format (Mongolian vowel separator)": "\u180E",
+    "format (tag character)": "\u{E0040}",
+    "unassigned (U+2065)": "\u2065",
+    "private use": "\uE000",
+    "combining grapheme joiner": "\u034F",
+    "variation selector": "\uFE00",
+    "variation selector (supplement)": "\u{E0100}",
+    "hangul filler": "\u3164",
+    "hangul choseong filler": "\u115F",
+    "halfwidth hangul filler": "\uFFA0",
+  };
+  for (const [what, c] of Object.entries(cases)) {
+    const t = cleanPrText({ title: `a${c}b @${c}octocat`, body: `x${c}y @${c}octocat` });
+    assert.equal(t.title, "ab @octocat", what);
+    assert.equal(t.body, "xy @octocat", what);
+    assert.equal(prTextProblems(t, OR).length, 1, what);
+  }
+});
+test("legitimate characters stay: accents, emoji, a joiner or a variation selector inside an emoji", () => {
+  const ok = "café déjà 🚀 👩\u200D💻 ❤\uFE0F";
+  assert.equal(cleanPrText({ title: ok, body: ok }).body, ok);
+  // Outside an emoji they are removed.
+  assert.equal(cleanPrText({ title: "a\u200D\uFE0Fb", body: "" }).title, "ab");
+});
 
 // Rule 7: the title read from a proposal; a block heading taken for a title is refused.
 test("a title that is only a block name is refused, a real title is not", () => {
