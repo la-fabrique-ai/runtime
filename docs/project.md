@@ -135,6 +135,25 @@ up to more than the host has. These 2 × 2 GiB, plus the control container's
 2 GiB, are what `forge team converge` adds up, and it warns when they exceed
 the host's memory minus what the host keeps for itself (640 MiB by default).
 
+A project also has a preview container, `agent-preview`, built at the first
+preview: the launch list runs there instead of on your machine
+([the design](superpowers/specs/2026-12-14-host-preview-design.md)). It takes
+`preview.memory` (`"preview": { "memory": "2GiB" }`, 2 GiB without it) only
+while a preview runs. It gets the executors' image, network rules (strict when
+they are) and environment file (`executors.env`), the repositories' mirrors
+read-only, and nothing else: no agent login, no git identity, no way to call
+the host. The agents' code reads that environment file, in the executors and
+in the preview: put test values in it, never a production key.
+
+The launch list, kept on the host (`launch.json`, written with `forge call
+launch.write`), says what the preview runs: steps, run one after the other (`pnpm install`), then services, run
+together, each in a folder of the repository. A service with a page gives its
+`url` with its port (`http://localhost:3000`); `ports` adds other ports to
+forward (a WebSocket, Mailpit's `8025`), at most four per service and eight in
+all. A port the list does not name is never forwarded. A service reads the
+address the Mac shows for a forwarded port in `FORGE_PREVIEW_URL_<port>`.
+An example list, and what a preview does: [Previewing a ticket](preview.md).
+
 The sizes `forge project` offers rest on one measure, on a real host after two
 days of small tickets with QA in a browser: a peak of 1.54 GiB for the control
 container, 2.36 GiB for the executor that did the work (file cache included,

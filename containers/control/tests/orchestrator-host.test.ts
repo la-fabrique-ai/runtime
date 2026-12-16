@@ -49,12 +49,15 @@ test("status renvoie les exécuteurs validés", async () => {
     executors: [
       { name: "agent-executor-1", mission: null, session: "idle" },
       { name: "agent-executor-2", mission: { kind: "dev", ticket: "T-1", subtask: "a", repository: "r", branch: "b", base: "main" }, session: "working" },
+      // Un exécuteur en pause (forge team pause), le mot que l'hôte envoie.
+      { name: "agent-executor-3", mission: null, session: "paused" },
     ],
   });
   await withServer(reply, async (path, received) => {
     const r = await socketHost(path).status();
-    assert.equal(r.length, 2);
+    assert.equal(r.length, 3);
     assert.equal(r[1].mission?.branch, "b");
+    assert.equal(r[2].session, "paused");
     assert.equal(received[0], '{"op":"status"}');
   });
 });

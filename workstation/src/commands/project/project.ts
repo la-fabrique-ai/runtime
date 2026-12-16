@@ -14,7 +14,7 @@ import { printable, printableText } from "../../../../shared/src/safe-text/print
 import { MAX_PACKAGES, PACKAGE_NAME, REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
 import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
-import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
+import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, PREVIEW_MEMORY, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { openClone } from "../../services/git/clone.ts";
@@ -263,6 +263,7 @@ export async function askSize(ctx: Context, machine: Machine, reserve: number, c
         `${gib(reserve)} of it for the system.`);
       return null;
     }
+    ctx.out(`A preview takes ${gib(PREVIEW_MEMORY)} more while it runs, taken from the executors (paused, after a yes) when the host is full.`);
     const i = await ctx.prompt.pick("Size", [...lines.map(sizeLabel), "another number of executors"]);
     if (i === null) return null;
     if (i <= lines.length) line = lines[i - 1];
@@ -446,7 +447,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
     ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
-    `the control container ${p.control.memory ?? "the profile's limit"}`);
+    `the control container ${p.control.memory ?? "the profile's limit"}, a preview ${gib(PREVIEW_MEMORY)} while it runs (unless project.preview.memory says otherwise)`);
   ctx.out(`  briefs: ${briefs ? `${briefs.folder}, as ${briefs.set}` : "no folder yet"}`);
   if (read.studio !== null) ctx.out(`  Studio: the tasks of ${read.studio.epic}, ${read.studio.origin}, into ${read.studio.repository}`);
   // Les clés gardées d'un dépôt retiré sont parties avec lui (#235).

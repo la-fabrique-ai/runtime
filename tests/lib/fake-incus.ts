@@ -51,7 +51,7 @@ const DEFAULT_FEATURES: Config = {
 
 // The commands that act on project-scoped objects (spec "Testing").
 const NEEDS_PROJECT = new Set([
-  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "config", "exec", "file", "publish", "image", "profile",
+  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "config", "exec", "file", "publish", "image", "profile", "snapshot",
 ]);
 
 const ok = (stdout = ""): ExecResult => ({ code: 0, stdout, stderr: "" });
@@ -117,6 +117,8 @@ export class FakeIncus {
   // The server's instance drivers, as /1.0 writes them: "lxc" for incus-base, "lxc | qemu" with the full package.
   drivers = "lxc";
   hostInterfaces = ["lo", "eth0"];
+  // Snapshots, keyed "<project>/<instance>/<snapshot>": the instance's config and devices, and its files, when taken.
+  readonly snapshots = new Map<string, { config: Config; devices: Devices; files: Map<string, FileState> }>();
   private nextFingerprint = 1;
 
   // What `forge setup` and `forge image build` leave behind: the project, its
@@ -201,6 +203,7 @@ export class FakeIncus {
       case "file": return this.file(p, rest);
       case "publish": return this.publish(p, rest);
       case "image": return this.image(p, rest);
+      case "snapshot": return this.snapshot(p, rest, argv);
       default: return unsupported(argv);
     }
   }
@@ -371,7 +374,40 @@ export class FakeIncus {
     if (!inst) return fail("Instance not found");
     if (inst.status === "Running" && !rest.includes("--force")) return fail("The instance is currently running");
     this.instances.get(p)!.delete(rest[0]);
+    for (const key of [...this.files.keys()]) if (key.startsWith(`${p}/${rest[0]}/`)) this.files.delete(key);
+    for (const key of [...this.snapshots.keys()]) if (key.startsWith(`${p}/${rest[0]}/`)) this.snapshots.delete(key);
     return ok();
+  }
+
+  // `snapshot create <instance> <name>`, `snapshot restore <instance> <name>`
+  // (config, devices and files as they were; the status stays), and
+  // `snapshot list <instance> --format csv --columns n` (one name a line).
+  private snapshot(p: string, rest: string[], argv: string[]): ExecResult {
+    const [sub, name, snap] = rest;
+    const inst = this.instances.get(p)!.get(name ?? "");
+    if (!inst) return fail("Instance not found");
+    const prefix = `${p}/${name}/`;
+    if (sub === "list") {
+      return ok([...this.snapshots.keys()].filter((k) => k.startsWith(prefix)).map((k) => `${k.slice(prefix.length)}\n`).join(""));
+    }
+    if (snap === undefined) return unsupported(argv);
+    const key = `${prefix}${snap}`;
+    if (sub === "create") {
+      if (this.snapshots.has(key)) return fail(`Snapshot "${snap}" already exists`);
+      const files = new Map([...this.files].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, { ...v }]));
+      this.snapshots.set(key, { config: { ...inst.config }, devices: structuredClone(inst.devices), files });
+      return ok();
+    }
+    if (sub === "restore") {
+      const saved = this.snapshots.get(key);
+      if (!saved) return fail("Snapshot not found");
+      inst.config = { ...saved.config };
+      inst.devices = structuredClone(saved.devices);
+      for (const k of [...this.files.keys()]) if (k.startsWith(prefix)) this.files.delete(k);
+      for (const [k, v] of saved.files) this.files.set(k, { ...v });
+      return ok();
+    }
+    return unsupported(argv);
   }
 
   private config(p: string, rest: string[]): ExecResult {

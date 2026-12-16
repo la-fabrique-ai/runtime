@@ -37,3 +37,21 @@ test("parseTicket refuses a reply whose last QA is missing or unknown", () => {
   }
   assert.equal(parseTicket({ ...REPLY, lastQa: "ko" }, "web", "forge-local").lastQa, "ko");
 });
+
+// Raison 2 : le commit vu en aperçu devient un argument de git : 40 hexadécimaux ou rien ; et c'est celui de la
+// pile du dépôt du clone, jamais celui d'un autre dépôt du ticket.
+test("parseTicket reads the commit previewed in the clone's repository only, refuses one that is not a full commit id, and reads an older host as none", () => {
+  const withPreviewed = (web: unknown, api?: unknown) => ({ ...REPLY, launch: true, stacks: [
+    { ...REPLY.stacks[0]!, previewed: web },
+    ...(api === undefined ? [] : [{ repository: "api", base: "origin/main", specDir: null, previewed: api,
+      subtasks: [{ id: "T-3.3", branch: "agent/T-3.3", text: "The server", pr: null }] }]),
+  ] });
+  for (const bad of [withPreviewed("--all"), withPreviewed("abc"), { ...REPLY, launch: "yes" }]) {
+    assert.throws(() => parseTicket(bad, "web", "forge-local"), /not a ticket/);
+  }
+  const A = "a".repeat(40);
+  assert.equal(parseTicket(withPreviewed(null, A), "web", "forge-local").previewed, null);
+  assert.equal(parseTicket(withPreviewed(null, A), "api", "forge-local").previewed, A);
+  const t = parseTicket(REPLY, "web", "forge-local");
+  assert.deepEqual([t.previewed, t.launch], [null, false]);
+});

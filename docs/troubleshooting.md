@@ -95,6 +95,9 @@ need root on the host (the admin account's `sudo`).
 
 ### Other cases
 
+- **A preview** that does not start, a page that never answers, an executor
+  left paused: see [Previewing a ticket](preview.md#when-something-goes-wrong).
+
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it
   (`incus --project agent-forge delete <container> --force`; the mirror and any

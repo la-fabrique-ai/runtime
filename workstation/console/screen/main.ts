@@ -2676,7 +2676,6 @@ export default class Console extends View {
    * (its stack state and mark file) and the stack state whose reading ended well. Nothing of it leaks to another ticket.
    */
   /** The window of the last Voir, open until the server's page reaches the browser. */
-  previewWindow: string | undefined;
   deliveries = new Map<string, { starting?: Gesture; error?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
   /** The host of the ticket on screen, as its list gave it; none with a single host. */
   requestedHost: string | undefined = undefined;
@@ -4495,7 +4494,7 @@ export default class Console extends View {
       }
       show(target);
       const outcome = await this.sendPages(target, rest);
-      if (outcome === "sent") return void this.closePreviewWindow();
+      if (outcome === "sent") return;
       if (outcome === "failed") return void (this.browserError = "Impossible d’ouvrir la page");
       this.dropBrowser(target);
     }
@@ -7446,9 +7445,8 @@ export default class Console extends View {
         if (typeof address === "string") {
           delivery.terminals[gesture] = address;
           if (windowOpens(this.page, this.here(), id)) {
-            const overlay = this.showTerminal(address, this.deliveryTitle(gesture, detail));
-            // Voir: its window goes by itself once the server's page reaches the browser (pagesJob).
-            if (gesture === "preview") this.previewWindow = overlay;
+            // Voir: its window stays, the preview's terminal; its page opens in a browser of its own, outside the console.
+            this.showTerminal(address, this.deliveryTitle(gesture, detail));
           }
         } else delivery.error = failed;
       } catch {
@@ -7466,14 +7464,6 @@ export default class Console extends View {
   /** Shows a live terminal in a window over the console; the window's bar brings the operator back. Gives the window's id. */
   showTerminal(address: string, title: string): string {
     return openOverlay(terminalWindow(address, title));
-  }
-
-  /** Closes Voir's window, once: the page it waited for is in the browser now. One already closed by the operator is no matter. */
-  closePreviewWindow() {
-    const overlay = this.previewWindow;
-    this.previewWindow = undefined;
-    if (overlay === undefined) return;
-    try { closeOverlay(overlay); } catch { /* already closed */ }
   }
 
   /** `.dchip`: one executor at work, and what it builds. */

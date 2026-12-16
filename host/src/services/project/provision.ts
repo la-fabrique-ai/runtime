@@ -14,6 +14,7 @@ import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/syst
 import { hostPath, realPath, within } from "../config/host-paths.ts";
 import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
+import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
   AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
@@ -39,6 +40,7 @@ import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets
 import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
 import { installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
+import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
 
 const MODE = "supervised";
 
@@ -78,7 +80,7 @@ const executorPrompt = (): string => join(repoRoot(), "containers", "executor", 
 export const controlKit = (): ReferenceKit => referenceKit("control");
 const controlPrompt = (): string => join(repoRoot(), "containers", "control", "pilot-prompt.md");
 
-function requireProject(cfg: ForgeConfig): ProjectConfig {
+export function requireProject(cfg: ForgeConfig): ProjectConfig {
   if (cfg.project === null) throw new ForgeError("no project in the configuration");
   return cfg.project;
 }
@@ -517,6 +519,11 @@ const packagesPending = (p: ProjectConfig, i: Instance): boolean =>
 // est libre, au plus tard à l'attribution suivante. La marque ne part qu'une fois
 // la VM revenue, pour qu'aucune mission n'arrive pendant le redémarrage.
 // Rend vrai quand tous ses partages sont là.
+// Relue à l'instant : une pause posée pendant l'appel l'emporte sur le démarrage.
+async function pausedNow(ctx: Context, name: string): Promise<boolean> {
+  return pauseMarked((await listInstancesOrFail(ctx)).find((i) => i.name === name)?.config);
+}
+
 // `extra` : ce que le marquage dit en plus de ce qui demande un redémarrage (les paquets d'une VM occupée,
 // que l'hôte installera au redémarrage de la VM libre) ; une VM libre l'ignore.
 async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = []): Promise<boolean> {
@@ -528,7 +535,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     const waits = [...pending, ...extra];
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, waits.join(", ")));
     ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${waits.join(", ")}); the host restarts it once the mission is released, at the latest when the next one is assigned to it.`);
-    await startVm(ctx, name);
+    if (!(await pausedNow(ctx, name))) await startVm(ctx, name);
     return !pending.includes("shares");
   }
   if (pending.length > 0) {
@@ -548,6 +555,9 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     }
     await addShares(ctx, p, name, join(workspacesDir(), name), new Set(Object.keys(found.devices)));
   }
+  // En pause (forge team pause, peut-être pendant ce redémarrage) : ses réglages sont posés, elle reste
+  // arrêtée ; forge team resume la démarre.
+  if (await pausedNow(ctx, name)) return true;
   await startVm(ctx, name);
   // La marque part en dernier : une VM qui n'est pas revenue reste refusée.
   if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
@@ -691,6 +701,155 @@ async function cloneRepo(ctx: Context, name: string, repo: string, ownerRepo: st
   if (hooks.code !== 0) {
     ctx.err(`WARNING: installing git-lfs hooks in ${dir} failed: ${answerText(hooks.stderr) || `exit code ${hooks.code}`}`);
   }
+}
+
+// ---------------------------------------------------------------- aperçu
+
+// Le container d'aperçu du projet (spec 2026-12-14-host-preview-design.md, §4) :
+// le code des agents y tourne pour l'humain, jamais sur son Mac. Un exécuteur
+// avec moins de pouvoirs : l'image et le profil d'un exécuteur (son ACL, ou la
+// stricte quand les exécuteurs le sont), les miroirs en lecture seule, et rien
+// d'autre : ni connexion d'agent (Claude, Codex, OpenCode), ni identité git, ni
+// plugin, ni socket de l'API. Jamais une VM : le profil des VM laisse passer le
+// port de l'API des containers. Il n'est pas un membre du projet
+// (projectMembers) : l'API ne lui donne aucun canal, et son rôle `preview`
+// n'ouvre aucun des gestes d'un `executor` (upload-pack, team remove, apply).
+export const PREVIEW = "agent-preview";
+export const PREVIEW_ROLE = "preview";
+// Ce que le container a été construit pour (image, mode, mémoire, dépôts) : un
+// autre réglage le fait reconstruire, rien n'y étant à garder.
+export const PREVIEW_SPEC_KEY = "user.forge.preview-spec";
+// L'état propre, restauré avant chaque aperçu : rien de ce que le code d'un
+// ticket a écrit (~/.npmrc, un magasin de paquets, un hook git global) n'atteint
+// l'aperçu suivant.
+export const PREVIEW_SNAPSHOT = "clean";
+export const DEFAULT_PREVIEW_MEMORY = "2GiB";
+
+export const previewMemory = (p: ProjectConfig): string => p.preview?.memory ?? DEFAULT_PREVIEW_MEMORY;
+
+// Le lanceur des étapes et des services (containers/common/forge-preview-run), posé dans l'état propre.
+export const PREVIEW_RUNNER = "/usr/local/bin/forge-preview-run";
+const previewRunnerSource = () => join(repoRoot(), "containers", "common", "forge-preview-run");
+// Le relais d'une connexion du Mac jusqu'à un service (containers/common/forge-pipe), posé lui aussi dans l'état propre.
+export const PREVIEW_PIPE = "/usr/local/bin/forge-pipe";
+const previewPipeSource = () => join(repoRoot(), "containers", "common", "forge-pipe");
+// Le clone du commit de l'aperçu, dans le home d'aiuser : l'état propre n'en a pas.
+export const PREVIEW_DIR = "/home/aiuser/preview";
+
+function previewSpec(p: ProjectConfig, image: string): string {
+  const repos = Object.entries(p.repositories).map(([name, r]) => [name, r.lfs]).sort();
+  const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).update(readFileSync(previewPipeSource())).digest("hex").slice(0, 16);
+  return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos, runner });
+}
+
+export async function previewInstance(ctx: Context): Promise<Instance | undefined> {
+  return (await listInstancesOrFail(ctx)).find((i) => i.name === PREVIEW);
+}
+
+async function hasCleanSnapshot(ctx: Context): Promise<boolean> {
+  const r = await mustSucceed(`list the snapshots of ${PREVIEW}`,
+    ctx.exec(incus("snapshot", "list", PREVIEW, "--format", "csv", "--columns", "n")));
+  return r.stdout.split("\n").some((l) => l.trim() === PREVIEW_SNAPSHOT);
+}
+
+// Un arrêt propre, borné, puis forcé : rien n'est à garder dans l'aperçu.
+export async function stopPreviewInstance(ctx: Context): Promise<void> {
+  const clean = await instanceCall(ctx, PREVIEW, ["stop", PREVIEW, "--timeout", "30"], { timeoutMs: SERVICE_STOP_MS });
+  if (clean.code === 0) return;
+  await mustSucceed(`stop ${PREVIEW}`, instanceCall(ctx, PREVIEW, ["stop", PREVIEW, "--force"], { timeoutMs: SERVICE_STOP_MS }));
+}
+
+// Le container d'aperçu, construit s'il manque ou ne répond plus à la config, et
+// laissé arrêté, son état propre pris. Une instance de ce nom qui n'est pas un
+// aperçu de forge (un autre rôle) est refusée, jamais touchée.
+export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<void> {
+  const p = requireProject(cfg);
+  await requireRuntime(ctx);
+  const image = await latestImageCommit(ctx);
+  const spec = previewSpec(p, image);
+  const found = await previewInstance(ctx);
+  if (found !== undefined) {
+    if (found.config["user.forge.role"] !== PREVIEW_ROLE) {
+      throw new ForgeError(`${PREVIEW} exists and is not forge's preview container (role ${printableText(found.config["user.forge.role"] ?? "none")}): forge leaves it alone; remove or rename it`);
+    }
+    if (found.type === "container" && found.config[PROVISIONING_KEY] === undefined && found.config[PREVIEW_SPEC_KEY] === spec && await hasCleanSnapshot(ctx)) return;
+    ctx.out(`Rebuilding ${PREVIEW} (the project or the image changed, or its build did not finish)...`);
+    if (found.status === "Running") await stopPreviewInstance(ctx);
+    await mustSucceed(`delete ${PREVIEW}`, deleteInstance(ctx, PREVIEW));
+  }
+  // Les miroirs sont ceux du projet : l'aperçu n'en crée pas (ils demandent
+  // l'agent SSH de l'humain, que l'aperçu ne reçoit jamais).
+  for (const repo of Object.keys(p.repositories)) {
+    if (!existsSync(repoOriginMirror(repo)) || !existsSync(repoTeamMirror(repo))) {
+      throw new ForgeError(`the mirrors of ${repo} are not on the host yet: run forge team up first`);
+    }
+  }
+  const plan = p.executors.strict ? await requireStrictRuntime(ctx) : null;
+  await launch(ctx, PREVIEW, ["-c", `${PROVISIONING_KEY}=${PREVIEW}`, "-c", `user.forge.role=${PREVIEW_ROLE}`,
+    "-c", `limits.memory=${previewMemory(p)}`], plan ? strictLaunchArgs(plan, egressNames(forgeProject())) : []);
+  if (plan) await applyStrictSettings(ctx, PREVIEW, plan);
+  for (const repo of Object.keys(p.repositories)) {
+    for (const [device, source, path] of [
+      [originDevice(repo), repoOriginMirror(repo), `${ORIGINS_MOUNT}/${repo}.git`],
+      [teamDevice(repo), repoTeamMirror(repo), `${TEAMS_MOUNT}/${repo}.git`],
+    ]) {
+      await mustSucceed(`mount ${device}`, ctx.exec(incus("config", "device", "add", PREVIEW, device, "disk",
+        `source=${source}`, `path=${path}`, "readonly=true")));
+    }
+  }
+  // Les filtres LFS du clone que l'aperçu fera depuis le miroir.
+  await mustSucceed(`git-lfs filters in ${PREVIEW}`, execAsAgent(ctx, PREVIEW, lfsFilters(p)));
+  await pushFile(ctx, "push forge-preview-run", previewRunnerSource(), PREVIEW, PREVIEW_RUNNER, 0, "755");
+  await pushFile(ctx, "push forge-pipe", previewPipeSource(), PREVIEW, PREVIEW_PIPE, 0, "755");
+  await mustSucceed("stamp image commit", configSet(ctx, PREVIEW, "user.forge.image_commit", image));
+  await mustSucceed("record the preview's settings", configSet(ctx, PREVIEW, PREVIEW_SPEC_KEY, spec));
+  await mustSucceed("clear provisioning marker", configUnset(ctx, PREVIEW, PROVISIONING_KEY));
+  await stopPreviewInstance(ctx);
+  await mustSucceed(`snapshot ${PREVIEW}`, ctx.exec(incus("snapshot", "create", PREVIEW, PREVIEW_SNAPSHOT)));
+  ctx.out(`Container ${PREVIEW} built.`);
+}
+
+// Avant chaque aperçu : le container construit, remis à son état propre, démarré
+// (avec la vérification du mode de sortie de tout démarrage), puis le fichier
+// d'environnement des exécuteurs (project.executors.env, des valeurs de test) à
+// la place où l'exécuteur le reçoit.
+export async function preparePreview(ctx: Context, cfg: ForgeConfig): Promise<void> {
+  const p = requireProject(cfg);
+  // Lu avant de rien arrêter : un fichier refusé ne coûte pas l'aperçu en cours.
+  const env = p.executors.env === null ? null : readEnvFile(hostPath(p.executors.env));
+  await ensurePreview(ctx, cfg);
+  const found = await previewInstance(ctx);
+  if (found?.status === "Running") await stopPreviewInstance(ctx);
+  await mustSucceed(`restore ${PREVIEW}`, ctx.exec(incus("snapshot", "restore", PREVIEW, PREVIEW_SNAPSHOT)));
+  await ensureRunning(ctx, PREVIEW);
+  await waitReady(ctx, PREVIEW);
+  if (env !== null) {
+    await mustSucceed("push the .env", pushText(ctx, PREVIEW, CONTAINER_ENV_PATH, env, { uid: 1001, gid: 1001, mode: "600" }));
+  }
+}
+
+// Le commit de l'aperçu, cloné en aiuser depuis le miroir monté (celui d'équipe pour un ticket, celui
+// d'origine pour la base) puis posé détaché : le geste du container, jamais un git de l'hôte dans son
+// dossier (principe 7). Un dépôt sans `lfs` saute le smudge, comme le clone d'un exécuteur.
+export async function clonePreview(ctx: Context, p: ProjectConfig, repo: string, mirror: "origin" | "team", sha: string): Promise<void> {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new ForgeError(`not a commit: ${printableText(sha)}`);
+  const source = `${mirror === "origin" ? ORIGINS_MOUNT : TEAMS_MOUNT}/${repo}.git`;
+  const lfs = p.repositories[repo]?.lfs === true;
+  const clone = lfs
+    ? ["git", "clone", "--no-checkout", ...lfsMirrorConfig(source).flatMap(([k, v]) => ["-c", `${k}=${v}`]), "--no-local", source, PREVIEW_DIR]
+    : ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "clone", "--no-checkout", "--no-local", source, PREVIEW_DIR];
+  await mustSucceed(`clone ${repo} in ${PREVIEW}`, execAsAgentArgv(ctx, PREVIEW, clone, { timeoutMs: INSTANCE_LONG_MS }));
+  const checkout = lfs ? ["git", "-C", PREVIEW_DIR, "checkout", "--detach", sha]
+    : ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "-C", PREVIEW_DIR, "checkout", "--detach", sha];
+  await mustSucceed(`check out ${sha.slice(0, 12)} in ${PREVIEW}`, execAsAgentArgv(ctx, PREVIEW, checkout, { timeoutMs: INSTANCE_LONG_MS }));
+}
+
+// Arrête l'aperçu ; rien s'il n'y en a pas. Jamais une instance d'un autre rôle.
+export async function stopPreview(ctx: Context): Promise<boolean> {
+  const found = await previewInstance(ctx);
+  if (found === undefined || found.config["user.forge.role"] !== PREVIEW_ROLE || found.status !== "Running") return false;
+  await stopPreviewInstance(ctx);
+  return true;
 }
 
 // ---------------------------------------------------------------- contrôle

@@ -65,12 +65,12 @@ const shipNow = (ctx: FakeContext, id = "T-1") => cmdShip(ctx, id, { cwd: layout
 // The host's answer to `forge team ticket T-1`: T-1 in human-review, its stack in web.
 const sub = (n: number, text: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.${n}`, text, pr: null });
 const ticket = (over: Record<string, unknown> = {}): ExecRule => {
-  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, ...rest } = over;
+  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, previewed = null, ...rest } = over;
   return {
     match: "'forge-host' 'team' 'ticket' 'T-1'",
     stdout: JSON.stringify({
       id: "T-1", title: "Paginate", status: "human-review",
-      stacks: [{ repository: T, base: "origin/main", specDir, subtasks }],
+      stacks: [{ repository: T, base: "origin/main", specDir, subtasks, previewed }],
       fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...rest,
     }),
   };
@@ -386,3 +386,31 @@ test("forge ship with a configured path that is now a clone of another repositor
   assert.deepEqual(pushes(ctx), []);
 });
 
+
+// Raison 4 : livrer ce que l'humain n'a pas vu demande ; un non ne signe et ne pousse rien. Le commit vu, livré
+// tel quel, ne demande rien de plus.
+test("a stack whose top is not the commit previewed ships only after a yes; the commit previewed ships without the question", async () => {
+  chain(["T-1.1", "a.txt"]);
+  await fetched();
+  const top = git(layout.container, "rev-parse", "refs/heads/agent/T-1.1");
+  const other = ticket({ subtasks: [sub(1, "The API")], previewed: "c".repeat(40), launch: true });
+  const no = teamContext({ rules: [other], answers: [2] });
+  await assert.rejects(shipNow(no), /not what was previewed/);
+  assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
+  const never = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], previewed: null, launch: true })], answers: [2] });
+  await assert.rejects(shipNow(never), /not what was previewed/);
+  const same = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], previewed: top, launch: true }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await shipNow(same), 0);
+  assert.ok(shippedSent(same));
+});
+
+// Raison 4 : le même haut, mais une branche du dessous qui a bougé depuis l'aperçu, demande aussi.
+test("a lower branch that moved since the preview asks, though the top is the commit previewed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const top = git(layout.container, "rev-parse", "refs/heads/agent/T-1.2");
+  layout.commit(layout.container, "agent/T-1.1", "c.txt");
+  await fetched();
+  const no = teamContext({ rules: [ticket({ previewed: top, launch: true })], answers: [2] });
+  await assert.rejects(shipNow(no), /not what was previewed/);
+  assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
+});

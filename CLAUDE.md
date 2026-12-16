@@ -15,7 +15,7 @@ Le dépôt est coupé en projets, un dossier par endroit où le code tourne (des
 - [`shared/`](shared/README.md) : ce que plusieurs projets lisent (les contrats, le vocabulaire d'un ticket, le texte sûr) et le lanceur `shared/launcher.sh`.
 - [`contributor/`](contributor/README.md) : le relais (`forge-relay`), le client `forge relay` de la VM de dev et l'OpenTofu des VM cloud (`contributor/infra/aws`).
 - `tests/` à la racine : ce qui vérifie deux côtés ensemble, l'intégration (`tests/integration/`) et la trousse de test de tous les projets (`tests/lib/`). Les autres tests suivent leur code dans `<projet>/tests/`.
-- Specs, plans et spikes dans `docs/superpowers/` ; documentation utilisateur dans `README.md` et `README.en.md`, les pages de `docs/` (`install.md`, `project.md`, `briefs.md`, `tickets.md`, `commands.md`, `executors.md`, `updating.md`, `troubleshooting.md`, `reading.md`, `connector.md`) et `host/ansible/README.md`.
+- Specs, plans et spikes dans `docs/superpowers/` ; documentation utilisateur dans `README.md` et `README.en.md`, les pages de `docs/` (`install.md`, `project.md`, `briefs.md`, `tickets.md`, `commands.md`, `executors.md`, `updating.md`, `troubleshooting.md`, `reading.md`, `connector.md`, `preview.md`) et `host/ansible/README.md`.
 
 Les règles de la carte :
 - **Les imports** : un projet n'importe que lui-même et `shared/` ; `shared/` n'importe que `node:*` et zod, zod seulement sous `shared/src/workstation-api/` (le reste est copié dans le contrôle, sans `node_modules`) ; `containers/common/` n'importe rien. Une exception : `forge-host` charge la commande du relais (`contributor/src/commands/relay.ts`). `tests/import-rule.test.ts` le vérifie.

@@ -303,3 +303,8 @@ export async function setAgents(forge: Forge, target: string, profile: AgentProf
     throw error;
   }
 }
+
+/** Whether the host has a launch list: Voir is offered only then (the preview runs it on the host). */
+export async function hasLaunchList(forge: Forge): Promise<boolean> {
+  return (await call(forge.host, "launch.read", {})).data.launch !== null;
+}

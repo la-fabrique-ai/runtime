@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+// forge-pipe <port> : une connexion du navigateur de l'humain jusqu'à un service
+// de l'aperçu (spec 2026-12-14-host-preview-design.md, §5). Lancé dans le
+// container d'aperçu par l'hôte (forge-host team preview pipe), il se connecte à
+// 127.0.0.1:<port> et recopie dans les deux sens, son entrée et sa sortie d'un
+// côté, la connexion de l'autre, jusqu'à ce que l'un des deux ferme. Une
+// connexion sans un octet pendant 10 minutes est fermée. Rien d'autre : ni
+// adresse autre que 127.0.0.1, ni port hors de 1024 à 65535.
+"use strict";
+const net = require("node:net");
+
+const IDLE_MS = 10 * 60 * 1000;
+const arg = process.argv[2] ?? "";
+if (process.argv.length !== 3 || !/^[1-9][0-9]{3,4}$/.test(arg) || Number(arg) > 65535) {
+  process.stderr.write("forge-pipe: un port, de 1024 à 65535.\n");
+  process.exit(2);
+}
+
+const socket = net.connect({ host: "127.0.0.1", port: Number(arg) });
+let done = false;
+const finish = (code) => {
+  if (done) return;
+  done = true;
+  socket.destroy();
+  process.exitCode = code;
+  // stdout se vide avant la sortie ; stdin ne retient pas le processus.
+  process.stdin.destroy();
+  process.stdout.end();
+};
+socket.setTimeout(IDLE_MS, () => finish(0));
+socket.on("connect", () => {
+  process.stdin.pipe(socket);
+  socket.pipe(process.stdout);
+});
+// La fin de l'entrée (le navigateur a fermé) : la moitié écriture se ferme, la réponse finit d'arriver.
+process.stdin.on("end", () => socket.end());
+socket.on("end", () => finish(0));
+socket.on("close", () => finish(0));
+socket.on("error", (e) => {
+  process.stderr.write(`forge-pipe: 127.0.0.1:${arg}: ${e.code ?? "error"}\n`);
+  finish(1);
+});
+process.stdout.on("error", () => finish(0));

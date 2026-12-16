@@ -194,6 +194,22 @@ test("apply installs the packages in a free VM, and only marks a busy one: no ap
   assert.ok(waits.includes("packages") && waits.includes("memory"), JSON.stringify(vm.config));
 });
 
+// Revue de sécurité, raison 3 : forge project (apply install restart) ne démarre pas une VM en pause ; elle est
+// marquée, forge team resume la démarre, et l'hôte la redémarre à la libération suivante.
+test("apply marks a paused, stopped VM and never starts it", async () => {
+  vmProject({ packages: ["git"], memory: "4GiB" });
+  const fake = vmHost();
+  existingVm(fake, { "user.forge.mission": JSON.stringify(HELD),
+    "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) });
+  fake.instances.get("agent-forge")!.get(EXEC)!.status = "Stopped";
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  assert.equal(await cmdTeam(ctx, ["apply", "install", "restart"], { kvm: KVM }), 0);
+  const vm = fake.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.status, "Stopped");
+  assert.ok(!flat(ctx).some((c) => c.includes(`start ${EXEC}`) || c.includes("apt-get")), flat(ctx).join("\n"));
+  assert.ok((vm.config[RESTART_KEY] ?? "").includes("memory"), JSON.stringify(vm.config));
+});
+
 // Raison 4 : une clé de mission illisible n'est pas libre ; et apply refuse un mot inconnu.
 test("apply treats an unreadable mission key as busy, and refuses a word it does not know", async () => {
   vmProject({ packages: ["git"] });

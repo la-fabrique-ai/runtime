@@ -1,4 +1,4 @@
-// forge team converge | status | sync | assign | release | for-repo |
+// forge team converge | status | sync | assign | release | pause | resume | for-repo |
 // task-base | upload-pack | ticket | shipped | merged | peer-comments, du côté de l'hôte : un projet (forge à tickets),
 // c'est-à-dire un container de contrôle, N exécuteurs, et par dépôt un miroir
 // d'origine et un miroir des agents. Les missions viennent de l'orchestrateur
@@ -7,6 +7,7 @@
 //
 // Ce fichier tient l'aiguillage sur les verbes et les vérifications communes à plusieurs d'entre eux ;
 // chaque verbe est dans son fichier.
+import { previewCommand } from "./preview.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../../services/config/config.ts";
@@ -16,6 +17,8 @@ import { converge } from "./converge.ts";
 import { status } from "./status.ts";
 import { assignCommand } from "./assign.ts";
 import { releaseCommand } from "./release.ts";
+import { pauseCommand } from "./pause.ts";
+import { resumeCommand } from "./resume.ts";
 import { removeCommand } from "./remove.ts";
 import { sync } from "./sync.ts";
 import { forRepo } from "./for-repo.ts";
@@ -41,9 +44,9 @@ import { mergedCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
+  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "apply", "repo-check", "studio-write", "studio-sync",
+  "project-read", "project-write", "apply", "repo-check", "studio-write", "studio-sync", "preview",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -53,6 +56,9 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if (opts.quick && sub !== "status") throw new ForgeError(`--quick only goes with status: forge team status --quick\n${TEAM_USAGE}`);
   if ((opts.repository !== undefined || opts.base !== undefined) && sub !== "assign") {
     throw new ForgeError(`--repository and --base only go with assign\n${TEAM_USAGE}`);
+  }
+  if ((opts.main || opts.ports !== undefined) && sub !== "preview") {
+    throw new ForgeError(`--main and --ports only go with preview run: forge team preview run --main\n${TEAM_USAGE}`);
   }
   if (opts.force && sub !== "remove") throw new ForgeError(`--force only goes with remove: forge team remove <executor> --force\n${TEAM_USAGE}`);
   // forge project : avec ou sans projet, une ligne JSON.
@@ -72,10 +78,13 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   switch (sub) {
     case "converge": return converge(ctx, p, cfg, a, opts);
     case "apply": return applyCommand(ctx, p, cfg, args.slice(1));
+    case "preview": return previewCommand(ctx, cfg, a, b, opts);
     case "status": return status(ctx, p, opts.json === true, opts.quick === true);
     case "sync": return sync(ctx, p, a);
     case "assign": return assignCommand(ctx, p, a, b, opts);
     case "release": return releaseCommand(ctx, p, a);
+    case "pause": return pauseCommand(ctx, p, a);
+    case "resume": return resumeCommand(ctx, p, a);
     case "remove": return removeCommand(ctx, p, a, opts.force === true);
     case "for-repo": return forRepo(ctx, p, a);
     case "task-base": return taskBase(ctx, p, a);
