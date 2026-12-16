@@ -256,6 +256,10 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   };
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
+  if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;
+  if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {
+    detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: x.title, body: x.body }));
+  }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };
   }

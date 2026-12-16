@@ -87,6 +87,10 @@ export type TicketWhole = {
   problems?: Stuck[];
   // Each QA pass, oldest first (#240); absent from an older host.
   qa?: QaPass[];
+  // The review report of the last entry in human-review, and the proposed title and body of each sub-task's pull
+  // request (spec T-24); absent from an older host, which means the mechanical text.
+  reviewReport?: { id: string; at: string; text: string } | null;
+  prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
   // The gestures the ticket accepts now, the known parameters filled in (host/src/workstation-api/actions.ts);
@@ -227,6 +231,9 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
     (c.gesture === undefined || strOrNull(c.gesture)) && (c.by === undefined || strOrNull(c.by)))) throw bad();
   if (!preparationOk(v.preparation)) throw bad();
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
+  if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
+  if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
+    isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();
