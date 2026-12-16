@@ -86,6 +86,8 @@ export type MemoryEntry = {
   target: number;
   // Elle ne peut pas changer maintenant : une VM qui tient une mission.
   held: boolean;
+  // Une VM (existante, ou à créer dans un projet d'exécuteurs VM). Seule une VM attend.
+  vm: boolean;
 };
 
 export type MemoryDecision =
@@ -133,7 +135,9 @@ export function planMemory(entries: MemoryEntry[], outsideBytes: number, ramByte
     else if (!e.running) { what = "start"; need = after(e); }
     else if (after(e) > e.inPlace) { what = "grow"; need = after(e) - e.inPlace; }
     if (what === null) { decisions.set(e.name, { wait: false, shrinks }); continue; }
-    if (e.kind === "control" || promised + need <= roomBytes) {
+    // Un container, le contrôle compris, n'attend jamais : il est borné par son cgroup, et un
+    // dépassement reste l'avertissement d'avant T-18. Il compte pourtant dans la somme.
+    if (!e.vm || promised + need <= roomBytes) {
       promised += need;
       decisions.set(e.name, { wait: false, shrinks });
     } else {
@@ -179,6 +183,7 @@ export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instanc
       exists: i !== undefined, running: i !== undefined && i.status !== "Stopped",
       inPlace: i === undefined ? 0 : inPlaceBytes(cfg, i.config, ramBytes),
       target: memberLimitBytes(cfg, m.kind === "executor" ? "executor" : "control", ramBytes),
+      vm: m.kind === "executor" && (i === undefined ? cfg.project?.executors.kind === "vm" : i.type === "virtual-machine"),
       held: i !== undefined && i.type === "virtual-machine" && m.kind === "executor" && busy(i),
     };
   });

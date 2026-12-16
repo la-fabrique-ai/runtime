@@ -29,7 +29,7 @@ import { memoryInputs, planMemory, type MemoryEntry } from "../src/services/proj
 import type { Instance } from "../src/services/incus/incus.ts";
 
 const e = (name: string, o: Partial<MemoryEntry>): MemoryEntry =>
-  ({ name, kind: "executor", exists: true, running: true, inPlace: 0, target: 0, held: false, ...o });
+  ({ name, kind: "executor", exists: true, running: true, inPlace: 0, target: 0, held: false, vm: true, ...o });
 const waits = (p: ReturnType<typeof planMemory>, n: string) => p.decisions.get(n)!.wait;
 
 // Bug arrivé : 1 × 24 Go en mission, cible 3 × 8 Go sur 32 Go : rien n'est créé avant le rétrécissement.
@@ -75,6 +75,26 @@ test("a stopped instance counts for nothing, a growth waits for what it adds, an
   assert.equal(d.wait && d.missingBytes, 2 * GIB);
 });
 
+test("a container never waits though the sum passes the host, a VM beside containers does", () => {
+  const entries = [
+    e("control", { kind: "control", vm: false, inPlace: 2 * GIB, target: 2 * GIB }),
+    e("exec-1", { vm: false, inPlace: 20 * GIB, target: 20 * GIB }),
+    e("exec-2", { vm: false, exists: false, running: false, target: 20 * GIB }),
+    e("exec-3", { exists: false, running: false, target: 8 * GIB }),
+  ];
+  const plan = planMemory(entries, 0, 32 * GIB, 2 * GIB);
+  assert.equal(waits(plan, "exec-2"), false);
+  assert.equal(waits(plan, "exec-3"), true);
+  // A running container grows and a stopped one starts, whatever the sum.
+  const grow = planMemory([e("exec-1", { vm: false, inPlace: 8 * GIB, target: 40 * GIB })], 0, 32 * GIB, 2 * GIB);
+  assert.equal(waits(grow, "exec-1"), false);
+});
+
+test("the control never waits", () => {
+  const plan = planMemory([e("control", { kind: "control", vm: false, exists: false, running: false, target: 40 * GIB })], 0, 32 * GIB, 2 * GIB);
+  assert.equal(waits(plan, "control"), false);
+});
+
 test("the inputs read the limit in place (instance key, else the profile's) and the mission as held", () => {
   const c = cfg({ memory: "2GiB" });
   const inst = (name: string, config: Record<string, string>, status = "Running"): Instance =>
@@ -85,6 +105,8 @@ test("the inputs read the limit in place (instance key, else the profile's) and 
   assert.equal(entries[1].inPlace, 6 * GIB);
   assert.equal(entries[1].target, 2 * GIB);
   assert.equal(entries[1].held, true);
+  assert.equal(entries[1].vm, true);
+  assert.equal(entries[0].vm, false);
   assert.equal(entries[0].exists, false);
   // exec-9 has no key: the profile's 8 GiB.
   assert.equal(outsideBytes, 8 * GIB);

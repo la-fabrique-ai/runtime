@@ -140,8 +140,10 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   `forge team up`, the sum of the memory limits *in place* (an executor that
   waits for a restart still has its old, larger one) plus the host's reserve
   stays within the host's RAM. What does not fit waits instead of being
-  created, started or enlarged: a VM that shrinks goes first, the control
-  container never waits. `forge team up` prints `WAITING: <instance>…` with
+  created, started or enlarged: a VM that shrinks goes first. Only a VM waits:
+  a container executor and the control container never do (past the host's
+  RAM they only get the warning), but a running container still counts, at its
+  limit in place, in the sum a VM is checked against. `forge team up` prints `WAITING: <instance>…` with
   the memory that is missing. Once the shrinking VM is free and restarted, the
   host creates what waited; if it cannot (no SSH agent for the mirrors, say),
   run `forge team up` again. Incus counts a VM's whole `limits.memory` (it ends up
