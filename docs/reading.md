@@ -242,6 +242,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `rank` | string or `null` | its rank in its manager's backlog order: sort by it byte by byte (`<` in JavaScript), and only between tickets of one host; `null` when the manager gives none; absent from an older host |
 | `dependsOn` | list of `{id, status, satisfied}` | the tickets it waits for ([a ticket waits for other tickets](tickets.md#a-ticket-waits-for-other-tickets)): each ticket's status, and `satisfied`, true when it is `done` (its pull requests merged), nothing else; `[]` when it waits for nothing, and when its ticket base does not keep the data; absent from an older host |
 | `retained` | boolean | `true` for a ticket ready to launch but held back: `dev`, nothing handed to an executor yet, and a ticket it waits for not satisfied. It has no executor and awaits none: forge launches it when the last one is `done` and the mirror is refreshed (a waited ticket that is `cancelled` is a problem of the ticket instead, and the human removes the wait or cancels). Tell it from a `dev` ticket that waits for an executor by this field; absent from an older host |
+| `startsFrom` | `{ticket, branch}` or `null` | the ticket whose branch it starts from, and that branch (`agent/<last sub-task>`): a ticket that waits for one ticket of its repository, once that ticket has passed its QA ([starting from its branch](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)). It is not `retained` then. `null` otherwise; absent from an older host, which keeps `retained` |
 | `briefs` | strings | the brief files the ticket comes from, as `<folder>/<file>` paths, as `forge ticket --json` gives them (without their hashes); `[]` for a ticket without any, or whose links file is damaged (`forge ticket` says so); absent from an older host: a client keeps it absent, never reading it as no brief |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
@@ -249,7 +250,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn` and `retained` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained` and `startsFrom` are absent from an older host's answer.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -347,6 +348,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   and `closed` says the ticket is cancelled or done, so the review will never be created);
   an empty list when none wait; absent from an older host's answer.
 - `startsFrom` (T-23): `agent/<id>`, the candidate branch: the top of the waited ticket's whole stack, announced as long as that ticket exists (its stack merged, squash included, the ticket moved onto the base, or the waited ticket rewritten change nothing); `null` for a ticket that waits for none, several, or one of another repository. It does not say the ticket sits on it: the maintainer's machine decides the limit (`forge ship`, `fetch`, `review`); absent from an older host's answer.
+  In `forge tickets --json` and here, `retained` is false for a ticket placed on the awaited ticket's stack (it is no longer held back); the console then says it starts from that ticket's branch.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the

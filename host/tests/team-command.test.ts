@@ -478,7 +478,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };
-  const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, dependsOn: ["T-0"] }, startsFrom: from.branch };
+  const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, dependsOn: ["T-0"] }, startsFrom: from };
   const stacked = project(inControl(), [
     { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
     { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
@@ -803,7 +803,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "pendingFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
+  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "pendingFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "startsFrom", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
   assert.equal(out.preparation, null);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);
@@ -1157,4 +1157,18 @@ test("ticket.read says what a deposited review waits for, and closes it on a can
   assert.deepEqual(await read("dev", TICKET_REPLY.subtasks.map((s) => s.id === "T-1.3" ? { ...s, reason: "rebase" } : s) as never), ["replacement"]);
   assert.deepEqual(await read("qa"), ["qa"]);
   assert.deepEqual(await read("cancelled"), ["closed"]);
+});
+
+// Contrat (règle 2) : ce que l'hôte rend d'un ticket qui part de la branche d'un autre (T-23).
+test("ticket.read gives the ticket a ticket starts from, null from a control that does not say it", async () => {
+  const run = async (extra: object) => {
+    const { ctx } = project(inControl(), [
+      { match: "forge-team ticket T-1 --json", stdout: JSON.stringify({ ...TICKET_REPLY, ...extra }) },
+      { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+    ]);
+    assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
+    return JSON.parse(ctx.out_lines.at(-1)!).startsFrom;
+  };
+  assert.deepEqual(await run({ startsFrom: { ticket: "T-0", branch: "agent/T-0.2" } }), { ticket: "T-0", branch: "agent/T-0.2" });
+  assert.equal(await run({}), null);
 });

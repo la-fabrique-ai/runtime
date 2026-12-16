@@ -158,6 +158,44 @@ with a way to stop, and a way to wait for another open ticket. The fields are in
 [reading](reading.md); a ticket base that does not keep the data is in
 [the connector](connector.md#what-a-ticket-waits-for-optional).
 
+#### Starting from the branch of the ticket it waits for
+
+A ticket that waits for **one** ticket of the **same repository** does not wait
+for the merge. Once the ticket it waits for has passed its QA (`human-review`,
+`pr-review` or `done`), its first sub-task starts from the top of that ticket's
+stack (its last sub-task), not from the default branch. Before that, while the
+other ticket is in development or in QA, its branches are still rewritten by
+fixes, so the ticket stays held back as above. A ticket already `done` whose
+work is in the refreshed mirror starts from the default branch, as before.
+
+- `forge tickets`, `forge ticket`, `forge team status` and the console say
+  `starts from T-3's branch` instead of `held back`; `startsFrom` in
+  [reading](reading.md) names the ticket and its branch.
+- When the ticket it starts from changes after its review (you send it back,
+  fixes, a rebase), the sub-tasks that start from it are rebased on it, as a
+  sub-task is when the one below changes: only when there is a conflict or the
+  base was rewritten, never on principle.
+- When the ticket it starts from is cancelled, the ticket stops and asks you
+  (start from the default branch, cancel too, or keep waiting). Nothing is
+  thrown away before your answer.
+- **Delivery keeps the order.** `forge ship` refuses to ship a ticket before
+  the one it starts from (the message names it), and pushes nothing. Its first
+  pull request aims at the branch of that ticket while it is not merged, then
+  at the default branch. `forge fetch` and `forge review` give the range from
+  the top of the ticket it starts from to the top of the ticket: you do not
+  review the first ticket twice.
+- **Several tickets waited for**: a ticket starts from one branch only, with no
+  merge commit, so it stays held back until all of them are merged, as above.
+  The Pilot offers to put them in line (T-3 waits for T-1 and T-2: T-2 waits
+  for T-1 and starts from it, T-3 starts from T-2: one queue, one merge order).
+  The cost is that T-2 can no longer be merged before T-1. You decide; if you
+  refuse, the ticket stays held back.
+- Two tickets of different repositories: the wait stays a hold until the
+  merge.
+
+Only that information is new for a ticket base: it needs nothing more than
+`dependsOn` ([the connector](connector.md#what-a-ticket-waits-for-optional)).
+
 What waits for you, in this order: a ticket held after two failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
 `forge ticket` prints each open request, and where to answer it. At a

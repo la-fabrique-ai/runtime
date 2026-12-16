@@ -40,7 +40,10 @@ export type TicketLine = {
   // The tickets it waits for, each with its status and whether it is satisfied (done); `retained`: ready but held back by them,
   // with no executor (T-12). Absent from an older host.
   dependsOn?: WaitLine[]; retained?: boolean;
+  // The ticket it starts from (T-23): the branch of the one ticket it waits for, once that ticket has passed its QA. Absent from an older host.
+  startsFrom?: StartsFrom | null;
 };
+export type StartsFrom = { ticket: string; branch: string };
 export type WaitLine = { id: string; status: string; satisfied: boolean };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
 export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null };
@@ -69,7 +72,7 @@ export type TicketWhole = {
   // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
   awaits?: string | null; waitingSince?: string | null;
   // What it waits for, and whether that holds it back (T-12); absent from an older host.
-  dependsOn?: WaitLine[]; retained?: boolean;
+  dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: StartsFrom | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
@@ -194,7 +197,8 @@ const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p
 
 const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
 const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
-const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean");
+const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
+const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && startsFromOk(t.startsFrom);
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
@@ -292,9 +296,11 @@ export function waitsFor(t: TicketLine): string | null {
 
 // What the ticket waits for (T-12), one clause; null: nothing. A ticket held back says so, which tells it from a
 // `dev` ticket that waits for an executor.
-export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean }): string | null {
+export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: StartsFrom | null }): string | null {
   const on = t.dependsOn ?? [];
   if (on.length === 0) return null;
+  // It does not wait for the merge: it starts from the other ticket's branch (T-23).
+  if (t.startsFrom) return `starts from ${p(t.startsFrom.ticket)}'s branch`;
   const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
 }

@@ -11,16 +11,15 @@ export type ReplyTicket = {
   ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[]; dependsOn?: string[] };
   subtasks: ReplySubtask[];
   comments: Comment[];
-  // La branche `agent/<id>` du ticket attendu d'où le ticket part (T-23) ; absente d'un contrôle d'avant.
-  startsFrom?: string | null;
+  // Le ticket attendu et sa branche `agent/<id>` d'où le ticket part (T-23) ; absente d'un contrôle d'avant.
+  startsFrom?: { ticket: string; branch: string } | null;
 };
 
 // La pile de chaque dépôt du ticket : ses sous-tâches d'implémentation non annulées, par position, le bas
 // d'abord ; un dépôt sans sous-tâche n'en a pas. Lue aussi par l'aperçu (le haut de la pile qu'il lance).
 export function ticketStacks(id: string, p: ProjectConfig, ticket: ReplyTicket["ticket"], subtasks: ReplySubtask[], startsFrom: ReplyTicket["startsFrom"] = null) {
-  // `startsFrom` du contrôle est la branche `agent/<id>` ; l'hôte y joint le ticket attendu.
-  const waited = ticket.dependsOn?.length === 1 ? ticket.dependsOn[0]! : null;
-  const from = startsFrom !== null && waited !== null && ticket.repositories.length === 1 ? { ticket: waited, branch: startsFrom } : null;
+  // `startsFrom` du contrôle dit le ticket attendu et sa branche `agent/<id>` ; un seul dépôt.
+  const from = startsFrom !== null && ticket.repositories.length === 1 ? startsFrom : null;
   return ticket.repositories.map((r) => {
     if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${printableText(r.name)} is based on another ticket's stack, which comes with part 4`);
     const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled")

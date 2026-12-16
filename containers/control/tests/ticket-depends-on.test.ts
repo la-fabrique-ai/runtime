@@ -209,19 +209,41 @@ test("ticket read always says the waited ticket's top as the candidate, whatever
   await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
   const read = async (id = "T-2") => (await pilot(d, { op: "ticket", id })).startsFrom;
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
-  assert.equal(await read(), `agent/${top.id}`);
+  assert.deepEqual(await read(), { ticket: "T-1", branch: `agent/${top.id}` });
   // T-2 commencé (replacé sur la base, par exemple) : la candidate est la même.
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
-  assert.equal(await read(), `agent/${top.id}`);
+  assert.deepEqual(await read(), { ticket: "T-1", branch: `agent/${top.id}` });
   // Une partie de la pile attendue fusionnée, puis toute la pile, le ticket attendu terminé : la candidate reste le sommet.
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: sub.id, text: mergedText([sub.id]) });
-  assert.equal(await read(), `agent/${top.id}`);
+  assert.deepEqual(await read(), { ticket: "T-1", branch: `agent/${top.id}` });
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: top.id, text: mergedText([top.id]) });
   await tickets.setTicketStatus({ id: "T-1", status: "done" });
-  assert.equal(await read(), `agent/${top.id}`);
+  assert.deepEqual(await read(), { ticket: "T-1", branch: `agent/${top.id}` });
   // Un ticket attendu réécrit par un correctif : le sommet de la pile est toujours une sous-tâche d'implémentation.
   await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "fix", fixes: top.id, title: "A fix", text: "s" });
-  assert.equal(await read(), `agent/${top.id}`);
+  assert.deepEqual(await read(), { ticket: "T-1", branch: `agent/${top.id}` });
   // Un ticket qui n'attend rien ne part de rien.
   assert.equal(await read("T-1"), null);
+});
+
+// Contrat (règle 2) : ce que les lectures disent d'un ticket qui n'attend qu'un ticket du même dépôt.
+test("the reads say which ticket a ticket starts from once that ticket passed its QA, and then it is not held back", async () => {
+  const { d, tickets } = await setup(2);
+  await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "s", text: "s" });
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 1, kind: "implementation", title: "s", text: "s" });
+  const read = async () => {
+    const list = (await pilot(d, { op: "tickets", status: ["dev"] })).tickets as { id: string; retained: boolean; startsFrom: unknown }[];
+    const line = list.find((t) => t.id === "T-2")!;
+    const one = await pilot(d, { op: "ticket", id: "T-2" });
+    assert.deepEqual([one.retained, one.startsFrom], [line.retained, line.startsFrom]);
+    return [line.retained, line.startsFrom];
+  };
+  // Le ticket attendu en développement : retenu (la candidate est annoncée, le tick ne le lance pas).
+  assert.deepEqual(await read(), [true, { ticket: "T-1", branch: "agent/T-1.1" }]);
+  // Passé sa QA : il part du sommet de sa pile, et n'est plus retenu.
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  assert.deepEqual(await read(), [false, { ticket: "T-1", branch: "agent/T-1.1" }]);
 });
