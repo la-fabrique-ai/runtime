@@ -14,8 +14,10 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
   repositories' mirrors read-only, and nothing else: no agent login, no git
   identity, no SSH agent, no way to call the host. Each preview starts from
   its clean snapshot, clones the commit it shows, runs, then stops. One
-  preview runs at a time per project: a new one, of any ticket, stops the one
-  before.
+  preview runs at a time on the host: while one runs, another is refused
+  (`a preview already runs on this host`), and a second `forge preview` of the
+  same host from the same machine is refused too; stop the first one, then
+  start the other.
 - **On your machine**: one listener per forwarded port, on `127.0.0.1` only,
   and a browser with a throwaway profile. Nothing of the project is installed
   or run.
@@ -74,21 +76,25 @@ The terminal first shows the commit it runs (`T-24 at 6c579b72a99f`), then
 each step and each service, their lines prefixed by their name. Once every
 page answers, it prints which port of your machine goes to which port of the
 container, and the first page opens. Ctrl-C, or closing the terminal, stops
-the services, the container, the forwarding and the browser.
+the services, the container, the forwarding and the browser, at any step,
+the preparation included. A step of the launch list has 30 minutes at most.
+A preview with no browser connection for 30 minutes stops by itself.
 
 ## The ports
 
 Your machine picks a free port for each forwarded port (never a fixed one, so
 nothing of yours is in the way and two previews never collide), and the host
 gives each step and service `FORGE_PREVIEW_URL_<port>`, the address the
-browser sees for that container port: `FORGE_PREVIEW_URL_4000=http://localhost:52817`.
+browser sees for that container port: `FORGE_PREVIEW_URL_4000=http://127.0.0.1:52817`.
 A page runs in your browser, so the address it calls must be that one, not
 `localhost:4000`; a project reads it at build time (`VITE_API_URL=$FORGE_PREVIEW_URL_4000`
 in its `dev` script, for example). Services reach each other inside the
 container on their own ports.
 
 Each browser connection goes to the container through its own SSH session,
-on a connection apart from the console's. At most eight are open at once: one
+on a connection apart from the console's, once the run's connection is
+authenticated (one touch of your key for the whole preview). It ignores any
+port forwarding written for the host's alias in your SSH config. At most eight are open at once: one
 more waits for one to close, 30 seconds at most, and the terminal says so
 once. A connection silent for ten minutes is closed.
 
@@ -117,11 +123,15 @@ paused. `forge team pause` and `forge team resume` do the same by hand.
 
 ## What you saw is what you ship
 
-The host notes on the ticket the commit it runs, before any step
-(`[forge preview] T-24 at <commit>`). `forge ship` compares it with the stack
-it is about to sign: when the top is another commit, when a sub-task below
-moved since, or when nothing was previewed while the host has a launch list,
-it says so and asks first. A preview of `--main` notes nothing.
+Once its pages answer, the host notes on the ticket the commit it runs, with
+its repository (`[forge preview] T-24 at <commit> in web`), once per commit: a
+preview whose steps fail, or whose page never answers, counts as not seen.
+`forge ship`, in a clone of one repository, compares the note of that
+repository with the stack it is about to sign: when the top is another commit,
+when a sub-task below moved since, or when nothing was previewed while the
+host has a launch list, it says so and asks first. A ticket that touches
+several repositories previews the first one's stack. A preview of `--main`
+notes nothing.
 
 ## Known limits
 
@@ -137,6 +147,19 @@ it says so and asks first. A preview of `--main` notes nothing.
   machine and can call other services on its `localhost`, as any page you
   open can. A link to an app (`vscode://`) still asks before opening it.
 
+## Checking the browser's isolation
+
+[`docs/assets/preview-isolation-test.html`](assets/preview-isolation-test.html)
+tries, from a page, what a page served by a preview must not reach: an
+object of an app in `window`, a parent or opener window, storage left by an
+earlier preview, a permission granted in advance, a file of your machine. To
+run it, add the file to a test repository and a service that serves it
+(`{ "name": "Isolation", "run": "python3 -m http.server 8090", "url":
+"http://localhost:8090/preview-isolation-test.html" }`), preview that
+repository twice in a row: every line must read PASS. `?ports=5173,3000`
+also tries those ports of your machine, for information (an accepted risk,
+above).
+
 ## When something goes wrong
 
 - **Voir is greyed**: the host has no launch list (`forge call launch.read`).
@@ -146,5 +169,7 @@ it says so and asks first. A preview of `--main` notes nothing.
   that listens on another port than its `url` is the usual cause.
 - **The page calls `localhost:<container port>`**: read `FORGE_PREVIEW_URL_<port>`
   (above).
+- **`a preview already runs`**: stop the other one (Ctrl-C in its terminal,
+  or close its Voir window); a lock left by a preview that died is taken over.
 - **An executor stays paused** after a preview that was killed:
   `forge team status` shows it `paused`; `forge team resume agent-executor-<n>`.

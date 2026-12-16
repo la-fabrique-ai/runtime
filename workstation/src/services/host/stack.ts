@@ -15,8 +15,8 @@ export type TicketStack = {
   fixes: number; unfinished: string[]; spec: string | null; answers: string | null;
   // The last QA verdict of the ticket, null without one.
   lastQa: "ok" | "ko" | null;
-  // The last commit the human previewed (null: none), and whether the project has a launch list. A host
-  // older than the preview answers neither: none, and no list.
+  // The last commit the human previewed in this repository (null: none), and whether the project has a launch
+  // list. A host older than the preview answers neither: none, and no list.
   previewed: string | null; launch: boolean;
 };
 
@@ -41,11 +41,13 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (!raw.unfinished.every((u) => isStr(u) && SUBTASK_ID.test(u)) || !nullableStr(raw.spec) || !nullableStr(raw.answers)) return bad();
   // Absent ou inconnu, le dernier verdict est illisible : jamais « aucune QA ».
   if (raw.lastQa !== "ok" && raw.lastQa !== "ko" && raw.lastQa !== null) return bad();
-  const previewed = raw.previewed ?? null, launch = raw.launch ?? false;
-  if (!(previewed === null || (isStr(previewed) && /^[0-9a-f]{40}$/.test(previewed))) || typeof launch !== "boolean") return bad();
+  const launch = raw.launch ?? false;
+  if (typeof launch !== "boolean") return bad();
   const id = raw.id;
-  const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; subtasks: TicketStack["subtasks"] } => {
+  const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; subtasks: TicketStack["subtasks"]; previewed: string | null } => {
     if (!isObj(s) || !isStr(s.repository) || !isStr(s.base) || !SAFE_BASE.test(s.base) || s.base.includes("..")) return bad();
+    const previewed = s.previewed ?? null;
+    if (!(previewed === null || (isStr(previewed) && /^[0-9a-f]{40}$/.test(previewed)))) return bad();
     if (!(s.specDir === null || (isStr(s.specDir) && SPEC_DIR.test(s.specDir) && !s.specDir.split("/").some((x) => x === "." || x === "..")))) {
       return bad();
     }
@@ -58,7 +60,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
       if (!isStr(t.branch) || !t.branch.startsWith("agent/") || !isTaskName(t.branch.slice("agent/".length))) return bad();
       return { id: t.id, branch: t.branch, text: t.text, pr: t.pr };
     });
-    return { repository: s.repository, base: s.base, specDir: s.specDir as string | null, subtasks };
+    return { repository: s.repository, base: s.base, specDir: s.specDir as string | null, subtasks, previewed };
   });
   const mine = stacks.find((s) => s.repository === repository);
   if (!mine) {
@@ -70,7 +72,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   return {
     id, title: raw.title, status: raw.status, repository, base: mine.base, subtasks: mine.subtasks, specDir: mine.specDir,
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
-    lastQa: raw.lastQa as "ok" | "ko" | null, previewed, launch,
+    lastQa: raw.lastQa as "ok" | "ko" | null, previewed: mine.previewed, launch,
   };
 }
 

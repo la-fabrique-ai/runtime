@@ -2,8 +2,8 @@
 // container d'aperçu, par la liste de lancement de l'hôte ; la sortie des services jusqu'au terminal ; la fin.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
@@ -94,19 +94,92 @@ test("a ticket's preview runs the top of its stack, the steps then the services,
   const fake = host();
   const ctx = fakeContext({ incus: fake, rules: rules() });
   const s = streamer({ "pnpm dev": { lines: ["ready"] }, mailpit: { lines: ["listening"] } });
-  const noted: string[][] = [];
-  const record = async (_: unknown, ticket: string, commit: string) => { noted.push([ticket, commit]); return 0; };
-  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { ports: "3000=49213", run: { stream: s.stream, onSignal: noSignal, record } }), 0);
-  // Raison 2 : le commit montré est celui que forge ship relira sur le ticket.
-  assert.deepEqual(noted, [["T-24", TOP]]);
+  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { ports: "3000=49213", run: { stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
   const calls = flat(ctx);
   assert.ok(calls.some((c) => c.includes("git clone") && c.includes("/forge/teams/web.git")), calls.join("\n"));
   assert.ok(calls.some((c) => c.includes(`checkout --detach ${TOP}`)));
   assert.deepEqual(s.calls.map((a) => a.at(-1)), ["pnpm install", "pnpm dev", "mailpit"]);
   const web = s.calls[1]!.join(" ");
-  for (const part of [`exec ${PREVIEW}`, "--user 1001", "--cwd /home/aiuser/preview/apps/web", "FORGE_PREVIEW_URL_3000=http://localhost:49213",
-    "FORGE_PREVIEW_URL_8025=http://localhost:8025", "-- /usr/local/bin/forge-preview-run pnpm dev"]) assert.ok(web.includes(part), `${part} in ${web}`);
+  for (const part of [`exec ${PREVIEW}`, "--user 1001", "--cwd /home/aiuser/preview/apps/web", "FORGE_PREVIEW_URL_3000=http://127.0.0.1:49213",
+    "FORGE_PREVIEW_URL_8025=http://127.0.0.1:8025", "-- /usr/local/bin/forge-preview-run pnpm dev"]) assert.ok(web.includes(part), `${part} in ${web}`);
   assert.ok(ctx.out_lines.includes("[Portail] ready"));
+  assert.equal(preview(fake)!.status, "Stopped");
+});
+
+// Raisons 2 et 3 : le commit montré, que forge ship relira, n'est noté qu'une fois ses pages prêtes (un aperçu
+// dont la page ne répond jamais ne compte pas comme vu), avec son dépôt, et une seule fois par commit.
+test("the commit is noted on the ticket with its repository once its pages answer, never before, and once per commit", async () => {
+  const runOnce = async (opts: { answers: boolean; comments?: unknown[] }) => {
+    previewProject();
+    const fake = host();
+    const ticket = { ...JSON.parse(TICKET), comments: opts.comments ?? [] };
+    const ctx = fakeContext({ incus: fake, rules: [{ match: "forge-team ticket T-24 --json", stdout: JSON.stringify(ticket) }, ...rules()] });
+    const noted: string[][] = [];
+    let hangUp!: () => void, asked = 0;
+    const s = streamer({ "pnpm dev": { forever: true }, mailpit: { forever: true } });
+    const run = cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, pollMs: 1,
+      onSignal: (stop) => { hangUp = stop; return () => {}; },
+      listening: async () => { asked++; return opts.answers; },
+      record: async (_: unknown, ticket: string, commit: string, repository: string) => { noted.push([ticket, commit, repository]); return 0; } } });
+    while (asked < (opts.answers ? 1 : 3)) await new Promise((r) => setImmediate(r));
+    // La note part après la sonde : quelques tours pour qu'elle arrive.
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    hangUp();
+    assert.equal(await run, 130);
+    // Une note tardive (après la fin du run) compterait aussi.
+    await new Promise((r) => setTimeout(r, 30));
+    return noted;
+  };
+  assert.deepEqual(await runOnce({ answers: false }), []);
+  assert.deepEqual(await runOnce({ answers: true }), [["T-24", TOP, "web"]]);
+  const seen = [{ author: "orchestrator", kind: "note", text: `[forge preview] T-24 at ${TOP} in web` }];
+  assert.deepEqual(await runOnce({ answers: true, comments: seen }), []);
+});
+
+// Raison 3 : un seul run à la fois. Un second, quand le premier vit, est refusé avant de toucher au container ;
+// le verrou d'un run parti est repris.
+test("a second run is refused while one runs, without touching the container, and the lock of a gone run is taken over", async () => {
+  previewProject();
+  const fake = host();
+  const { previewLockPath } = await import("../src/services/config/paths.ts");
+  mkdirSync(dirname(previewLockPath()), { recursive: true });
+  writeFileSync(previewLockPath(), `${process.ppid}\n`);
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const s = streamer({});
+  await assert.rejects(cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal } }), /already runs/);
+  assert.equal(preview(fake), undefined);
+  assert.deepEqual(s.calls, []);
+  writeFileSync(previewLockPath(), "999999999\n");
+  assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: rules() }), ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
+  assert.equal(existsSync(previewLockPath()), false);
+});
+
+// Raison 3 : un signal avant le démarrage des services (pendant la préparation) ne lance aucun service et arrête
+// le container.
+test("a signal before the services start runs none of them and stops the container", async () => {
+  previewProject();
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  let hangUp!: () => void;
+  const s = streamer({});
+  const run = cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; },
+    available: async () => { hangUp(); return 8 * 2 ** 30; } } });
+  assert.equal(await run, 130);
+  assert.deepEqual(s.calls, []);
+  assert.notEqual(preview(fake)?.status, "Running");
+});
+
+// Raison 3 : sans connexion relayée depuis le temps dit, l'aperçu s'arrête seul, services et container.
+test("a preview without a relayed connection for its idle time stops by itself", async () => {
+  previewProject();
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const s = streamer({ "pnpm dev": { forever: true }, mailpit: { forever: true } });
+  const run = cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0,
+    listening: async () => true, activity: () => 0, idle: { checkMs: 5, idleMs: 1000 } } });
+  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the preview did not stop")), 2000).unref());
+  assert.equal(await Promise.race([run, late]), 130);
+  assert.deepEqual(s.killed.sort(), ["mailpit", "pnpm dev"]);
   assert.equal(preview(fake)!.status, "Stopped");
 });
 
@@ -376,4 +449,21 @@ test("without a terminal to answer nothing is paused, and an executor the human 
   assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { ...drained.run, stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
   assert.deepEqual(drained.paused, ["agent-executor-3"]);
   assert.deepEqual(drained.resumed, ["agent-executor-3"]);
+});
+
+// Raison 3 : un Ctrl-C pendant la question de la pause l'emporte sur elle : rien n'est mis en pause ni lancé.
+test("a signal while the pause question waits for its answer starts nothing and pauses nothing", async () => {
+  projectOf(3);
+  const r = room([1], []);
+  r.ctx.prompt.pick = () => new Promise(() => {});
+  let hangUp!: () => void, asked = false;
+  const s = streamer({});
+  const pick = r.ctx.prompt.pick;
+  r.ctx.prompt.pick = (...a) => { asked = true; return pick(...a); };
+  const run = cmdTeam(r.ctx, ["preview", "run", "T-24"], { run: { ...r.run, stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; } } });
+  while (!asked) await new Promise((res) => setImmediate(res));
+  hangUp();
+  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the run did not stop")), 2000).unref());
+  assert.equal(await Promise.race([run, late]), 130);
+  assert.deepEqual([r.paused, s.calls], [[], []]);
 });

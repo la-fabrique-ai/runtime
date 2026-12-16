@@ -65,12 +65,12 @@ const shipNow = (ctx: FakeContext, id = "T-1") => cmdShip(ctx, id, { cwd: layout
 // The host's answer to `forge team ticket T-1`: T-1 in human-review, its stack in web.
 const sub = (n: number, text: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.${n}`, text, pr: null });
 const ticket = (over: Record<string, unknown> = {}): ExecRule => {
-  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, ...rest } = over;
+  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, previewed = null, ...rest } = over;
   return {
     match: "'forge-host' 'team' 'ticket' 'T-1'",
     stdout: JSON.stringify({
       id: "T-1", title: "Paginate", status: "human-review",
-      stacks: [{ repository: T, base: "origin/main", specDir, subtasks }],
+      stacks: [{ repository: T, base: "origin/main", specDir, subtasks, previewed }],
       fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...rest,
     }),
   };

@@ -388,7 +388,7 @@ The conformance suite checks each of them:
   orchestrator's QA verdicts (author `orchestrator`, kind `note`, a first line
   `[forge qa] …`) bound the QA/fix loop (spec decision 36), and its note of
   the commit the human previewed (same author and kind, `[forge preview] <ticket>
-  at <commit>`) is what `forge ship` compares. Nothing new is asked of an
+  at <commit> in <repository>`) is what `forge ship` compares. Nothing new is asked of an
   adapter: these are comments like the others. A comment written
   by someone in your ticket manager must never come back under an author forge
   writes as (`orchestrator`, `pilot`, `peer`, `human`, an executor's name).

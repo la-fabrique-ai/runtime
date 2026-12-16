@@ -6,10 +6,11 @@
 // qu'un se ferme, 30 secondes au plus. Une connexion muette 10 minutes est fermée.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { sshDir } from "../install/paths.ts";
 import { sshOption } from "../install/ssh-config.ts";
@@ -32,12 +33,62 @@ export function previewControlPath(host: LaptopHost): string {
   return join(sshDir(), "forge-cm", `preview-${h}`);
 }
 
+// Le verrou de l'aperçu d'un hôte sur ce Mac, à côté de sa connexion : un second forge preview du même hôte
+// refermerait la connexion du premier (ssh -O exit) et arrêterait son container.
+export function previewLockFile(host: LaptopHost): string {
+  return `${previewControlPath(host)}.lock`;
+}
+
+/** Takes this Mac's lock of the host's preview, or refuses while another forge preview of it lives. */
+export function takeMacLock(host: LaptopHost, pid = process.pid, alive: (pid: number) => boolean = processAlive): void {
+  const path = previewLockFile(host);
+  mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(path, "wx", 0o600);
+      try { writeSync(fd, `${pid}\n`); } finally { closeSync(fd); }
+      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    let holder = NaN;
+    try { holder = Number(readFileSync(path, "utf8").trim()); } catch { /* retiré entre-temps */ }
+    if (Number.isInteger(holder) && holder > 1 && holder !== pid && alive(holder)) {
+      throw new ForgeError(`a preview of ${host.name} already runs from this Mac (pid ${holder}): stop it first (Ctrl-C in its terminal, or close its Voir window). Nothing run.`);
+    }
+    rmSync(path, { force: true });
+  }
+  throw new ForgeError("the preview's lock could not be taken: nothing run");
+}
+
+export function releaseMacLock(host: LaptopHost, pid = process.pid): void {
+  const path = previewLockFile(host);
+  try {
+    if (Number(readFileSync(path, "utf8").trim()) !== pid) return;
+  } catch { return; }
+  rmSync(path, { force: true });
+}
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/** Whether the preview's connection is up (authenticated): `ssh -O check` on its control socket. */
+export function masterUp(host: LaptopHost): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn("ssh", ["-o", sshOption("ControlPath", previewControlPath(host)), "-O", "check", host.name], { stdio: "ignore" });
+    child.on("error", () => resolve(false));
+    child.on("close", (code) => resolve(code === 0));
+  });
+}
+
 /** ssh to the host on the preview's own connection, never the agent: the run (`tty` for Ctrl-C) and each pipe. */
 export function previewSsh(host: LaptopHost, argv: string[], opts: { tty?: boolean; batch?: boolean } = {}): string[] {
   // Privé, même s'il existait avant (mkdir ne change pas le mode d'un dossier qui est là).
   mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
   chmodSync(join(sshDir(), "forge-cm"), 0o700);
-  return ["ssh", "-a", "-o", "ForwardAgent=no", ...(opts.batch ? ["-o", "BatchMode=yes"] : []),
+  // Ni l'agent, ni un LocalForward ou RemoteForward écrit pour l'alias de l'hôte.
+  return ["ssh", "-a", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", ...(opts.batch ? ["-o", "BatchMode=yes"] : []),
     "-o", "ControlMaster=auto", "-o", sshOption("ControlPath", previewControlPath(host)), "-o", "ControlPersist=60",
     ...(opts.tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)];
 }

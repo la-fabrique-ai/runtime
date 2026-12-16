@@ -106,7 +106,7 @@ const HUMAN_VERBS: VerbSet = {
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
   // Le commit que l'humain a vu en aperçu, que forge ship compare (spec de l'aperçu, §6.3).
-  previewed: { need: ["id", "commit"] },
+  previewed: { need: ["id", "commit", "repository"] },
   retry: { need: ["id"] },
   // Une passe du Studio maintenant (forge start) : aucun ticket visé.
   "studio-sync": { need: [] },
@@ -763,8 +763,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "previewed": {
       const id = ticketId(req.id);
       if (typeof req.commit !== "string" || !COMMIT.test(req.commit)) throw new ChannelError("previewed: commit must be a full commit id");
+      if (!isRepoName(req.repository)) throw new ChannelError("previewed: repository must be a repository name");
       await tickets.getTicket({ id });
-      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: previewedText(id, req.commit) });
+      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: previewedText(id, req.commit, req.repository) });
       d.log(`previewed ${id}: ${req.commit.slice(0, 12)}`);
       return { ok: true };
     }

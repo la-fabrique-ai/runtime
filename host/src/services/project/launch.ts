@@ -1,6 +1,7 @@
-// La liste de lancement du projet (launch.json, à côté de agents.json) : ce que la
-// console et forge preview lancent sur la machine de l'humain. Lue et écrite par le
-// protocole (launch.read, launch.write) ; aucun container ne l'atteint.
+// La liste de lancement du projet (launch.json, à côté de agents.json) : ce que forge-host
+// team preview run lance dans le container d'aperçu de l'hôte, jamais sur la machine de
+// l'humain. Lue et écrite par le protocole (launch.read, launch.write), par l'humain
+// seul ; aucun container ne l'atteint.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";

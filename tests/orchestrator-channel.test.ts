@@ -1041,16 +1041,19 @@ test("a failure of the base is connector, not refused", async () => {
 
 // Raisons 1 et 2 : le commit vu en aperçu, que forge ship relit, ne s'écrit que par le canal réservé, au nom de
 // l'orchestrateur : le Pilote n'a pas ce verbe, et son commentaire du même texte ne compte pas.
-test("previewed notes the commit on the ticket for forge ship; the Pilot cannot, and its look-alike comment does not count", async () => {
+test("previewed notes the commit on the ticket for forge ship, in its repository; the Pilot cannot, and its look-alike comment does not count", async () => {
   const { d, tickets } = await reviewed();
   const A = "a".repeat(40), B = "b".repeat(40);
-  const seen = async () => lastPreviewed((await tickets.listComments({ ticket: "T-1" })).comments, "T-1");
+  const seen = async (repo = "web") => lastPreviewed((await tickets.listComments({ ticket: "T-1" })).comments, "T-1", repo);
   assert.equal(await seen(), null);
-  assert.deepEqual(await human(d, { op: "previewed", id: "T-1", commit: A }), { ok: true });
+  assert.deepEqual(await human(d, { op: "previewed", id: "T-1", commit: A, repository: "web" }), { ok: true });
   assert.equal(await seen(), A);
-  refusal(await ask(d, { op: "previewed", id: "T-1", commit: B }), "refused", /not a verb of the channel/);
-  assert.deepEqual(await ask(d, { op: "comment", id: "T-1", text: `[forge preview] T-1 at ${B}` }), { ok: true });
+  // Un autre dépôt du ticket n'est pas celui-ci.
+  assert.equal(await seen("api"), null);
+  refusal(await ask(d, { op: "previewed", id: "T-1", commit: B, repository: "web" }), "refused", /not a verb of the channel/);
+  assert.deepEqual(await ask(d, { op: "comment", id: "T-1", text: `[forge preview] T-1 at ${B} in web` }), { ok: true });
   assert.equal(await seen(), A);
-  refusal(await human(d, { op: "previewed", id: "T-1", commit: "abc123" }), "refused", /full commit id/);
+  refusal(await human(d, { op: "previewed", id: "T-1", commit: "abc123", repository: "web" }), "refused", /full commit id/);
+  refusal(await human(d, { op: "previewed", id: "T-1", commit: B, repository: "../web" }), "refused", /repository name/);
   assert.equal(await seen(), A);
 });

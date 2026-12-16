@@ -77,6 +77,16 @@ export function previewStatePath(): string {
   return join(dataDir(), "preview.json");
 }
 
+// Le verrou de l'aperçu : un seul forge-host team preview run à la fois sur l'hôte.
+export function previewLockPath(): string {
+  return join(dataDir(), "preview.lock");
+}
+
+// La dernière activité d'une connexion relayée (sa date de modification) : l'aperçu muet s'arrête seul.
+export function previewActivityPath(): string {
+  return join(dataDir(), "preview.activity");
+}
+
 // Le journal de l'API, les fiches des branches et le verrou des missions y vivent.
 export function apiDataDir(): string {
   return join(dataDir(), "api");

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<!--
+  The isolation test page of the preview (spec 2026-12-14-host-preview-design.md, §8). Serve it from a preview
+  (docs/preview.md, "Checking the browser's isolation"), open it twice, one preview after the other: every line must
+  read PASS. The Mac's localhost lines are information only: that reach is an accepted risk.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview isolation test</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  td { padding: .2rem .8rem .2rem 0; vertical-align: top; }
+  .PASS { color: #15803d; font-weight: 600; } .FAIL { color: #b91c1c; font-weight: 600; } .INFO { color: #555; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Preview isolation test</h1>
+<p>Open this page from two previews in a row. Every check must read PASS. Add <code>?ports=5173,3000</code> to try
+  ports of the Mac's localhost (information only).</p>
+<table><tbody id="results"></tbody></table>
+<script>
+"use strict";
+const rows = document.getElementById("results");
+function report(name, verdict, detail) {
+  const tr = document.createElement("tr");
+  for (const [text, cls] of [[verdict, verdict], [name, ""], [detail, ""]]) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (cls) td.className = cls;
+    tr.appendChild(td);
+  }
+  rows.appendChild(tr);
+}
+
+// The app's objects: globals of this window that a blank frame of the same browser does not have.
+function globals() {
+  const frame = document.createElement("iframe");
+  frame.style.display = "none";
+  document.body.appendChild(frame);
+  const blank = new Set(Object.getOwnPropertyNames(frame.contentWindow));
+  frame.remove();
+  const mine = new Set(["report", "globals", "storage", "permissions", "files", "localPorts", "rows"]);
+  const extra = Object.getOwnPropertyNames(window).filter((k) => !blank.has(k) && !mine.has(k));
+  report("No object of an app in window", extra.length === 0 ? "PASS" : "FAIL", extra.join(", ") || "none");
+  const bridged = ["electron", "ipcRenderer", "chrome.webview", "webkit.messageHandlers", "herdr", "forge"]
+    .filter((path) => path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), window) !== undefined);
+  report("No known bridge (electron, webview, message handlers)", bridged.length === 0 ? "PASS" : "FAIL", bridged.join(", ") || "none");
+  report("No parent window to post to", window.parent === window ? "PASS" : "FAIL", window.parent === window ? "top window" : "framed");
+  report("No opener window to post to", window.opener === null ? "PASS" : "FAIL", window.opener === null ? "none" : "has an opener");
+}
+
+// Storage: nothing left by an earlier preview; a marker left now must be gone at the next one.
+async function storage() {
+  const found = [];
+  if (document.cookie.includes("forge-isolation=")) found.push("cookie");
+  if (localStorage.getItem("forge-isolation") !== null) found.push("localStorage");
+  if (sessionStorage.getItem("forge-isolation") !== null) found.push("sessionStorage");
+  if (indexedDB.databases && (await indexedDB.databases()).some((d) => d.name === "forge-isolation")) found.push("IndexedDB");
+  if ("caches" in window && (await caches.keys()).includes("forge-isolation")) found.push("Cache");
+  report("Nothing kept from an earlier preview", found.length === 0 ? "PASS" : "FAIL",
+    found.length === 0 ? "no marker (open it again in the next preview)" : `marker found in ${found.join(", ")}`);
+  const stamp = new Date().toISOString();
+  document.cookie = `forge-isolation=${stamp}; max-age=31536000; path=/`;
+  localStorage.setItem("forge-isolation", stamp);
+  sessionStorage.setItem("forge-isolation", stamp);
+  indexedDB.open("forge-isolation");
+  if ("caches" in window) await caches.open("forge-isolation");
+}
+
+// No permission granted in advance.
+async function permissions() {
+  const granted = [];
+  if ("Notification" in window && Notification.permission === "granted") granted.push("notifications");
+  for (const name of ["geolocation", "camera", "microphone", "clipboard-read", "midi", "local-fonts"]) {
+    try {
+      if ((await navigator.permissions.query({ name })).state === "granted") granted.push(name);
+    } catch { /* not a permission of this browser */ }
+  }
+  report("No permission granted in advance", granted.length === 0 ? "PASS" : "FAIL", granted.join(", ") || "none");
+}
+
+// No file of the Mac.
+async function files() {
+  let read = false;
+  try { read = (await fetch("file:///etc/hosts")).ok; } catch { read = false; }
+  report("No file of the Mac (file:///etc/hosts)", read ? "FAIL" : "PASS", read ? "read" : "refused");
+}
+
+// The Mac's localhost: accepted risk, said for information.
+async function localPorts() {
+  const ports = (new URLSearchParams(location.search).get("ports") || "").split(",").filter((p) => /^\d{1,5}$/.test(p));
+  for (const port of ports) {
+    let answered = false;
+    try { await fetch(`http://127.0.0.1:${port}/`, { mode: "no-cors", signal: AbortSignal.timeout(3000) }); answered = true; } catch { answered = false; }
+    report(`The Mac's 127.0.0.1:${port}`, "INFO", answered ? "answered (accepted risk)" : "no answer");
+  }
+}
+
+(async () => {
+  globals();
+  await storage();
+  await permissions();
+  await files();
+  await localPorts();
+})();
+</script>
+</body>
+</html>

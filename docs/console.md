@@ -183,15 +183,17 @@ stays over the console: closing it stops the preview.
 
 A page runs in your browser, so an address it calls must be your Mac's port,
 not the container's: each step and service gets
-`FORGE_PREVIEW_URL_<port>=http://localhost:<your Mac's port>` for each
+`FORGE_PREVIEW_URL_<port>=http://127.0.0.1:<your Mac's port>` for each
 forwarded port, which the project reads at build time. Services reach each
 other inside the container on their own ports.
 
-Once the commit is in the container, before any step runs, the host notes it
-on the ticket (`[forge preview] T-24 at
-<commit>`, a note of the orchestrator). `forge ship` compares it with the top
-of the stack it signs: another commit, or none previewed while the host has a
-launch list, and it asks first. A preview of `--main` notes nothing.
+Once its pages answer, the host notes the commit on the ticket, with its
+repository and once per commit (`[forge preview] T-24 at <commit> in web`, a
+note of the orchestrator). `forge ship` compares the note of its clone's
+repository with the top of the stack it signs: another commit, or none
+previewed while the host has a launch list, and it asks first. A preview of
+`--main` notes nothing. One preview runs at a time on a host; another is
+refused until it stops.
 
 Ctrl-C, or closing the terminal, stops the services, the container and the
 forwarding. A new preview, of any ticket, first stops the one before: there

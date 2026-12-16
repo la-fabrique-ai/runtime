@@ -19,7 +19,7 @@ import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { openIsolated, sweepProfiles } from "../../services/preview/browser.ts";
-import { openTunnel, previewControlPath, previewSsh, sshPipe, type PipeSpawner } from "../../services/preview/tunnel.ts";
+import { masterUp, openTunnel, previewControlPath, previewSsh, releaseMacLock, sshPipe, takeMacLock, type PipeSpawner } from "../../services/preview/tunnel.ts";
 import { sshOption } from "../../services/install/ssh-config.ts";
 
 /** What the command runs and watches; the tests replace them. */
@@ -34,6 +34,8 @@ export type PreviewDeps = {
   onSignal?: (stop: () => void) => () => void;
   // L'attente entre deux essais d'une page.
   pollMs?: number;
+  // La connexion de l'aperçu est-elle en place (authentifiée) ? Aucun essai de page avant.
+  connected?: () => Promise<boolean>;
 };
 
 export async function cmdPreview(
@@ -57,7 +59,16 @@ export async function cmdPreview(
     return 1;
   }
 
-  const deps = opts.deps ?? {};
+  // Un seul forge preview de cet hôte à la fois depuis ce Mac : un second refuse avant d'ouvrir quoi que ce soit.
+  takeMacLock(host);
+  try {
+    return await runPreview(ctx, host, target, launch, opts.deps ?? {});
+  } finally {
+    releaseMacLock(host);
+  }
+}
+
+async function runPreview(ctx: Context, host: LaptopHost, target: string, launch: Launch, deps: PreviewDeps): Promise<number> {
   if (deps.open === undefined) sweepProfiles();
   const forwarded = forwardedPorts(launch);
   // Tant que la page n'est pas prête, l'attente essaie le relais chaque seconde et ses échecs sont attendus
@@ -74,7 +85,8 @@ export async function cmdPreview(
   // Un signal arrête le run ; le finally ferme alors le navigateur, son profil et le relais.
   const detach = (deps.onSignal ?? processSignals)(() => run.kill());
   try {
-    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over, () => { shown = true; }).then((b) => { browser = b; });
+    const connected = deps.connected ?? (() => masterUp(host));
+    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over, () => { shown = true; }, connected).then((b) => { browser = b; });
     const code = await finished;
     await ready;
     return code;
@@ -90,12 +102,19 @@ export async function cmdPreview(
 // isolé. Rien si le run finit avant.
 async function showWhenReady(
   ctx: Context, launch: Launch, mac: Map<number, number>, deps: PreviewDeps, over: () => boolean, onReady: () => void,
+  connected: () => Promise<boolean>,
 ): Promise<{ close(): Promise<void> } | null> {
   const probe = deps.probe ?? httpAnswers;
+  // Aucun essai avant que la connexion du run soit authentifiée : chaque essai passerait sinon par sa propre
+  // authentification (un appui de la clé de plus).
+  while (!(await connected())) {
+    if (over()) return null;
+    await new Promise((r) => setTimeout(r, deps.pollMs ?? 500));
+  }
   const pages = launch.services.flatMap((s) => {
     if (s.url === undefined) return [];
     const u = new URL(s.url);
-    u.hostname = "localhost";
+    u.hostname = "127.0.0.1";
     u.port = String(mac.get(urlPort(s.url)!)!);
     return [{ name: s.name, url: u.toString() }];
   });
@@ -109,7 +128,7 @@ async function showWhenReady(
   if (over()) return null;
   onReady();
   ctx.err("Forwarded (this Mac → the preview):");
-  for (const f of forwardedPorts(launch)) ctx.err(`  ${printable(f.service)}  http://localhost:${mac.get(f.port)} → :${f.port}`);
+  for (const f of forwardedPorts(launch)) ctx.err(`  ${printable(f.service)}  http://127.0.0.1:${mac.get(f.port)} → :${f.port}`);
   const first = pages[0];
   if (first === undefined) return null;
   ctx.err(`Showing ${printable(first.name)} in a browser of its own, emptied when the preview stops. Ctrl-C stops the preview.`);

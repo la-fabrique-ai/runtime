@@ -1,10 +1,10 @@
 // forge preview on the Mac (spec 2026-12-14-host-preview-design.md, §5): the listeners, the pipes, the run on the host.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { cmdPreview } from "../src/commands/git/preview.ts";
 import { openTunnel, type Pipe, type PipeSpawner } from "../src/services/preview/tunnel.ts";
@@ -123,14 +123,15 @@ test("forge preview runs the host's launch list with the Mac's ports, and opens 
     pipe: pipes().spawn,
     run: (argv) => { runs.push(argv); return { done: new Promise((r) => { finish = r; }), kill: () => {} }; },
     probe: async () => true,
+    connected: async () => true,
     open: (url) => { browsed.push(url); return { close: async () => { closed++; } }; },
   } });
   await until(() => browsed.length > 0);
   const line = runs[0]!.join(" ");
-  assert.ok(line.startsWith("ssh -a -o ForwardAgent=no"), line);
+  assert.ok(line.startsWith("ssh -a -o ForwardAgent=no -o ClearAllForwardings=yes"), line);
   const m = /'forge-host' 'team' 'preview' 'run' 'T-24' '--ports' '3000=(\d+),8025=(\d+)'/.exec(line);
   assert.ok(m, line);
-  assert.equal(browsed[0], `http://localhost:${m![1]}/app`);
+  assert.equal(browsed[0], `http://127.0.0.1:${m![1]}/app`);
   finish(0);
   assert.equal(await done, 0);
   // Raison 1 : le navigateur isolé se ferme (et son profil s'efface) avec l'aperçu.
@@ -159,6 +160,7 @@ test("a signal stops the run, then closes the preview's browser", async () => {
     pipe: pipes().spawn,
     run: () => ({ done: new Promise((r) => { finish = r; }), kill: () => finish(130) }),
     probe: async () => true,
+    connected: async () => true,
     open: () => { opened++; return { close: async () => { closed++; } }; },
     onSignal: (s) => { stop = s; return () => {}; },
   } });
@@ -166,4 +168,44 @@ test("a signal stops the run, then closes the preview's browser", async () => {
   stop();
   assert.equal(await within(done), 130);
   assert.equal(closed, 1);
+});
+
+// Raison 3 : un seul forge preview d'un hôte à la fois depuis ce Mac : le second refuse avant d'ouvrir quoi que ce
+// soit (il refermerait la connexion du premier) ; le verrou d'un forge preview parti est repris.
+test("a second forge preview of the same host is refused while one lives, and a gone one's lock is taken over", async () => {
+  const { previewLockFile } = await import("../src/services/preview/tunnel.ts");
+  const { selectHost } = await import("../src/services/host/state.ts");
+  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  const host = await selectHost(ctx, "forge-local");
+  mkdirSync(dirname(previewLockFile(host)), { recursive: true });
+  writeFileSync(previewLockFile(host), `${process.ppid}\n`);
+  const runs: string[][] = [];
+  const deps = { run: (argv: string[]) => { runs.push(argv); return { done: Promise.resolve(0), kill: () => {} }; },
+    pipe: pipes().spawn, probe: async () => true, connected: async () => true, open: () => null };
+  await assert.rejects(cmdPreview(ctx, "T-24", { host: "forge-local", yes: true, deps }), /already runs from this Mac/);
+  assert.deepEqual(runs, []);
+  writeFileSync(previewLockFile(host), "999999999\n");
+  assert.equal(await cmdPreview(fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] }), "T-24", { host: "forge-local", yes: true, deps }), 0);
+  assert.equal(runs.length, 1);
+  assert.equal(existsSync(previewLockFile(host)), false);
+});
+
+// Raison 1 : aucun essai de page avant que la connexion du run soit authentifiée (chaque essai, sinon, demande la clé).
+test("no page is tried before the run's connection is up", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  let up = false, probed = 0, checks = 0;
+  let finish!: (code: number) => void;
+  const done = cmdPreview(ctx, "T-24", { host: "forge-local", yes: true, deps: {
+    pipe: pipes().spawn, pollMs: 1,
+    run: () => ({ done: new Promise((r) => { finish = r; }), kill: () => {} }),
+    connected: async () => { checks++; return up; },
+    probe: async () => { probed++; return true; },
+    open: () => null,
+  } });
+  await until(() => checks >= 3);
+  assert.equal(probed, 0);
+  up = true;
+  await until(() => probed > 0);
+  finish(0);
+  assert.equal(await within(done), 0);
 });

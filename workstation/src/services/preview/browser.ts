@@ -51,7 +51,9 @@ const PREFIX = "forge-preview-browser-";
 export function sweepProfiles(dir = tmpdir(), alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } }): void {
   for (const name of readdirSync(dir)) {
     const m = new RegExp(`^${PREFIX}([1-9][0-9]*)-`).exec(name);
-    if (m && !alive(Number(m[1]))) rmSync(join(dir, name), { recursive: true, force: true, maxRetries: 3 });
+    if (!m || alive(Number(m[1]))) continue;
+    // Un profil qui ne s'efface pas (un fichier tenu) n'arrête pas l'aperçu : le prochain balayage réessaie.
+    try { rmSync(join(dir, name), { recursive: true, force: true, maxRetries: 3 }); } catch { /* plus tard */ }
   }
 }
 
