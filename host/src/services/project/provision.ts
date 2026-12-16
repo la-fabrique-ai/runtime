@@ -338,6 +338,9 @@ async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "co
   ctx.out("Recording forge mode marker...");
   await mustSucceed("record forge mode marker",
     execAsAgent(ctx, m.name, `echo '${MODE}' > /home/aiuser/.claude/forge-mode`));
+  // Le lieu : le hook accorde `sudo` dans une VM d'exécuteur seulement (pre-bash.sh).
+  if (kind === "vm") await mustSucceed("record forge place marker",
+    execAsAgent(ctx, m.name, "echo vm > /home/aiuser/.claude/forge-place"));
   await mustSucceed("record forge mode", configSet(ctx, m.name, "user.forge.mode", MODE));
   ctx.out(`Stamping the image build this ${kind === "vm" ? "VM" : "container"} came from...`);
   await mustSucceed("stamp image commit", configSet(ctx, m.name, "user.forge.image_commit", await latestImageCommit(ctx, kind)));

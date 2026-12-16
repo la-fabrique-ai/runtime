@@ -2,7 +2,7 @@
 
 - **What it does:** what Runtime puts into every container (the control and the executors):
   scripts, the agents' instructions, skills, sub-agents and settings.
-- **Where it runs:** in every container, as `aiuser` (UID 1001, no sudo); `pre-bash.sh` also runs
+- **Where it runs:** in every container, as `aiuser` (UID 1001, no sudo; in a VM executor, passwordless sudo); `pre-bash.sh` also runs
   in the sessions of the developer's machine and of the contributor's dev VM.
 - **What it may import:** nothing. No TypeScript here.
 - **Critical files to review:**

@@ -107,9 +107,12 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   waiting on a VM holding a mission, shows in the next session's
   instructions) and tells the agent to prepare anything else its work needs
   itself and say so in its report; a group added to `aiuser` is used at once
-  with `sg <group> -c '<command>'`, no VM restart. The image gives `aiuser`
-  passwordless `sudo` in a VM, but the text does not promise it: a rule of
-  the repository (a hook refusing `sudo`) still holds. The Pilot's
+  with `sg <group> -c '<command>'`, no VM restart. `aiuser` has
+  passwordless `sudo` in a VM, and the maintainer granted it: `pre-bash.sh` lets
+  `sudo` through when forge's place marker (`~/.claude/forge-place`, `vm`,
+  written when the VM is created) and the supervised mode marker both say so;
+  its other rules (recursive force deletes, privileged Docker, bind mounts
+  outside `/workspace`) still hold, and a container keeps the `sudo` refusal. The Pilot's
   instructions say whether the executors are VMs or containers.
 - `disk`: the size of each VM's root disk; the profile's otherwise. `forge project` asks it as a number of GiB (`80` is written `80GiB`), like the memory.
 - `cpu`: the CPUs of each VM. Without it, forge uses the host's `limits.cpu`
