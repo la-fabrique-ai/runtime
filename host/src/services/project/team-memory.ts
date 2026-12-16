@@ -185,7 +185,6 @@ export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instanc
       target: memberLimitBytes(cfg, m.kind === "executor" ? "executor" : "control", ramBytes),
       vm: m.kind === "executor" && (i === undefined ? cfg.project?.executors.kind === "vm" : i.type === "virtual-machine"),
       held: i !== undefined && i.type === "virtual-machine" && m.kind === "executor" && busy(i),
-      vm: m.kind === "executor" && (i === undefined ? cfg.project?.executors.kind === "vm" : i.type === "virtual-machine"),
     };
   });
   const outside = instances.filter((i) => !declared.has(i.name) && i.status !== "Stopped")
