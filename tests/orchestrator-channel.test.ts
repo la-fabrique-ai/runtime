@@ -275,7 +275,14 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   refusal(await ask({ ...d, tickets: lossy }, { op: "create-fixes", id: "T-1", fixes }), "refused", /did not keep the review comment/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
   const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
-  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /at most 262144/);
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /together are longer than 262144/);
+  // Le corps tient sous le plafond, mais le commentaire écrit (son en-tête en plus) le dépasse.
+  const edge = [big[0], big[0], big[0], big[0], { fixes: null, title: "T big", text: "" }];
+  const room = 262_144 - Buffer.byteLength(JSON.stringify(edge), "utf8");
+  edge[4]!.text = "y".repeat(room);
+  assert.equal(Buffer.byteLength(JSON.stringify(edge), "utf8"), 262_144);
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: edge }), "refused", /once written in the ticket, at most 262144/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
