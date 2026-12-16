@@ -102,6 +102,10 @@ Work
                                     (the instruction is read from stdin)
   team release <executor> [--host <name>]
                                     Free an executor
+  team pause <executor> [--host <name>]
+                                    Give its memory back to the host: waits until it rests, then stops it; nothing is lost
+  team resume <executor> [--host <name>]
+                                    Start a paused executor again, its agent back in its own conversation
   team remove <executor> [--host <name>]
                                     Remove an executor left after their number went down, after a yes
                                     (never one that holds a mission; its workspace stays on the host)

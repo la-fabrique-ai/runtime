@@ -13,6 +13,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
                                     The human's hand: give an executor a sub-task, the instruction read from stdin
                                     (a fresh session), without the orchestrator
   team release <executor>           Free an executor (its branch and clone stay)
+  team pause <executor>             Wait until it rests, then stop it: mission, clone and conversation stay
+  team resume <executor>            Start a paused executor again, its agent back in its conversation
   team sync <repository>            Refresh a repository's origin mirror (needs the forwarded SSH agent)
   image build                       Build the agent-base image (Ansible, through Incus)
   rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
