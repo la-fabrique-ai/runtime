@@ -463,7 +463,7 @@ repositories). One line each:
 once on the whole stack, and `humain` a proof only you can make. The report of a
 developer or of a QA repeats the lines that are theirs, one by one, in the form
 `- V1: faite | <command> | <result seen> | <short commit>`: without a command and
-a result, a line does not count as done. A required check of the team or of the
+a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly). A required check of the team or of the
 QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
 never a "not verified" line. A check left to the QA is not "not done" in a
 developer's report. A spec without the section requires nothing and passes as
