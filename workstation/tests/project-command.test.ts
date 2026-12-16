@@ -104,7 +104,7 @@ test("a host that can start VMs is asked the kind: VMs write the kind, the disk 
   });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as { executors: unknown }).executors,
-    { count: 1, memory: "4GiB", kind: "vm", cpu: 3, disk: "50GiB", packages: ["docker.io", "git"] });
+    { count: 1, memory: "4GiB", kind: "vm", cpu: null, disk: "50GiB", packages: ["docker.io", "git"] });
 });
 
 test("a host that says vm: false is not asked the kind, and nothing of it is written", async () => {
@@ -194,7 +194,7 @@ test("an existing project changed to VMs writes the kind, the disk and the packa
   // the kind, VMs, the profile's disk, the proposed CPUs, no package, write, then nothing.
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, null, null, null, 1, 9] });
   assert.equal(await run(ctx), 0);
-  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", cpu: 3, disk: null, packages: [] });
+  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", cpu: null, disk: null, packages: [] });
 });
 
 // #333: the control container's size is set in « change the size » too; one under 2 GiB is asked again.
@@ -410,4 +410,22 @@ test("removing a package takes only the one picked", async () => {
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 2, 2, 3, 1, 12] });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as typeof vm).executors.packages, ["git", "curl"]);
+});
+
+// Bug that happened (rule 6): accepting the proposed CPUs wrote executors.cpu as a wanted value.
+test("accepting the CPUs proposed leaves them automatic, a typed number writes them, auto puts them back", async () => {
+  const run1 = async (vm: typeof VM_PROJECT, answers: (string | number | null)[]) => {
+    const { rules, host } = fakeHost(vm, { vm: true });
+    assert.equal(await run(fakeContext({ rules: [...rules, ...IN_CLONE()], answers })), 0);
+    return host.written;
+  };
+  const auto = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: null } };
+  // the CPUs entry, Enter: nothing changed, nothing written; then nothing.
+  assert.equal((await run1(auto, [9, null, 12])).length, 0);
+  // the CPUs entry, 2: written.
+  assert.equal(((await run1(auto, [9, "2", 1, 12]))[0] as typeof auto).executors.cpu, 2);
+  // a written value: Enter keeps it, auto puts it back to automatic.
+  const set = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
+  assert.equal((await run1(set, [9, null, 12])).length, 0);
+  assert.equal(((await run1(set, [9, "auto", 1, 12]))[0] as typeof set).executors.cpu, null);
 });

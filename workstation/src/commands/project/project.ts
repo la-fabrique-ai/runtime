@@ -328,14 +328,19 @@ function bytesOf(size: string | null): number | null {
 const VM_COST = "In a VM the agent is root and can run Incus, Docker or Lima itself. A VM costs more than a container: " +
   "the first one made from a new image waits for the image to be unpacked, once; each takes minutes to start; " +
   "it holds all its memory while it runs; a change of memory, CPU, disk or repositories restarts it.";
-// The CPUs of each VM: the proposal is the project's, or the default for this host; an empty answer takes it.
+// The CPUs of each VM. A value forge computes when none is written (the project's CPUs, then the host's default)
+// stays unwritten: the question shows it as automatic, an empty answer keeps what is in place (written or automatic),
+// and only a typed number is written. « auto » puts a written value back to automatic (null).
 // More than the host has is refused (Incus would not start the VM); the VMs share the host's CPUs.
-async function askCpus(ctx: Context, hostCpus: number, had: number | null | undefined): Promise<number> {
-  const proposal = typeof had === "number" ? had : defaultVmCpus(hostCpus);
+async function askCpus(ctx: Context, hostCpus: number, had: number | null | undefined): Promise<number | null> {
+  const computed = defaultVmCpus(hostCpus);
+  const inPlace = typeof had === "number" ? `${had}` : "automatic, forge picks it";
   for (;;) {
-    const a = await ctx.prompt.ask(`CPUs of each VM (this host has ${hostCpus}) [${proposal}]`);
-    const n = a === null ? proposal : Number(a);
-    if (!Number.isInteger(n) || n < 1) { ctx.err(`${printable(a ?? "")} is not a number of CPUs such as ${proposal}.`); continue; }
+    const a = await ctx.prompt.ask(`CPUs of each VM (this host has ${hostCpus}) [${inPlace}]${typeof had === "number" ? ", auto for automatic" : ""}`);
+    if (a === null || a.trim() === "") return typeof had === "number" ? had : null;
+    if (a.trim().toLowerCase() === "auto") return null;
+    const n = Number(a);
+    if (!Number.isInteger(n) || n < 1) { ctx.err(`${printable(a)} is not a number of CPUs such as ${computed}.`); continue; }
     if (n > hostCpus) { ctx.err(`This host has ${hostCpus} CPUs: a VM cannot have ${n}.`); continue; }
     return n;
   }
@@ -437,7 +442,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   }
   const e = p.executors;
   const vm = e.kind === "vm"
-    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each, ` : ""}a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
@@ -614,7 +619,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection",
       ...(kindItem ? [`change the executors' kind (${isVm ? "VMs" : "containers"})`] : []),
       ...(isVm ? [
-        `change the CPUs of each VM${typeof e.cpu === "number" ? ` (${e.cpu})` : ""}`,
+        `change the CPUs of each VM (${typeof e.cpu === "number" ? e.cpu : "automatic"})`,
         `change the root disk of each VM (${e.disk ?? "the profile's"})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
@@ -642,7 +647,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const executors: Executors = i === 9 ? { ...e, cpu: await askCpus(ctx, read.host.cpus, e.cpu) }
         : i === 10 ? { ...e, disk: await askDisk(ctx, e.disk) }
         : { ...e, packages: await askPackages(ctx, e.packages ?? []) };
-      if (JSON.stringify(executors) === JSON.stringify(e)) continue;
+      if (JSON.stringify({ ...executors, cpu: executors.cpu ?? null }) === JSON.stringify({ ...e, cpu: e.cpu ?? null })) continue;
       const next = { ...p, executors };
       if (await write(ctx, host, next)) p = next;
       continue;

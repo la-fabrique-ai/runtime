@@ -685,8 +685,9 @@ Both files live on the host and are optional; `forge setup` reads them.
       is used; otherwise, from 4 host CPUs, forge pins the VM to the range
       `1-(N-1)` (8 CPUs: `1-7`), so CPU 0 stays with the host; below 4 CPUs it
       picks the host's CPUs minus one, at least 1. Whatever the number of VMs:
-      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, proposing the
-      project's `cpu` or that value, and refuses more CPUs than the host has;
+      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, showing it as
+      automatic when `cpu` is `null` (Enter leaves it unwritten; only a typed number is written,
+      `auto` puts a written one back to `null`), and refuses more CPUs than the host has;
       choosing containers afterwards keeps `cpu` (it is then a container's
       CPU limit). A VM made before this keeps one CPU until
       its next restart, which `forge team up` plans like any other change;
