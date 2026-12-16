@@ -234,5 +234,7 @@ export async function realStartsFrom<T extends { branch: string }>(
   const low = agentRef(remote, bottom.branch.slice("agent/".length));
   if (!(await refExists(ctx, root, awaited)) || !(await refExists(ctx, root, low))) return from;
   const r = await ctx.exec(["git", "merge-base", "--is-ancestor", awaited, low], { cwd: root });
-  return r.code === 0 ? from : null;
+  if (r.code === 0) return from;
+  if (r.code === 1) return null;
+  throw new ForgeError(`git merge-base --is-ancestor failed (exit ${r.code}): cannot tell whether ${from.branch} is under ${bottom.branch}`);
 }
