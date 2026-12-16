@@ -6,7 +6,7 @@
 // qu'un se ferme, 30 secondes au plus. Une connexion muette 10 minutes est fermée.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -19,6 +19,8 @@ import type { LaptopHost } from "../host/state.ts";
 export const PIPES_MAX = 8;
 const WAIT_MS = 30_000;
 const IDLE_MS = 10 * 60 * 1000;
+// Les connexions qui attendent un relais, au plus : au-delà, fermées tout de suite.
+const WAITING_MAX = 64;
 
 /** One pipe to a port of the preview: the bytes both ways, its end, and a way to stop it. Replaced in the tests. */
 export type Pipe = { stdin: Writable; stdout: Readable; done: Promise<number>; kill(): void };
@@ -32,7 +34,9 @@ export function previewControlPath(host: LaptopHost): string {
 
 /** ssh to the host on the preview's own connection, never the agent: the run (`tty` for Ctrl-C) and each pipe. */
 export function previewSsh(host: LaptopHost, argv: string[], opts: { tty?: boolean; batch?: boolean } = {}): string[] {
+  // Privé, même s'il existait avant (mkdir ne change pas le mode d'un dossier qui est là).
   mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
+  chmodSync(join(sshDir(), "forge-cm"), 0o700);
   return ["ssh", "-a", "-o", "ForwardAgent=no", ...(opts.batch ? ["-o", "BatchMode=yes"] : []),
     "-o", "ControlMaster=auto", "-o", sshOption("ControlPath", previewControlPath(host)), "-o", "ControlPersist=60",
     ...(opts.tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)];
@@ -111,6 +115,7 @@ export async function openTunnel(
   const accept = (port: number) => (socket: Socket) => {
     if (closed) return void socket.destroy();
     if (live.size < max) return start(socket, port);
+    if (waiting.length >= WAITING_MAX) return void socket.destroy();
     if (!toldWait) {
       toldWait = true;
       say(`${max} connections open to the preview: one waits (at most ${waitMs / 1000} s)`);

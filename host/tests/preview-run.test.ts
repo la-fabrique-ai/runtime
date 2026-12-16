@@ -11,6 +11,7 @@ import { cmdTeam } from "../src/commands/team/index.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import { PREVIEW } from "../src/services/project/provision.ts";
 import { boundedLines, type Streamed, type Streamer } from "../src/services/project/preview-run.ts";
+import { readPreviewState, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
 import { parseLaunch } from "../../shared/src/workstation-api/launch.ts";
@@ -262,4 +263,18 @@ test("pipe forwards only a port of the preview that runs now, into the preview c
   hangUp();
   assert.equal(await run, 130);
   await refused("8025", /no preview runs/);
+});
+
+// Raison 1 : un fichier d'état resté là ne relaie rien : son processus parti, il ne compte pas ; et sans le
+// container d'aperçu de forge qui tourne, pipe refuse.
+test("a state file whose run is gone counts as none, and pipe needs forge's preview container running", async () => {
+  previewProject();
+  writePreviewState({ pid: 4_000_000, ports: [3000] });
+  assert.equal(readPreviewState(undefined, () => false), null);
+  writePreviewState({ pid: process.pid, ports: [3000] });
+  const fake = host();
+  fake.addInstance("agent-forge", PREVIEW, { status: "Running", config: { "user.forge.role": "executor" } });
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  await assert.rejects(cmdTeam(ctx, ["preview", "pipe", "3000"]), /does not run/);
+  assert.deepEqual(ctx.attachCalls, []);
 });
