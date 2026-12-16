@@ -184,6 +184,8 @@ const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 // l'attention le dit.
 export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
+  // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
+  proofs?: string[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -216,9 +218,11 @@ export function assembleReview(a: {
   }
   const block = (title: string, items: string[], empty: string) =>
     `## ${title}\n\n${items.length === 0 ? empty : items.join(title === "Needs your attention" ? "\n" : "\n\n")}`;
+  const proofs = a.proofs ?? [];
   return [
     `${REVIEW_MARK} ${a.ticket}`,
     "",
+    ...(proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""]),
     block("Needs your attention", attention, "Nothing was reported."),
     "",
     block("What was done", done, "Nothing was reported."),

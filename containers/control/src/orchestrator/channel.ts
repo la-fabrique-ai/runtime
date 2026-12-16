@@ -33,6 +33,7 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
@@ -653,7 +654,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, pendingWait: null as string | null, held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, held: false, proofsLeft: 0, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -674,7 +675,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), proofsLeft: proofsLeft(comments).length, heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },

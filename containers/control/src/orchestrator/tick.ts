@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
-import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Comment, Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
@@ -19,11 +19,12 @@ import { isBriefChange } from "./brief-change.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
-import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
+import { decide, VERDICT_AUTHOR, VERDICT_LINE, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
+import { CHECKS_LINE, checksRequestText, missingChecks, humanProofs, proofsNote, requiredChecks, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -849,6 +850,27 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // change rien.
   await watchStacks(tickets, host, report, touched, held);
 
+  // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
+  // demande est répondue et plus rien ne manque (l'humain a dispensé), le ticket
+  // continue sans nouvelle QA ; sinon la QA reprend avec la réponse, plus bas.
+  for (const { ticket, subtasks } of picture) {
+    if (ticket.status !== "qa" || waiting.has(ticket.id) || !finished(subtasks)) continue;
+    try {
+      // Seul un ticket que cette règle a retenu : une demande `[forge checks]` répondue.
+      if (!(await tickets.listRequests({ ticket: ticket.id })).some((r) => r.answer !== null && r.text.startsWith(CHECKS_LINE))) continue;
+      const last = verdictsOf((await tickets.listComments({ ticket: ticket.id })).comments).at(-1);
+      if (last?.verdict !== "ok" || last.outcome !== "to human review" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
+      if ((await missingOf(tickets, ticket.id)).length > 0) continue;
+      const { comments } = await tickets.listComments({ ticket: ticket.id });
+      const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
+      await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, []);
+      ticket.status = "human-review";
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: to human review: ${message(e)}`);
+    }
+  }
+
   // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
   const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
   const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed));
@@ -1234,22 +1256,28 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
   await writeProposals(tickets, ev.ticket, subs, text, null);
-  if (outcome !== "fixes") {
-    const notes = outcome === "held for the human"
-      ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
-      : [];
-    const body = assembleReview({
-      ticket: ev.ticket, subtasks: subs, comments: (await tickets.listComments({ ticket: ev.ticket })).comments,
-      qa: { subtask: ev.subtask, text }, notes,
-    });
-    if (reviewOf((await tickets.listComments({ ticket: ev.ticket })).comments)?.text !== body) {
-      await tickets.addComment({ ticket: ev.ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+  let entered = false;
+  if (outcome === "fixes") {
+    await tickets.setTicketStatus({ id: ev.ticket, status: "dev" });
+  } else {
+    // Une vérification exigée de l'équipe ou de la QA que rien ne dit faite (#380) :
+    // le ticket reste en `qa` et une demande attend l'humain, au lieu de human-review.
+    const missing = outcome === "to human review" ? await missingOf(tickets, ev.ticket) : [];
+    if (missing.length > 0) {
+      const request = checksRequestText(missing);
+      const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
+      if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request });
+    } else {
+      const notes = outcome === "held for the human"
+        ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
+        : [];
+      await enterHumanReview(tickets, ev.ticket, { subtask: ev.subtask, text }, notes);
+      entered = true;
     }
   }
-  await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   // Un ticket déjà revu qui revient en revue (T-26) : le Pilote, qui a pu attendre l'accord
   // de l'humain pendant le replacement, est réveillé par forge, jamais par l'humain.
-  if (outcome !== "fixes" && !marked && wasReviewed(comments)) {
+  if (entered && !marked && wasReviewed(comments)) {
     try {
       await host.notify("pilot", "returned", ev.ticket);
     } catch (e) {
@@ -1259,6 +1287,40 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+}
+
+// Les vérifications exigées de la spec que rien ne dit faites ni dispensées ;
+// vide quand la spec n'en liste pas (un ticket d'avant).
+async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCheck[]> {
+  const spec = (await tickets.readMission({ ticket })).spec;
+  if (requiredChecks(spec).length === 0) return [];
+  const { comments } = await tickets.listComments({ ticket });
+  return missingChecks(spec, comments, await tickets.listRequests({ ticket }));
+}
+
+// L'entrée en `human-review`, par tous les chemins (verdict de la QA, dispense de
+// l'humain) : les preuves de l'humain en note, puis le même compte rendu de
+// relecture (T-24), preuves en tête, puis le statut. Rien n'est écrit deux fois
+// (un tour rejoué) ; le statut change en dernier.
+async function enterHumanReview(
+  tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
+): Promise<void> {
+  const spec = (await tickets.readMission({ ticket })).spec;
+  const note = proofsNote(spec);
+  if (note !== null) {
+    const { comments } = await tickets.listComments({ ticket });
+    const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
+    const orchestrator = (c: Comment) => c.author === VERDICT_AUTHOR && c.kind === "note";
+    const verdict = last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+    if (last((c) => orchestrator(c) && c.text.startsWith("[forge proofs]")) < verdict) {
+      await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: note });
+    }
+  }
+  const subs = await tickets.listSubtasks({ ticket });
+  const { comments } = await tickets.listComments({ ticket });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes, proofs: humanProofs(spec) });
+  if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+  await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }
 
 // Un `ask` (décision 35) : le développeur a rendu son travail en cours avec une

@@ -2701,6 +2701,72 @@ test("a ticket that comes back to human-review after a first review wakes the Pi
   // Replayed, it is not told twice.
   await turn({ tickets, host, cursor });
   assert.equal(host.notices.length, 1);
+
+// #380 : les vérifications exigées de la spec (règle 3 et 6 : une machine à états, un bug arrivé).
+const SPEC = "# Spec\n\n## Vérifications exigées\n- V1 [équipe] pnpm test\n- V2 [QA] the full run\n- V3 [humain] a real key — à essayer : sign a commit\n\n## Autre\n";
+const DONE = (id: string) => `- ${id}: faite | pnpm test | 12 passed | abc1234`;
+async function inQaWithSpec(spec: string | null) {
+  const c = await inQa();
+  if (spec !== null) await c.tickets.writeMission({ ticket: "T-2", file: "spec", text: spec });
+  return c;
+}
+
+test("QA ok sans vérification faite : une demande à l'humain au lieu de human-review (le bug arrivé)", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  host.qaDone("a", { verdict: "ok", defects: [] }, "all fine, V2 was not run");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  const open = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.equal(open.length, 1);
+  assert.match(open[0]!.text, /^\[forge checks\][^\n]*\n- V1 \[équipe\][^\n]*\n- V2 \[QA\]/);
+  assert.ok(!open[0]!.text.includes("V3 [humain]"));
+  // Rejoué : pas une seconde demande.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
+});
+
+test("une vérification exigée faite et une preuve de l'humain : human-review, preuves en tête", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n## Vérifications exigées\n${DONE("V1")}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n## Vérifications exigées\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge proofs]"));
+  assert.deepEqual(notes.map((c) => c.text), ["[forge proofs] 1 left for the human\n- V3: a real key — à essayer : sign a commit\n"]);
+});
+
+test("la dispense de l'humain fait continuer sans nouvelle QA ; une autre réponse relance la QA", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn({ tickets, host, cursor });
+  const [req] = await tickets.listRequests({ ticket: "T-2", open: true });
+  await tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  const r = await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+
+  const other = await inQaWithSpec(SPEC);
+  await other.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  other.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(other);
+  const [q] = await other.tickets.listRequests({ ticket: "T-2", open: true });
+  await other.tickets.answerRequest({ ticket: "T-2", id: q!.id, text: "run it on the CI" });
+  await turn(other);
+  assert.equal((await other.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(other.host.assigned.map((a) => a.mission.kind), ["qa"]);
+  assert.ok(other.host.assigned[0]!.mission.instruction.includes("run it on the CI"));
+});
+
+test("une spec sans section, ou sans vérification de l'équipe ni de la QA : human-review comme avant", async () => {
+  for (const spec of [null, "# Spec\n", "# Spec\n\n## Vérifications exigées\n- V1 [humain] a key — à essayer : x\n"]) {
+    const { tickets, host, cursor } = await inQaWithSpec(spec);
+    host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+    assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  }
 });
 
 

@@ -1238,3 +1238,14 @@ test("cancel-subtask: a fix under way, cancelled alone or with its target, leave
   assert.equal(notes.length, 1);
   assert.ok(notes[0]!.text.includes(second.id) && notes[0]!.text.includes("stay on the branch"));
 });
+
+// #380 : la liste dit combien de preuves restent à l'humain, jusqu'à ce que le Pilote les dise faites.
+test("tickets says how many proofs a ticket in human-review still leaves to the human", async () => {
+  const { d, tickets } = await reviewed();
+  const count = async () => ((await ask(d, { op: "tickets" })) as unknown as { tickets: { id: string; proofsLeft: number }[] }).tickets.find((t) => t.id === "T-1")!.proofsLeft;
+  assert.equal(await count(), 0);
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge proofs] 2 left for the human\n- V3: a key — à essayer : sign\n- V4: a host\n" });
+  assert.equal(await count(), 2);
+  await tickets.addComment({ ticket: "T-1", author: "pilot", kind: "note", text: "[forge proofs] done V3" });
+  assert.equal(await count(), 1);
+});
