@@ -23,6 +23,7 @@ import { humanClient } from "../../workstation-api/control.ts";
 import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
 import { humanPause, humanResume } from "../../container-api/pause.ts";
+import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
 import { clonePreview, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
 import { clearPreviewState, readPreviewState, writePreviewState } from "./preview-state.ts";
@@ -124,7 +125,8 @@ export function previewRoom(need: number, available: number, executors: RunningE
 function runningExecutors(p: ProjectConfig, instances: Instance[]): RunningExecutor[] {
   return projectMembers(p).flatMap((m) => {
     const inst = instances.find((i) => i.name === m.name);
-    if (m.kind !== "executor" || inst?.status !== "Running") return [];
+    // Déjà en pause, ou en passe de l'être par l'humain : pas à l'aperçu de la proposer, ni de la défaire.
+    if (m.kind !== "executor" || inst?.status !== "Running" || pauseMarked(inst.config)) return [];
     const held = readHeld(inst.config[MISSION_KEY]);
     const since = readSessionMarks(inst.config[SESSIONS_KEY]).at(-1)?.at;
     return [{ name: m.name, busy: (inst.config[MISSION_KEY] ?? "") !== "",
@@ -263,7 +265,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
   };
   const detach = (deps.onSignal ?? processSignals)(stopAll);
   // Les exécuteurs que cet aperçu a mis en pause (ou dont il attend le repos) : repris à sa fin, quelle qu'elle soit.
-  const paused: string[] = [];
+  const paused: { name: string; pausing: Promise<unknown> }[] = [];
   try {
     if (!(await makeRoom(ctx, p, deps, paused, () => stopped, (f) => { onStop = f; }))) return 130;
     await preparePreview(ctx, cfg);
@@ -272,13 +274,23 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     return await runPrepared();
   } finally {
     detach();
+    // Le terminal peut être parti (la fin de ssh) : une écriture ratée n'arrête pas les reprises.
+    for (const out of [process.stdout, process.stderr]) out.on("error", () => undefined);
     const resume = deps.resume ?? ((name: string) => humanResume(ctx, p, Journal.open(journalPath()), name));
-    for (const name of paused) {
-      try {
-        ctx.err(await resume(name));
-      } catch (e) {
-        ctx.err(`${name} was not resumed (${printableText((e as Error).message)}): forge team resume ${name}`);
+    for (const { name, pausing } of paused) {
+      let said: string | null = null, failed = "";
+      // Une pause interrompue avant d'avoir posé sa marque : on la laisse la poser, puis on l'annule.
+      for (let attempt = 0; attempt < 2 && said === null; attempt++) {
+        try {
+          said = await resume(name);
+        } catch (e) {
+          failed = (e as Error).message;
+          await Promise.race([pausing, new Promise((r) => setTimeout(r, 10_000).unref())]);
+        }
       }
+      try {
+        ctx.err(said ?? `${name} was not resumed (${printableText(failed)}): forge team resume ${name}`);
+      } catch { /* le terminal est parti */ }
     }
   }
 
@@ -329,7 +341,8 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
  * control or forge-proxy: only the project's executors. False when a signal stopped the wait.
  */
 async function makeRoom(
-  ctx: Context, p: ProjectConfig, deps: RunDeps, paused: string[], stopped: () => boolean, onStop: (f: (() => void) | null) => void,
+  ctx: Context, p: ProjectConfig, deps: RunDeps, paused: { name: string; pausing: Promise<unknown> }[], stopped: () => boolean,
+  onStop: (f: (() => void) | null) => void,
 ): Promise<boolean> {
   const need = limitBytes(previewMemory(p), totalmem());
   const measure = deps.available ?? (() => availableBytes(ctx));
@@ -344,16 +357,22 @@ async function makeRoom(
     ctx.err(`The preview needs ${gib(need)} and this host has ${gib(available)} free now.`);
     const what = next.busy ? `${next.subtask ?? "its sub-task"} waits for it` : "it is free";
     const yes = await ctx.prompt.pick(`Pause ${next.name} for the preview (${what})? It resumes when the preview stops.`, ["yes", "no"]);
+    // Un Ctrl-C pendant la question l'emporte sur un oui donné après.
+    if (stopped()) return false;
     if (yes !== 1) throw new ForgeError(`${refusal} Nothing started.`);
-    // Noté avant l'attente : un Ctrl-C pendant l'attente annule sa pause à la fin.
-    paused.push(next.name);
     const done = pause(next.name);
+    const settled = done.catch(() => undefined);
+    // Noté avant l'attente : un Ctrl-C pendant l'attente annule sa pause à la fin.
+    const entry = { name: next.name, pausing: settled };
+    paused.push(entry);
     const signal = new Promise<"signal">((resolve) => onStop(() => resolve("signal")));
-    const won = await Promise.race([done.then(() => "paused" as const), signal]);
+    const won = await Promise.race([done.then(() => "paused" as const, (e: unknown) => e), signal]);
     onStop(null);
-    if (won === "signal") {
-      done.catch(() => undefined);
-      return false;
+    if (won === "signal") return false;
+    if (won !== "paused") {
+      // Refusée (déjà en pause, par l'humain entre-temps) : pas la nôtre, rien à reprendre.
+      paused.splice(paused.indexOf(entry), 1);
+      throw won;
     }
     available = await measure();
   }

@@ -360,3 +360,20 @@ test("a signal while waiting for an executor's rest starts nothing, and cancels 
   assert.deepEqual(r.resumed, ["agent-executor-1"]);
   assert.deepEqual(s.calls, []);
 });
+
+// Raisons 1 et 4 : sans terminal pour répondre, rien n'est mis en pause ; un exécuteur que l'humain a déjà mis en
+// pause n'est ni proposé ni repris par l'aperçu.
+test("without a terminal to answer nothing is paused, and an executor the human is pausing is never proposed", async () => {
+  projectOf(3);
+  const r = room([1, 1, 3], []);
+  await assert.rejects(cmdTeam(r.ctx, ["preview", "run", "T-24"], { run: { ...r.run, onSignal: noSignal } }), /Nothing started/);
+  assert.deepEqual([r.paused, r.resumed], [[], []]);
+  const drained = room([1, 3], [1]);
+  const fake = busyHost();
+  fake.instances.get("agent-forge")!.get("agent-executor-1")!.config["user.forge.drain"] = "2026-12-16T10:00:00Z";
+  const ctx = fakeContext({ incus: fake, rules: rules(), answers: [1] });
+  const s = streamer({});
+  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { ...drained.run, stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
+  assert.deepEqual(drained.paused, ["agent-executor-3"]);
+  assert.deepEqual(drained.resumed, ["agent-executor-3"]);
+});
