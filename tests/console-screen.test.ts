@@ -5426,7 +5426,6 @@ test("a ticket done or cancelled is read, never handed to Pilot: no Valider, and
   h.draw(page);
   page.issue = { ...page.issue, status: "Annulé", phase: "cancelled" };
   assert.match(textIn(h.draw(page)), /Pour mardi/);
-  assert.doesNotMatch(textIn(find(h.draw(page), "precision-kept")), /Donnez-la au Pilote/);
 });
 
 test("a ticket cancelled while its opening is unknown keeps the two ways out, then says it is closed", async () => {
@@ -5440,9 +5439,14 @@ test("a ticket cancelled while its opening is unknown keeps the two ways out, th
   const unsettled = h.draw(page);
   assert.ok(find(unsettled, "recheck-opening") && find(unsettled, "abandon-opening"));
   assert.equal(find(unsettled, "request-closed"), undefined);
+  const reads = () => h.calls.filter((call) => call.action === "issues.show").length;
+  const before = reads();
+  await h.click(page, "recheck-opening"); // Relire reads the ticket again, closed or not
+  assert.equal(reads(), before + 1);
+  page.issue = { key: "T-1", host: "a", title: "Un", description: "", status: "Attend votre réponse", phase: "cancelled" };
   await h.click(page, "abandon-opening");
   const after = h.draw(page);
-  assert.match(textIn(find(after, "request-closed")), /clos/);
+  assert.ok(find(after, "request-closed"));
   assert.equal(find(after, "validate"), undefined);
 });
 

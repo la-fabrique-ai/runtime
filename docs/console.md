@@ -191,8 +191,9 @@ questions, then the approval of its spec and of its split, or a change
 request, are the gestures the ticket offers there. The Pilot's terminal stays
 open for a discussion. A ticket done or cancelled can no longer be handed to
 the Pilot nor closed, even when a request of an executor was left open on it:
-its page offers neither **Valider la demande** nor **Close**. Such an open
-request can still be answered there.
+its page offers neither **Valider la demande** nor **Close**. On a completed
+ticket, you can still answer an executor's open request shown in the
+Validation tab.
 
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation
