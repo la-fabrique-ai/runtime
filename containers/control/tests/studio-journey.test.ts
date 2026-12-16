@@ -49,9 +49,14 @@ test("events: back from qa or review to dev is a way back; a question, then its 
   assert.deepEqual(trip(state)[2]!.actor, { agent: "dev" });
   const answered = journeyEvents(ticket({ status: "dev", updatedAt: "2026-12-08T17:00:00.000Z" }),
     [request({ answer: "Oui", answeredAt: "2026-12-08T16:34:00.000Z", revision: 1 })], state, TOKEN);
-  assert.deepEqual(trip(answered).at(-1), {
+  const { effect, ...answer } = trip(answered).at(-1) as Extract<JourneyBody, { type: "answer" }>;
+  assert.deepEqual(answer, {
     externalId: "runtime/T-12/answer-1", at: "2026-12-08T16:34:00.000Z", type: "answer", questionId: "runtime/T-12/request-1", text: "Oui",
   });
+  // A developer's request answered gives its sub-task back: the effect names it; a Pilot's question has none.
+  assert.ok(effect?.includes("T-12.1"));
+  const pilot = journeyEvents(ticket({ status: "dev" }), [request({ subtask: null, answer: "Oui" })], emptyState(), TOKEN);
+  assert.ok(!("effect" in pilot.pending.find((b) => b.type === "answer")!));
   // Nothing new on the next pass.
   assert.equal(journeyEvents(ticket({ status: "dev" }), [request({ answer: "Oui" })], answered, TOKEN).pending.length, answered.pending.length);
 });
@@ -189,8 +194,11 @@ test("V5: the plan is the stack's sub-tasks; a work row of Code follows each sub
   let state = journeyEvents(dev, [], emptyState(), TOKEN, stack("ready", "ready"));
   assert.deepEqual(of(state, "plan").map((b) => b.tasks), [["Le tri", "L'affichage"]]);
   assert.deepEqual(of(state, "work").map((b) => [b.step, b.rowId, b.state]), [["code", "subtask:T-12.1", "todo"], ["code", "subtask:T-12.2", "todo"]]);
-  // The step's summary names what is left to do.
+  // The step's summary names what is left to do; the plan's, the ticket; none for a step it knows nothing of.
   assert.ok(of(state, "step").some((b) => b.step === "code" && b.summary?.includes("Le tri")));
+  const plan = journeyEvents(ticket({ status: "spec" }), [], emptyState(), TOKEN);
+  assert.deepEqual(of(plan, "step").map((b) => [b.step, b.summary]), [["depile", undefined], ["plan", "Corriger le tri"]]);
+  assert.ok(of(journeyEvents(ticket({ status: "qa" }), [], emptyState(), TOKEN), "step").every((b) => !("summary" in b)));
 
   // T-12.1 picked up: its row runs, at the run's start; nothing else moves.
   const before = state.pending.length;

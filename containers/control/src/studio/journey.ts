@@ -14,7 +14,8 @@
 // Ce qui se passe dans une étape (Squad IA V5 du Studio, `docs/api-v1.md` du Studio) se tire
 // des mêmes faits : le plan (les titres des sous-tâches), une ligne de travail par sous-tâche
 // dans « Code » et par commande ou défaut d'une QA dans « Tests », un `fix` par correctif
-// fini, la phrase d'état (le passage ouvert, sinon le statut), la réponse elle-même, et la
+// fini, la phrase d'état (le passage ouvert, sinon le statut), la réponse elle-même et son
+// effet, ce dont parle chaque étape (`summary`), et la
 // consommation de chaque passage fermé, que la boucle du tour dépose dans `usage/`. Le
 // runtime ne compte pas de tests, ne fait pas de relecture IA, n'écrit ni critères ni plan de
 // recette et n'estime pas de fin : `test`, `review`, `criteria`, `testplan` et `estimate` ne
@@ -42,7 +43,7 @@ export type JourneyBody = { externalId: string; at: string; actor?: Actor } & (
   | { type: "step"; step: JourneyStep; summary?: string }
   | { type: "back"; from: JourneyStep; to: JourneyStep; reason?: string }
   | { type: "question"; text: string }
-  | { type: "answer"; questionId: string; text?: string }
+  | { type: "answer"; questionId: string; text?: string; effect?: string }
   | { type: "pr"; number: number; url: string }
   | { type: "plan"; tasks: string[] }
   | { type: "work"; step: JourneyStep; rowId: string; state: WorkState; text: string; note?: string }
@@ -143,10 +144,17 @@ export function journeyEvents(
         next.pending.push({ externalId: id(`back-${state.status}-${moment}`), at, actor: STEPS[state.status!]!.actor, type: "back", from, to: "code", reason });
       }
       if (to && to.step !== from) {
-        // Le résumé de « Code » : les sous-tâches qu'il reste à faire, à l'entrée de l'étape.
-        const todo = to.step === "code" ? live.filter((s) => s.status !== "done").map(titleOf) : [];
-        const joined = todo.join(" · ");
-        const summary = joined.length > 160 ? `${joined.slice(0, 159)}…` : joined;
+        // Ce dont parle l'étape, en une ligne, à son entrée : le ticket pour le plan, les
+        // sous-tâches qu'il reste à faire pour le code, ce que la QA teste, les pull requests
+        // en relecture. Rien quand le runtime ne le sait pas.
+        const done = live.filter((s) => s.status === "done").length;
+        const prs = live.filter((s) => s.pr).length;
+        const about = to.step === "plan" ? line(ticket.title, token, 160)
+          : to.step === "code" ? live.filter((s) => s.status !== "done").map(titleOf).join(" · ")
+          : to.step === "tests" && done > 0 ? (done === 1 ? "1 sous-tâche à tester" : `${done} sous-tâches à tester`)
+          : to.step === "relecture_code" && prs > 0 ? (prs === 1 ? "1 pull request en relecture" : `${prs} pull requests en relecture`)
+          : "";
+        const summary = cap(about, 160);
         next.pending.push({
           externalId: id(`step-${ticket.status}-${moment}`), at, actor: to.actor, type: "step", step: to.step, ...(summary ? { summary } : {}),
         });
@@ -167,9 +175,15 @@ export function journeyEvents(
     if (q.answer !== null && !state.answers.includes(q.id)) {
       const answeredAt = q.answeredAt ?? at;
       const text = block(q.answer, token, TEXT_MAX);
+      // Ce que la réponse change, quand le runtime le sait : la demande d'un développeur rend
+      // sa sous-tâche, qui reprend avec la réponse dans sa mission.
+      const effect = q.subtask ? `${q.subtask} reprend avec cette réponse.` : null;
       pending.push({ at: answeredAt, push: () => {
         next.answers.push(q.id);
-        next.pending.push({ externalId: id(`answer-${q.id}`), at: iso(answeredAt, at), type: "answer", questionId: id(`request-${q.id}`), ...(text ? { text } : {}) });
+        next.pending.push({
+          externalId: id(`answer-${q.id}`), at: iso(answeredAt, at), type: "answer", questionId: id(`request-${q.id}`),
+          ...(text ? { text } : {}), ...(effect ? { effect } : {}),
+        });
       } });
     }
   }
