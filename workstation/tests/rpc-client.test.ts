@@ -119,3 +119,21 @@ test("a host that does not know a verb is host-outdated, in words the human can 
   const a = await callHost(ctx, host, "briefs.list", {});
   assert.ok(!a.ok && a.error.code === "host-outdated" && a.error.message.includes("forge update"), JSON.stringify(a));
 });
+
+// A shape the client does not know says "update forge" only when the two versions differ (the branch is logic, not wording).
+test("an answer of another shape asks for an update only when the host's commit differs from this checkout's", async () => {
+  const bad = '{"v":1,"ok":true,"data":{"ok":true}}';
+  const hello = (commit: string) => `{"v":1,"ok":true,"data":{"protocol":1,"commit":"${commit}","verbs":[]}}`;
+  const asked = async (hostCommit: string) => {
+    const ctx = fakeContext({ rules: [
+      { match: "rev-parse", stdout: "aaa\n" },
+      { match: RPC, input: '"verb":"hello"', stdout: `${hello(hostCommit)}\n` },
+      { match: RPC, stdout: `${bad}\n` },
+    ] });
+    const r = await callHost(ctx, host, "ticket.cancel", { id: "T-1" });
+    assert.equal(r.ok, false);
+    return r.ok ? "" : r.error.message;
+  };
+  assert.match(await asked("bbb"), /update forge on both sides/);
+  assert.doesNotMatch(await asked("aaa"), /update forge on both sides/);
+});
