@@ -25,8 +25,9 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 ## The launch list
 
 The launch list says what to run. It is kept on the host (`launch.json`), so
-it is written once and every machine of the team reads it. Write it with
-`forge call launch.write`:
+it is written once and every machine of the team reads it. Write it in the
+console, in the **Prévisualisation** tab of the project's **Paramètres** page ([the console](console.md#project-settings)),
+or with `forge call launch.write`:
 
 ```bash
 forge call launch.write --params-file launch.json
@@ -68,7 +69,9 @@ it, never a production key.
 ## Running it
 
 - **The console**: **Voir** on a ticket waiting for your review. Its terminal
-  opens over the console; the click is your yes.
+  opens over the console; the click is your yes. **Prévisualiser**, at the top
+  of the Issues page, does the same for the project's base branch, without a
+  ticket (`forge preview --main`).
 - **By hand**: `forge preview T-24` asks first (`--yes` skips the question);
   `forge preview --main` shows the project's base branch.
 

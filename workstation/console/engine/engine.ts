@@ -6,7 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, type Forge } from "./forge.ts";
+import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -218,6 +218,16 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "agents.restartPilot": async () => {
         const warnings = await restartPilot(forge);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // The base branch's preview needs no ticket: the Issues page offers it once the project has a list.
+      "launch.read": async () => {
+        const launch = await readLaunchList(forge);
+        return { data: { launch, ...(launch !== null ? { previewMain: [bin, "preview", "--main", "--yes", "--host", host] } : {}) } };
+      },
+      "launch.write": async ({ launch }) => {
+        // Only an explicit null removes the list: a payload without one never does.
+        if (launch !== null && (typeof launch !== "object" || Array.isArray(launch))) throw new CommandError("Liste de lancement invalide.");
+        return { data: { launch: await writeLaunchList(forge, launch) } };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
       "sync.run": async () => ({ data: await syncNow(forge) }),

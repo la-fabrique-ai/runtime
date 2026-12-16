@@ -100,6 +100,47 @@ may have observations in `runtime/default/` with no recorded host. The
 engine leaves them there. A ticket handed to the Pilot can temporarily
 drop out of the mission list until forge reports it in preparation.
 
+## Project settings
+
+The gear at the end of the sidebar's top bar, and with several projects the
+last line of each project's menu (under **Issues** and **Development**), open
+**Paramètres**: the settings of the project on screen, kept on its host, so
+every machine of the team reads the same. With several projects, the project
+is chosen at the top of the page, for both its tabs. The × of the page's tab
+closes it.
+
+**Modèles** is the tool, the model and the effort of each role (Pilote,
+Développement, QA), as `forge agents` reads and sets them (`agents.read`,
+`agents.write`). A change of the Pilot's offers to restart it now; a ticket with
+its own setting is named, since it overrides its roles'.
+
+**Prévisualisation** is the preview's **launch list** (`launch.read`,
+`launch.write`), what **Voir** runs ([Previewing a ticket](preview.md#the-launch-list)):
+
+- Without one, the page says so and **Voir** stays greyed; **Écrire la liste**
+  opens the fields.
+- **Modifier** opens the list's fields: a line per preparation step (name,
+  folder, command) and per service (name, folder, command, the address of its
+  page, other ports such as `4000, 8025`). `+` adds a line, `×` removes one, an
+  empty line is dropped. **Enregistrer** writes the whole list; **Annuler**
+  leaves it as the host keeps it.
+- The page checks that each line has its name and command and that each port
+  is a number from 1024 to 65535. The engine then checks the list against the
+  host's own rules (a folder of the repository, a local address with its
+  port, no port twice, eight at most) before anything is sent, and the host
+  checks it again. A refused list stays in the fields, with the first fault
+  and where it is.
+- **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
+  **Voir** is greyed again.
+
+**Prévisualiser**, at the top right of the Issues page, previews the project's
+base branch without a ticket: a terminal running `forge preview --main --yes
+--host <host>` opens over the console, as **Voir** does for a ticket, and the
+click is your yes. Clicked again, it ends the last preview's terminal first
+(one preview per host at a time; the console keeps that terminal across a
+relaunch), then starts a new one. Without a launch list, it opens the **Prévisualisation** tab of
+**Paramètres** instead.
+
 ## Follow a ticket
 
 The open ticket is the selected entry of the side menu, under its project.
@@ -157,7 +198,7 @@ executable and check that the host and ID match the ticket on screen.
 **See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
 `forge preview <ticket> --yes --host <host>`. The code never runs on your
 Mac: the host runs it in the project's preview container, `agent-preview`,
-by the project's launch list ([project](project.md)), on the top of the
+by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
 ticket's stack as the agents pushed it. The click is your yes (run by hand,
 `forge preview` asks first; `--yes` skips the question; `forge preview
 --main` runs the project's base branch).

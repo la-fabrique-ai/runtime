@@ -3,7 +3,7 @@
 // over the host's SSH alias (rpc.ts). A refusal says nothing was written; an unknown outcome
 // may have taken effect, and the engine reads back before saying anything else.
 // `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
-import type { AgentEffort, AgentProfile, AgentsView } from "./contract.ts";
+import type { AgentEffort, AgentProfile, AgentsView, LaunchList } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
@@ -13,6 +13,7 @@ import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/
 import { loadHosts, validHostName } from "../../src/services/host/state.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
+import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
 import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
@@ -307,4 +308,39 @@ export async function setAgents(forge: Forge, target: string, profile: AgentProf
 /** Whether the host has a launch list: Voir is offered only then (the preview runs it on the host). */
 export async function hasLaunchList(forge: Forge): Promise<boolean> {
   return (await call(forge.host, "launch.read", {})).data.launch !== null;
+}
+
+// The launch list's own words, for the screen: an unreadable file on the host names itself, a refused list its fault.
+const launchError = (error: unknown): unknown => {
+  const code = protocolCode(error), said = hostMessage(error);
+  if (code === "internal" && said) return new CommandError(`La liste de lancement est illisible sur l’hôte : ${said}`);
+  if ((code === "usage" || code === "refused") && said) return new CommandError(`Forge a refusé la liste : ${said}`);
+  return error;
+};
+
+/** The project's launch list, as the host keeps it; null when it has none. Another shape is an older forge. */
+export async function readLaunchList(forge: Forge): Promise<LaunchList | null> {
+  let data: { launch?: unknown };
+  try { data = (await call(forge.host, "launch.read", {})).data; } catch (error) { throw launchError(error); }
+  if (data.launch === null) return null;
+  const parsed = parseLaunch(data.launch);
+  if ("error" in parsed) throw outdated();
+  return parsed.launch;
+}
+
+/**
+ * Write the launch list (null removes it). Checked here by the host's own schema first: a list it would refuse never
+ * leaves this machine, and the screen says the first fault with where it is.
+ */
+export async function writeLaunchList(forge: Forge, launch: LaunchList | null): Promise<LaunchList | null> {
+  let checked = null;
+  if (launch !== null) {
+    const parsed = parseLaunch(launch);
+    if ("error" in parsed) throw new CommandError(`Liste de lancement invalide : ${parsed.error}`);
+    checked = parsed.launch;
+  }
+  try {
+    const { launch: written } = (await call(forge.host, "launch.write", { launch: checked })).data;
+    return written;
+  } catch (error) { throw launchError(error); }
 }
