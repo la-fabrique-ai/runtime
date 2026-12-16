@@ -6,7 +6,7 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { parseProposal } from "../../../../shared/src/ticket/review.ts";
-import { cleanPrText, prTextProblems, type PrText } from "../../services/git/pr-text.ts";
+import { cleanPrText, closedIssues, prTextProblems, type PrText } from "../../services/git/pr-text.ts";
 
 export type TextItem = {
   branch: string; n: number; total: number;
@@ -43,6 +43,9 @@ export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextI
       if (item.open) show(ctx, `${label}: the open pull request ${printable(item.open.url)} says:`, cleanPrText(item.open.text), false);
       show(ctx, `${label}: the team proposes:`, text, problems.length === 0);
       for (const p of problems) ctx.out(`  refused: ${p}`);
+      // Not refused, but never silent: merging the pull request closes these issues.
+      const closes = closedIssues(text);
+      if (closes.length > 0) ctx.out(`  this text closes ${closes.join(", ")}: merging the pull request closes ${closes.length === 1 ? "that issue" : "those issues"}`);
       const use = item.open ? "Replace the title and body of the open pull request with this text" : "Open the pull request with this text";
       const keep = item.open ? "Keep the text on GitHub" : "Use the mechanical text (the commits' subjects)";
       const options = problems.length === 0 ? [use, "Edit it", keep, "Stop: ship nothing"] : ["Edit it", keep, "Stop: ship nothing"];

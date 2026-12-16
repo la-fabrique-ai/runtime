@@ -78,3 +78,16 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   for (const [what, re] of SECRETS) if (re.test(text)) out.push(`it holds what looks like a secret (${what})`);
   return out;
 }
+
+// The issues of the repository itself that GitHub closes when the pull request
+// is merged: a closing keyword followed by `#N` (or `owner/repo#N`, `owner/repo`
+// being this repository: the other repositories are refused above). Not refused,
+// an agent's text may close an issue, but forge ship shows it apart so that the
+// human sees it before publishing (spec T-24, review of 2026-12-16).
+const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#(\d+)/gi;
+
+export function closedIssues(t: PrText): string[] {
+  const found = new Set<string>();
+  for (const m of `${t.title}\n${t.body}`.matchAll(CLOSING)) found.add(`#${m[1]}`);
+  return [...found];
+}
