@@ -41,8 +41,6 @@ export interface IssueSummary extends OnHost {
   waitingSince?: string;
   /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
   sprint?: { name: string; state: string };
-  /** The proofs only the human can make that the ticket still leaves to them (#380): absent when none. */
-  proofsLeft?: number;
   /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
   priority?: number;
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */

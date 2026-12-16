@@ -2993,3 +2993,15 @@ test("T-48: a refused release of a silent mission keeps it held and writes no no
   const after = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("mission released"));
   assert.equal(after.length, 1);
 });
+
+test("les preuves de l'humain ne sont écrites qu'une fois par verdict, même si l'étape est rejouée", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec("# Spec\n\n## Vérifications exigées\n- V3 [humain] a key — à essayer : sign\n");
+  host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  await turn({ tickets, host, cursor });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge proofs]"));
+  assert.equal(notes.length, 1);
+});

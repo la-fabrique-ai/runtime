@@ -38,3 +38,11 @@ test("les preuves de l'humain restent jusqu'au mot du Pilote", () => {
   assert.equal(proofsLeft([entry, c("b", "note", "[forge proofs] done all")]).length, 2);
   assert.equal(proofsNote("## Vérifications exigées\n- V1 [équipe] a\n"), null);
 });
+
+test("la dispense vaut pour son cycle : une réponse d'avant le dernier verdict ne compte plus", () => {
+  const at = (t: string, x: Comment): Comment => ({ ...x, at: t });
+  const verdict = (t: string) => at(t, c("orchestrator", "note", "[forge qa] ok event 1: to human review\nSub-tasks done when decided: 1.\n"));
+  const waived = { answer: "Dispense: all", at: "2026-01-02T00:00:00Z" } as Request;
+  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z")], [waived]), []);
+  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-03T00:00:00Z")], [waived]).map((x) => x.id), ["V1", "V2"]);
+});

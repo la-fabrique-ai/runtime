@@ -10,7 +10,7 @@
 // Une ligne sans commande, résultat ou commit ne compte pas. Sans section dans
 // la spec, rien n'est exigé : un ticket d'avant passe comme avant.
 import type { Comment, Request } from "./model.ts";
-import { VERDICT_AUTHOR } from "./verdicts.ts";
+import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 
 export type Who = "équipe" | "QA" | "humain";
 export type RequiredCheck = { id: string; who: Who; text: string };
@@ -68,6 +68,9 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
 // Celles de l'équipe : une ligne « faite » d'un compte rendu de développeur (une
 // note d'un exécuteur) ou de la QA ; celles de la QA : son dernier compte rendu
 // seul (un compte rendu d'avant les correctifs ne prouve plus rien).
+//
+// La dispense vaut « pour cette fois » : seules comptent les réponses données
+// depuis le dernier verdict de QA (`since`), jamais celles d'un cycle d'avant.
 export function missingChecks(spec: string | null, comments: Comment[], requests: Request[]): RequiredCheck[] {
   const required = requiredChecks(spec).filter((c) => c.who !== "humain");
   if (required.length === 0) return [];
@@ -77,7 +80,9 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   }
   const qa = comments.filter((c) => c.kind === "qa-report").at(-1);
   const qaDone = qa === undefined ? new Set<string>() : doneIn(qa.text);
-  const waived = dispensedBy(requests);
+  const mark = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "")).at(-1);
+  const since = mark === undefined ? NaN : Date.parse(mark.at);
+  const waived = dispensedBy(Number.isNaN(since) ? requests : requests.filter((r) => Date.parse(r.at) >= since));
   return required.filter((c) => !(c.who === "QA" ? qaDone : team).has(c.id) && !waived.all && !waived.ids.has(c.id));
 }
 
