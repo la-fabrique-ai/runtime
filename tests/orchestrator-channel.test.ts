@@ -229,6 +229,13 @@ test("create-fixes: refused as a whole when one item names another ticket's sub-
   refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] }), "refused", /deposited only for a ticket under way/);
 });
 
+test("create-fixes: fixes that are each under the text limit but too long together are refused, nothing written in the ticket", async () => {
+  const { d, tickets } = await inReview();
+  const fixes = Array.from({ length: 6 }, (_, i) => ({ fixes: null, title: `T ${i}`, text: "x".repeat(60_000) }));
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes }), "refused", /together/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
+});
+
 // The bug of T-26: a ticket in human-review that a replacement put back in dev refused the
 // review; now it is written in the ticket and waits, once, for the first safe moment.
 test("create-fixes on a ticket a replacement put back in dev is deposited, not refused; sent twice, it is one review", async () => {

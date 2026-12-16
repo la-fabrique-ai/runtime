@@ -169,6 +169,7 @@ const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
 const FIXES_MAX = 20;
+const REVIEW_MAX = 262_144;
 const TITLE_MAX = 200;
 
 const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
@@ -1210,6 +1211,8 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   });
   // Écrite dans le ticket avant tout le reste ; la même liste déposée et pas encore créée est reprise.
   const body = JSON.stringify(items);
+  // Le commentaire de la revue porte tous les textes : un plafond pour l'ensemble, pas seulement pour chacun.
+  if (Buffer.byteLength(body, "utf8") > REVIEW_MAX) throw new ChannelError(`create-fixes: the fixes together are longer than ${REVIEW_MAX} bytes`);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
   let review = known.find((r) => r.created === null && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
