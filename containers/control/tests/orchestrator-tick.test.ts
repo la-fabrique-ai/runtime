@@ -2027,6 +2027,18 @@ test("the awaited ticket cancelled: a ticket that has not started stops with a q
   assert.equal(assignedTo({ assigned: host.assigned.map((x) => ({ subtask: x.mission.subtask })) }).includes("T-3.1"), false);
 });
 
+test("the awaited ticket cancelled: a developer request copying the first line does not silence the question", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  await tickets.openRequest({ ticket: "T-3", subtask: "T-3.1", text: "[forge wait] cancelled T-1\nall is fine" });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 1e15;
+  await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+  const real = (await tickets.listRequests({ ticket: "T-3" })).filter((r) => r.context !== null && r.text.startsWith("[forge wait] cancelled T-1"));
+  assert.equal(real.length, 1);
+});
+
 test("the awaited ticket cancelled after the ticket started from it: it stops with a question, nothing is thrown away", async () => {
   const { tickets } = await setup();
   await waiter(tickets, ["T-1"]);

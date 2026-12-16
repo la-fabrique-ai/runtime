@@ -302,13 +302,15 @@ async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: 
     const subtasks = live(await tickets.listSubtasks({ ticket: ticket.id }));
     const first = subtasks.sort((a, b) => a.position - b.position)[0];
     if (first === undefined) return false;
-    // Seule une demande de développeur (sur une sous-tâche) compte : une question du Pilote, avec ou sans
-    // contexte, ne fait pas taire celle de l'annulation.
-    const asked = (await tickets.listRequests({ ticket: ticket.id })).filter(fromDeveloper).map((r) => r.text.split("\n", 1)[0]);
+    // Seules comptent les demandes que l'orchestrateur a écrites sur une sous-tâche (elles portent un contexte,
+    // celle d'un développeur n'en a pas ; une question du Pilote n'a pas de sous-tâche) : ni un exécuteur qui
+    // copierait la première ligne, ni le Pilote, ne fait taire la question.
+    const asked = (await tickets.listRequests({ ticket: ticket.id })).filter((r) => fromDeveloper(r) && r.context !== null).map((r) => r.text.split("\n", 1)[0]);
     for (const id of cancelled) {
       if (asked.includes(`${CANCELLED_WAIT}${id}`)) continue;
       await tickets.openRequest({
         ticket: ticket.id, subtask: first.id, recommended: "Start from the default branch: remove the wait on the cancelled ticket",
+        context: `${id} is cancelled`,
         text: `${CANCELLED_WAIT}${id}\n${id} is cancelled and ${ticket.id} waits for it` +
           `${(ticket.dependsOn ?? []).length === 1 ? ", starting from its branch" : ""}. Decide: start from the default branch ` +
           `(depends-remove ${id}: ${ticket.id} is rebased onto it, without the commits of ${id}), wait for another ticket ` +
