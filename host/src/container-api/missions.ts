@@ -48,6 +48,7 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
+import { PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
@@ -674,9 +675,9 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
 // refus) ; chaque appel est journalisé, accepté ou refusé (ses arguments
 // compris), sous l'appelant `human` et l'id 0, hors de la suite que le service
 // numérote en mémoire (comme `forge notify`) : ce n'est jamais un évènement.
-type HumanEntry = Omit<NewEntry, "caller" | "outcome" | "error">;
+export type HumanEntry = Omit<NewEntry, "caller" | "outcome" | "error">;
 
-async function asHuman(journal: Journal, entry: HumanEntry, fn: () => Promise<void>): Promise<void> {
+export async function asHuman(journal: Journal, entry: HumanEntry, fn: () => Promise<void>): Promise<void> {
   const write = (outcome: Entry["outcome"], error: string | null) =>
     journal.append({ caller: "human", ...entry, outcome, error }, new Date(), 0);
   try {
@@ -688,7 +689,7 @@ async function asHuman(journal: Journal, entry: HumanEntry, fn: () => Promise<vo
   write("ok", null);
 }
 
-function requireHumanTarget(p: ProjectConfig, to: string): void {
+export function requireHumanTarget(p: ProjectConfig, to: string): void {
   if (!EXECUTOR.test(to) || !executors(p).some((m) => m.name === to)) throw new ForgeError(`${to} is not an executor of this project`);
 }
 
@@ -723,6 +724,9 @@ export async function assign(ctx: Context, p: ProjectConfig, to: string, m: Miss
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
+  // En pause, ou qui attend son repos pour s'y mettre : rien ne lui est confié,
+  // pas même la reprise de ce qu'il tient (forge team resume la fait).
+  if (pauseMarked(target.config)) throw new ForgeError(`${to} is paused: forge team resume ${to} first`);
   const mine = readHeld(target.config[MISSION_KEY]);
   if (mine === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
   if (mine !== null && mine.subtask !== m.subtask) throw new ForgeError(`${to} holds ${mine.subtask}: release it first`);
@@ -814,11 +818,11 @@ const FETCH_MS = 60_000;
 const SWITCH_MS = 60_000;
 const GIT_MS = 20_000;
 const MIRROR_MS = 120_000;
-const INCUS_MS = 30_000;
+export const INCUS_MS = 30_000;
 // L'agent d'une VM dans `assign` : l'orchestrateur attend 120 s la réponse
 // (host-client.ts), le reste de l'assign doit y tenir.
-const VM_START_MS = 60_000;
-const STATUS_MS = 8_000;
+export const VM_START_MS = 60_000;
+export const STATUS_MS = 8_000;
 // La liste des instances de `status` : un hôte chargé la sert lentement, et le
 // reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.
 const LIST_MS = 20_000;
@@ -1038,6 +1042,17 @@ async function release(ctx: Context, to: string): Promise<void> {
     await mustSucceed("clear the mission",
       inTime(`clearing the mission of ${to}`, INCUS_MS, configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })));
   }
+  // Un exécuteur en pause est arrêté : sa session n'est plus à reprendre (sa
+  // mission vient de partir), et il n'y a rien à arrêter ni à vider dedans ;
+  // le prochain assign remplace ses fichiers de mission.
+  const paused = readPaused(await configRead(ctx, to, PAUSED_KEY, { timeoutMs: INCUS_MS }));
+  if (paused !== null) {
+    if (paused.session !== null) {
+      await mustSucceed("forget the paused session", inTime(`forgetting the paused session of ${to}`, INCUS_MS,
+        configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: paused.at, session: null }), { timeoutMs: INCUS_MS })));
+    }
+    return;
+  }
   let stopped: boolean;
   try {
     stopped = await stopSession(ctx, to, { timeoutMs: INCUS_MS });
@@ -1112,7 +1127,10 @@ async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]>
       return { name: m.name, mission: null, session: "unknown" };
     }
     if (m.name === changing) return { name: m.name, mission, session: "unknown" };
-    return { name: m.name, mission, session: await executorSession(ctx, p, m.name, inst?.status === "Running", mission !== null) };
+    const running = inst?.status === "Running";
+    // En pause : ni libre, ni perdu ; rien ne le reprend que forge team resume.
+    if (pausedFor(inst?.config, mission !== null, running)) return { name: m.name, mission, session: "paused" };
+    return { name: m.name, mission, session: await executorSession(ctx, p, m.name, running, mission !== null) };
   }));
 }
 

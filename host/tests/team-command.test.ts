@@ -59,6 +59,33 @@ test("converge of a project converges the present members, never deletes a stray
   assert.ok(!ctx.calls.some((c) => c.includes("launch") || c.includes("delete")), ctx.calls.map((c) => c.join(" ")).join("\n"));
 });
 
+// forge team pause : converge ne démarre pas un exécuteur en pause, ni ne le touche ; il converge une fois repris.
+test("converge leaves a paused executor stopped and untouched, and updates the others", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor" } });
+  fake.addInstance("agent-forge", "agent-executor-2", { status: "Stopped", config: {
+    "user.forge.role": "executor", "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) } });
+  const { ctx } = project(fake);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(fake.instances.get("agent-forge")!.get("agent-executor-2")!.status, "Stopped");
+  // Des lectures seulement : ni start, ni exec, ni écriture.
+  const touching = ctx.calls.filter((c) => c[0] === "incus" && c.includes("agent-executor-2") && !c.includes("list") && !(c.includes("config") && c.includes("get")));
+  assert.deepEqual(touching, []);
+  assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the other executor converges");
+});
+
+// Revue de sécurité : une marque d'attente seule (un Ctrl-C pendant forge team pause) ne retire pas de converge
+// un exécuteur qui tourne encore.
+test("converge updates an executor that runs and only waits for its pause", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.drain": "2026-12-14T10:00:00.000Z" } });
+  const { ctx } = project(fake);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the draining executor converges");
+});
+
 const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' };
 // systemctl is-active sort en 3 pour un service en échec, et en écrit l'état.
 const ORCH_FAILED: ExecRule = { match: "systemctl is-active forge-orchestrator", code: 3, stdout: "failed\n" };
@@ -419,8 +446,8 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
     stacks: [{ repository: "web", base: "origin/main", specDir: null, subtasks: [
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
-    ] }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null,
+    ], previewed: null }],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false,
   });
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;

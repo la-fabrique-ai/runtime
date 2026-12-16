@@ -22,6 +22,7 @@ import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts
 import type { ProjectMember } from "../services/project/project.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import { withMissionLock } from "./mission-lock.ts";
+import { pauseMarked } from "./pause-marks.ts";
 // Lu à l'appel seulement : missions.ts importe ce fichier.
 import { MISSION_KEY } from "./missions.ts";
 
@@ -57,6 +58,8 @@ async function restartIfFree(d: Deps, member: ProjectMember): Promise<string | n
       const t = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === member.name);
       if (t === undefined || t.type !== "virtual-machine" || t.config[RESTART_KEY] === undefined) return "skip";
       if ((t.config[MISSION_KEY] ?? "") !== "") return "skip";
+      // En pause (forge team pause) : l'humain lui a repris sa mémoire ; forge team resume la rend.
+      if (pauseMarked(t.config)) return "skip";
       return t.config[RESTART_FAILED_KEY] ?? null;
     }, { target: member.name });
     if (reason === "skip") return null;

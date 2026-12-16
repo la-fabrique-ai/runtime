@@ -32,6 +32,8 @@ import type { HeldMission } from "../../../shared/src/container-api/missions.ts"
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { readControl } from "./control.ts";
 
+import { pausedFor } from "../container-api/pause-marks.ts";
+
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);
 
 // Les membres du projet, tels que `forge team status --json` les dit. `warn` reçoit
@@ -48,7 +50,8 @@ export async function memberStatuses(
     const inst = instances.get(m.name);
     const held = m.kind === "executor" ? heldMission(inst) : null;
     if (held === "unreadable") warn?.(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
-    const session = inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
+    const paused = m.kind === "executor" && pausedFor(inst?.config, held !== null && held !== "unreadable", inst?.status === "Running");
+    const session = paused ? "paused" : inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
     // L'agent attend à son écran (l'écran de confiance de Claude Code, une
     // question) : la mission n'avance plus sans l'humain.
     if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {

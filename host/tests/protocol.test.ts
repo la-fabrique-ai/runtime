@@ -17,7 +17,7 @@ import { configPath } from "../src/services/config/paths.ts";
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "briefs.list", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "hello", "launch.read", "launch.write", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
     "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
@@ -339,6 +339,35 @@ test("agents.write: a profile is written and the settings answered; an unknown t
   const back = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "T-3/qa", profile: null } });
   assert.equal(back.data.settings.tickets["T-3"], undefined);
   assert.equal((await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "nobody", profile } })).error?.code, "usage");
+});
+// Raison 2 : la liste de lancement, gardée sur l'hôte ; ce qu'elle dit tourne dans le container d'aperçu.
+test("launch.write then launch.read: the list is kept on the host, null removes it; an unreadable file is internal", async () => {
+  const launch = { setup: [{ name: "install", run: "pnpm install" }], services: [
+    { name: "Portail externe", dir: "apps/external", run: "pnpm dev --port 3000", url: "http://localhost:3000" },
+    { name: "Mailpit", run: "mailpit", ports: [8025] },
+  ] };
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null });
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch } })).data, { launch });
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch });
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: null } })).data, { launch: null });
+  writeFileSync(join(home, "agent-forge", "launch.json"), "{ not json");
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).error?.code, "internal");
+});
+// Raison 1 : un dossier hors du projet, une commande de plusieurs lignes, une page distante sont refusés.
+test("launch.write refuses what would run outside the project, over several lines, or open a remote page", async () => {
+  const service = { name: "web", run: "pnpm dev" };
+  for (const bad of [
+    { dir: "../other" }, { dir: "apps/../../x" }, { dir: "/etc" }, { dir: "-x" },
+    { run: "pnpm dev\ncurl evil" }, { run: "" }, { run: "pnpm dev \u202e lave" }, { run: "pnpm dev\u0085" },
+    { url: "https://example.com:3000" }, { url: "http://localhost.example.com:3000" }, { url: "file:///etc/passwd" },
+    { name: " web" },
+  ]) {
+    const a = await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [{ ...service, ...bad }] } } });
+    assert.equal(a.error?.code, "usage", JSON.stringify(bad));
+  }
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [] } } })).error?.code, "usage");
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [service, service] } } })).error?.code, "usage");
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null }); // nothing written
 });
 test("pilot.start with fresh starts a new session even when one runs", async () => {
   const f = pilotUp();

@@ -38,6 +38,9 @@ export type ProjectConfig = {
   briefs: { dir: string; studio?: BriefsStudio };
   // La limite du container de contrôle ; null : celle du profil (limits.memory).
   control: { memory: string | null };
+  // Le container d'aperçu (spec 2026-12-14-host-preview-design.md) : sa limite
+  // mémoire ; absent ou null, 2 GiB (DEFAULT_PREVIEW_MEMORY de l'hôte).
+  preview?: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
 };
 
@@ -62,7 +65,7 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "gitIdentity"]);
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "preview", "gitIdentity"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
@@ -168,6 +171,8 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   }
   const c = fields(p.control ?? {}, "project.control", ["memory"]);
   const control = { memory: memory(invalid, "project.control.memory", c.memory) };
+  const v = fields(p.preview ?? {}, "project.preview", ["memory"]);
+  const preview = { memory: memory(invalid, "project.preview.memory", v.memory) };
   let briefsStudio: BriefsStudio | undefined;
   if (b.studio !== undefined && b.studio !== null) {
     if (!studio) throw new ForgeError(`${path}: project.briefs.studio uses the Studio connection of project.tickets.studio: declare it first (forge connect studio)`);
@@ -179,7 +184,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   }
   return {
     repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
-    briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, gitIdentity,
+    briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, preview, gitIdentity,
   };
 }
 

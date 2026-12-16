@@ -150,8 +150,9 @@ export class SessionStartUnconfirmed extends ForgeError {}
 // `permissionMode` : le mode de la session, `auto` par défaut.
 export async function startSession(
   ctx: Context, m: { name: string }, task: string | null, instruction: string,
-  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile; sessionId?: string } = {},
+  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile; sessionId?: string; resumeId?: string } = {},
 ): Promise<void> {
+  if (opts.sessionId !== undefined && opts.resumeId !== undefined) throw new ForgeError("a session either starts with its id or resumes one, not both");
   const t = opts.timeoutMs;
   const hc = (step: string, args: string[]) => inTime(`${step} in ${m.name}`, t ?? INSTANCE_CALL_MS, execMaybeTimed(ctx, hcArgv(m.name, args), t));
   const mode = await egressBeforeStart(ctx, m.name);
@@ -178,6 +179,8 @@ export async function startSession(
       ...(opts.profile ? profileArgs(opts.profile, { mission: task !== null }) : []), "--permission-mode", opts.permissionMode ?? "auto",
       // Claude Code seulement : la conversation a l'id que l'hôte a choisi, d'où sa transcription connue (agent-usage.ts).
       ...(opts.sessionId ? ["--session-id", opts.sessionId] : []),
+      // Claude Code seulement : la conversation d'avant une pause (container-api/pause.ts), reprise par son id.
+      ...(opts.resumeId ? ["--resume", opts.resumeId] : []),
     ]));
     await requireStarted(ctx, m.name, t);
     // Ce qui tourne, pour forge team status et la console : jamais lu pour décider.

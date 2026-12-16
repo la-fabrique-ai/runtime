@@ -22,6 +22,7 @@ sends any of them by hand.
 | `forge briefs [--host <name>]` | the brief sets on the host, as values | `briefs.list` |
 | `forge project --json [--host <name>]` | the project and the size of the forge, without any key | `project.read` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
+| `forge call launch.read`, `forge call launch.write --params-file <file\|->` | the project's launch list, kept on the host (`launch.json`), or a change of it (`null` removes it); the console's **Paramètres** page uses the same verbs | `launch.read`, `launch.write` |
 | `forge` (the loop, at a terminal) | what waits for the human, a ticket and the gestures it accepts now, the Pilot's conversation, the briefs | `tickets.list`, `ticket.read`, `ticket.revision`, `pilot.messages`, `brief.read`; then the verb of each gesture ([below](#the-gestures-of-a-screen)) |
 | `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting | none |

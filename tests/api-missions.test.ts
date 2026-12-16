@@ -321,6 +321,20 @@ test("a free VM that waits for a restart is restarted by the host, then receives
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
 });
 
+// forge team pause : une VM en pause qui attend un redémarrage n'est ni redémarrée ni
+// démarrée par l'hôte, ni à l'attribution ni à la libération ; resume seul la rend.
+test("a paused VM that waits for a restart is never restarted nor started by the host", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: {
+    [RESTART_KEY]: "cpu", "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) } });
+  setup(absentBranch());
+  const seen = restarter();
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /is paused/);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(seen.calls, []);
+  assert.equal(fake.instances.get("agent-forge")!.get(E1)!.status, "Stopped");
+});
+
 test("a VM that holds a mission is never restarted, and its mission resumes", async () => {
   fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
   hold(E1, held());

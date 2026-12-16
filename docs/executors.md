@@ -27,6 +27,11 @@ reason, is a line of `~/.local/share/agent-forge/api/journal.jsonl` (readable
 by the forge user only), and so are `forge team assign` and `release`, under
 the caller `human`. A mission that holds the Claude token is refused.
 
+The project's preview container, `agent-preview`, is not an executor: it runs
+the agents' code for a human to see it, with the executors' image, network
+rules and environment file, and no way to call the host ([Previewing a
+ticket](preview.md)).
+
 ## Strict egress mode
 
 By default a container reaches the internet, but not private, link-local,

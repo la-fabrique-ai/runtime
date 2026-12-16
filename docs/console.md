@@ -169,6 +169,47 @@ tab of a project or a ticket of another forge than the chosen one stays in the
 strip, but its click does nothing until you choose that forge on the rail. The
 pins are kept in the console's shared state (`console.pins`).
 
+## Project settings
+
+The gear at the end of the side menu's top entries, after **Suivi**, opens
+**Paramètres**: the settings of the project on screen, kept on its host, so
+every machine of the team reads the same. With several projects, the project
+is chosen at the top of the page, for both its tabs. Another entry of the menu
+leaves the page.
+
+**Modèles** is the tool, the model and the effort of each role (Pilote,
+Développement, QA), as `forge agents` reads and sets them (`agents.read`,
+`agents.write`). A change of the Pilot's offers to restart it now; a ticket with
+its own setting is named, since it overrides its roles'. Suivi's panel sets the
+same three roles.
+
+**Prévisualisation** is the preview's **launch list** (`launch.read`,
+`launch.write`), what **Voir** runs ([Previewing a ticket](preview.md#the-launch-list)):
+
+- Without one, the page says so and **Voir** stays greyed; **Écrire la liste**
+  opens the fields.
+- **Modifier** opens the list's fields: a line per preparation step (name,
+  folder, command) and per service (name, folder, command, the address of its
+  page, other ports such as `4000, 8025`). `+` adds a line, `×` removes one, an
+  empty line is dropped. **Enregistrer** writes the whole list; **Annuler**
+  leaves it as the host keeps it.
+- The page checks that each line has its name and command and that each port
+  is a number from 1024 to 65535. The engine then checks the list against the
+  host's own rules (a folder of the repository, a local address with its
+  port, no port twice, eight at most) before anything is sent, and the host
+  checks it again. A refused list stays in the fields, with the first fault
+  and where it is.
+- **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
+  **Voir** is greyed again.
+
+**Prévisualiser**, at the top right of a project's page, previews the project's
+base branch without a ticket: a terminal running `forge preview --main --yes
+--host <host>` opens over the console, as **Voir** does for a ticket, and the
+click is your yes. Clicked again, it ends the last preview's terminal first
+(one preview per host at a time; the console keeps that terminal across a
+relaunch), then starts a new one. Without a launch list, it opens the **Prévisualisation** tab of
+**Paramètres** instead.
+
 ## Follow a ticket
 
 An open ticket is the selected entry of the side menu, under its project,
@@ -232,33 +273,61 @@ to sign, push and open the pull requests. This opens a terminal running
 `forge ship <ticket> --host <host>`. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
 
-**See the result.** Before them, **Voir** opens a visible terminal running
-`forge preview <ticket> --host <host>`. It fetches like **Relire**, then puts
-the top of the ticket's stack in a worktree of its own, under
-`~/.local/share/agent-forge/previews/`, so your clone's working tree does not
-move. Git LFS files get their content when git-lfs can download it; one it
-cannot reach stays a pointer, and the preview goes on. The terminal opens in a window over the console, and the window goes by
-itself once the server's page is in the browser. The click is your yes: the code
-comes from the agents and runs on your Mac with your rights (run by hand,
-`forge preview` asks first; `--yes` skips the question). It installs the
-dependencies (pnpm, yarn, bun or npm, from the lockfile) and runs the
-project's `dev` script (or `start`). The first local address the server prints
-opens in a tab of the console's browser, which the console then shows. The server runs as long as its
-terminal does. A ticket has one preview at a time: clicking **Voir** again
-ends the previous terminal and its server, then starts afresh on the ticket's
-latest code. There is one preview at a time on your machine: a new one,
-whatever its ticket, first stops the server of the one before (a project often
-fixes its port). Run by hand, `forge preview` does the same (it keeps each
-server's process group beside its worktree).
+**See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
+`forge preview <ticket> --yes --host <host>`. The code never runs on your
+Mac: the host runs it in the project's preview container, `agent-preview`,
+by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
+ticket's stack as the agents pushed it. The click is your yes (run by hand,
+`forge preview` asks first; `--yes` skips the question; `forge preview
+--main` runs the project's base branch).
 
-**Voir** is greyed when your clone of the ticket's repository is not a web
-project. A web project has a `dev` or `start` script in its `package.json`
-together with an `index.html` at its root or a web framework, bundler or HTTP
-server among its dependencies (Next, Vite, Nuxt, Astro, SvelteKit, Express and
-the like). An `index.html` without a script counts too: `forge preview` then
-serves the folder as static files on `127.0.0.1`, with no question, since none
-of the project's code runs. The console reads your clone's working tree;
-`forge preview` checks again on the ticket's code.
+Your Mac first opens, for each port the launch list forwards, a listener on
+`127.0.0.1` at a port the system picks, so nothing of yours is in the way and
+two previews never collide. The host then runs the list's steps and services,
+their output in the terminal. Each connection of the browser to one of those
+ports goes to the container through its own `ssh … forge-host team preview
+pipe <port>`, on an SSH connection apart from the console's. At most eight
+are open at once: one more waits for one to close, 30 seconds at most, and the
+terminal says so once. A connection silent for ten minutes is closed. Once
+every page of the list answers, the terminal prints which port of your Mac
+goes to which port of the container, and the first page opens in a browser
+of its own: Chrome (or Chromium, Brave, Edge) with a new, empty profile in a
+private temporary folder, deleted when the preview stops. The page shares no
+cookie, storage, cache, extension or permission with your browsers or the
+console's, and reaches nothing of the console; a download stays in that
+profile and asks first. A profile a stopped preview could not delete is
+deleted by the next `forge preview`. Without such a browser, the
+terminal gives the address to open in a private window. The terminal's window
+stays over the console: closing it stops the preview.
+
+A page runs in your browser, so an address it calls must be your Mac's port,
+not the container's: each step and service gets
+`FORGE_PREVIEW_URL_<port>=http://127.0.0.1:<your Mac's port>` for each
+forwarded port, which the project reads at build time. Services reach each
+other inside the container on their own ports.
+
+Once its pages answer, the host notes the commit on the ticket, with its
+repository and once per commit (`[forge preview] T-24 at <commit> in web`, a
+note of the orchestrator). `forge ship` compares the note of its clone's
+repository with the top of the stack it signs: another commit, or none
+previewed while the host has a launch list, and it asks first. A preview of
+`--main` notes nothing. One preview runs at a time on a host; another is
+refused until it stops.
+
+Ctrl-C, or closing the terminal, stops the services, the container and the
+forwarding. A new preview, of any ticket, first stops the one before: there
+is one preview container per project. **Voir** is greyed when the host has no
+launch list.
+
+When the host lacks the memory, the terminal says how much the preview needs
+and how much the host has, then proposes to pause an executor for it: the
+free ones first, then the one whose session started last (`Pause
+agent-executor-3 for the preview (T-31.2 waits for it)?`). A yes waits for
+that executor's rest, as `forge team pause` does, then reads the memory
+again, and proposes the next one if it is still short. A no starts nothing.
+When the preview stops, however it stops (Ctrl-C included, even while it
+waits), the executors it paused resume one after the other, their
+conversation with them. The control and the proxy are never paused.
 
 ## Show the app or a mockup in the browser
 

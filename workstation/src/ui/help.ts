@@ -102,6 +102,10 @@ Work
                                     (the instruction is read from stdin)
   team release <executor> [--host <name>]
                                     Free an executor
+  team pause <executor> [--host <name>]
+                                    Give its memory back to the host: waits until it rests, then stops it; nothing is lost
+  team resume <executor> [--host <name>]
+                                    Start a paused executor again, its agent back in its own conversation
   team remove <executor> [--host <name>]
                                     Remove an executor left after their number went down, after a yes
                                     (never one that holds a mission; its workspace stays on the host)
@@ -112,9 +116,10 @@ Ship
   fetch [<ticket>] [--json] [--host <name>]
                                     Fetch the agents' branches into this clone and list the sub-tasks (with a
                                     ticket, its stack; --json: its clone and the two commits of its stack)
-  preview <ticket> [--yes] [--host <name>]
-                                    Fetch a ticket, put the top of its stack in a worktree apart from the clone, then,
-                                    after a yes (--yes: no question), run its web project here and show it in the console
+  preview <ticket>|--main [--yes] [--host <name>]
+                                    After a yes (--yes: no question), run a ticket's stack, or the project's base,
+                                    on the host in its preview container, by its launch list; forward its ports to
+                                    this Mac and show the first page in the console. Ctrl-C stops it
   review <ticket> [--host <name>]   Fetch a ticket's stack, then run your review command on it (docs/commands.md)
   review setup                      Set your review command: a tool that takes a range, one run in the folder
                                     of the top of the stack, or your own words; a yes before replacing one

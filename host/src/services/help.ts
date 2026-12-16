@@ -13,6 +13,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
                                     The human's hand: give an executor a sub-task, the instruction read from stdin
                                     (a fresh session), without the orchestrator
   team release <executor>           Free an executor (its branch and clone stay)
+  team pause <executor>             Wait until it rests, then stop it: mission, clone and conversation stay
+  team resume <executor>            Start a paused executor again, its agent back in its conversation
   team sync <repository>            Refresh a repository's origin mirror (needs the forwarded SSH agent)
   image build                       Build the agent-base image (Ansible, through Incus)
   rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
@@ -49,6 +51,10 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     Called by forge briefs: an archive on stdin or stdout
   team pr-states <ticket>           Called by forge sync: a JSON array of merged sub-tasks on stdin
   team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line
+  team preview start|stop           The project's preview container: built if needed, reset to its clean state
+                                    and started; or stopped
+  team preview run <ticket>|--main  The launch list run in it on the commit, streamed until Ctrl-C
+  team preview pipe <port>          One connection to a port the running preview forwards, on stdin/stdout
   team apply install|restart | project-read | project-write | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
                                     (validated whole, the old file kept as config.json.before), a repository read
