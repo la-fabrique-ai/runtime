@@ -283,7 +283,7 @@ test("tickets.list briefs: paths pass, absent (an older host) passes and stays a
     assert.equal(Object.hasOwn(t, "briefs"), Object.hasOwn(good, "briefs"));
   }
   for (const bad of [{ briefs: "shop/a.md" }, { briefs: [{ path: "shop/a.md" }] }, { briefs: null }]) {
-    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local" }), /another shape|not a list of tickets/, JSON.stringify(bad));
+    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local" }), /in a shape this forge does not know/, JSON.stringify(bad));
   }
 });
 
