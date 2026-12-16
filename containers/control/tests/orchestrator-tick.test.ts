@@ -2746,6 +2746,10 @@ test("une vérification exigée faite et une preuve de l'humain : human-review, 
   assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
   const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge proofs]"));
   assert.deepEqual(notes.map((c) => c.text), ["[forge proofs] 1 left for the human\n- V3: a real key — à essayer : sign a commit\n"]);
+  const reviews = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  assert.equal(reviews.length, 1);
+  assert.ok(reviews[0]!.text.indexOf("## Proofs left for you (1)") < reviews[0]!.text.indexOf("## Needs your attention"), reviews[0]!.text);
+  assert.ok(reviews[0]!.text.includes("- V3: a real key"), reviews[0]!.text);
 });
 
 test("la dispense de l'humain fait continuer sans nouvelle QA ; une autre réponse relance la QA", async () => {
@@ -2757,6 +2761,11 @@ test("la dispense de l'humain fait continuer sans nouvelle QA ; une autre répon
   const r = await turn({ tickets, host, cursor });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
   assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+  // The dispensation path writes the same review report as the QA path: once, the human's proofs at its head.
+  const reviews = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  assert.equal(reviews.length, 1);
+  assert.ok(reviews[0]!.text.indexOf("## Proofs left for you (1)") < reviews[0]!.text.indexOf("## Needs your attention"), reviews[0]!.text);
+  assert.ok(reviews[0]!.text.includes("- V3: a real key"), reviews[0]!.text);
 
   const other = await inQaWithSpec(SPEC);
   await other.tickets.setTicketStatus({ id: "T-1", status: "todo" });
