@@ -14,7 +14,7 @@ import { cleanPrText, isBlockName } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
-import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { agentRef, githubRef, notShipped, planTask, prBaseFor, realStartsFrom, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
@@ -90,7 +90,7 @@ export async function cmdShip(
     }
   }
   // T-23: a ticket that starts from another ticket's branch ships after it, whatever the order of the clicks.
-  const from = await startingPoint(ctx, root, ownerRepo, host, team, t);
+  const from = await startingPoint(ctx, root, remote, ownerRepo, host, team, t);
   await confirmPreviewed(ctx, root, remote, t);
   const spec = specFile(t);
   if (spec) await requireSpecPath(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)), spec);
@@ -227,10 +227,12 @@ async function textItems(
 // before the ticket it waits for is shipped (pr-review, or done). Its first pull request aims at that
 // ticket's top branch while it is not merged, then at the repository's base, as a merged sub-task does.
 async function startingPoint(
-  ctx: Context, root: string, ownerRepo: string, host: Parameters<typeof readTicket>[1], team: string, t: TicketStack,
+  ctx: Context, root: string, remote: string, ownerRepo: string, host: Parameters<typeof readTicket>[1], team: string, t: TicketStack,
 ): Promise<{ base: Base; below?: { prBase: string; merged: boolean } } | null> {
-  if (t.startsFrom === null) return null;
-  const { ticket, branch } = t.startsFrom;
+  // Only when the ticket stands on that branch, as this clone sees it (the host's reading says "merged" too).
+  const from = await realStartsFrom(ctx, root, remote, t.startsFrom, t.subtasks[0]);
+  if (from === null) return null;
+  const { ticket, branch } = from;
   const waited = await readTicket(ctx, host, ticket, team);
   if (waited.status !== "pr-review" && waited.status !== "done") {
     throw new ForgeError(`${t.id} starts from ${ticket}'s branch (${branch}), and ${ticket} is ${printable(waited.status)}, not shipped: ` +

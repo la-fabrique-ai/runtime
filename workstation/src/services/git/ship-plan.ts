@@ -219,3 +219,20 @@ export async function resolveRef(ctx: Context, root: string, ref: string): Promi
 // A short name for messages: refs/remotes/origin/main reads origin/main.
 export const shortRef = (ref: string): string =>
   /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 12) : ref.replace(/^refs\/remotes\//, "");
+
+// Where a ticket really starts (T-23). The host says which ticket's branch a ticket starts from once that
+// ticket's stack is merged too, whether the ticket stands on it or not (it began from the default branch because
+// the other was done, or was replaced on the base after the merge). The facts decide here, in this clone: the
+// awaited branch is the limit only when it is an ancestor of the bottom branch of the ticket; otherwise the limit
+// is the base (null), and none of the base's commits are the ticket's. An awaited branch missing from the clone
+// is kept: the caller's own check says what to fetch.
+export async function realStartsFrom<T extends { branch: string }>(
+  ctx: Context, root: string, remote: string, from: T | null, bottom: { branch: string } | undefined,
+): Promise<T | null> {
+  if (from === null || bottom === undefined) return from;
+  const awaited = agentRef(remote, from.branch.slice("agent/".length));
+  const low = agentRef(remote, bottom.branch.slice("agent/".length));
+  if (!(await refExists(ctx, root, awaited)) || !(await refExists(ctx, root, low))) return from;
+  const r = await ctx.exec(["git", "merge-base", "--is-ancestor", awaited, low], { cwd: root });
+  return r.code === 0 ? from : null;
+}

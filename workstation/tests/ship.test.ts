@@ -653,6 +653,28 @@ test("a ticket whose awaited ticket was squash-merged signs only its own commits
   assert.ok(ctx.out_lines.some((l) => l.includes("T-2 starts from T-1's agent/T-1.2, merged: only T-2's own commits are signed")), ctx.out_lines.join("\n"));
 });
 
+// T-23.9, raison 4: the host's reading says T-2 starts from T-1's branch (T-1 is merged), but T-2 was replaced on
+// main after the merge and does not stand on it. The limit is the base: no commit of main is signed, and no
+// order is asked of T-1.
+test("a ticket not standing on the awaited ticket's branch signs only its own commits, whatever the host reads", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(first), 0);
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--squash", "agent/T-1.2");
+  git(layout.container, "commit", "-q", "-m", "squash T-1");
+  layout.commit(layout.container, "main", "later.txt");
+  git(layout.container, "push", "-q", "origin", "main");
+  git(layout.container, "branch", "agent/T-2.1", "main");
+  layout.commit(layout.container, "agent/T-2.1", "c.txt");
+  // Not shipped, not even "qa": the order of T-1 does not matter to a ticket that does not stand on it.
+  const ctx = teamContext({ rules: [...stacked("qa"), creates("main", "agent/T-2.1", url(3))], answers: [1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(signQuestions(ctx).map(signed), [1]);
+  assert.equal(git(layout.github, "rev-list", "--count", "agent/T-2.1", "^main"), "1");
+  assert.ok(!ctx.out_lines.some((l) => l.includes("starts from")), ctx.out_lines.join("\n"));
+});
+
 test("once the ticket it starts from is done, its first pull request aims at the base branch", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
   const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });

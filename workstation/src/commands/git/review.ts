@@ -6,7 +6,7 @@
 import { basename, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { agentRef, githubRef, refExists } from "../../services/git/ship-plan.ts";
+import { agentRef, githubRef, realStartsFrom, refExists } from "../../services/git/ship-plan.ts";
 import { readTicket } from "../../services/host/stack.ts";
 import { laptopDataDir } from "../../services/install/paths.ts";
 import { loadReviewCommand, reviewArgv, reviewSettingsPath, wantsTree } from "../../services/review/command.ts";
@@ -34,11 +34,12 @@ export async function cmdReview(ctx: Context, id: string | undefined, opts: { ho
   // T-23: a ticket that starts from another ticket's branch is reviewed from that branch's top (the team mirror,
   // fetched above), so the awaited ticket is not read twice.
   const branch = t.base.slice("origin/".length);
-  if (t.startsFrom === null) {
+  const from = await realStartsFrom(ctx, root, remote, t.startsFrom, t.subtasks[0]);
+  if (from === null) {
     await mustSucceed(`git fetch origin ${printable(branch)}`,
       ctx.exec(["git", "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
   }
-  const base = t.startsFrom === null ? githubRef(branch) : agentRef(remote, t.startsFrom.branch.slice("agent/".length));
+  const base = from === null ? githubRef(branch) : agentRef(remote, from.branch.slice("agent/".length));
   const head = agentRef(remote, top.branch.slice("agent/".length));
   for (const ref of [base, head]) {
     if (!(await refExists(ctx, root, ref))) throw new ForgeError(`${printable(ref)} is not in your clone ${root}: nothing to review`);
@@ -51,7 +52,7 @@ export async function cmdReview(ctx: Context, id: string | undefined, opts: { ho
     await placeWorktree(ctx, root, tree, sha);
   }
   const argv = reviewArgv(command, { clone: root, base, head, tree });
-  ctx.out(`Reviewing ${id}: ${t.startsFrom?.branch ?? t.base}..${top.branch}, in ${tree ? `${tree} (its top, apart from ${root})` : root}`);
+  ctx.out(`Reviewing ${id}: ${from?.branch ?? t.base}..${top.branch}, in ${tree ? `${tree} (its top, apart from ${root})` : root}`);
   // With {tree}, the command runs in that folder, for a tool that compares the folder it runs in.
   return ctx.attach(argv, { cwd: tree || root });
 }
