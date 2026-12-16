@@ -12,12 +12,12 @@ const cfg = parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 3, memory: "8GiB" }, control: { memory: "2GiB" } },
 });
 
-function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean }>): FakeIncus {
+function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean; container?: boolean }>): FakeIncus {
   const fake = FakeIncus.withRuntime();
   fake.addProfile("agent-forge", "agent-forge");
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "limits.memory": "2GiB" } });
   for (const [name, s] of Object.entries(states)) {
-    fake.addInstance("agent-forge", name, { status: s.status, config: { "limits.memory": "8GiB", ...(s.mission ? { "user.forge.mission": "{}" } : {}) } });
+    fake.addInstance("agent-forge", name, { status: s.status, vm: s.container !== true, config: { "limits.memory": "8GiB", ...(s.mission ? { "user.forge.mission": "{}" } : {}) } });
   }
   return fake;
 }
@@ -35,6 +35,14 @@ test("after the host's start the stopped executors restart one by one while the 
   assert.equal(fake.instances.get("agent-forge")!.get("agent-control")!.status, "Running");
 });
 
+// Règle 3 (la revue de l'humain) : un container repart avec Incus, et le service n'y touche pas.
+test("after the host's start a stopped container executor is left to Incus, whatever the sum", async () => {
+  const ctx = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped", container: true } }) });
+  await startAfterBoot(ctx, cfg, { uptimeS: 60, ramBytes: 4 * GIB });
+  assert.deepEqual(started(ctx), []);
+  assert.deepEqual(ctx.err_lines, []);
+});
+
 // Un service relancé bien après le démarrage ne rallume pas ce que l'humain a arrêté.
 test("a service started long after the host's start restarts nothing", async () => {
   const ctx = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped" } }) });
@@ -49,6 +57,11 @@ test("an overbooked state is a problem with figures; one that fits is none", asy
   assert.ok(line !== undefined);
   const fits = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped" } }) });
   assert.deepEqual(await memoryProblems(fits, cfg, 20 * GIB), []);
+  // A host of containers only never shows it; a VM beside them does.
+  const containers = host({ "agent-executor-1": { status: "Running", container: true }, "agent-executor-2": { status: "Running", container: true } });
+  assert.deepEqual(await memoryProblems(fakeContext({ incus: containers }), cfg, 16 * GIB), []);
+  containers.addInstance("agent-forge", "agent-executor-3", { status: "Running", vm: true, config: { "limits.memory": "8GiB" } });
+  assert.equal((await memoryProblems(fakeContext({ incus: containers }), cfg, 16 * GIB)).length, 1);
 });
 
 // Règle 2 (un contrat entre deux côtés) : le verbe que forge project lit avant d'écrire.

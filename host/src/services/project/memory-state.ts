@@ -93,7 +93,8 @@ export async function startAfterBoot(ctx: Context, cfg: ForgeConfig, opts: { upt
     try {
       const instances = await listInstancesOrFail(ctx);
       const mine = instances.find((i) => i.name === m.name);
-      if (mine === undefined || mine.status !== "Stopped") continue;
+      // Un exécuteur en container garde boot.autostart d'Incus : il repart avec l'hôte comme avant.
+      if (mine === undefined || mine.status !== "Stopped" || mine.type !== "virtual-machine") continue;
       const ram = opts.ramBytes ?? totalmem();
       const { entries, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), instances, ram, holdsMission);
       const d = bootDecision(entries, outsideBytes, ram, await hostReserveBytes(ctx), m.name);

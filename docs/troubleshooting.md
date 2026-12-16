@@ -78,7 +78,8 @@ blinks (`ssh-add -L` shows whether the agent still holds the key).
 
 ### `forge team up` says WAITING
 
-An instance to create, start or enlarge does not fit: the limits in place plus
+A VM to create, start or enlarge does not fit (only a VM waits; a container
+executor and the control container never do): the limits in place plus
 the host's reserve would pass its RAM. This is the rule that keeps the host
 answering (a resize from 1 × 24 GiB to 3 × 8 GiB on 32 GiB used to promise 42).
 It is not an error. Free the memory the line names (end the mission of the VM
@@ -88,7 +89,9 @@ what waited. If it did not, run `forge team up` again.
 ### `PROBLEMS` says `memory: the running instances' limits add up to…`
 
 The limits in place of the instances that run, plus the host's reserve, pass
-the host's RAM: the host can stop answering. Nothing stops by itself. End the
+the host's RAM, and at least one VM is among them: the host can stop answering.
+A host that runs containers only never shows this problem (its overbooking
+stays the warning of `forge project` and `forge team up`). Nothing stops by itself. End the
 mission of the biggest instance named, stop it (`incus stop <name>`) or lower
 `project.executors.memory` / `executors.count`, then run `forge team up`, which
 starts only what fits. After a host restart, an executor that stayed stopped

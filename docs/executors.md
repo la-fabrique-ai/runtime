@@ -150,11 +150,13 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   touching all of it) and a container's limit (the profile's when it has none);
   a stopped instance counts for nothing.
 - **At the host's start, not everything restarts at once.** Incus restarts only
-  the control container (`boot.autostart` is `true` on it and `false` on the
-  executors; `forge team up` sets both, live). The forge service, which starts
+  the control container and the container executors (`boot.autostart` is `true`
+  on the control container and `false` on the VM executors; `forge team up`
+  sets it, live, and leaves a container executor on Incus's own default). The forge service, which starts
   with the host, then starts the stopped executors one by one, the ones that
   hold a mission first and the others in the order of the configuration, as
-  long as the same rule holds, counting the control container even if it is not
+  long as the same rule holds (VM executors only: a container executor restarts with
+  Incus as before), counting the control container even if it is not
   back yet. What does not fit stays stopped, and the service says which and by
   how much on its log (`journalctl --user -u forge-api`); `forge team up` starts
   it once there is room. The control container is never the one left stopped (it now restarts with the

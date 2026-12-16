@@ -285,3 +285,20 @@ test("converge keeps the control container autostarting and the executors out of
   assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
   assert.equal(inst.get(EXEC)!.config["boot.autostart"], "false");
 });
+
+// Règle 3 (la revue de l'humain) : le redémarrage un à un ne vaut que pour les VM ; un container garde l'autostart d'Incus.
+test("converge leaves a container executor to Incus's autostart, and lifts a false a former converge set", async () => {
+  vmProject({ kind: "container", memory: "4GiB" });
+  const fake = vmHost();
+  const disk = { type: "disk" };
+  fake.addInstance("agent-forge", EXEC, {
+    status: "Running", profiles: ["agent-forge"],
+    config: { "user.forge.role": "executor", "limits.memory": "4GiB", "boot.autostart": "false" },
+    devices: { workspace: disk, "origin-web": disk, "team-web": disk, "origin-api": disk, "team-api": disk },
+  });
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
+  const inst = fake.instances.get("agent-forge")!;
+  assert.equal(inst.get(EXEC)!.config["boot.autostart"], undefined);
+  assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
+});

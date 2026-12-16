@@ -156,7 +156,8 @@ address the Mac shows for a forwarded port in `FORGE_PREVIEW_URL_<port>`.
 An example list, and what a preview does: [Previewing a ticket](preview.md).
 
 When you change the sizes of a project that already runs, `forge project` asks
-the host what the change would make wait before it asks to write: an executor
+the host what the change would make wait before it asks to write (only VM
+executors wait; a project of container executors has nothing to preview): an executor
 that holds a mission keeps its old size until it is free and restarted, so the
 new ones cannot all be created at once. The guide prints the `WAITING:` lines
 (which instance, what, how much memory is missing) and still lets you write;

@@ -354,7 +354,14 @@ async function applyMemory(ctx: Context, name: string, wanted: string | null): P
 // toujours relancé : jamais lui qui reste arrêté. Posé à la création et à chaque
 // converge ; se change à chaud, sans redémarrage.
 const BOOT_KEY = "boot.autostart";
-async function applyBoot(ctx: Context, name: string, autostart: boolean): Promise<void> {
+// `null` : la clé n'est pas posée (le profil dit vrai) ; un exécuteur en container, qui n'attend
+// jamais, garde ce comportement d'avant, et une clé `false` posée par un converge précédent s'enlève.
+async function applyBoot(ctx: Context, name: string, autostart: boolean | null): Promise<void> {
+  if (autostart === null) {
+    if ((await configGet(ctx, name, BOOT_KEY)) === "") return;
+    await mustSucceed(`unset ${name}'s ${BOOT_KEY}`, configUnset(ctx, name, BOOT_KEY));
+    return;
+  }
   const wanted = String(autostart);
   if ((await configGet(ctx, name, BOOT_KEY)) === wanted) return;
   await mustSucceed(`set ${name}'s ${BOOT_KEY}`, configSet(ctx, name, BOOT_KEY, wanted));
@@ -383,7 +390,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     "-c", `${PROVISIONING_KEY}=${m.name}`,
     "-c", `${PROVISIONING_WORKSPACE_KEY}=${reuse ? "kept" : "new"}`,
     "-c", "user.forge.role=executor",
-    "-c", `${BOOT_KEY}=false`,
+    ...(vm ? ["-c", `${BOOT_KEY}=false`] : []),
   ];
   if (p.executors.memory !== null) keys.push("-c", `limits.memory=${p.executors.memory}`);
   const cpu = vm ? vmCpuKey(cfg, p) : p.executors.cpu;
@@ -416,7 +423,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
 export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { busy?: boolean; holdMemory?: boolean } = {}): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
   const vm = p.executors.kind === "vm";
-  await applyBoot(ctx, m.name, false);
+  await applyBoot(ctx, m.name, vm ? false : null);
   const present = new Set(await deviceNames(ctx, m.name));
   const added = Object.fromEntries(Object.entries(p.repositories)
     .filter(([name]) => !present.has(originDevice(name)) || !present.has(teamDevice(name))));
