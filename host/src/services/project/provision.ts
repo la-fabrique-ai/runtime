@@ -422,8 +422,11 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   await trustClones(ctx, p, m.name);
   // Une instance neuve, un secret neuf (spec 5.6).
   // Les paquets d'abord : les consignes donnent ce qui est installé.
-  if (vm) await installPackages(ctx, m.name, p.executors.packages);
+  // Un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte.
+  let failure: unknown = null;
+  if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, newSecret(m.name)) : AIUSER_SOCKET, trustedDirs(p));
+  if (failure !== null) throw failure;
   await finish(ctx, member, true, vm ? "vm" : "container");
 }
 
@@ -461,8 +464,11 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   await pushAgentState(ctx, m.name, { converge: true });
   await trustClones(ctx, repos, m.name);
   // Les paquets d'abord : les consignes donnent ce qui est installé (une VM qui tient une mission garde ses paquets d'avant).
-  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages);
-  return installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
+  let failure: unknown = null;
+  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
+  const r = await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
+  if (failure !== null) throw failure;
+  return r;
 }
 
 // ---------------------------------------------------------------- VM d'exécuteur

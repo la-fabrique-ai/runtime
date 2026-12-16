@@ -66,7 +66,7 @@ export function placeSection(place: Place = { role: "executor", kind: "container
     const vm = place.executors === "vm";
     return `\n## Les exécuteurs du projet\n\nTu es dans un container. Les exécuteurs de ce projet sont des ${vm ? "**VM**" : "**containers**"} Incus.` +
       (vm
-        ? " Une VM permet ce qu'un container ne permet pas : un Incus imbriqué, des machines virtuelles, Docker en root, un test qui demande KVM ; l'agent d'une VM y installe lui-même ce qui lui manque. Tu peux donc prévoir une sous-tâche dont la vérification ne tourne que dans une VM (la dire dans sa description) ; les paquets que le projet a fait installer sont dans les consignes de chaque exécuteur."
+        ? " Une VM permet ce qu'un container ne permet pas : un Incus imbriqué, des machines virtuelles, un test qui demande KVM ; l'agent d'une VM y installe lui-même ce qui lui manque. Tu peux donc prévoir une sous-tâche dont la vérification ne tourne que dans une VM (la dire dans sa description) ; les paquets que le projet a fait installer sont dans les consignes de chaque exécuteur."
         : " Une vérification qui exige ce que seule une VM permet (un Incus imbriqué, des machines virtuelles, un test qui demande KVM) n'y tourne pas : ne la mets pas dans une sous-tâche d'exécuteur, dis-la à l'humain.") + "\n";
   }
   if (place.kind === "container") return readCommon("agent-place-container.md");
