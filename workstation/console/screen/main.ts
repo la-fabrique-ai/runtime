@@ -3827,6 +3827,7 @@ export default class Console extends View {
         lists.assignNote = role === "pilot" ? "" : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
         this.agentsTouched(host); // whatever was read meanwhile is older than what this write may have done
+        if (role === "pilot" && gestureOutcome(reply) === "unknown") this.pilotUnsure.add(host);
         lists.assignFailed = true;
         lists.assignNote = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le réglage : la console le relit." : reply.error.message;
         this.readFacts(host, cx, true);
@@ -7135,6 +7136,8 @@ export default class Console extends View {
   agentsTouched(host: string) {
     this.agentsWritten.set(host, (this.agentsWritten.get(host) ?? 0) + 1);
   }
+  /** The hosts where a write of Pilot's setting was not confirmed: the next reading says whether its restart is owed. */
+  pilotUnsure = new Set<string>();
   /** The hosts whose Pilot has a new setting and was not restarted since: both places offer its restart, whatever they last said. */
   pilotToRestart = new Set<string>();
 
@@ -7145,6 +7148,15 @@ export default class Console extends View {
    */
   agentsConfirmed(host: string, view: AgentsView, asked?: number) {
     const stale = asked !== undefined && asked !== (this.agentsWritten.get(host) ?? 0);
+    // The reading that follows a write of Pilot's setting whose answer was lost says what the write did: Pilot's
+    // session, started with another profile than the one now set, is owed its restart, and an earlier restart's
+    // result is no longer about this setting; started with the same, nothing is owed.
+    if (!stale && asked !== undefined && this.pilotUnsure.delete(host)) {
+      const session = view.running["agent-control"];
+      const same = session && session.agent === view.roles.pilot.agent && session.model === view.roles.pilot.model && session.effort === view.roles.pilot.effort;
+      if (session && !same) { this.pilotToRestart.add(host); this.pilotRestartSaid.delete(host); }
+      else if (session) this.pilotToRestart.delete(host);
+    }
     if (asked === undefined) this.agentsTouched(host);
     const lists = this.hostLists.get(host);
     if (lists?.agents) lists.agents = stale ? { ...lists.agents, models: view.models ?? lists.agents.models } : { ...view, models: view.models ?? lists.agents.models };
@@ -7240,6 +7252,7 @@ export default class Console extends View {
         state.note = target === "pilot" ? "" : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
         this.agentsTouched(host);
+        if (target === "pilot" && gestureOutcome(reply) === "unknown") this.pilotUnsure.add(host);
         state.warn = true;
         state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le réglage : la console le relit." : reply.error.message;
         this.readAgents(host, cx);
