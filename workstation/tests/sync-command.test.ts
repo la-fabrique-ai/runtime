@@ -267,3 +267,34 @@ test("gh logged out: a level-2 repository is not read, and a watch leaves it alo
   assert.ok(!calls.some((c) => / fetch /.test(c) || c.includes("push")), calls.join("\n"));
   assert.equal(JSON.parse(ctx.out_lines[0]!).repositories[0].by, "manual");
 });
+
+// Règle 5 : un cas par échec qui revient à chaque passe du chemin de la machine ; chacun dit la cause, le remède
+// et le repli (`forge team sync`).
+async function level2Fails(rules: ExecRule[]): Promise<string> {
+  withClone();
+  const ctx = fakeContext({ rules: [...rules, ...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  const stop = new AbortController();
+  stop.abort();
+  await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
+  const line = JSON.parse(ctx.out_lines[0]!).repositories[0];
+  assert.deepEqual([line.by, line.refreshed], ["machine", false]);
+  return line.error as string;
+}
+
+test("gh logged in without access to the repository: the cause, gh auth login, and the fallback", async () => {
+  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" }, { match: " fetch ", code: 128, stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/o/web.git/' not found" }]);
+  assert.ok(error.includes("gh auth login") && error.includes("forge team sync web"), error);
+});
+
+test("a git configuration rewriting https to ssh: the cause, the rule to remove, and the fallback", async () => {
+  const error = await level2Fails([{ match: "--get-url", stdout: "git@github.com:o/web.git\n" },
+    { match: " fetch ", code: 128, stderr: "fatal: transport 'ssh' not allowed" }]);
+  assert.ok(error.includes("insteadOf") && error.includes("forge team sync web"), error);
+});
+
+test("a shallow clone: the cause, git fetch --unshallow, and the fallback", async () => {
+  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" },
+    { match: "push", code: 1, stderr: "! [remote rejected] (shallow update not allowed)" },
+    { match: "--is-shallow-repository", stdout: "true\n" }]);
+  assert.ok(error.includes("--unshallow") && error.includes("forge team sync web"), error);
+});

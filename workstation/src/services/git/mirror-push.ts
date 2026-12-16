@@ -66,6 +66,28 @@ const urlOf = (ownerRepo: string): string => {
   return `https://github.com/${ownerRepo}.git`;
 };
 
+// Le repli d'avant le niveau 2 : la clé de l'humain par l'agent transmis, un appui (`forge team sync`).
+const fallback = (name: string) => `refresh it once with your SSH key instead: forge team sync ${name}`;
+
+// Une lecture qui échoue : la cause quand elle est de celles qui reviennent à chaque passe, et le remède.
+// Un clone dont la configuration réécrit https en ssh (`insteadOf`), un `gh` connecté sans accès à ce dépôt ;
+// sinon la dernière ligne de git.
+async function readFailure(ctx: Context, clone: string, url: string, r: DeclaredRepository, stderr: string, code: number): Promise<string> {
+  const prefix = `reading ${r.repo} with gh failed`;
+  // `--get-url` applique les réécritures de la configuration : une adresse qui n'est plus https est un `insteadOf`.
+  const resolved = await ctx.exec(["git", ...readOptions(), "ls-remote", "--get-url", url], { cwd: clone, env: READ_ENV });
+  if (resolved.code === 0 && !resolved.stdout.trim().startsWith("https://")) {
+    return `${prefix}: the git configuration of ${clone} rewrites https://github.com/ to ssh (an insteadOf rule), and this read is HTTPS only; remove that rule ` +
+      `(git config --show-origin --get-regexp 'url\\..*\\.insteadof'), or ${fallback(r.name)}`;
+  }
+  const line = said(stderr, code);
+  if (/repository not found|not found|403|401|authentication failed|could not read (username|password)|access denied|denied to/i.test(stderr)) {
+    return `${prefix}: ${line}; the account gh is logged in with cannot read this repository: run gh auth login with an account that can ` +
+      `(gh auth status shows the current one), or ${fallback(r.name)}`;
+  }
+  return `${prefix}: ${line}`;
+}
+
 // La branche par défaut du dépôt distant ; "" pour un dépôt sans commit.
 async function defaultBranch(ctx: Context, clone: string, url: string): Promise<{ branch: string } | { error: string }> {
   const r = await ctx.exec(["git", ...readOptions(), "ls-remote", "--symref", url, "HEAD"], { cwd: clone, env: READ_ENV });
@@ -83,7 +105,7 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
 
   const fetched = await ctx.exec(["git", ...readOptions(), "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--prune", "--no-write-fetch-head", url,
     `+refs/heads/*:${NS}/heads/*`, `+refs/tags/*:${NS}/tags/*`], { cwd: clone, env: READ_ENV });
-  if (fetched.code !== 0) return `reading ${r.repo} with gh failed: ${said(fetched.stderr, fetched.code)}`;
+  if (fetched.code !== 0) return readFailure(ctx, clone, url, r, fetched.stderr, fetched.code);
 
   // Les branches des agents sont à l'hôte (son miroir d'équipe) : elles ne sont jamais poussées.
   const agent = await ctx.exec(["git", "for-each-ref", "--format=%(refname)", `${NS}/heads/agent/`], { cwd: clone });
@@ -93,7 +115,7 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
   }
 
   const head = await defaultBranch(ctx, clone, url);
-  if ("error" in head) return `reading ${r.repo} with gh failed: ${head.error}`;
+  if ("error" in head) return readFailure(ctx, clone, url, r, head.error, 1);
 
   // La poussée : par l'alias de l'hôte, donc sa connexion partagée, sans agent ; `--receive-pack` lance la
   // commande de l'hôte (git y ajoute un chemin, qu'elle ignore). Forcée : le miroir suit GitHub.
@@ -101,7 +123,15 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
     `--receive-pack=${remoteCommand(["forge-host", "team", "receive", "pack", r.name])}`, `ssh://${host.name}/${r.name}`,
     `${NS}/heads/*:refs/heads/*`, `${NS}/tags/*:refs/tags/*`],
   { cwd: clone, env: { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ForwardAgent=no", GIT_TERMINAL_PROMPT: "0" } });
-  if (pushed.code !== 0) return `pushing to ${host.name} failed: ${said(pushed.stderr, pushed.code)}`;
+  if (pushed.code !== 0) {
+    // Un clone superficiel n'a pas les objets d'un historique entier : l'hôte refuse la mise à jour.
+    const shallow = await ctx.exec(["git", "rev-parse", "--is-shallow-repository"], { cwd: clone });
+    if (shallow.code === 0 && shallow.stdout.trim() === "true") {
+      return `pushing to ${host.name} failed: the clone ${clone} is shallow, so its history cannot be pushed; run git -C ${clone} fetch --unshallow, ` +
+        `or ${fallback(r.name)}`;
+    }
+    return `pushing to ${host.name} failed: ${said(pushed.stderr, pushed.code)}`;
+  }
 
   const def = await remoteExec(ctx, host, ["forge-host", "team", "receive", "default", r.name], head.branch);
   if (def.code !== 0) return said(def.stderr, def.code);

@@ -138,6 +138,21 @@ need root on the host (the admin account's `sudo`).
   `ForwardAgent no` on purpose; `forge team up` and `forge team sync` forward it
   on a connection of their own. Check `IdentityAgent` in your SSH config, and that
   your agent runs and holds the key.
+- **`forge sync` says a repository was not refreshed from your machine** (level 2:
+  your machine reads GitHub with `gh`, then pushes to the host's mirror). The
+  message names the cause, and it is the same on every pass until you fix it:
+  - *the account `gh` is logged in with cannot read the repository*: run
+    `gh auth login` with an account that can (`gh auth status` shows the current one);
+  - *the git configuration rewrites `https://github.com/` to ssh* (an `insteadOf`
+    rule): the read is HTTPS only, by design. Remove the rule from the clone's
+    configuration (`git config --show-origin --get-regexp 'url\..*\.insteadof'`);
+  - *the clone is shallow*: its history cannot be pushed. Run
+    `git fetch --unshallow` in it.
+
+  Each message also gives the way it worked before this level: `forge team sync <name>`
+  refreshes that one repository with your SSH key through your agent (a hardware
+  key asks for a touch), once, by hand. A deploy key (`forge project`) makes the
+  host refresh it alone and ends the question.
 - **`forge team up` refuses your hc:** your `hc` is missing, older than
   forge's minimum, of a line after 0.x, or prints a version forge cannot
   read. Do what the message says (update herdr-core from https://herdr.dev,
