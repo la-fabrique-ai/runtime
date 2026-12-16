@@ -104,6 +104,9 @@ export interface LaunchForm {
   services: { name: string; dir: string; run: string; url: string; ports: string }[];
 }
 
+/** Said beside the offer to restart Pilot, in Suivi and in Paramètres, when neither has a later note of its own. */
+const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage.";
+
 /** The fields of a list (a list without one: one service to fill in). */
 export function formOfLaunch(list: LaunchList | null): LaunchForm {
   if (list === null) return { setup: [], services: [{ name: "", dir: "", run: "", url: "", ports: "" }] };
@@ -338,7 +341,7 @@ export interface HostLists {
   /** A tool being given to a role from Suivi (the role), and what forge answered to the last one. */
   assigning?: AgentRole;
   assignNote?: string;
-  assignFailed?: boolean; pilotRestart?: boolean;
+  assignFailed?: boolean;
 }
 
 /**
@@ -3028,7 +3031,7 @@ async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<
 export default class Console extends View {
   page: Page = "issues";
   /** Where the operator was on each server, to come back to it from the rail: the page, and the ticket when it was one. */
-  left = new Map<string, { page: Page; ticket?: string }>();
+  left = new Map<string, { page: Page; ticket?: string; scope: Console["scope"] }>();
   issues: IssueSummary[] | null = null;
   issuesError = "";
   missions: Mission[] | null = null;
@@ -3779,13 +3782,21 @@ export default class Console extends View {
     if (this.inflight.has(name) || (!again && (had?.size || had?.sizeError))) return;
     this.inflight.add(name);
     cx.spawn(async (cx) => {
+      const asked = this.agentsWritten.get(host ?? "") ?? 0;
       const [size, agents] = await Promise.all([call("host.size", host ? { host } : {}), call("agents.read", { ...(host ? { host } : {}), models: false })]);
       this.inflight.delete(name);
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
       const lists = this.listsOf(host);
       lists.sizeError = "error" in size ? size.error.message : "";
       if ("data" in size) lists.size = size.data;
-      if ("data" in agents) { lists.agents = { ...agents.data, models: lists.agents?.models }; this.agentsConfirmed(host ?? "", agents.data); }
+      // A setting written while this was read is newer than it: the reading then brings nothing.
+      if ("data" in agents) {
+        const fresh = asked === (this.agentsWritten.get(host ?? "") ?? 0);
+        // Nothing shown yet: this reading when it is current, else what the Paramètres page holds, confirmed since.
+        if (!lists.agents) lists.agents = fresh ? { ...agents.data } : this.agentsBy.get(host ?? "")?.view ?? undefined;
+        this.agentsConfirmed(host ?? "", agents.data, asked);
+        if (!lists.agents) this.readFacts(host, cx, true); // neither: read again, after the write
+      }
       cx.notify();
       // The models on offer come after (Codex's and OpenCode's lists take up to 20 s): the page does not wait for them.
       if ("data" in agents && !lists.agents?.models) {
@@ -3798,7 +3809,7 @@ export default class Console extends View {
   /** Gives a role its tool from Suivi (forge agents set): the answer is the settings as forge now holds them; an unknown outcome reads them again. */
   assign(host: string, role: AgentRole, profile: AgentProfile, cx: Context) {
     const lists = this.listsOf(host);
-    if (lists.assigning || this.agentsBy.get(host)?.busy) return; // one write at a time on a host, from either place
+    if (this.agentsWriting(host)) return; // one write at a time on a host, from either place
     lists.assigning = role;
     lists.assignNote = "";
     lists.assignFailed = false;
@@ -3809,7 +3820,7 @@ export default class Console extends View {
       if ("data" in reply) {
         lists.agents = { ...reply.data, models: lists.agents?.models };
         this.agentsConfirmed(host, reply.data);
-        if (role === "pilot") lists.pilotRestart = true;
+        if (role === "pilot") this.pilotToRestart.add(host);
         lists.assignNote = role === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage." : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
         lists.assignFailed = true;
@@ -3823,7 +3834,7 @@ export default class Console extends View {
   /** Suivi's "Relancer le Pilote maintenant", offered once Pilot's setting changed: its session starts again with it. */
   restartFromSuivi(host: string, cx: Context) {
     const lists = this.listsOf(host);
-    if (lists.assigning || this.agentsBy.get(host)?.busy) return;
+    if (this.agentsWriting(host)) return;
     lists.assigning = "pilot";
     lists.assignFailed = false;
     lists.assignNote = "Le Pilote redémarre…";
@@ -3831,7 +3842,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       lists.assigning = undefined;
-      this.pilotRestartOffered(host, false);
+      this.pilotToRestart.delete(host);
       if ("data" in reply) lists.assignNote = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
       else {
         lists.assignFailed = true;
@@ -4775,7 +4786,7 @@ export default class Console extends View {
       // The page left on the server shown is kept, to be found again when the operator comes back to it.
       const from = this.serverNow();
       if (from !== null && from !== command.host) {
-        this.left.set(from, this.page === "request" && (this.requestedHost ?? "") === from ? { page: "request", ticket: this.requested } : { page: this.page === "request" ? "issues" : this.page });
+        this.left.set(from, this.page === "request" && (this.requestedHost ?? "") === from ? { page: "request", ticket: this.requested, scope: this.scope } : { page: this.page === "request" ? "issues" : this.page, scope: this.scope });
       }
       // A brief folder open belongs to the server left: the list of the one chosen.
       if (this.briefOpen && this.briefOpen.host !== command.host) this.briefOpen = null;
@@ -4783,16 +4794,18 @@ export default class Console extends View {
       this.server = command.host;
       this.project = this.server;
       // The settings' own choice of a project gives way to the rail's: the page never writes to the server left.
-      if (from !== command.host) { this.settingsHost = undefined; this.agentsOpen = null; this.launchEdit = null; }
+      // A list being edited goes with it only when it is another server's.
+      if (from !== command.host) {
+        this.settingsHost = undefined;
+        this.agentsOpen = null;
+        if (this.launchEdit && this.launchEdit.host !== command.host) this.launchEdit = null;
+      }
       // Back on a server: its page as it was left, the ticket included. A first visit keeps the page shown, except a
       // ticket, which belongs to the server left: its project's page.
       const back = from !== command.host ? this.left.get(command.host) : undefined;
       if (back?.page === "request" && back.ticket) return void this.open(back.ticket, cx, command.host);
-      if (back) {
-        this.page = back.page;
-        // A general entry found again is every project's, as when its entry is clicked: its picto is lit.
-        if (back.page !== "issues" && back.page !== "inbox") this.scope = "all";
-      }
+      // The page comes back as it was left: a general entry lit in the menu, or the project's own page.
+      if (back) { this.page = back.page; this.scope = back.scope; }
       else if (this.page === "request" && (this.requestedHost ?? "") !== this.server) this.page = "issues";
       this.refresh(cx);
       cx.notify();
@@ -6746,7 +6759,8 @@ export default class Console extends View {
     const about = forgeFacts(size, agents).filter(([label]) => label !== "Connexions");
     const tools = agents ? (Object.keys(TOOL_NAMES) as (keyof typeof TOOL_NAMES)[]).map((tool) => [TOOL_NAMES[tool], agents.credentials[tool] === true] as const) : [];
     // The forge: its name, then the machine's figures, then what forge says of the project, in one panel.
-    const give = (role: AgentRole, next: AgentProfile) => lists?.assigning ? undefined : (cx: Context) => this.assign(project.host, role, next, cx);
+    const writing = this.agentsWriting(project.host);
+    const give = (role: AgentRole, next: AgentProfile) => writing ? undefined : (cx: Context) => this.assign(project.host, role, next, cx);
     const panel = v_flex().id(`suivi-facts-${project.host}`).w_full().gap(14).p(16).rounded(12).border_1().border_color("#262A33").bg("#161920")
       .child(h_flex().items_center().gap(10)
         .child(div().font_family("JetBrains Mono").text_size(15).font_semibold().text_color("#F4F6F8").child(project.host))
@@ -6768,7 +6782,7 @@ export default class Console extends View {
           return v_flex().flex_1().min_w(300).gap(6)
             .child(small(ROLE_NAMES[role]))
             .child(h_flex().flex_wrap().gap(6).children(toolChoices(agents!, role).map((choice) => {
-              const can = choice.held && !choice.on && !lists?.assigning;
+              const can = choice.held && !choice.on && !writing;
               return h_flex().id(`suivi-tool-${project.host}-${role}-${choice.tool}`).flex_none().items_center().gap(6).h(30).px(11).rounded(8).border_1()
                 .border_color(choice.on ? "#6B6CF5" : choice.held ? "#3A4049" : "#262A33").bg(choice.on ? "#2A2B5E" : choice.held ? "#23272D" : "#181B21")
                 .text_size(13).text_color(choice.on ? "#ffffff" : choice.held ? "#EAEDF1" : "#5F6675").when(choice.on, (chip) => chip.font_semibold())
@@ -6789,9 +6803,9 @@ export default class Console extends View {
         .children(toolChoices(agents!, "dev").filter((choice) => !choice.held).map((choice) => div().text_size(12).text_color("#7F8798").child(NO_LOGIN[choice.tool])))
         .when((["pilot", "dev", "qa"] as AgentRole[]).some((role) => agents!.roles[role].agent === "opencode") && !agents!.credentials.opencode, (el) => el.child(div().text_size(12).text_color("#7F8798")
           .child("Sans connexion, OpenCode n’a que ses modèles gratuits (opencode/…) : forge add opencode depuis votre poste pour vos fournisseurs.")))
-        .when(!!lists?.assignNote, (el) => el.child(h_flex().items_center().gap(12)
-          .child(div().min_w_0().text_size(12.5).text_color(lists?.assignFailed ? "#F1C25B" : "#9AA2AD").child(lists!.assignNote!))
-          .when(!!lists?.pilotRestart && !lists?.assigning, (row) => row.child(h_flex().id(`suivi-restart-pilot-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .when(!!lists?.assignNote || this.pilotToRestart.has(project.host), (el) => el.child(h_flex().items_center().gap(12)
+          .child(div().min_w_0().text_size(12.5).text_color(lists?.assignFailed ? "#F1C25B" : "#9AA2AD").child(lists?.assignNote || PILOT_RESTART_NOTE))
+          .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.child(h_flex().id(`suivi-restart-pilot-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
             .text_size(12.5).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((style) => style.text_color("#ffffff"))
             .child("Relancer le Pilote maintenant").on_click((_event, cx) => this.restartFromSuivi(project.host, cx))))))))
       .when(!!lists?.sizeError, (el) => el.child(this.note(`Taille de la forge illisible : ${lists!.sizeError}`, "#F1C25B")));
@@ -6868,7 +6882,7 @@ export default class Console extends View {
 
   // ---- the agents' settings (forge agents) ---------------------------------
   /** Each host's settings as last read; `busy`: the target being written; `note`: what the last write said. */
-  agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean; restart: boolean }>();
+  agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean }>();
 
   // ---- Briefs: the documents every development starts from, by project ------------------------------------------
   /** The folder open on the Briefs page, and the file read there (its main document until another is chosen). */
@@ -7110,29 +7124,35 @@ export default class Console extends View {
     return chosen !== undefined && this.servers().some((project) => project.host === chosen) ? chosen : this.hostOnScreen();
   }
 
+  /** Per host, the count of the agents' settings forge confirmed after a write: a reading sent before one is older than it. */
+  agentsWritten = new Map<string, number>();
+  /** The hosts whose Pilot has a new setting and was not restarted since: both places offer its restart, whatever they last said. */
+  pilotToRestart = new Set<string>();
+
   /**
-   * The agents' settings forge confirmed for a host, given to both places that edit them (Suivi's panel and the
-   * Paramètres page): neither sends a profile built on what the other has since changed.
+   * The agents' settings forge holds for a host, given to both places that edit them (Suivi's panel and the
+   * Paramètres page): neither sends a profile built on what the other has since changed. `asked` is the count of
+   * writes when a reading was sent: a reading older than a write brings the models on offer, never its profiles.
    */
-  agentsConfirmed(host: string, view: AgentsView) {
+  agentsConfirmed(host: string, view: AgentsView, asked?: number) {
+    const stale = asked !== undefined && asked !== (this.agentsWritten.get(host) ?? 0);
+    if (asked === undefined) this.agentsWritten.set(host, (this.agentsWritten.get(host) ?? 0) + 1);
     const lists = this.hostLists.get(host);
-    if (lists?.agents) lists.agents = { ...view, models: view.models ?? lists.agents.models };
+    if (lists?.agents) lists.agents = stale ? { ...lists.agents, models: view.models ?? lists.agents.models } : { ...view, models: view.models ?? lists.agents.models };
     const state = this.agentsBy.get(host);
-    if (state?.view) state.view = { ...view, models: view.models ?? state.view.models };
+    if (state?.view) state.view = stale ? { ...state.view, models: view.models ?? state.view.models } : { ...view, models: view.models ?? state.view.models };
+    return !stale;
   }
 
-  /** Whether Pilot's restart is offered on a host, in both places: asked by a change of its setting, cleared once restarted. */
-  pilotRestartOffered(host: string, offered: boolean) {
-    const lists = this.hostLists.get(host);
-    if (lists) lists.pilotRestart = offered;
-    const state = this.agentsBy.get(host);
-    if (state) state.restart = offered && state.note !== "";
+  /** Whether a write of the agents' settings is under way on a host, from either place: both grey their controls. */
+  agentsWriting(host: string): boolean {
+    return !!this.hostLists.get(host)?.assigning || !!this.agentsBy.get(host)?.busy;
   }
 
   agentsState(host: string) {
     let state = this.agentsBy.get(host);
     if (!state) {
-      state = { view: null, error: "", loading: false, busy: null, note: "", warn: false, restart: false };
+      state = { view: null, error: "", loading: false, busy: null, note: "", warn: false };
       this.agentsBy.set(host, state);
     }
     return state;
@@ -7144,14 +7164,25 @@ export default class Console extends View {
     if (state.loading) return;
     state.loading = true;
     cx.spawn(async (cx) => {
+      // A setting written while one of these is read is newer than it: the reading then brings the models on offer only.
+      const take = (view: AgentsView, asked: number) => {
+        // Nothing shown yet: this reading when it is current, else what Suivi holds, confirmed since.
+        if (!state.view) state.view = asked === (this.agentsWritten.get(host) ?? 0) ? { ...view } : this.hostLists.get(host)?.agents ?? null;
+        this.agentsConfirmed(host, view, asked);
+        state.error = "";
+        return state.view !== null;
+      };
       // The settings first, at once; then the models, which take seconds (Codex and OpenCode are asked for theirs).
+      let asked = this.agentsWritten.get(host) ?? 0;
       const settings = await call("agents.read", { host, models: false });
-      if ("data" in settings) { state.view = { ...settings.data, models: state.view?.models }; state.error = ""; this.agentsConfirmed(host, settings.data); }
+      if ("data" in settings) take(settings.data, asked);
       else if (!state.view) state.error = settings.error.message;
       cx.notify();
+      asked = this.agentsWritten.get(host) ?? 0;
       const whole = await call("agents.read", { host });
       state.loading = false;
-      if ("data" in whole) { state.view = whole.data; state.error = ""; } else if (!state.view) state.error = whole.error.message;
+      if ("data" in whole) { if (!take(whole.data, asked)) this.readAgents(host, cx); } // neither place holds them: read again, after the write
+      else if (!state.view) state.error = whole.error.message;
       cx.notify();
     });
   }
@@ -7159,7 +7190,7 @@ export default class Console extends View {
   /** One choice, written at once: `profile` null gives a ticket back to its role, a role back to Claude Code. */
   setAgent(host: string, target: string, profile: AgentProfile | null, cx: Context) {
     const state = this.agentsState(host);
-    if (state.busy || this.hostLists.get(host)?.assigning) return; // one write at a time on a host, from either place
+    if (this.agentsWriting(host)) return; // one write at a time on a host, from either place
     state.busy = target;
     state.note = "";
     state.warn = false;
@@ -7170,8 +7201,7 @@ export default class Console extends View {
       if ("data" in reply) {
         state.view = { ...reply.data, models: state.view?.models };
         this.agentsConfirmed(host, reply.data);
-        state.restart = target === "pilot";
-        if (target === "pilot") { const lists = this.hostLists.get(host); if (lists) lists.pilotRestart = true; }
+        if (target === "pilot") this.pilotToRestart.add(host);
         state.note = target === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage."
           : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
@@ -7185,7 +7215,7 @@ export default class Console extends View {
 
   restartPilot(host: string, cx: Context) {
     const state = this.agentsState(host);
-    if (state.busy || this.hostLists.get(host)?.assigning) return;
+    if (this.agentsWriting(host)) return;
     state.busy = "restart";
     state.note = "Le Pilote redémarre…";
     state.warn = false;
@@ -7193,7 +7223,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       state.busy = null;
-      this.pilotRestartOffered(host, false);
+      this.pilotToRestart.delete(host);
       if ("data" in reply) state.note = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
       else {
         state.warn = true;
@@ -7241,8 +7271,7 @@ export default class Console extends View {
 
   /** The editor of one role: its tool, its model and its effort, each a list. */
   agentEditor(host: string, view: AgentsView, role: AgentRole): NativeElement[] {
-    const state = this.agentsState(host);
-    const idle = state.busy === null;
+    const idle = !this.agentsWriting(host);
     const profile = view.roles[role];
     const set = (next: AgentProfile) => idle ? (cx: Context) => this.setAgent(host, role, next, cx) : undefined;
     const tools = (["claude", "codex", "opencode"] as const).map((tool) => {
@@ -7294,12 +7323,13 @@ export default class Console extends View {
         .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child(label);
       return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
     };
-    const idle = state!.busy === null;
+    const idle = !this.agentsWriting(host);
+    const toRestart = this.pilotToRestart.has(host);
     const out: NativeElement[] = [];
-    if (state!.note) {
+    if (state!.note || toRestart) {
       out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state!.warn ? "#2B2414" : "#1A1F2A")
-        .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note))
-        .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
+        .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note || PILOT_RESTART_NOTE))
+        .when(toRestart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
     }
 
     const role = this.agentsRole;

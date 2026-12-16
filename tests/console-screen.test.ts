@@ -5672,46 +5672,137 @@ test("a tool set in Paramètres is the one Suivi builds its next choice on", asy
   assert.equal(page.agentsState("forge-a").view.roles.dev.effort, "low");
 });
 
-// The bug: Pilot restarted from Paramètres was still offered its restart in Suivi, and a click there started it from nothing again.
-test("Pilot restarted from one place is no longer offered its restart in the other; one write at a time on a host", async () => {
+// The bugs: Pilot restarted from Paramètres was still offered its restart in Suivi, and a click there started it from
+// nothing again; and a place that had said nothing yet did not offer the restart the other had asked for.
+test("Pilot's restart is offered in Suivi and in Paramètres once its setting changed in either, and in neither once restarted", async (t) => {
   const h = harness();
+  H.popover = (id: string) => element().id(id); // the lists of choices, drawn closed
+  t.after(() => { delete H.popover; });
   let roles = { pilot: claude, dev: claude, qa: claude };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
-    if (action === "agents.restartPilot") return { data: {} };
+    if (action === "agents.restartPilot") return { data: null };
     return new Promise(() => {});
   };
   const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
   page.listsOf("forge-a").agents = agentsView("forge-a", roles);
   page.agentsState("forge-a").view = agentsView("forge-a", roles);
   const restarts = () => h.calls.filter((call) => call.action === "agents.restartPilot").length;
-  h.act(page, () => page.assign("forge-a", "pilot", codex, h.cx));
-  await flush();
-  h.act(page, () => page.setAgent("forge-a", "pilot", { agent: "opencode", model: null, effort: null }, h.cx));
-  await flush();
-  assert.equal(page.listsOf("forge-a").pilotRestart, true);
-  assert.equal(page.agentsState("forge-a").restart, true);
-  h.act(page, () => page.restartPilot("forge-a", h.cx));
-  await flush();
-  assert.equal(restarts(), 1);
-  assert.equal(page.listsOf("forge-a").pilotRestart, false);
-  assert.equal(page.agentsState("forge-a").restart, false);
-  // Set in Paramètres, restarted from Suivi: the same.
+  const suivi = () => { page.page = "development"; return h.draw(page); };
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+  // Set in Paramètres, on a forge Suivi said nothing about: Suivi offers the restart too.
   h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
   await flush();
-  assert.equal(page.listsOf("forge-a").pilotRestart, true);
-  h.act(page, () => page.restartFromSuivi("forge-a", h.cx));
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  // Another role changed after: the restart is still owed.
+  h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
   await flush();
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  await h.click(page, "agents-restart-pilot");
+  assert.equal(restarts(), 1);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  // Set in Suivi, restarted from Suivi: Paramètres, which said nothing of it, offered it meanwhile and no longer does.
+  h.act(page, () => page.assign("forge-a", "pilot", claude, h.cx));
+  await flush();
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  suivi();
+  await h.click(page, "suivi-restart-pilot-forge-a");
   assert.equal(restarts(), 2);
-  assert.equal(page.agentsState("forge-a").restart, false);
-  // A write under way from Suivi: Paramètres sends nothing until it is answered.
-  page.listsOf("forge-a").assigning = "dev";
-  const before = h.calls.filter((call) => call.action === "agents.set").length;
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+});
+
+// The bug: while one place wrote, the other still offered its choices, and a click there was dropped without a word.
+test("while a setting is written from one place, the other sends nothing and offers no restart", async (t) => {
+  const h = harness();
+  H.popover = (id: string) => element().id(id);
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = () => new Promise(() => {}); // the write stays unanswered
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  page.pilotToRestart.add("forge-a");
+  const sets = () => h.calls.filter((call) => call.action === "agents.set" || call.action === "agents.restartPilot").length;
+  h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // from Suivi
+  assert.equal(page.agentsWriting("forge-a"), true);
+  const before = sets();
+  page.page = "settings"; page.settingsTab = "models";
+  const offer = find(h.draw(page), "agents-restart-pilot");
+  assert.ok(offer, "la relance reste annoncée");
+  assert.equal(offer.click, undefined, "mais grisée tant que l’écriture est en cours");
   h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
-  h.act(page, () => page.restartPilot("forge-a", h.cx));
+  assert.equal(sets(), before);
+  // The other way: Paramètres writes, Suivi offers no restart.
+  page.listsOf("forge-a").assigning = undefined;
+  h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
+  page.page = "development";
+  assert.equal(find(h.draw(page), "suivi-restart-pilot-forge-a"), undefined);
+  h.act(page, () => page.assign("forge-a", "dev", codex, h.cx));
+  assert.equal(sets(), before + 1);
+});
+
+// The bug: a reading sent before a write came back after it and put the former tool back; the next choice wrote it again.
+test("a reading of the agents sent before a write never brings the former profile back, in Paramètres as in Suivi", async () => {
+  for (const place of ["settings", "suivi"] as const) {
+    const h = harness();
+    const sent: any[] = [];
+    let roles = { pilot: claude, dev: claude, qa: claude };
+    const late: (() => void)[] = [];
+    const offered = { claude: [], codex: [{ name: "gpt", efforts: ["low"] }], opencode: [] };
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+      // Each reading answers late, with what the host held when it was sent.
+      if (action === "agents.read" || action === "host.size") { const held = roles; return new Promise((resolve) => late.push(() => resolve({ data: { ...agentsView("forge-a", held), models: offered } }))); }
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    const before = agentsView("forge-a", { pilot: claude, dev: claude, qa: claude });
+    page.listsOf("forge-a").agents = before;
+    page.agentsState("forge-a").view = before;
+    h.act(page, () => place === "settings" ? page.readAgents("forge-a", h.cx) : page.readFacts("forge-a", h.cx, true)); // sent before the write
+    h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
+    await flush();
+    for (let turn = 0; turn < 3 && late.length; turn++) { // every reading answers now, with what it read before the write
+      for (const answer of late.splice(0)) answer();
+      await flush();
+    }
+    for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex", place);
+    const now = page.listsOf("forge-a").agents.roles.dev;
+    h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
+    await flush();
+    assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" }, place);
+  }
+});
+
+// The bugs: found again by the rail, a project's own page came back as the general one, its pin without its host;
+// and a list being edited for the server chosen on the rail was dropped by that very click.
+test("the rail brings a server's page back as it was left, a project's page included, and keeps a list edited for the server chosen", async () => {
+  const h = harness();
+  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  const page = twoServers(h);
+  h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx)); // A: the general entry
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  h.act(page, () => page.carryOut({ kind: "project", host: "forge-b", page: "issues" }, h.cx)); // B: its project's page
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx));
+  assert.deepEqual([page.page, page.scope], ["settings", "all"]);
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  assert.deepEqual([page.page, page.scope], ["issues", "project"]);
+  // The rail on A, B chosen in Paramètres and its list being edited: choosing B on the rail keeps what was typed.
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx));
+  h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx));
   await flush();
-  assert.equal(h.calls.filter((call) => call.action === "agents.set").length, before);
-  assert.equal(restarts(), 2);
+  page.settingsHost = "forge-b";
+  page.launchEdit = { host: "forge-b", error: "", setup: [], services: [] }; // as Modifier opens it
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  assert.equal(page.launchEdit?.host, "forge-b");
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx)); // another server: the draft is B's, it goes
+  assert.equal(page.launchEdit, null);
 });
 
 // The bug: at start the page was drawn before the inventory, and Prévisualiser stayed greyed, its launch list never read.
