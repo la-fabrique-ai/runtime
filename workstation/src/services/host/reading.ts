@@ -308,6 +308,7 @@ export const waitOf = (w: string | null | undefined): string => (w === null || w
 
 // Fixes of a human review deposited and not yet created (T-26), and what they wait for; null: none wait.
 export function pendingNote(n: number | undefined, wait?: string | null): string | null {
+  if (wait === "closed") return "review fixes deposited, never created: closed with the ticket";
   return n === undefined || n === 0 ? null : `${n} review ${n === 1 ? "fix" : "fixes"} deposited, waits for ${waitOf(wait)}`;
 }
 

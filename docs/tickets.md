@@ -354,7 +354,7 @@ ticket is then in review: `[forge fixes] created`). Until then `forge tickets`,
 `forge ticket`, `forge team status` and the console say how many fixes are deposited and
 not yet created, with what they wait for: the end of a replacement, of the current
 development, the QA delay, your answer to a request, or the next orchestrator turn. A review
-still deposited when the ticket is cancelled or done is closed: it is shown as closed, never as
+still deposited when the ticket is cancelled or done is closed: `forge ticket` and `forge tickets` show it as closed, never as
 deposited, and its fixes are not created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
 the whole list is the key, so the same list sent twice is one review.
 
