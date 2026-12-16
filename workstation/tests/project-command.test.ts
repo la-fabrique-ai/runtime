@@ -119,6 +119,27 @@ test("what the host says would wait for memory is shown before the write, and an
 });
 
 // The kind is asked only of a host that says vm: true (#347); the first run above, from a host that does not say it, asks nothing.
+// Règle 5 : un dépôt ajouté sans clé de déploiement, gh connecté : le clone vient d'être enregistré, le niveau 2
+// le voit (la lecture de l'hôte relit hosts.json) et l'agent n'est pas transmis.
+test("a repository added without a deploy key, with gh connected, is pushed from this machine and the agent is not forwarded", async () => {
+  const { rules } = fakeHost(null);
+  const line = (o: object) => `${JSON.stringify({ version: 1, ...o })}\n`;
+  const ctx = fakeContext({
+    rules: [
+      { match: "'forge-host' 'team' 'repositories'", stdout: line({ repositories: [{ name: "web", repo: "o/web", deployKey: false }] }) },
+      { match: "'team' 'receive'", stdout: line({ repository: "web" }) },
+      { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
+      { match: "gh --version", stdout: "gh 2\n" },
+      ...rules, ...IN_CLONE(), ...GH_READY,
+    ],
+    answers: [null, null, 1, 1, 2, 1, 1, 1, null, null, 1],
+  });
+  assert.equal(await run(ctx), 0);
+  const calls = ctx.calls.map((c) => c.join(" "));
+  assert.ok(calls.some((c) => c.includes("push") && c.includes("ssh://forge-test/web")), calls.join("\n"));
+  assert.deepEqual(calls.filter((c) => c.includes("repo-check") && / -A /.test(c)), []);
+});
+
 test("a host that can start VMs is asked the kind: VMs write the kind, the disk and the packages", async () => {
   const { rules, host } = fakeHost(null, { vm: true });
   const ctx = fakeContext({

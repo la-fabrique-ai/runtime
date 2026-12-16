@@ -521,7 +521,10 @@ async function write(ctx: Context, host: LaptopHost, p: Project, written: () => 
 // arrête le guide avant l'équipe, avec ce qu'il faut vérifier.
 // Un appel pour les dépôts lus avec l'agent, un pour ceux qui ont une clé.
 // Rend les dépôts que l'hôte ne lit pas.
-async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<Set<string>> {
+async function checkAll(ctx: Context, stale: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<Set<string>> {
+  // The clones are recorded on disk after `host` was read: read the host again, or a repository just added
+  // has no known clone and is not seen at level 2 (the agent would be asked for it).
+  const host = loadHosts().find((h) => h.name === stale.name) ?? stale;
   const unread = new Set<string>();
   const entries = Object.entries(p.repositories);
   // A repository without a deploy key is first pushed by this machine when it can (level 2: gh and a known
