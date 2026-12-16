@@ -179,3 +179,10 @@ test("a started ticket whose awaited ticket is not cancelled keeps what it waits
   const r = await human(d, { op: "depends-remove", id: "T-3", on: "T-1" });
   assert.deepEqual([r.ok, r.code], [false, "refused"]);
 });
+
+test("the Pilot cannot change what a started ticket waits for, even when the awaited ticket is cancelled", async () => {
+  const { d, tickets } = await startedOnCancelled("human-review");
+  const r = await pilot(d, { op: "set-depends-on", id: "T-3", on: [] });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
+});

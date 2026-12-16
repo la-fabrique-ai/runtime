@@ -431,7 +431,7 @@ function dependsList(v: unknown, what: string): string[] {
 // (repartir de la branche par défaut, ou attendre un autre ticket). Il n'ajoute qu'un ticket qui a
 // passé sa QA (la branche d'où il sera replacé existe), et, une fois l'annulé retiré, il est replacé
 // (`replaceOnNewBase`) : un ticket commencé qui change d'attente sans cela reste refusé.
-async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: string): Promise<Ticket> {
+async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: string, human = false): Promise<Ticket> {
   const { tickets } = d;
   const t = await tickets.getTicket({ id });
   const same = (t.dependsOn ?? []).length === next.length && next.every((x) => (t.dependsOn ?? []).includes(x));
@@ -442,7 +442,8 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
   if (!unlaunched) {
     const all = (await tickets.listTickets({})).tickets;
     const byId = new Map(all.map((x) => [x.id, x]));
-    const base = ["dev", "qa", "human-review", "pr-review"].includes(t.status) &&
+    // Seul l'humain répond à la question : le Pilote (`set-depends-on`) ne change jamais l'attente d'un ticket commencé.
+    const base = human && ["dev", "qa", "human-review", "pr-review"].includes(t.status) &&
       (t.dependsOn ?? []).some((x) => byId.get(x)?.status === "cancelled");
     if (!base) throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
     const added = next.filter((x) => !(t.dependsOn ?? []).includes(x));
@@ -519,7 +520,7 @@ async function changeDepends(d: ChannelDeps, id: string, on: unknown, add: boole
   const already = add ? had.includes(on) : !had.includes(on);
   const next = add ? (already ? had : [...had, on]) : had.filter((x) => x !== on);
   if (!already) {
-    await writeDependsOn(d, id, next, what);
+    await writeDependsOn(d, id, next, what, true);
     d.log(`${what} ${id}: ${on}`);
   }
   // La réponse d'un geste (décision 98), avec la liste qui en résulte.
