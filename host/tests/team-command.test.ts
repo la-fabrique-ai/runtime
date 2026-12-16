@@ -471,10 +471,10 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")), {
     id: "T-1", title: "Paginate", status: "human-review",
     stacks: [{ repository: "web", base: "origin/main", specDir: null, subtasks: [
-      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
-      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
+      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
+      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
     ], previewed: null }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false,
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, prProposals: [],
   });
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;

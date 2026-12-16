@@ -324,7 +324,7 @@ goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
 one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
-`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. Each implementation sub-task's agent also proposes the title and body of its pull request, following the rules of the target repository that it reads itself (its `CLAUDE.md`, its pull request template; without a rule, a plain text in the language of its commits). Runtime imposes no format. A fix updates the proposal of the pull request it corrects (a pull request per implementation sub-task, its fixes included), and the QA corrects a proposal it found false. A ticket without a proposal ships with the mechanical text. `forge ship` showing and letting you edit the proposals comes with the next change of this ticket. The loop has a bound:
+`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. Each implementation sub-task's agent also proposes the title and body of its pull request, following the rules of the target repository that it reads itself (its `CLAUDE.md`, its pull request template; without a rule, a plain text in the language of its commits). Runtime imposes no format. A fix updates the proposal of the pull request it corrects (a pull request per implementation sub-task, its fixes included), and the QA corrects a proposal it found false. A ticket without a proposal ships with the mechanical text. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
 at the second QA in a row that finds defects, no fix is created; the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
 `human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
@@ -397,10 +397,31 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   configuration, in a temporary worktree (your checkout is never touched, and
   no git hook runs there: the tree is the agent's), and pushes each
   `agent/<sub-task>`;
+- shows the text of each pull request before anything is signed. When the team
+  proposed a title and body for a pull request (`forge ticket` shows them), you
+  choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
+  proposal as the starting text: the first line is the title), take the
+  mechanical text instead (the commits' subjects: it is then shown whole and
+  checked like the proposal, and you publish it, edit it or stop), or stop: a stop, or no terminal to ask, ships
+  nothing. The text comes from a container and is published under your name,
+  so it is cleaned of control characters and checked, **also after your
+  edit**: a title over 200 characters or a body over 20000, a mention of an
+  account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
+  a github.com URL) and what looks like a secret are refused, and the
+  question then offers no way to publish it as it is. A text that closes an
+  issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
+  or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge
+  says so apart (`this text closes #12`) before it asks. A pull request that is
+  already open: if the proposal differs from its title and body on GitHub,
+  forge shows both and asks before replacing the text there; keeping GitHub's
+  text is the other answer. Without a proposal (an older host, or none
+  written), nothing is asked and the text is the mechanical one;
 - opens one pull request per sub-task, or finds the one that exists: the
   bottom one against the ticket's base (`main`), each other against the
-  branch below. The title is the sub-task's first line when the branch has
-  several commits, and the body says `Ticket T-3, sub-task 2 of 2.`;
+  branch below. Without a proposal, the title is the sub-task's first line when
+  the branch has several commits, and the body says `Ticket T-3, pull request 2
+  of 2, carrying 1 sub-task.` (a pull request carries its sub-task and its
+  fixes);
 - links the pull requests as a GitHub stack with the `gh-stack` extension
   (`gh extension install github/gh-stack`), when it is installed: optional,
   the bases are right without it;

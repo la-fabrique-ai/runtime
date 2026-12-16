@@ -44,13 +44,13 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
       return value === null || value.trim() === "" ? null : value.trim();
     },
     // L'éditeur de l'humain sur un fichier temporaire (mode 600, dossier neuf) : le texte entier, sans collage.
-    async edit(label) {
+    async edit(label, initial) {
       const editor = process.env.VISUAL || process.env.EDITOR;
       if (!input.isTTY || !editor) return null;
       const dir = await mkdtemp(join(tmpdir(), "forge-answer-"));
       const file = join(dir, "answer.md");
       try {
-        await writeFile(file, "", { mode: 0o600 });
+        await writeFile(file, initial ?? "", { mode: 0o600 });
         process.stderr.write(`${label}: editing in ${editor}\n`);
         // L'éditeur est une commande du shell de l'humain (« code -w », « vim -u NONE »).
         const code = await new Promise<number>((resolve) => {
