@@ -405,7 +405,7 @@ async function play(seed: number, length: number, script?: Played[]): Promise<{ 
     markdown: (_id: string, text: string) => element(text),
     input: (input: { value(): string }) => { drawingInputs?.add(input); return element(input.value()); },
   });
-  const cx = { notify() {}, spawn(fn: (cx: unknown) => unknown) { const out = fn(cx) as any; out?.catch?.((error: Error) => errors.push(String(error?.stack ?? error))); return out; } };
+  const cx = { notify() {}, stop_propagation() {}, spawn(fn: (cx: unknown) => unknown) { const out = fn(cx) as any; out?.catch?.((error: Error) => errors.push(String(error?.stack ?? error))); return out; } };
 
   interface View { one: any; kind: "page" | "nav" | "chat" | "menu" | "head" | "tabs"; props: Record<string, unknown>; tree?: Drawn; ctx?: any; inputs: Set<string>; origin: Record<string, string>; seen: Record<string, string>; opener?: string; gone?: boolean }
   const views: View[] = [];

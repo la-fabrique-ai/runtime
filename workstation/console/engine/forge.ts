@@ -3,7 +3,7 @@
 // over the host's SSH alias (rpc.ts). A refusal says nothing was written; an unknown outcome
 // may have taken effect, and the engine reads back before saying anything else.
 // `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
-import type { AgentEffort, AgentProfile, AgentsView, LaunchList } from "./contract.ts";
+import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
@@ -16,8 +16,8 @@ import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs
 import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
 import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
-import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
-import { CommandError, type Project, type Results } from "./contract.ts";
+import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
+import { CommandError, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
@@ -65,8 +65,9 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
   }));
 }
 
-export async function tickets(forge: Forge): Promise<{ tickets: TicketLine[]; problems: string[] }> {
-  const { data } = await call(forge.host, "tickets.list", {});
+/** The host's tickets. Without `statuses`, the host leaves out those done or cancelled. */
+export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["statuses"]): Promise<{ tickets: TicketLine[]; problems: string[] }> {
+  const { data } = await call(forge.host, "tickets.list", statuses ? { statuses } : {});
   const { tickets, problems } = data as unknown as { tickets: TicketLine[]; problems: string[] };
   return { tickets, problems: problems.filter((text) => text.trim()).map((text) => `${forge.host}: ${text}`) };
 }
@@ -285,6 +286,74 @@ function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
     view.models = { claude: list("claude"), codex: list("codex"), opencode: list("opencode") };
   }
   return view;
+}
+
+/** The brief folders of the host (`briefs.list`): values, each checked; an answer of another shape is an older forge. */
+export async function briefSets(forge: Forge): Promise<Results["briefs.sets"]> {
+  const { data } = await call(forge.host, "briefs.list", {});
+  const sets = (data as { sets?: unknown }).sets;
+  if (!Array.isArray(sets)) throw outdated();
+  const size = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  return { host: forge.host, sets: sets.map((one: Record<string, unknown>) => {
+    if (!isSetName(one?.set) || !size(one.files) || !size(one.bytes) || !size(one.pilot) || typeof one.modified !== "string" || Number.isNaN(Date.parse(one.modified))) throw outdated();
+    return { set: one.set as string, files: one.files, bytes: one.bytes, modified: one.modified, pilot: one.pilot };
+  }) };
+}
+
+/** One brief file (`brief.read`): its text when forge gives it. */
+export async function briefFile(forge: Forge, path: string): Promise<Results["briefs.file"]> {
+  if (!isBriefPath(path)) throw new CommandError("Ce fichier de brief n’a pas un chemin lisible.");
+  const { data } = await call(forge.host, "brief.read", { path });
+  const reply = data as { path?: unknown; bytes?: unknown; text?: unknown };
+  if (reply.path !== path || !Number.isSafeInteger(reply.bytes) || (reply.bytes as number) < 0 || (reply.text !== null && typeof reply.text !== "string")) throw outdated();
+  return { host: forge.host, path, bytes: reply.bytes as number, text: reply.text as string | null };
+}
+
+/**
+ * The tickets that come from brief files, from the list of tickets itself (its `briefs`). A line without the field
+ * comes from an older host: it is counted as unread, never read as a ticket without briefs.
+ */
+export function briefTicketsOf(lines: (Pick<TicketLine, "id" | "title" | "status"> & { briefs?: unknown })[]): { tickets: BriefTicket[]; unread: number } {
+  const found: BriefTicket[] = [];
+  let unread = 0;
+  for (const line of lines) {
+    if (!Array.isArray(line.briefs)) { unread += 1; continue; }
+    const paths = line.briefs.filter((path): path is string => isBriefPath(path));
+    if (paths.length > 0) found.push({ key: line.id, title: line.title, status: line.status, paths });
+  }
+  return { tickets: found, unread };
+}
+
+/** Every status is asked for: a folder whose tickets are all done or cancelled keeps them, and is not read as without a ticket. */
+export async function briefTickets(forge: Forge): Promise<Results["briefs.tickets"]> {
+  return { host: forge.host, ...briefTicketsOf((await tickets(forge, [...TICKET_STATUSES])).tickets) };
+}
+
+/**
+ * The forge's size (`project.read`). Each field is kept only when it is of the kind forge documents; anything else
+ * is said as not given.
+ */
+export async function readSize(forge: Forge): Promise<HostSize> {
+  const raw = (await call(forge.host, "project.read", {})).data as Record<string, unknown>;
+  const object = (v: unknown) => (v && typeof v === "object" ? v as Record<string, unknown> : {});
+  const text = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9. _-]{1,24}$/.test(v) ? v : null);
+  const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
+  const project = object(raw.project), executors = object(project.executors), control = object(project.control), machine = object(raw.host);
+  const memoryBytes = count(machine.memoryBytes), cpus = count(machine.cpus), reserveBytes = count(machine.reserveBytes);
+  return {
+    executors: { count: count(executors.count), memory: text(executors.memory), cpu: count(executors.cpu), kind: text(executors.kind), disk: text(executors.disk) },
+    control: { memory: text(control.memory) },
+    ...(memoryBytes !== null && cpus !== null ? { machine: { memoryBytes, cpus, ...(reserveBytes !== null ? { reserveBytes } : {}) } } : {}),
+    vm: raw.vm === true,
+    repositories: Object.entries(object(project.repositories)).flatMap(([name, value]) => {
+      const one = object(value), repo = typeof one.repo === "string" && /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(one.repo) ? one.repo : null;
+      const read = object(raw.read)[name];
+      return repo === null || text(name) === null ? [] : [{ name, repo, base: text(object(raw.bases)[name]) ?? text(one.base), readable: typeof read === "boolean" ? read : null, deployKey: one.deployKey === true }];
+    }),
+    packages: Array.isArray(executors.packages) ? executors.packages.flatMap((one) => text(one) ?? []) : [],
+    ...(typeof object(raw.studio).origin === "string" && /^https?:\/\/[A-Za-z0-9.:-]{1,120}$/.test(object(raw.studio).origin as string)
+      ? { studio: { origin: object(raw.studio).origin as string, backlog: text(object(raw.studio).backlog), epic: text(object(raw.studio).epic) } } : {}),
+  };
 }
 
 /** The settings, what runs and, with `models`, the models on offer (up to 20 s for Codex's and OpenCode's lists). */

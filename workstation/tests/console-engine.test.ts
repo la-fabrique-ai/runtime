@@ -436,6 +436,13 @@ test("an answer in doubt is read back once: the same text is a success, another 
   }
 });
 
+test("the tickets of the briefs are asked in every status: a folder whose tickets are done keeps them", async (t) => {
+  const r = runtime(t);
+  r.put("tickets.list", { tickets: [{ ...line("T-1", "done"), briefs: ["shop/a.md"] }, { ...line("T-2", "dev"), briefs: [] }], problems: [] });
+  assert.deepEqual((await r.action("briefs.tickets", {})).data, { host: "forge-dev", tickets: [{ key: "T-1", title: "Ticket T-1", status: "done", paths: ["shop/a.md"] }], unread: 0 });
+  assert.deepEqual(r.calls().at(-1)?.params.statuses, ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"]);
+});
+
 test("retry and cancel send their gesture once for the selected ticket and host", async (t) => {
   const r = runtime(t, ["forge-local", "forge-dev"]);
   assert.deepEqual(await r.action("tickets.retry", { issueKey: "T-7", host: "forge-dev" }), { data: null });

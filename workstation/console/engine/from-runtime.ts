@@ -43,9 +43,13 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "dependsOn" | "retained">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
-  return { key: line.id, title: line.title, status: statusOf(line), missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+  return { key: line.id, title: line.title, status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+    // Who works on it and its sub-tasks, as forge says: absent from an older host.
+    ...(Array.isArray(line.working) ? { working: line.working.map(({ subtask, executor, kind }) => ({ subtask, executor, kind })) } : {}),
+    ...(line.subtasks ? { subtasks: { ready: line.subtasks.ready, inDev: line.subtasks.inDev, done: line.subtasks.done, cancelled: line.subtasks.cancelled } } : {}),
+    ...(line.pilot ? { pilot: { state: line.pilot.state, on: line.pilot.on, since: line.pilot.since } } : {}),
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
@@ -108,6 +112,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
         id: subtask.id, key: subtask.id, status: subtask.status, kind: subtask.kind, fixes,
         title: title || subtask.id, change: rest, how: "", covers: [],
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
+        ...(subtask.repository ? { repository: subtask.repository } : {}),
       };
     }),
   };
@@ -227,7 +232,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
       const before = last.get(item.repository);
       last.set(item.repository, id);
       return { id, title: item.title, change: item.text, how: "", covers: item.covers, after: before ? [before] : [], minutes: 0, sensitive: false,
-        parallel: { dev: 1, step: index + 1 } };
+        parallel: { dev: 1, step: index + 1 }, ...(item.repository ? { repository: item.repository } : {}) };
     }),
   };
 }
