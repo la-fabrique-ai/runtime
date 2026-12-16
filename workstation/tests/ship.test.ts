@@ -452,10 +452,12 @@ test("a proposal that mentions an account cannot be published as it is; the mech
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({
     rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks @octocat")] }), creates("main", "agent/T-1.1", url(1))],
-    // Without the "open with this text" option, 1 is "Edit it" (no editor here: asked again), 2 the mechanical text.
-    answers: [1, 2, 1],
+    // Without the "open with this text" option, 1 is "Edit it" (no editor here: asked again), 2 the mechanical text,
+    // which is shown and asked about like the proposal: 1 opens with it.
+    answers: [1, 2, 1, 1],
   });
   assert.equal(await ship(ctx), 0);
+  assert.ok(ctx.out_lines.some((l) => l.includes("the mechanical text")), JSON.stringify(ctx.out_lines));
   assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account")));
   const c = created(ctx, "agent/T-1.1")!;
   assert.doesNotMatch(c[c.indexOf("--body") + 1], /octocat/);
@@ -508,4 +510,27 @@ test("an open pull request with another text: a new proposal asks before replaci
   const same = teamContext({ rules: rules(JSON.stringify({ title: "feat: better title", body: "Why and what." })) });
   assert.equal(await ship(same), 0);
   assert.equal(textQuestions(same).length, 0);
+});
+
+// Rule 1: the mechanical text is the commits' subjects, written in a container
+// like the rest: with a mention it is refused, and cannot be published as it is.
+test("a mechanical text that mentions an account is refused, never published", async () => {
+  chain(["T-1.1", "@octocat"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  // Take the mechanical text (2 of: edit, mechanical, stop): refused, so only edit (no editor) and stop are left (2).
+  const ctx = teamContext({ rules, answers: [2, 2] });
+  await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /nothing shipped/.test(e.message));
+  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account (@octocat)")), JSON.stringify(ctx.out_lines));
+  assert.ok(!ran(ctx, "create") && onGithub("agent/T-1.1") === null && signQuestions(ctx).length === 0);
+});
+
+// Rule 4: a no to the mechanical text publishes and signs nothing.
+test("a no to the mechanical text publishes and signs nothing", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  // Mechanical text (2), then stop (3 of: use, edit, stop).
+  const ctx = teamContext({ rules, answers: [2, 3] });
+  await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /nothing shipped/.test(e.message));
+  assert.ok(ctx.out_lines.some((l) => l.includes("add a.txt")), "the mechanical text is shown");
+  assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && onGithub("agent/T-1.1") === null && signQuestions(ctx).length === 0);
 });

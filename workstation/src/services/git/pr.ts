@@ -94,21 +94,8 @@ export async function ensurePr(
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
-  let title: string;
-  let body: string;
-  if (proposed) {
-    ({ title, body } = proposed);
-  } else {
-    const described = await describe(ctx, root, branch, base);
-    ({ title, body } = described);
-    if (about) {
-      const text = prTitle(about.text);
-      if (described.several && text !== "") title = text;
-      const carries = about.carries ?? 1;
-      body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, pull request ${about.n} of ${about.total}, ` +
-        `carrying ${carries} sub-task${carries === 1 ? "" : "s"}.`;
-    }
-  }
+  // A text the human saw and accepted, or, for a sub-task without proposal, the mechanical text.
+  const { title, body } = proposed ?? withAbout(await describe(ctx, root, branch, base), about);
   // No --fill: with --head, gh derives its defaults from a LOCAL branch, which
   // the developer's clone does not have (only origin/<branch>).
   const r = await ctx.exec([
@@ -159,8 +146,43 @@ async function describe(ctx: Context, root: string, branch: string, base: string
     const [subject, body = ""] = c.split("\x1f");
     return { subject: subject.trim(), body: body.trim() };
   });
+  return formatCommits(branch, commits);
+}
+
+type CommitText = { subject: string; body: string };
+function formatCommits(branch: string, commits: CommitText[]): { title: string; body: string; several: boolean } {
   if (commits.length === 1) return { title: printable(commits[0].subject), body: commits[0].body, several: false };
   return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${printable(c.subject)}`).join("\n"), several: true };
+}
+
+// The ticket line the mechanical text ends with, and the title of a several-commit pull request.
+function withAbout(d: { title: string; body: string; several: boolean }, about?: PrAbout): PrText {
+  let { title, body } = d;
+  if (about) {
+    const text = prTitle(about.text);
+    if (d.several && text !== "") title = text;
+    const carries = about.carries ?? 1;
+    body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, pull request ${about.n} of ${about.total}, ` +
+      `carrying ${carries} sub-task${carries === 1 ? "" : "s"}.`;
+  }
+  return { title, body };
+}
+
+// The mechanical text of a task's pull request, known before anything is
+// signed: the task's own commits (limit..tip) in the team's clone. They are the
+// ones the pull request will carry, so forge ship can show it and check it
+// like the proposal (spec T-24, second review).
+export async function mechanicalPrText(
+  ctx: Context, root: string, branch: string, limit: string, tip: string, about?: PrAbout,
+): Promise<PrText> {
+  const r = await ctx.exec(["git", "log", "--no-merges", "--reverse", "--format=%s%x1f%b%x1e", `${limit}..${tip}`], { cwd: root });
+  if (r.code !== 0) throw new ForgeError(`git log failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  const commits = r.stdout.split("\x1e").filter((c) => c.trim() !== "").map((c) => {
+    const [subject, body = ""] = c.split("\x1f");
+    return { subject: subject.trim(), body: body.trim() };
+  });
+  if (commits.length === 0) return withAbout({ title: branch.replace(/^agent\//, ""), body: "", several: false }, about);
+  return withAbout(formatCommits(branch, commits), about);
 }
 
 // Links open pull requests as a GitHub stack, bottom first, with the optional

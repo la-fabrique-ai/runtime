@@ -13,10 +13,12 @@ export type TextItem = {
   proposal: PrText;
   // The title and body of the open pull request, when there is one: the proposal then replaces them.
   open?: { url: string; text: PrText };
+  // The mechanical text (the commits' subjects): shown and checked like the proposal when it is taken.
+  mechanical: () => Promise<PrText>;
 };
 
-// What to do with one pull request: its text, or null for the mechanical text
-// (a new pull request) or the text GitHub has (an open one).
+// What to do with one pull request: the text to publish (the mechanical text
+// too: it is shown and checked), or null to keep the text GitHub has (an open one).
 export type TextChoice = PrText | null;
 
 const SHOWN_LINES = 40;
@@ -37,22 +39,25 @@ export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextI
   const out = new Map<string, TextChoice>();
   for (const item of items) {
     let text = cleanPrText(item.proposal);
+    let mechanical = false;
     const label = `${item.branch} (pull request ${item.n} of ${item.total})`;
     for (;;) {
       const problems = prTextProblems(text, ownerRepo);
       if (item.open) show(ctx, `${label}: the open pull request ${printable(item.open.url)} says:`, cleanPrText(item.open.text), false);
-      show(ctx, `${label}: the team proposes:`, text, problems.length === 0);
+      show(ctx, `${label}: ${mechanical ? "the mechanical text (the commits' subjects):" : "the team proposes:"}`, text, problems.length === 0);
       for (const p of problems) ctx.out(`  refused: ${p}`);
       // Not refused, but never silent: merging the pull request closes these issues.
       const closes = closedIssues(text);
       if (closes.length > 0) ctx.out(`  this text closes ${closes.join(", ")}: merging the pull request closes ${closes.length === 1 ? "that issue" : "those issues"}`);
       const use = item.open ? "Replace the title and body of the open pull request with this text" : "Open the pull request with this text";
-      const keep = item.open ? "Keep the text on GitHub" : "Use the mechanical text (the commits' subjects)";
-      const options = problems.length === 0 ? [use, "Edit it", keep, "Stop: ship nothing"] : ["Edit it", keep, "Stop: ship nothing"];
+      // Once taken, the mechanical text is the text: it is not offered again.
+      const keep = item.open ? "Keep the text on GitHub" : mechanical ? null : "Use the mechanical text (the commits' subjects)";
+      const options = [...(problems.length === 0 ? [use] : []), "Edit it", ...(keep ? [keep] : []), "Stop: ship nothing"];
       const picked = await ctx.prompt.pick(`Text of ${item.branch}'s pull request?`, options);
       const choice = picked === null ? "Stop: ship nothing" : options[picked - 1];
       if (choice === use && problems.length === 0) { out.set(item.branch, text); break; }
-      if (choice === keep) { out.set(item.branch, null); break; }
+      if (choice === keep && item.open) { out.set(item.branch, null); break; }
+      if (choice === keep) { text = cleanPrText(await item.mechanical()); mechanical = true; continue; }
       if (choice === "Edit it") {
         const written = ctx.prompt.edit ? await ctx.prompt.edit(`Text of ${item.branch}'s pull request`, `${text.title}\n\n${text.body}\n`) : null;
         if (!ctx.prompt.edit) ctx.out("  no editor: set $VISUAL or $EDITOR, or choose another answer");

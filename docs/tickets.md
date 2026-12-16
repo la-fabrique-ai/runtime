@@ -398,7 +398,8 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   proposed a title and body for a pull request (`forge ticket` shows them), you
   choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
   proposal as the starting text: the first line is the title), take the
-  mechanical text instead, or stop: a stop, or no terminal to ask, ships
+  mechanical text instead (the commits' subjects: it is then shown whole and
+  checked like the proposal, and you publish it, edit it or stop), or stop: a stop, or no terminal to ask, ships
   nothing. The text comes from a container and is published under your name,
   so it is cleaned of control characters and checked, **also after your
   edit**: a title over 200 characters or a body over 20000, a mention of an

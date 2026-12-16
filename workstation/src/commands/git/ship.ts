@@ -9,7 +9,7 @@ import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { ensurePr, linkStack, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
+import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
 import { cleanPrText, isBlockName } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
@@ -199,7 +199,9 @@ async function textItems(
     }
     const { plan } = step;
     const branch = `agent/${plan.task}`;
-    const base = { branch, n: step.n, total: t.subtasks.length, proposal };
+    const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.text, carries: step.subtask.carries };
+    const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
+    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical };
     if (step.open) {
       const text = await openPrText(ctx, root, ownerRepo, step.open);
       const a = cleanPrText(text), b = cleanPrText(proposal);
