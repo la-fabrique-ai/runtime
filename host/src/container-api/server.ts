@@ -20,6 +20,7 @@ import { projectMembers } from "../services/project/project.ts";
 import { handleMission, type ApiDeps, type ApiReply } from "./missions.ts";
 import { REQUEST_MAX } from "./limits.ts";
 import { readSecret } from "./secrets.ts";
+import { retryWaitingExecutors, WAITING_RETRY_MS } from "./restarts.ts";
 
 // Une socket Unix tient en 107 octets (sun_path de Linux, moins le zéro final).
 const SOCKET_PATH_MAX = 107;
@@ -38,7 +39,7 @@ const VM_RETRY_MS = 5_000;
 
 // Pour les tests : `lineTimeoutMs`, qui n'attendent pas 10 s ; `vmEndpoint`, une
 // adresse de la boucle locale à la place de celle du bridge ; `vmRetryMs`.
-export type ServeDeps = ApiDeps & { lineTimeoutMs?: number; vmEndpoint?: Endpoint; vmRetryMs?: number };
+export type ServeDeps = ApiDeps & { waitingRetryMs?: number; lineTimeoutMs?: number; vmEndpoint?: Endpoint; vmRetryMs?: number };
 export type Endpoint = { host: string; port: number };
 
 export function hostSocketPath(container: string): string {
@@ -257,7 +258,15 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
   // Sans container qui ait besoin d'une socket (un hôte sans projet), rien ne
   // retiendrait le process : un minuteur le garde en vie jusqu'au signal.
   const alive = setInterval(() => {}, 2 ** 30);
+  // Ce qui attend de la mémoire (T-18) est réessayé quand une place se libère : voir restarts.ts.
+  let retrying = false;
+  const waiting = setInterval(() => {
+    if (retrying || signal.aborted) return;
+    retrying = true;
+    void retryWaitingExecutors(d).finally(() => { retrying = false; });
+  }, d.waitingRetryMs ?? WAITING_RETRY_MS);
   if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   clearInterval(alive);
+  clearInterval(waiting);
   await close();
 }

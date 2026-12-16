@@ -81,7 +81,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "preview": return previewCommand(ctx, cfg, a, b, opts);
     case "status": return status(ctx, p, opts.json === true, opts.quick === true);
     case "sync": return sync(ctx, p, a);
-    case "assign": return assignCommand(ctx, p, a, b, opts);
+    case "assign": return assignCommand(ctx, cfg, p, a, b, opts);
     case "release": return releaseCommand(ctx, p, a);
     case "pause": return pauseCommand(ctx, p, a);
     case "resume": return resumeCommand(ctx, p, a);

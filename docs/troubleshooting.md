@@ -76,6 +76,15 @@ entered, or its touch was missed. forge says so instead of "does not answer".
 Run the command again, enter the PIN if one is asked and touch the key when it
 blinks (`ssh-add -L` shows whether the agent still holds the key).
 
+### `forge team up` says WAITING
+
+An instance to create, start or enlarge does not fit: the limits in place plus
+the host's reserve would pass its RAM. This is the rule that keeps the host
+answering (a resize from 1 × 24 GiB to 3 × 8 GiB on 32 GiB used to promise 42).
+It is not an error. Free the memory the line names (end the mission of the VM
+that shrinks, or remove an instance); the host then restarts the VM and creates
+what waited. If it did not, run `forge team up` again.
+
 ### The host refuses the connection
 
 A host exposed publicly (`public`) that answers `Connection refused` on the SSH

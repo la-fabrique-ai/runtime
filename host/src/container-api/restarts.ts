@@ -23,6 +23,7 @@ import type { ProjectMember } from "../services/project/project.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { pauseMarked } from "./pause-marks.ts";
+import { createWaitingExecutors } from "../services/project/provision.ts";
 // Lu à l'appel seulement : missions.ts importe ce fichier.
 import { MISSION_KEY } from "./missions.ts";
 
@@ -99,5 +100,29 @@ export async function restartBeforeAssign(d: Deps, member: ProjectMember, waitMs
     if (r !== null) throw failure(member.name, r);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// Une place libérée, quelle qu'en soit la cause (`forge team remove` dans le processus de l'humain, un
+// exécuteur arrêté, une VM qui a rétréci) : l'hôte réessaie seul ce qui attend. Le déclencheur est un
+// minuteur du service, pas un évènement : la plupart des causes se passent hors de ce processus
+// (`remove` est celui de l'humain) et aucune ne le prévient ; une lecture de la liste des instances toutes
+// les `WAITING_RETRY_MS` ne coûte rien et ne rate aucune cause. Seule une VM de la config absente attend
+// (`remove` ne retire jamais un membre de la config) ; `createWaitingExecutors` relit l'état avant chaque
+// création et ne crée rien qui ne tienne pas, et ses créations se suivent dans ce processus. Un converge de
+// l'humain, autre processus, n'est vu qu'une fois l'instance posée (après ses préconditions, miroirs compris) :
+// dans cette courte fenêtre les deux peuvent lancer la même VM, le second `incus init` échoue alors sur le nom.
+export const WAITING_RETRY_MS = 60_000;
+let lastRetryFailure = "";
+
+export async function retryWaitingExecutors(d: { ctx: Context; cfg: ForgeConfig }): Promise<void> {
+  try {
+    await createWaitingExecutors(d.ctx, d.cfg);
+    lastRetryFailure = "";
+  } catch (e) {
+    // Un échec durable (l'agent SSH absent) se dit une fois, pas à chaque tour.
+    const why = printableText(e instanceof ForgeError ? e.message : "internal error").slice(0, REASON_MAX);
+    if (why !== lastRetryFailure) d.ctx.err(`WARNING: creating the executors that wait for memory failed (${why}): run forge team converge`);
+    lastRetryFailure = why;
   }
 }

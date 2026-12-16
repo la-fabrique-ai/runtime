@@ -23,6 +23,7 @@ const NO_CLONE: ExecRule[] = [{ match: "-- test -d /workspace/", code: 1 }, { ma
 
 function vmProject(executors: Record<string, unknown> = {}) {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    limits: { memory: "1GiB" },
     project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 1, kind: "vm", ...executors } },
   }));
 }
@@ -56,7 +57,7 @@ test("a VM project on a host without VM support, or without the VM image, create
   vmProject();
   for (const [fake, fix] of [[vmHost({ drivers: "lxc" }), /incus_vm_support/], [vmHost({ image: false }), /forge image build --vm/]] as const) {
     const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
-    await assert.rejects(() => cmdTeam(ctx, ["converge"], { kvm: KVM }), fix);
+    await assert.rejects(() => cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), fix);
     assert.deepEqual(changes(ctx), []);
     assert.equal(fake.instances.get("agent-forge")!.has(EXEC), false);
   }
@@ -68,7 +69,7 @@ test("a VM executor is created stopped, gets every share, then starts, and its a
   vmProject({ memory: "4GiB", cpu: 2, disk: "30GiB", packages: ["g++", "make"] });
   const fake = vmHost();
   const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
-  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM }), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
   const calls = flat(ctx);
   const at = (part: string) => calls.findIndex((c) => c.includes(part));
   const init = at(`init agent-base-vm ${EXEC}`);
@@ -103,7 +104,7 @@ test("each new VM instance gets a new secret", async () => {
   const old = ensureSecret(EXEC);
   const fake = vmHost();
   const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
-  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
   const now = readSecret(EXEC);
   assert.ok(now !== null && now !== old);
   const api = JSON.parse(fake.files.get(`agent-forge/${EXEC}/var/lib/forge/api.json`)!.content) as { secret: string };
@@ -117,7 +118,7 @@ test("a memory change restarts a free VM executor, and marks a busy one without 
   const free = vmHost();
   existingVm(free);
   const ctx = fakeContext({ incus: free, rules: RULES });
-  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
   const calls = flat(ctx);
   const stop = calls.findIndex((c) => c.includes(`stop ${EXEC}`));
   const set = calls.findIndex((c) => c.includes(`config set ${EXEC} limits.memory=4GiB`) || c.includes(`config set ${EXEC} limits.memory 4GiB`));
@@ -128,7 +129,7 @@ test("a memory change restarts a free VM executor, and marks a busy one without 
   const busy = vmHost();
   existingVm(busy, { "user.forge.mission": JSON.stringify(HELD) });
   const ctx2 = fakeContext({ incus: busy, rules: RULES });
-  await cmdTeam(ctx2, ["converge"], { kvm: KVM });
+  await cmdTeam(ctx2, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
   const vm = busy.instances.get("agent-forge")!.get(EXEC)!;
   assert.equal(vm.status, "Running");
   assert.ok(!flat(ctx2).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
@@ -145,13 +146,13 @@ test("a VM executor without executors.cpu is created with a limits.cpu, and an e
   const want = String(hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length));
   const fresh = vmHost();
   const ctx = fakeContext({ incus: fresh, rules: [...NO_CLONE, ...RULES] });
-  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM }), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
   assert.ok(flat(ctx).find((c) => c.includes(`init agent-base-vm ${EXEC}`))!.includes(`-c limits.cpu=${want}`), flat(ctx).join("\n"));
 
   const old = vmHost();
   existingVm(old, { "limits.memory": "" });
   const ctx2 = fakeContext({ incus: old, rules: RULES });
-  await cmdTeam(ctx2, ["converge"], { kvm: KVM });
+  await cmdTeam(ctx2, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
   const vm = old.instances.get("agent-forge")!.get(EXEC)!;
   assert.equal(vm.config["limits.cpu"], want);
   assert.ok(flat(ctx2).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
@@ -163,7 +164,7 @@ test("the converge after the release restarts a marked VM and clears its mark", 
   const fake = vmHost();
   existingVm(fake, { [RESTART_KEY]: "memory" });
   const ctx = fakeContext({ incus: fake, rules: RULES });
-  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
   const vm = fake.instances.get("agent-forge")!.get(EXEC)!;
   assert.equal(vm.config["limits.memory"], "4GiB");
   assert.equal(vm.config[RESTART_KEY], undefined);
@@ -238,7 +239,7 @@ test("converge refuses to change the kind of existing executors, names them, and
   const fake = vmHost();
   fake.addInstance("agent-forge", EXEC, { status: "Running", config: { "user.forge.role": "executor" } });
   const ctx = fakeContext({ incus: fake, rules: RULES });
-  await assert.rejects(() => cmdTeam(ctx, ["converge"], { kvm: KVM }), (e: Error) =>
+  await assert.rejects(() => cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), (e: Error) =>
     e.message.includes(EXEC) && e.message.includes("forge team remove"));
   assert.deepEqual(changes(ctx), []);
 });

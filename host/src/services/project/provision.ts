@@ -27,7 +27,8 @@ import {
 } from "./provision-parts.ts";
 import { egressNames, PROFILE, VM_PROFILE } from "../incus/objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "../config/paths.ts";
-import { ensureRepoMirrors, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
+import { ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
+import { missingMessage, vmFit } from "./team-memory.ts";
 import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import type { StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
@@ -397,7 +398,8 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
 // ajoutés à la config depuis (un dépôt retiré garde les siens). Rend vrai quand
 // les instructions ont changé : une session lancée ne les relit pas.
 // `busy` : il tient une mission (une VM ne redémarre alors pas, spec 5.5).
-export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { busy?: boolean } = {}): Promise<{ instructionsChanged: boolean }> {
+// `holdMemory` : la limite mémoire ne change pas ce passage (elle ne tient pas encore, T-18).
+export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { busy?: boolean; holdMemory?: boolean } = {}): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
   const vm = p.executors.kind === "vm";
   const present = new Set(await deviceNames(ctx, m.name));
@@ -412,12 +414,12 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
     const busy = opts.busy === true;
     // Une VM qui tient une mission n'installe rien chez son agent : elle attend, marquée (comme pour un redémarrage).
     const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
-    const shared = await convergeVm(ctx, cfg, p, m.name, busy, busy && found !== undefined && packagesPending(p, found) ? ["packages"] : []);
+    const shared = await convergeVm(ctx, cfg, p, m.name, busy, busy && found !== undefined && packagesPending(p, found) ? ["packages"] : [], opts.holdMemory === true);
     // Une VM marquée garde ses partages d'avant : les clones des dépôts sans partage attendent son redémarrage.
     if (!shared) repos = { ...p, repositories: Object.fromEntries(Object.entries(p.repositories).filter(([name]) => !(name in added))) };
   } else {
     await ensureRunning(ctx, m.name);
-    await applyMemory(ctx, m.name, p.executors.memory);
+    if (opts.holdMemory !== true) await applyMemory(ctx, m.name, p.executors.memory);
   }
   await ensureRepos(ctx, repos, m.name);
   const member = agentFiles(p, m);
@@ -498,9 +500,9 @@ function vmCpuKey(cfg: ForgeConfig, p: ProjectConfig): number | string | null {
 
 // Ce qui ne s'applique à une VM qu'arrêtée : sa mémoire, ses CPU, son disque,
 // un partage qui manque. Rend leurs noms, ceux que dit la marque.
-function vmPending(p: ProjectConfig, i: Instance, cpu: number | string | null): string[] {
+function vmPending(p: ProjectConfig, i: Instance, cpu: number | string | null, holdMemory = false): string[] {
   const pending: string[] = [];
-  if ((i.config["limits.memory"] ?? "") !== (p.executors.memory ?? "")) pending.push("memory");
+  if (!holdMemory && (i.config["limits.memory"] ?? "") !== (p.executors.memory ?? "")) pending.push("memory");
   if ((i.config["limits.cpu"] ?? "") !== (cpu === null ? "" : String(cpu))) pending.push("cpu");
   if (p.executors.disk !== null && i.devices.root?.size !== p.executors.disk) pending.push("disk");
   const shares = ["workspace", ...Object.keys(p.repositories).flatMap((r) => [originDevice(r), teamDevice(r)])];
@@ -526,11 +528,11 @@ async function pausedNow(ctx: Context, name: string): Promise<boolean> {
 
 // `extra` : ce que le marquage dit en plus de ce qui demande un redémarrage (les paquets d'une VM occupée,
 // que l'hôte installera au redémarrage de la VM libre) ; une VM libre l'ignore.
-async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = []): Promise<boolean> {
+async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = [], holdMemory = false): Promise<boolean> {
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
   if (found === undefined) throw new ForgeError(`${name} is gone: run forge team converge again`);
   const cpu = vmCpuKey(cfg, p);
-  const pending = vmPending(p, found, cpu);
+  const pending = vmPending(p, found, cpu, holdMemory);
   if ((pending.length > 0 || extra.length > 0) && busy) {
     const waits = [...pending, ...extra];
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, waits.join(", ")));
@@ -570,7 +572,41 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
 // `forge team converge` (réglages, partages, jeton, réglages de l'agent). Le
 // service tourne sous le même utilisateur et lit les mêmes fichiers de l'hôte.
 export async function restartFreeVm(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
-  await convergeExecutor(ctx, cfg, m, { busy: false });
+  // Une VM marquée pour autre chose ne s'agrandit pas si la place manque (T-18) : seule la mémoire en place compte.
+  requireProject(cfg);
+  const fit = await vmFit(ctx, cfg, await listInstancesOrFail(ctx), m.name, (e) => e.target);
+  await convergeExecutor(ctx, cfg, m, { busy: false, holdMemory: !fit.fits });
+  // La VM a rétréci : ce qui attendait de la place (T-18) est créé, sans geste de l'humain.
+  await createWaitingExecutors(ctx, cfg).catch((e) => ctx.err(`WARNING: creating the executors that waited for memory failed (${printableText(e instanceof Error ? e.message : "internal error").slice(0, 300)}): run forge team converge`));
+}
+
+// Les créations une à une dans ce processus : deux VM libérées en même temps ne
+// comptent pas deux fois la même place.
+let creating: Promise<void> = Promise.resolve();
+
+// Crée les exécuteurs absents que la règle de la mémoire laisse maintenant
+// passer. Au mieux : un échec (l'agent SSH que les miroirs demandent n'est pas
+// là, par exemple) laisse l'exécuteur absent, et le prochain `forge team
+// converge` le crée ; le message d'attente le dit.
+// `ramBytes` et `create` : pour les tests seulement.
+export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig,
+  t: { ramBytes?: number; create?: typeof provisionExecutor } = {}): Promise<void> {
+  const run = creating.then(async () => {
+    const p = cfg.project;
+    // Seules les VM attendent : un container absent est affaire du converge de l'humain.
+    if (p === null || p.executors.kind !== "vm") return;
+    for (const m of projectMembers(p)) {
+      if (m.kind !== "executor") continue;
+      // L'état relu avant chaque création : un converge de l'humain a pu passer entre-temps.
+      const instances = await listInstancesOrFail(ctx);
+      if (instances.some((i) => i.name === m.name)) continue;
+      // Seule la mémoire en place compte : une réduction qui n'a pas eu lieu ne libère rien.
+      if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.target, t.ramBytes)).fits) continue;
+      await (t.create ?? provisionExecutor)(ctx, cfg, m);
+    }
+  });
+  creating = run.catch(() => {});
+  return run;
 }
 
 // Ce que `forge project` applique tout de suite après un changement de réglage des VM : seulement ce que ce
@@ -596,6 +632,18 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
     const waits = [...new Set([...(found.config[RESTART_KEY]?.split(", ") ?? []), ...wait])];
     await mustSucceed(`mark ${m.name}`, configSet(ctx, m.name, RESTART_KEY, waits.join(", ")));
     ctx.out(`NOTE: ${m.name} holds a mission: it waits (${waits.join(", ")}); the host does it once the mission is released, and it takes no new mission until then.`);
+    return false;
+  }
+  // Une VM libre ne grandit ni ne démarre si la place manque (T-18) : seule la mémoire en place compte.
+  const running = found.status !== "Stopped";
+  const grows = scope.restart && vmPending(p, found, vmCpuKey(cfg, p)).includes("memory");
+  // Ce qu'elle prendra : la nouvelle limite si elle change, sinon celle en place (un démarrage).
+  const fit = running && !grows ? { fits: true as const }
+    : await vmFit(ctx, cfg, await listInstancesOrFail(ctx), m.name, (e) => (grows ? e.target : e.inPlace));
+  if (!fit.fits) {
+    ctx.out(`WAITING: ${missingMessage(m.name, running ? "growth" : "start", fit)}: run forge team converge again once memory is free.`);
+    // Une VM qui tourne s'applique sans sa mémoire ; une VM arrêtée ne démarre pas.
+    if (running) await convergeVm(ctx, cfg, p, m.name, false, [], true);
     return false;
   }
   if (scope.restart) await convergeVm(ctx, cfg, p, m.name, false);
