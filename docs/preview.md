@@ -26,7 +26,7 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 
 The launch list says what to run. It is kept on the host (`launch.json`), so
 it is written once and every machine of the team reads it. Write it in the
-console, on the project's **Paramètres** page ([the console](console.md#project-settings)),
+console, in the **Prévisualisation** tab of the project's **Paramètres** page ([the console](console.md#project-settings)),
 or with `forge call launch.write`:
 
 ```bash

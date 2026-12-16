@@ -105,10 +105,16 @@ drop out of the mission list until forge reports it in preparation.
 The gear at the end of the sidebar's top bar, and with several projects the
 last line of each project's menu (under **Issues** and **Development**), open
 **Paramètres**: the settings of the project on screen, kept on its host, so
-every machine of the team reads the same. (The **Modèles** entry at the top keeps
-the tool, model and effort of each role.)
+every machine of the team reads the same. With several projects, the project
+is chosen at the top of the page, for both its tabs. The × of the page's tab
+closes it.
 
-For now the page holds the preview's **launch list** (`launch.read`,
+**Modèles** is the tool, the model and the effort of each role (Pilote,
+Développement, QA), as `forge agents` reads and sets them (`agents.read`,
+`agents.write`). A change of the Pilot's offers to restart it now; a ticket with
+its own setting is named, since it overrides its roles'.
+
+**Prévisualisation** is the preview's **launch list** (`launch.read`,
 `launch.write`), what **Voir** runs ([Previewing a ticket](preview.md#the-launch-list)):
 
 - Without one, the page says so and **Voir** stays greyed; **Écrire la liste**

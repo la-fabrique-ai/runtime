@@ -8,7 +8,9 @@ import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, S
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
 import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
-type Page = "inbox" | "issues" | "request" | "development" | "agents" | "settings";
+type Page = "inbox" | "issues" | "request" | "development" | "settings";
+/** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
+type SettingsTab = "preview" | "models";
 type Spawner = Pick<Context, "spawn">;
 type Field = "request" | "answer" | "again" | "reply" | "pilot";
 /** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
@@ -487,7 +489,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "agents" ? "MODÈLES" : page === "settings" ? "PARAMÈTRES" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "settings" ? "PARAMÈTRES" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -2265,7 +2267,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" | "settings" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "settings" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -3199,8 +3201,8 @@ export default class Console extends View {
   }
 
   refresh(cx: Spawner) {
-    if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
-    if (this.page === "settings") this.readLaunch(this.hostOnScreen(), cx);
+    if (this.page === "settings" && this.settingsTab === "models") this.readAgents(this.settingsOn(), cx);
+    if (this.page === "settings" && this.settingsTab === "preview") this.readLaunch(this.settingsOn(), cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) { this.readIssues(host, cx); this.readMirrors(host, cx); }
     this.relist(cx);
@@ -3440,10 +3442,10 @@ export default class Console extends View {
     return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
   }
 
-  show(page: "inbox" | "issues" | "development" | "agents" | "settings", cx: Context) {
+  show(page: "inbox" | "issues" | "development" | "settings", cx: Context) {
     this.page = page;
     // The menu's entry: the project on screen, no ticket in focus.
-    if (page === "agents") { this.agentsHost = undefined; this.agentsOpen = null; }
+    if (page === "settings") { this.settingsHost = undefined; this.agentsOpen = null; }
     this.refresh(cx);
     cx.notify();
   }
@@ -4168,7 +4170,7 @@ export default class Console extends View {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "inbox" | "issues" | "development" | "agents" | "settings", picto: "inbox" | "issues" | "devs" | "models" | "settings", label: string, waiting = 0) => {
+    const item = (page: "inbox" | "issues" | "development" | "settings", picto: "inbox" | "issues" | "devs" | "settings", label: string, waiting = 0) => {
       // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
       const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
@@ -4195,9 +4197,8 @@ export default class Console extends View {
         .child(item("inbox", "inbox", "Inbox", waiting.length))
         .child(item("issues", "issues", "Issues"))
         .child(item("development", "devs", "Development"))
-        .child(item("agents", "models", "Modèles : l’outil, le modèle et l’effort de chaque rôle"))
-        // The project on screen's own settings (its preview's launch list): reached here too, since a lone project has no menu of its own.
-        .child(item("settings", "settings", "Paramètres du projet : ce que lance l’aperçu")))
+        // The project's settings, the preview's launch list and the agents' models: here too, since a lone project has no menu of its own.
+        .child(item("settings", "settings", "Paramètres : la prévisualisation et les modèles du projet")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
@@ -4331,7 +4332,7 @@ export default class Console extends View {
       } else if (!this.openedNow().includes(command.host)) this.opened = [...this.openedNow(), command.host];
       this.project = command.host || undefined;
       this.scope = "project";
-      if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
+      if (command.page) { this.page = command.page; this.settingsHost = undefined; } // a line of the project's own menu: its page, of that project
       // The project is what the page shows; unfolded to find the line of its ticket on screen, that ticket stays.
       else if (this.page === "inbox" || (this.page === "request" && (this.requestedHost ?? "") !== command.host)) this.page = "issues";
       this.refresh(cx);
@@ -4739,10 +4740,10 @@ export default class Console extends View {
     const consoleOn = shownTab === "console";
     const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
       .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
-      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "agents" ? 10 : 18)
+      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "settings" ? 10 : 18)
         .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested)))
         // The settings close back to the tickets, as a browser's tab closes.
-        .when(page === "agents", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
+        .when(page === "settings", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
           .text_size(13).text_color("#9AA2AD").cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
           .tooltip("Fermer les paramètres")
           .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -6145,14 +6146,15 @@ export default class Console extends View {
   // ---- the agents' settings (forge agents) ---------------------------------
   /** Each host's settings as last read; `busy`: the target being written; `note`: what the last write said. */
   agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean; restart: boolean }>();
-  /** The project the page shows when chosen there or from a ticket; else the project on screen. */
-  agentsHost: string | undefined = undefined;
+  /** The project the Paramètres page shows when chosen there; else the project on screen. Both tabs show it. */
+  settingsHost: string | undefined = undefined;
+  settingsTab: SettingsTab = "preview";
   /** The role the page edits, and the list open on it (tool, model or effort). */
   agentsRole: AgentRole = "pilot";
   agentsOpen: string | null = null;
 
-  agentsOn(): string | undefined {
-    return this.agentsHost ?? this.hostOnScreen();
+  settingsOn(): string | undefined {
+    return this.settingsHost ?? this.hostOnScreen();
   }
 
   agentsState(host: string) {
@@ -6308,27 +6310,11 @@ export default class Console extends View {
     }));
   }
 
-  agentsPage(): NativeElement[] {
-    const host = this.agentsOn();
-    const name = this.projectName(host) || host || "";
-    const header = this.header("Modèles", h_flex().child(div().child(`${name ? `${name} · ` : ""}l’outil, le modèle et l’effort de chaque rôle`)));
-    const projects = this.servers();
-    const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) => {
-      const on = project.host === host;
-      return h_flex().id(`agents-project-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
-        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
-        .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => {
-          this.agentsHost = project.host;
-          this.agentsOpen = null;
-          this.readAgents(project.host, cx);
-          cx.notify();
-        }))
-        .child(project.name || project.host);
-    }))] : [];
-    if (!host) return [header, this.note("Choisissez un projet.")];
+  /** The Models tab: the tool, the model and the effort of each role, on the project's host. */
+  modelsTab(host: string): NativeElement[] {
     const state = this.agentsBy.get(host);
     const view = state?.view;
-    if (!view) return [header, ...picker, this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
+    if (!view) return [this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
 
     const button = (id: string, label: string, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
@@ -6336,7 +6322,7 @@ export default class Console extends View {
       return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
     };
     const idle = state!.busy === null;
-    const out: NativeElement[] = [header, ...picker];
+    const out: NativeElement[] = [];
     if (state!.note) {
       out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state!.warn ? "#2B2414" : "#1A1F2A")
         .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note))
@@ -6363,7 +6349,7 @@ export default class Console extends View {
       out.push(v_flex().gap(4).children(running.sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([container, p]) =>
         h_flex().gap(10).text_size(13).child(div().flex_none().w(120).text_color("#9AA2AD").child(runningName(container))).child(div().text_color("#C0C6CF").child(profileLine(p))))));
     }
-    return [v_flex().id("agents-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
+    return out;
   }
 
   // ---- the project's settings: the preview's launch list (launch.read, launch.write) -----------------------
@@ -6449,26 +6435,60 @@ export default class Console extends View {
     return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
   }
 
-  /** The project's own settings: for now the preview's launch list, which every machine of the team reads. */
+  /**
+   * The project's settings, kept on its host so every machine of the team reads them: two tabs, the preview's launch
+   * list and the agents' models. With several projects, the project is chosen at the top, for both tabs.
+   */
   settingsPage(): NativeElement[] {
-    const host = this.hostOnScreen();
+    const host = this.settingsOn();
     const name = this.projectName(host) || host || "";
-    const header = this.header("Paramètres", h_flex().child(div().child(`${name ? `${name} · ` : ""}les réglages du projet`)));
+    const header = this.header("Paramètres", h_flex().child(div().child(`${name ? `${name} · ` : ""}les réglages du projet, gardés sur son hôte`)));
+    const projects = this.servers();
+    const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) => {
+      const on = project.host === host;
+      return h_flex().id(`settings-project-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
+        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
+        .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => {
+          this.settingsHost = project.host;
+          this.agentsOpen = null;
+          this.refresh(cx);
+          cx.notify();
+        }))
+        .child(project.name || project.host);
+    }))] : [];
+    const tabs = h_flex().id("settings-tabs").w_full().gap(4).border_b_1().border_color("#262A33").children(([["preview", "Prévisualisation"], ["models", "Modèles"]] as const).map(([tab, label]) => {
+      const on = this.settingsTab === tab;
+      return v_flex().id(`settings-tab-${tab}`).flex_none().px(14).pt(6).cursor_pointer()
+        .child(div().pb(8).text_size(14).font_semibold().text_color(on ? "#F4F6F8" : "#9AA2AD").child(label))
+        .child(div().h(2).w_full().bg(on ? "#6B6CF5" : CLEAR))
+        .when(!on, (el) => el.hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => {
+          this.settingsTab = tab;
+          this.agentsOpen = null;
+          this.refresh(cx);
+          cx.notify();
+        }));
+    }));
     if (!host) return [header, this.note("Choisissez un projet.")];
+    const content = this.settingsTab === "models" ? this.modelsTab(host) : this.previewTab(host);
+    return [header, ...picker, tabs, v_flex().id("settings-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(content)];
+  }
+
+  /** The Prévisualisation tab: the preview's launch list, which every machine of the team reads. */
+  previewTab(host: string): NativeElement[] {
     const state = this.launchBy.get(host);
-    const out: NativeElement[] = [header];
+    const out: NativeElement[] = [];
     if (state?.note) {
       out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
     }
     const card = v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
       .child(v_flex().gap(2)
-        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Aperçu"))
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Ce que lance la prévisualisation"))
         .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
     const edit = this.launchEdit?.host === host ? this.launchEdit : null;
     if (edit) out.push(card.children(this.launchEditor(host, edit)));
     else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
     else out.push(card.children(this.launchShown(host, state)));
-    return [v_flex().id("settings-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
+    return out;
   }
 
   /** The list as the host keeps it, and what can be done with it. */
@@ -8456,7 +8476,7 @@ export default class Console extends View {
         .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
     const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
-      : this.page === "agents" ? this.agentsPage() : this.page === "settings" ? this.settingsPage() : this.developmentPage();
+      : this.page === "settings" ? this.settingsPage() : this.developmentPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);

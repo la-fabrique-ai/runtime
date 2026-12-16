@@ -5210,3 +5210,19 @@ test("removing the launch list asks first: Annuler writes nothing, Supprimer wri
   assert.deepEqual(sent, [{ host: "forge-a", launch: null }]);
   assert.equal(page.launchBy.get("forge-a").list, null);
 });
+
+// The Paramètres page holds the preview and the models: each tab reads its own setting, of the one project the page shows.
+test("the settings' tabs read the launch list, then the agents' models, of the same project", async () => {
+  const h = harness();
+  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  const page = h.view({ part: "page" }) as any;
+  page.page = "settings";
+  page.project = "forge-a";
+  h.act(page, () => page.refresh(h.cx));
+  await flush();
+  const read = () => h.calls.filter((c) => c.action === "launch.read" || c.action === "agents.read").map((c) => [c.action, c.payload.host]);
+  assert.deepEqual(read(), [["launch.read", "forge-a"]]);
+  await h.click(page, "settings-tab-models");
+  assert.equal(page.settingsTab, "models");
+  assert.deepEqual(read().at(-1), ["agents.read", "forge-a"]);
+});
