@@ -32,7 +32,7 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { receivedText, reviewsOf, pendingFixCount, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
@@ -558,9 +558,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const commentsOf = new Map<string, Comment[]>();
       const runsOf = new Map<string, number>();
-      const more = await Promise.all(r.tickets.map(async (t) => {
+      const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -575,12 +575,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           // sous-tâche à rebaser n'est pas finie (conflits, tâche 5).
           const repo = t.repositories[0];
           const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
+          const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
+          const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments), held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
-            rebasing: subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled"),
+            rebasing,
           };
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;

@@ -60,10 +60,12 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
   const dep = dependsNote(reply);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
-  const pending = (reply.pendingFixes ?? []).reduce((n, r) => n + r.fixes.length, 0);
-  if (pending > 0) {
-    ctx.out(pendingNote(pending)!);
-    for (const r of reply.pendingFixes ?? []) for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
+  // Each review deposited: what it waits for, or that it is closed (the ticket is cancelled or done).
+  for (const r of reply.pendingFixes ?? []) {
+    const closed = r.wait === "closed";
+    ctx.out(closed ? `review ${p(r.review)}: ${r.fixes.length} fix${r.fixes.length === 1 ? "" : "es"} deposited, never created: closed with the ticket`
+      : `review ${p(r.review)}: ${pendingNote(r.fixes.length, r.wait)}`);
+    for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
   }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
   // The review report first (spec T-24): what the human must look at, then what was done and verified.

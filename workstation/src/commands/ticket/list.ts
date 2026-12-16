@@ -29,7 +29,7 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
       const w = waitsFor(t);
       const b = baseNote(t);
       const dep = dependsNote(t);
-      const pend = pendingNote(t.pendingFixes);
+      const pend = pendingNote(t.pendingFixes, t.pendingWait);
       ctx.out(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}`);
       for (const l of stuckLines(t.problems)) ctx.out(l);
     }

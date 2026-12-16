@@ -1129,3 +1129,23 @@ test("converge says when the instructions of an executor that holds a mission ch
   assert.deepEqual(notes.map((l) => l.split(":")[1]!.trim().split(" ")[0]), ["agent-executor-1"], ctx.out_lines.join("\n"));
   assert.match(notes[0]!, /T-1\.2/);
 });
+
+// Contract with `forge ticket` and the console: each deposited review says what it waits for,
+// and a cancelled ticket closes it (T-26).
+test("ticket.read says what a deposited review waits for, and closes it on a cancelled ticket", async () => {
+  const deposit = { id: "000003", ticket: "T-1", author: "orchestrator", kind: "note", at: "2026-12-02T10:00:00Z",
+    text: `[forge fixes] received\n${JSON.stringify([{ fixes: "T-1.1", title: "T x", text: "x" }])}\n` };
+  const read = async (status: string, subtasks = TICKET_REPLY.subtasks) => {
+    const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, status }, subtasks, comments: [deposit] };
+    const { ctx } = project(inControl(), [
+      { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+      { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+    ]);
+    assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
+    return JSON.parse(ctx.out_lines.at(-1)!).pendingFixes.map((r: { wait: string }) => r.wait);
+  };
+  assert.deepEqual(await read("dev"), ["development"]);
+  assert.deepEqual(await read("dev", TICKET_REPLY.subtasks.map((s) => s.id === "T-1.3" ? { ...s, reason: "rebase" } : s) as never), ["replacement"]);
+  assert.deepEqual(await read("qa"), ["qa"]);
+  assert.deepEqual(await read("cancelled"), ["closed"]);
+});

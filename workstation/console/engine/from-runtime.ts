@@ -22,14 +22,20 @@ export function stageOf(status: string, opened = false): Stage | undefined {
   return STAGE[status] ?? (status === "todo" && opened ? "prepare" : undefined);
 }
 
+/** What a deposited review waits for (T-26), as the console says it. */
+const CREATED_AFTER: Record<string, string> = {
+  replacement: "le replacement", development: "le développement en cours", qa: "le délai de la QA",
+  answer: "votre réponse", creation: "le prochain tour",
+};
+
 /** What waits for the human comes first, in the order of docs/reading.md: held, then a question without an answer. */
-function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "pendingFixes">>): string {
+function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "pendingFixes" | "pendingWait">>): string {
   if (line.held) return "Retenu : le test a échoué";
   if (line.waiting) return "Attend votre réponse";
   // Ready but held back by the tickets it waits for: not a ticket that waits for an executor.
   if (line.retained) return "Retenu : attend d’autres tickets";
   // Les correctifs d'une revue déposés, pas encore créés (T-26).
-  if (line.pendingFixes) return "Correctifs de la revue déposés, pas encore créés";
+  if (line.pendingFixes) return `Correctifs de la revue déposés, créés après ${CREATED_AFTER[line.pendingWait ?? ""] ?? "le premier moment sûr"}`;
   return STATUS[line.status] ?? line.status;
 }
 
@@ -46,7 +52,7 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
   return { key: line.id, title: line.title, status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
     // Who works on it and its sub-tasks, as forge says: absent from an older host.

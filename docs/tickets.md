@@ -352,7 +352,10 @@ or a QA running) takes the fixes too: forge keeps them in the ticket and creates
 at the first safe moment, once, without a further gesture from you or the Pilot (the
 ticket is then in review: `[forge fixes] created`). Until then `forge tickets`,
 `forge ticket`, `forge team status` and the console say how many fixes are deposited and
-not yet created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
+not yet created, with what they wait for: the end of a replacement, of the current
+development, the QA delay, your answer to a request, or the next orchestrator turn. A review
+still deposited when the ticket is cancelled or done is closed: it is shown as closed, never as
+deposited, and its fixes are not created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
 the whole list is the key, so the same list sent twice is one review.
 
 ## Get the work back

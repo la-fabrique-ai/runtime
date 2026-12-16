@@ -241,8 +241,18 @@ test("create-fixes on a ticket a replacement put back in dev is deposited, not r
   const { pendingReviews } = await import("../shared/src/ticket/deposit.ts");
   assert.equal(pendingReviews((await tickets.listComments({ ticket: "T-1" })).comments).length, 1);
   // The read says what waits.
-  const r = await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; pendingFixes: number }[] };
-  assert.equal(r.tickets.find((t) => t.id === "T-1")?.pendingFixes, 1);
+  const read = async () => (await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; pendingFixes: number; pendingWait: string | null }[] }).tickets.find((t) => t.id === "T-1");
+  assert.deepEqual([(await read())?.pendingFixes, (await read())?.pendingWait], [1, "development"]);
+  // What it waits for follows the ticket: a replacement, a QA, a human answer.
+  const [s1] = await tickets.listSubtasks({ ticket: "T-1" });
+  await tickets.setSubtaskStatus({ id: s1!.id, status: "ready", reason: "rebase" });
+  assert.equal((await read())?.pendingWait, "replacement");
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  assert.equal((await read())?.pendingWait, "qa");
+  // A ticket cancelled or done closes the review: nothing is deposited any more.
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const closed = (await ask(d, { op: "tickets", status: ["cancelled"] }) as unknown as { tickets: { id: string; pendingFixes: number; pendingWait: string | null }[] }).tickets.find((t) => t.id === "T-1");
+  assert.deepEqual([closed?.pendingFixes, closed?.pendingWait], [0, "closed"]);
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
