@@ -204,7 +204,7 @@ async function inReview(): Promise<{ d: ChannelDeps; tickets: Connector; logs: s
   return { d: { tickets, problems: () => [], log: (l) => void logs.push(l) }, tickets, logs };
 }
 
-test("create-fixes: a fix of A and a new sub-task, the ticket to dev; sent again after a reset, the same ids and nothing new", async () => {
+test("create-fixes: a fix of A and a new sub-task, the ticket to dev; given again once created, a new review creates new fixes", async () => {
   const { d, tickets, logs } = await inReview();
   const fixes = [{ fixes: "T-1.1", title: "T the list is empty", text: "the list is empty" }, { fixes: null, title: "T add a counter", text: "add a counter" }];
   const r = await ask(d, { op: "create-fixes", id: "T-1", fixes });
@@ -213,11 +213,12 @@ test("create-fixes: a fix of A and a new sub-task, the ticket to dev; sent again
   assert.deepEqual(subs.slice(2).map((s) => [s.kind, s.fixes, s.position, s.title]), [["fix", "T-1.1", 1, "T the list is empty"], ["implementation", null, 3, "T add a counter"]]);
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
   assert.deepEqual(logs, ["create-fixes T-1: 2 sub-tasks, ticket to dev"]);
-  // Remis en revue à la main : la même liste ne crée rien de plus.
+  // Revue déjà créée, redonnée : une revue neuve, de nouveaux correctifs (la clé ne couvre que les revues pas encore créées).
+  for (const id of ["T-1.3", "T-1.4"]) await tickets.setSubtaskStatus({ id, status: "done" });
   await tickets.setTicketStatus({ id: "T-1", status: "qa" });
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
-  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes }), { ok: true, subtasks: ["T-1.3", "T-1.4"], pending: false });
-  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 4);
+  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes }), { ok: true, subtasks: ["T-1.5", "T-1.6"], pending: false });
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 6);
 });
 
 test("create-fixes: refused as a whole when one item names another ticket's sub-task, and on a ticket that is not under way", async () => {

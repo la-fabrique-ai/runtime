@@ -1178,7 +1178,8 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
 // d'une QA et d'une revue sont la même sous-tâche, jamais créée deux fois), puis
 // le ticket en `dev`. Sur un ticket en `dev` ou en `qa` (un replacement, une QA en
 // cours), elle attend : le tour de l'orchestrateur la crée au premier moment sûr.
-// La même liste déposée deux fois est une seule revue.
+// La même liste déposée deux fois avant sa création est une seule revue ; une revue
+// déjà créée et redonnée est une revue neuve (de nouveaux correctifs, comme avant T-26).
 async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
   const { tickets } = d;
   const ticket = await tickets.getTicket({ id });
@@ -1205,15 +1206,14 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
       text: text(x.text, `create-fixes: the text of fix ${i + 1}`),
     };
   });
-  // Écrite dans le ticket avant tout le reste ; la même liste déjà déposée est reprise.
+  // Écrite dans le ticket avant tout le reste ; la même liste déposée et pas encore créée est reprise.
   const body = JSON.stringify(items);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
-  let review = known.find((r) => JSON.stringify(r.fixes) === body);
+  let review = known.find((r) => r.created === null && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
     const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: receivedText(items) });
     review = { id: c.id, fixes: items, created: null };
   }
-  if (review.created !== null) return { ok: true, subtasks: review.created, pending: false };
   if (!now) {
     d.log(`create-fixes ${id}: ${items.length} fixes deposited, ticket ${ticket.status}: created at the first safe moment`);
     return { ok: true, subtasks: [], pending: true };
