@@ -10,7 +10,8 @@
 // once: the inventory never knows where this machine's sockets are. The master is opened without the
 // agent (adminSsh says ForwardAgent=no), and with a ControlPersist that ends it on its own if forge
 // died before closing it: an interrupted install leaves nothing open for more than an hour.
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { sshOption } from "../install/ssh-config.ts";
@@ -39,6 +40,8 @@ async function open(ctx: Context, host: LaptopHost, address: string): Promise<vo
   if (await masterAnswers(ctx, host, address)) return;
   // A socket nobody answers on (a master that died) would make adminSsh reuse it: away first.
   rmSync(control, { force: true });
+  // The sockets' directory exists before the alias's connection ever opened (a first install).
+  mkdirSync(dirname(control), { recursive: true, mode: 0o700 });
   ctx.out(`Opening the admin connection to ${host.admin}@${address}: if your key asks for a PIN or a touch, give it now. This is the only one this install asks for.`);
   await spawnMaster(
     ctx,
@@ -65,12 +68,12 @@ export function ensureAdminConnection(ctx: Context, host: LaptopHost, address: s
   return p;
 }
 
-// What Ansible runs ssh with: its usual -C and master, and the socket forge opened (ssh_args that name
+// What Ansible runs ssh with: its usual -C and master, never the agent (should the socket be missing and Ansible open a master of its own), and the socket forge opened (ssh_args that name
 // a ControlPath make Ansible's own control_path setting unused).
 export function ansibleSshEnv(host: LaptopHost, address: string): Record<string, string> {
   if (!usesAdminConnection(host)) return {};
   const control = adminControlPath(host, address);
-  return { ANSIBLE_SSH_ARGS: `-C -o ControlMaster=auto -o ControlPersist=${PERSIST} -o ${shellQuote(sshOption("ControlPath", control))}` };
+  return { ANSIBLE_SSH_ARGS: `-C -o ForwardAgent=no -o ControlMaster=auto -o ControlPersist=${PERSIST} -o ${shellQuote(sshOption("ControlPath", control))}` };
 }
 
 // Closes every admin connection this process opened (ssh -O exit); one already gone is not an error.

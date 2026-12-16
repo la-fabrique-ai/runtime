@@ -45,6 +45,7 @@ test("ansible and the admin's calls use the socket forge opened; the agent is ne
   const h = host("adm-env");
   const control = adminControlPath(h, h.address);
   assert.match(ansibleSshEnv(h, h.address).ANSIBLE_SSH_ARGS, new RegExp(`ControlPath=${control.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(ansibleSshEnv(h, h.address).ANSIBLE_SSH_ARGS, /-o ForwardAgent=no/);
   assert.deepEqual(ansibleSshEnv(host("lima", "lima"), "127.0.0.1"), {});
   assert.ok(adminSsh(h, h.address).includes("ForwardAgent=no"));
   assert.ok(adminSsh(host("adm-env2", "lima"), "127.0.0.1").includes("ForwardAgent=no"));
