@@ -186,6 +186,16 @@ work is in the refreshed mirror starts from the default branch, as before.
   at the default branch. `forge fetch` and `forge review` give the range from
   the top of the ticket it starts from to the top of the ticket: you do not
   review the first ticket twice.
+- **The ticket it starts from is merged after you shipped yours.** If you merge
+  it by squash or by rebase, GitHub writes new commits that are not the ones
+  your ticket is built on, so the pull request of your ticket keeps the commits
+  of the other ticket in its list. forge does not move a pull request, so this
+  is a gesture of yours, not an automatic one: refresh the mirror (`forge sync`),
+  run `forge ship <ticket>` again (it signs and pushes only the commits of your
+  ticket, says what it leaves out, and keeps the pull requests), then check on
+  GitHub that the first pull request aims at the default branch (GitHub does it
+  itself when the other branch is deleted at the merge; change it by hand if not).
+  A plain merge commit keeps the commits as they were and needs none of this.
 - **Several tickets waited for**: a ticket starts from one branch only, with no
   merge commit, so it stays held back until all of them are merged, as above.
   The Pilot offers to put them in line (T-3 waits for T-1 and T-2: T-2 waits
