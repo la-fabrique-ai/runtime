@@ -15,6 +15,21 @@ test("a mention is refused, in the title or the body, also glued to other text",
   assert.equal(problems("fix", "(@octocat)").length, 1);
   assert.equal(problems("fix", "`@octocat").length, 1);
 });
+test("a mention after an underscore is refused, an e-mail address is not", () => {
+  assert.equal(problems("fix", "_@octocat_").length, 1);
+  assert.deepEqual(problems("fix", "mail a@b.example"), []);
+});
+test("a reference after an underscore is refused", () => {
+  assert.equal(problems("fix", "_other/repo#4").length, 1);
+});
+test("an escaped or entity-encoded @ or # is refused", () => {
+  assert.equal(problems("fix", "see other/repo\\#4").length, 1);
+  assert.ok(problems("fix", "cc \\@octocat").length > 0);
+  assert.equal(problems("fix", "cc &#64;octocat").length, 1);
+  assert.equal(problems("fix", "cc &#x40;octocat").length, 1);
+  assert.equal(problems("fix", "see other/repo&#35;4").length, 1);
+  assert.equal(problems("fix", "see other/repo&#x23;4").length, 1);
+});
 test("a reference to another repository is refused, as an issue, a commit or a URL", () => {
   assert.equal(problems("fix", "see other/repo#4").length, 1);
   assert.equal(problems("fix", "see other/repo@0123456789abcdef").length, 1);

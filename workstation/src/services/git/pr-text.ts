@@ -23,10 +23,11 @@ export function cleanPrText(t: PrText): PrText {
   };
 }
 
-// `@login` or `@org/team`, not preceded by a word character (an e-mail
-// address). Inside a code span it would not notify either, but telling the two
+// `@login` or `@org/team`, not preceded by a letter or a digit (an e-mail
+// address): the underscore is not one, GitHub still reads `_@login_` as a
+// mention. Inside a code span it would not notify either, but telling the two
 // apart is GitHub's business: any `@` that could be a mention is refused.
-const MENTION = /(?<!\w)@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]+)?/;
+const MENTION = /(?<![A-Za-z0-9])@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]+)?/;
 
 // owner/repo#N, owner/repo@sha, and github.com URLs to an issue, a pull request,
 // a discussion or a commit, with or without a scheme or `www.`: GitHub turns
@@ -34,10 +35,15 @@ const MENTION = /(?<!\w)@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]+)?/;
 const REFERENCE = new RegExp(
   [
     String.raw`(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/(?:issues|pull|discussions|commit)/\w+`,
-    String.raw`(?<![\w/])([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)(?:#\d+|@[0-9a-f]{7,40}(?!\w))`,
+    String.raw`(?<![A-Za-z0-9/])([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)(?:#\d+|@[0-9a-f]{7,40}(?!\w))`,
   ].join("|"),
   "gi",
 );
+
+// An `@` or a `#` written so that the checks above do not see it while GitHub
+// renders it: a backslash escape (`\#4`, `\@login`) or a character reference
+// to `@` or `#` (`&#64;`, `&#x40;`, `&#35;`, `&#x23;`, `&commat;`, `&num;`).
+const DISGUISED = /\\[@#]|&#(?:0*(?:64|35)|x0*(?:40|23));|&(?:commat|num);/i;
 
 // The shapes of the secrets that most often end up in a text: refusing the
 // likely ones is the point, a scanner of the whole text is not.
@@ -64,6 +70,7 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   const text = `${t.title}\n${t.body}`;
   const mention = MENTION.exec(text);
   if (mention) out.push(`it mentions an account (${mention[0]}): the person would be notified`);
+  if (DISGUISED.test(text)) out.push("it writes an @ or a # as an escape or an entity: a mention or a reference could hide in it");
   const own = ownerRepo.toLowerCase();
   const refs = [...text.matchAll(REFERENCE)]
     .filter((m) => `${m[1] ?? m[3]}/${m[2] ?? m[4]}`.toLowerCase() !== own).map((m) => m[0]);
