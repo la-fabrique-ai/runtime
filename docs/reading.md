@@ -347,7 +347,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   `[forge fixes] received`; `wait` is one of the `pendingWait` values of `forge tickets --json`,
   and `closed` says the ticket is cancelled or done, so the review will never be created);
   an empty list when none wait; absent from an older host's answer.
-- `startsFrom` (T-23): `agent/<id>`, the candidate branch: the top of the waited ticket's whole stack, announced as long as that ticket exists (its stack merged, squash included, the ticket moved onto the base, or the waited ticket rewritten change nothing); `null` for a ticket that waits for none, several, or one of another repository. It does not say the ticket sits on it: the maintainer's machine decides the limit (`forge ship`, `fetch`, `review`); absent from an older host's answer.
+- `startsFrom` (T-23): `{ticket, branch}`, the awaited ticket and `agent/<id>`, the candidate branch: the top of the waited ticket's whole stack, announced as long as that ticket exists (its stack merged, squash included, the ticket moved onto the base, or the waited ticket rewritten change nothing); `null` for a ticket that waits for none, several, or one of another repository. It does not say the ticket sits on it: the maintainer's machine decides the limit (`forge ship`, `fetch`, `review`); absent from an older host's answer.
   In `forge tickets --json` and here, `retained` is false for a ticket placed on the awaited ticket's stack (it is no longer held back); the console then says it starts from that ticket's branch.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
