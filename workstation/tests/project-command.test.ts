@@ -118,7 +118,6 @@ test("what the host says would wait for memory is shown before the write, and an
   assert.equal(older.host.written.length, 1);
 });
 
-// The kind is asked only of a host that says vm: true (#347); the first run above, from a host that does not say it, asks nothing.
 // Règle 5 : un dépôt ajouté sans clé de déploiement, gh connecté : le clone vient d'être enregistré, le niveau 2
 // le voit (la lecture de l'hôte relit hosts.json) et l'agent n'est pas transmis.
 test("a repository added without a deploy key, with gh connected, is pushed from this machine and the agent is not forwarded", async () => {
@@ -140,6 +139,7 @@ test("a repository added without a deploy key, with gh connected, is pushed from
   assert.deepEqual(calls.filter((c) => c.includes("repo-check") && / -A /.test(c)), []);
 });
 
+// The kind is asked only of a host that says vm: true (#347); the first run above, from a host that does not say it, asks nothing.
 test("a host that can start VMs is asked the kind: VMs write the kind, the disk and the packages", async () => {
   const { rules, host } = fakeHost(null, { vm: true });
   const ctx = fakeContext({
