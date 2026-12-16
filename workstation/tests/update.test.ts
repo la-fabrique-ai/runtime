@@ -144,7 +144,7 @@ test("a release that changes a role outside forge-deploy ends on forge install; 
   const outside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/firewall/tasks/main.yml"]), ...rules()] });
   assert.equal(await run(outside), 0);
   assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible contributor/infra infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
-  assert.match(outside.out_lines.at(-1)!, /ansible\/roles\/firewall[^]*forge install --host forge-local/);
+  assert.match(outside.out_lines.join("\n"), /ansible\/roles\/firewall[^]*\n    forge install --host forge-local$/);
 
   host();
   const inside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/forge_users/tasks/forge.yml", "ansible/tests/unit.yml"]), ...rules()] });
@@ -163,7 +163,7 @@ test("the forge-host release: forge update names the watchdog's and forge_users'
     "ansible/roles/forge_users/templates/forge-api.service.j2", "cli/forge-host.ts",
   ]), ...rules()] });
   assert.equal(await run(ctx), 0);
-  assert.ok(ctx.out_lines.at(-1)!.includes("ansible/roles/forge_memory_watchdog, ansible/roles/forge_users"), ctx.out_lines.join("\n"));
+  assert.ok(ctx.out_lines.join("\n").includes("ansible/roles/forge_memory_watchdog, ansible/roles/forge_users"), ctx.out_lines.join("\n"));
 
   // The legacy entry points are the tag's own (forge.yml imports them): alone, nothing to name.
   host();
@@ -188,7 +188,7 @@ test("an image older than what builds it ends on forge install, which rebuilds i
     ...rules(),
   ] });
   assert.equal(await run(ctx), 0);
-  assert.ok(ctx.out_lines.some((l) => /agent-base[^]*forge install --host forge-local/.test(l)), ctx.out_lines.join("\n"));
+  assert.ok(/agent-base[^]*forge install --host forge-local/.test(ctx.out_lines.join("\n")), ctx.out_lines.join("\n"));
 });
 
 test("a whole playbook whose last run is not recorded is said once, not at every update", async () => {
