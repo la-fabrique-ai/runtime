@@ -32,7 +32,7 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
@@ -1213,7 +1213,18 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
   let review = known.find((r) => r.created === null && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
-    const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: receivedText(items) });
+    const written = receivedText(items);
+    const size = Buffer.byteLength(written, "utf8");
+    if (size > REVIEW_COMMENT_MAX) {
+      throw new ChannelError(`create-fixes: the review is ${size} bytes once written in the ticket, at most ${REVIEW_COMMENT_MAX}: send fewer or shorter fixes`);
+    }
+    const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: written });
+    // Un adaptateur qui ne garde pas le commentaire tel quel perd la revue : on le dit
+    // au lieu de répondre `pending` (docs/connector.md).
+    const back = reviewsOf((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === c.id);
+    if (back === undefined || JSON.stringify(back.fixes) !== body) {
+      throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
+    }
     review = { id: c.id, fixes: items, created: null };
   }
   if (!now) {

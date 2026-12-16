@@ -13,7 +13,11 @@ export type Review = { id: string; fixes: DepositedFix[]; created: string[] | nu
 const RECEIVED = "[forge fixes] received";
 const CREATED = /^\[forge fixes\] created ([^\s:]{1,64}): ((?:[A-Za-z0-9.-]{1,40})(?: [A-Za-z0-9.-]{1,40})*)$/;
 
-export const receivedText = (fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
+// La taille du commentaire qui porte la revue, en octets : au-delà, le dépôt est refusé
+// (un gestionnaire de tickets borne souvent un commentaire ; docs/connector.md le dit).
+export const REVIEW_COMMENT_MAX = 262_144;
+
+export const receivedText =(fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
 export const createdText = (review: string, ids: string[]): string => `[forge fixes] created ${review}: ${ids.join(" ")}\n`;
 
 const isFix = (x: unknown): x is DepositedFix => {

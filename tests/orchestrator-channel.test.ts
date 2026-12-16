@@ -255,6 +255,21 @@ test("create-fixes on a ticket a replacement put back in dev is deposited, not r
   assert.deepEqual([closed?.pendingFixes, closed?.pendingWait], [0, "closed"]);
 });
 
+// docs/connector.md: an adapter that does not keep a comment as written loses the deposit; forge says so, never `pending`.
+test("create-fixes: a ticket base that alters the review comment refuses the deposit; a review too large is refused", async () => {
+  const { d, tickets } = await inReview();
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  const fixes = [{ fixes: "T-1.1", title: "T x", text: "x" }];
+  const lossy: Connector = Object.create(tickets);
+  lossy.listComments = async (a) => {
+    const r = await tickets.listComments(a);
+    return { ...r, comments: r.comments.map((c) => ({ ...c, text: c.text.replace(/\n$/, "").replace(/"/g, "'") })) };
+  };
+  refusal(await ask({ ...d, tickets: lossy }, { op: "create-fixes", id: "T-1", fixes }), "refused", /did not keep the review comment/);
+  const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /at most 262144/);
+});
+
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
   const { d, tickets, logs } = await inReview();
   const text = "status: dev\n\nShow a spinner while loading.";

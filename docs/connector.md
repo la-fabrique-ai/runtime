@@ -401,6 +401,12 @@ The conformance suite checks each of them:
   first line is `[forge fixes] received` and whose rest is the JSON list of fixes, then
   `[forge fixes] created <comment id>: <sub-tasks>` once they are created. This needs no
   new operation: a connector that keeps comments verbatim keeps the review too.
+  A connector that does not keep a comment as written (it trims, reformats or
+  truncates it) loses the deposit: after writing the review, forge reads it back, and
+  when it does not come back as written it refuses `create-fixes` with that cause
+  and creates nothing, instead of answering `pending`. The comment is bounded to
+  262144 bytes (the JSON list of fixes included); a larger review is refused, with the
+  size, before anything is written.
 - A sub-task's `title`, a comment's `subtask` and a request's `at` come back
   as they were given or set; a ticket's `updatedAt` never goes back after a
   write of the ticket.
