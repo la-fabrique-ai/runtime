@@ -6,9 +6,9 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
 
-type Page = "inbox" | "issues" | "request" | "development" | "agents";
+type Page = "inbox" | "issues" | "request" | "development" | "agents" | "settings";
 type Spawner = Pick<Context, "spawn">;
 type Field = "request" | "answer" | "again" | "reply" | "pilot";
 /** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
@@ -94,6 +94,62 @@ export function deliveryStart(argv: readonly string[], cwd: string): string[] {
  */
 export function canShip(detail: Pick<MissionDetail, "delivery" | "deliveryCommands" | "stale">, refreshFailed: boolean, stage: Stage | undefined): boolean {
   return detail.delivery === "human-review" && detail.deliveryCommands !== undefined && !detail.stale && !refreshFailed && stage === "validate";
+}
+
+/** The launch list as the Paramètres page edits it: every field a text, the ports a list such as "4000, 8025". */
+export interface LaunchForm {
+  setup: { name: string; dir: string; run: string }[];
+  services: { name: string; dir: string; run: string; url: string; ports: string }[];
+}
+
+/** The fields of a list (a list without one: one service to fill in). */
+export function formOfLaunch(list: LaunchList | null): LaunchForm {
+  if (list === null) return { setup: [], services: [{ name: "", dir: "", run: "", url: "", ports: "" }] };
+  return {
+    setup: list.setup.map((step) => ({ name: step.name, dir: step.dir ?? "", run: step.run })),
+    services: list.services.map((service) => ({ name: service.name, dir: service.dir ?? "", run: service.run, url: service.url ?? "", ports: (service.ports ?? []).join(", ") })),
+  };
+}
+
+/**
+ * The list the fields say, or what is missing, with where. A line left empty is dropped; an empty folder, address or
+ * ports is left out. The host's schema (checked by the engine, then by the host) decides the rest: a folder in the
+ * project, a local address, no port twice, eight at most.
+ */
+export function launchOfForm(form: LaunchForm): { launch: LaunchList } | { error: string } {
+  const trimmed = <T extends Record<string, string>>(row: T): T => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v.trim()])) as T;
+  const filled = (row: Record<string, string>) => Object.values(row).some((v) => v !== "");
+  const setup: LaunchList["setup"] = [];
+  for (const [index, row] of form.setup.map(trimmed).filter(filled).entries()) {
+    const where = `Étape ${index + 1}`;
+    if (!row.name) return { error: `${where} : il lui faut un nom.` };
+    if (!row.run) return { error: `${where} (${row.name}) : il lui faut une commande.` };
+    setup.push({ name: row.name, ...(row.dir ? { dir: row.dir } : {}), run: row.run });
+  }
+  const services: LaunchList["services"] = [];
+  for (const [index, row] of form.services.map(trimmed).filter(filled).entries()) {
+    const where = row.name ? `Service ${row.name}` : `Service ${index + 1}`;
+    if (!row.name) return { error: `${where} : il lui faut un nom.` };
+    if (!row.run) return { error: `${where} : il lui faut une commande.` };
+    const ports: number[] = [];
+    for (const word of row.ports.split(/[\s,]+/).filter(Boolean)) {
+      const port = /^[0-9]{1,5}$/.test(word) ? Number(word) : NaN;
+      if (!(port >= 1024 && port <= 65535)) return { error: `${where} : « ${word} » n’est pas un port (de 1024 à 65535).` };
+      ports.push(port);
+    }
+    services.push({ name: row.name, ...(row.dir ? { dir: row.dir } : {}), run: row.run, ...(row.url ? { url: row.url } : {}), ...(ports.length ? { ports } : {}) });
+  }
+  if (services.length === 0) return { error: "Il faut au moins un service : ce que l’aperçu montre." };
+  return { launch: { setup, services } };
+}
+
+/** A project's launch list on the Paramètres page, and the list being edited. */
+interface LaunchState { list: LaunchList | null; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface LaunchEdit {
+  host: string;
+  setup: Record<"name" | "dir" | "run", InputState>[];
+  services: Record<"name" | "dir" | "run" | "url" | "ports", InputState>[];
+  error: string;
 }
 
 /** Relire: for a ticket waiting for review or already delivered, while the freshest stage known is still Valider. */
@@ -431,7 +487,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "agents" ? "MODÈLES" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "agents" ? "MODÈLES" : page === "settings" ? "PARAMÈTRES" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -2209,7 +2265,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -3144,6 +3200,7 @@ export default class Console extends View {
 
   refresh(cx: Spawner) {
     if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
+    if (this.page === "settings") this.readLaunch(this.hostOnScreen(), cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) { this.readIssues(host, cx); this.readMirrors(host, cx); }
     this.relist(cx);
@@ -4167,7 +4224,7 @@ export default class Console extends View {
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
           // An unfolded project's own menu, as V4's: its issues and its developments, each with its count; the
           // developments in progress follow, under it. Folded, a project shows its line only.
-          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError || !this.hostLists.get(project.host)?.missions ? undefined : mine.length]] as const)
+          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError || !this.hostLists.get(project.host)?.missions ? undefined : mine.length], ["settings", "settings", "Paramètres", undefined]] as const)
             .map(([page, picto, label, count]) => {
               const lit = on && own() && !pilotShown && !browserShown && this.page === page;
               return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
@@ -6307,6 +6364,182 @@ export default class Console extends View {
     return [v_flex().id("agents-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
   }
 
+  // ---- the project's settings: the preview's launch list (launch.read, launch.write) -----------------------
+  /** Each host's launch list as last read (`read`: once read); `busy`: a write under way; `note`: what it said. */
+  launchBy = new Map<string, LaunchState>();
+  /** The list being edited, its fields made by the click that opened it (an input is never made while drawing). */
+  launchEdit: LaunchEdit | null = null;
+
+  launchState(host: string): LaunchState {
+    let state = this.launchBy.get(host);
+    if (!state) {
+      state = { list: null, read: false, error: "", loading: false, busy: false, note: "", warn: false, removing: false };
+      this.launchBy.set(host, state);
+    }
+    return state;
+  }
+
+  readLaunch(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    const state = this.launchState(host);
+    if (state.loading || state.busy) return;
+    state.loading = true;
+    cx.spawn(async (cx) => {
+      const reply = await call("launch.read", { host });
+      state.loading = false;
+      if ("data" in reply) { state.list = reply.data.launch; state.read = true; state.error = ""; }
+      else if (!state.read) state.error = reply.error.message;
+      cx.notify();
+    });
+  }
+
+  /** The fields of the list shown, filled with it; made here, in the click's handler. */
+  editLaunch(host: string, list: LaunchList | null, cx: Context) {
+    const form = formOfLaunch(list);
+    this.launchEdit = { host, error: "", setup: [], services: [] };
+    for (const step of form.setup) this.addLaunchRow("setup", step);
+    for (const service of form.services) this.addLaunchRow("services", service);
+    const state = this.launchState(host);
+    state.removing = false;
+    state.note = "";
+    cx.notify();
+  }
+
+  addLaunchRow(kind: "setup" | "services", values: Partial<LaunchForm["services"][number]> = {}) {
+    const edit = this.launchEdit;
+    if (!edit) return;
+    const field = (key: keyof LaunchForm["services"][number], placeholder: string) => InputState.new({ placeholder, value: values[key] ?? "" });
+    const step = { name: field("name", kind === "setup" ? "install" : "Web"), dir: field("dir", "."), run: field("run", kind === "setup" ? "pnpm install --frozen-lockfile" : "pnpm dev") };
+    if (kind === "setup") edit.setup.push(step);
+    else edit.services.push({ ...step, url: field("url", "http://localhost:3000/"), ports: field("ports", "4000, 8025") });
+  }
+
+  /** Write a list (null removes it): the engine checks it by the host's schema first, the host again. */
+  writeLaunch(host: string, launch: LaunchList | null, cx: Context) {
+    const state = this.launchState(host);
+    if (state.busy) return;
+    state.busy = true;
+    state.note = "";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("launch.write", { host, launch });
+      state.busy = false;
+      state.removing = false;
+      if ("data" in reply) {
+        state.list = reply.data.launch;
+        state.read = true;
+        if (this.launchEdit?.host === host) this.launchEdit = null;
+        state.note = reply.data.launch === null ? "Liste supprimée : Voir reste grisé tant qu’il n’y en a pas." : "Liste enregistrée sur l’hôte : Voir la lance, pour toute l’équipe.";
+      } else if (gestureOutcome(reply) === "unknown") {
+        state.warn = true;
+        state.note = "Forge n’a pas confirmé l’écriture : la console relit la liste.";
+        this.readLaunch(host, cx);
+      } else if (this.launchEdit?.host === host && launch !== null) this.launchEdit.error = reply.error.message;
+      else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  settingsButton(id: string, label: string, act?: (cx: Context) => void, primary = false): NativeElement {
+    const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color(primary ? "#6B6CF5" : "#262A33").bg(primary ? "#2A2B5E" : "#20242D")
+      .text_size(13).font_semibold().text_color(act ? (primary ? "#F4F6F8" : "#C0C6CF") : "#6F7883").child(label);
+    return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+  }
+
+  /** The project's own settings: for now the preview's launch list, which every machine of the team reads. */
+  settingsPage(): NativeElement[] {
+    const host = this.hostOnScreen();
+    const name = this.projectName(host) || host || "";
+    const header = this.header("Paramètres", h_flex().child(div().child(`${name ? `${name} · ` : ""}les réglages du projet`)));
+    if (!host) return [header, this.note("Choisissez un projet.")];
+    const state = this.launchBy.get(host);
+    const out: NativeElement[] = [header];
+    if (state?.note) {
+      out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
+    }
+    const card = v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Aperçu"))
+        .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
+    const edit = this.launchEdit?.host === host ? this.launchEdit : null;
+    if (edit) out.push(card.children(this.launchEditor(host, edit)));
+    else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
+    else out.push(card.children(this.launchShown(host, state)));
+    return [v_flex().id("settings-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
+  }
+
+  /** The list as the host keeps it, and what can be done with it. */
+  launchShown(host: string, state: LaunchState): NativeElement[] {
+    const idle = !state.busy;
+    const list = state.list;
+    if (list === null) {
+      return [div().text_size(13).text_color("#C0C6CF").child("Aucune liste de lancement : Voir reste grisé sur les tickets de ce projet."),
+        h_flex().child(this.settingsButton("launch-write", "Écrire la liste", idle ? (cx) => this.editLaunch(host, null, cx) : undefined, true))];
+    }
+    const row = (id: string, label: string, run: string, more: string[]) => h_flex().id(id).w_full().gap(12).items_center().px(12).py(8).rounded(8).bg("#1B1F27")
+      .child(div().flex_none().w(150).truncate().text_size(13).font_semibold().text_color("#F4F6F8").child(label))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().truncate().font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(run))
+        .when(more.length > 0, (el) => el.child(div().truncate().text_size(12).text_color("#9AA2AD").child(more.join(" · ")))));
+    const out: NativeElement[] = [];
+    out.push(div().text_size(12).font_semibold().text_color("#9AA2AD").child("PRÉPARATION"));
+    out.push(list.setup.length ? v_flex().gap(4).children(list.setup.map((step, index) => row(`launch-step-${index}`, step.name, step.run, step.dir ? [`dossier ${step.dir}`] : [])))
+      : div().text_size(13).text_color("#9AA2AD").child("Aucune étape."));
+    out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SERVICES"));
+    out.push(v_flex().gap(4).children(list.services.map((service, index) => row(`launch-service-${index}`, service.name, service.run, [
+      ...(service.dir ? [`dossier ${service.dir}`] : []), ...(service.url ? [service.url] : []), ...(service.ports?.length ? [`ports ${service.ports.join(", ")}`] : []),
+      ...(!service.url && !service.ports?.length ? ["reste dans le container"] : []),
+    ]))));
+    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("launch-edit", "Modifier", idle ? (cx) => this.editLaunch(host, list, cx) : undefined, true));
+    // Removing asks first: the click shows the question, Supprimer removes, Annuler leaves the list as it is.
+    if (!state.removing) actions.child(this.settingsButton("launch-remove", "Supprimer la liste", idle ? (cx) => { state.removing = true; state.note = ""; cx.notify(); } : undefined));
+    else {
+      actions.child(div().text_size(13).text_color("#F1C25B").child("Supprimer la liste ? Voir sera grisé."))
+        .child(this.settingsButton("launch-remove-yes", "Supprimer", idle ? (cx) => this.writeLaunch(host, null, cx) : undefined))
+        .child(this.settingsButton("launch-remove-no", "Annuler", idle ? (cx) => { state.removing = false; cx.notify(); } : undefined));
+    }
+    out.push(actions);
+    return out;
+  }
+
+  /** The fields of the list: a line per step and per service, each with its own ×, and the lines to add. */
+  launchEditor(host: string, edit: LaunchEdit): NativeElement[] {
+    const busy = this.launchState(host).busy;
+    const field = (label: string, input: InputState, width?: number) => v_flex().gap(3).min_w_0()
+      .when(width === undefined, (el) => el.flex_1()).when(width !== undefined, (el) => el.flex_none().w(width!))
+      .child(div().text_size(11.5).text_color("#9AA2AD").child(label))
+      .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Input.new(input)));
+    const remove = (id: string, act: () => void) => h_flex().id(id).flex_none().mt(18).w(26).h(26).items_center().justify_center().rounded(6).text_size(14).text_color("#9AA2AD")
+      .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff")).tooltip("Retirer cette ligne")
+      .on_click((_event, cx) => { act(); cx.notify(); }).child("×");
+    const out: NativeElement[] = [];
+    out.push(div().text_size(12).font_semibold().text_color("#9AA2AD").child("PRÉPARATION · l’une après l’autre, chacune jusqu’au bout"));
+    out.push(v_flex().gap(8).children(edit.setup.map((step, index) => h_flex().id(`launch-edit-step-${index}`).w_full().gap(8).items_start()
+      .child(field("Nom", step.name, 150)).child(field("Dossier", step.dir, 130)).child(field("Commande", step.run))
+      .child(remove(`launch-edit-step-${index}-remove`, () => edit.setup.splice(index, 1))))));
+    out.push(h_flex().child(this.settingsButton("launch-add-step", "+ Ajouter une étape", (cx) => { this.addLaunchRow("setup"); cx.notify(); })));
+    out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SERVICES · ensemble, jusqu’à la fin de l’aperçu"));
+    out.push(v_flex().gap(10).children(edit.services.map((service, index) => v_flex().id(`launch-edit-service-${index}`).w_full().gap(6).p(10).rounded(8).bg("#1B1F27")
+      .child(h_flex().w_full().gap(8).items_start().child(field("Nom", service.name, 150)).child(field("Dossier", service.dir, 130)).child(field("Commande", service.run))
+        .child(remove(`launch-edit-service-${index}-remove`, () => edit.services.splice(index, 1))))
+      .child(h_flex().w_full().gap(8).pr(34).child(field("Adresse de sa page", service.url)).child(field("Autres ports", service.ports, 190))))));
+    out.push(h_flex().child(this.settingsButton("launch-add-service", "+ Ajouter un service", (cx) => { this.addLaunchRow("services"); cx.notify(); })));
+    out.push(div().text_size(12).text_color("#9AA2AD").child("Un dossier est relatif au dépôt (vide : sa racine). L’adresse est celle du service dans le container, avec son port (http://localhost:3000/) ; les autres ports sont relayés sans page (une API, Mailpit). Sans l’une ni les autres, le service reste dans le container. Huit ports au plus, de 1024 à 65535."));
+    if (edit.error) out.push(div().px(12).py(8).rounded(8).bg("#2B2414").text_size(13).text_color("#F1C25B").child(edit.error));
+    const save = (cx: Context) => {
+      const values = <K extends string>(row: Record<K, InputState>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, (v as InputState).value()])) as Record<K, string>;
+      const parsed = launchOfForm({ setup: edit.setup.map(values), services: edit.services.map(values) });
+      if ("error" in parsed) { edit.error = parsed.error; return void cx.notify(); }
+      edit.error = "";
+      this.writeLaunch(host, parsed.launch, cx);
+    };
+    out.push(h_flex().gap(8).pt(4)
+      .child(this.settingsButton("launch-save", busy ? "Enregistrement…" : "Enregistrer", busy ? undefined : save, true))
+      .child(this.settingsButton("launch-cancel", "Annuler", busy ? undefined : (cx) => { this.launchEdit = null; cx.notify(); })));
+    return out;
+  }
+
   developmentPage(): NativeElement[] {
     const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "missions", up);
@@ -8221,7 +8454,7 @@ export default class Console extends View {
         .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
     const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
-      : this.page === "agents" ? this.agentsPage() : this.developmentPage();
+      : this.page === "agents" ? this.agentsPage() : this.page === "settings" ? this.settingsPage() : this.developmentPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);

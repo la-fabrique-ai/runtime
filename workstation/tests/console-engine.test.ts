@@ -279,6 +279,32 @@ test("the agents' settings are read and written through the protocol", async (t)
   ]);
 });
 
+// The launch list (the console's Paramètres page): the host's schema is checked before anything leaves this machine,
+// and only an explicit null removes it.
+const launch = { setup: [{ name: "install", run: "pnpm install" }], services: [{ name: "Web", dir: "apps/web", run: "pnpm dev", url: "http://localhost:3000/" }] };
+
+test("the launch list is read and written through the protocol", async (t) => {
+  const r = runtime(t);
+  r.put("launch.read", { launch: null });
+  r.put("launch.write", { launch });
+  assert.equal((await r.action("launch.read", {})).data.launch, null);
+  assert.deepEqual((await r.action("launch.write", { launch })).data.launch, launch);
+  assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("launch.")).map((c) => [c.verb, c.params]), [["launch.read", {}], ["launch.write", { launch }]]);
+});
+
+test("a launch list the host's schema refuses, or a payload without one, never reaches the host", async (t) => {
+  const r = runtime(t);
+  r.put("launch.write", { launch: null });
+  const outside = { ...launch, services: [{ ...launch.services[0], dir: "../elsewhere" }] };
+  assert.match((await r.action("launch.write", { launch: outside })).error.message, /services\.0\.dir/);
+  const twice = { setup: [], services: [{ name: "A", run: "a", ports: [4000] }, { name: "B", run: "b", ports: [4000] }] };
+  assert.match((await r.action("launch.write", { launch: twice })).error.message, /same port/);
+  assert.equal((await r.action("launch.write", {})).error.code, "failed"); // never read as a removal
+  assert.equal(r.calls().filter((c) => c.verb === "launch.write").length, 0);
+  assert.equal((await r.action("launch.write", { launch: null })).data.launch, null);
+  assert.deepEqual(r.calls().filter((c) => c.verb === "launch.write").map((c) => c.params), [{ launch: null }]);
+});
+
 // ---------------------------------------------------------------- the writes
 
 // A ticket in preparation as ticket.read gives it: its Pilot's questions under `preparation.questions` (docs/reading.md).

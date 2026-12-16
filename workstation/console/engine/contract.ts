@@ -115,6 +115,15 @@ export interface AgentsView {
   models?: Record<Tool, { name: string; efforts: AgentEffort[] }[]>;
 }
 
+/**
+ * The project's launch list (launch.json on the host): what a preview runs in the host's preview container. `setup`:
+ * steps run one after the other; `services`: run together, each with its page (`url`) or other forwarded `ports`.
+ * The host's schema (shared/src/workstation-api/launch.ts) decides what is valid; this is its shape.
+ */
+export interface LaunchStep { name: string; dir?: string; run: string }
+export interface LaunchService extends LaunchStep { url?: string; ports?: number[] }
+export interface LaunchList { setup: LaunchStep[]; services: LaunchService[] }
+
 export interface PlanTicket {
   /** Runtime sub-task ID. */
   id: string;
@@ -296,6 +305,10 @@ export interface Payloads {
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };
   /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
   "agents.restartPilot": OnHost;
+  /** The project's launch list (launch.read): null when it has none, and Voir is then greyed. */
+  "launch.read": OnHost;
+  /** Write the launch list (launch.write), checked by the host's schema first; null removes it. */
+  "launch.write": OnHost & { launch: LaunchList | null };
   /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
   "sync.mirrors": OnHost;
   /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
@@ -363,6 +376,9 @@ export interface Results {
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": null;
+  /** The list as the host keeps it after the read or the write. */
+  "launch.read": { launch: LaunchList | null };
+  "launch.write": { launch: LaunchList | null };
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };

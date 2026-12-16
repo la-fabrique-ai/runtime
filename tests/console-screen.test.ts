@@ -309,7 +309,7 @@ test("no delay of the screen is under what the engine may take for the action, t
     "requests.answer": answer, "questions.reply": answer, "questions.validate": answer,
     "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"),
     "pilot.messages": c("pilot.messages"), "pilot.send": c("pilot.send"), "agents.restartPilot": c("pilot.start"),
-    "agents.read": c("agents.read"), "agents.set": c("agents.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
+    "agents.read": c("agents.read"), "agents.set": c("agents.write"), "launch.read": c("launch.read"), "launch.write": c("launch.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
   };
   for (const [action, max] of Object.entries(engine)) {
     assert.ok(engineTimeout(action) > max, `${action}: the screen waits ${engineTimeout(action)} ms, the engine may take ${max}`);
@@ -5147,4 +5147,66 @@ test("Issues: the sprint under way first in backlog order, then the one to come,
   ])), [["T-4", "T-3", "T-5"], ["T-2"], ["T-1", "T-6"]]);
   // Two projects: one sprint each.
   assert.deepEqual(keys(issueSections([{ key: "A-1", host: "a", sprint: active }, { key: "B-1", host: "b", sprint: active }])), [["A-1"], ["B-1"]]);
+});
+
+// ---------------------------------------------------------------- the project's settings: the preview's launch list
+
+type LaunchList = { setup: { name: string; dir?: string; run: string }[]; services: { name: string; dir?: string; run: string; url?: string; ports?: number[] }[] };
+type LaunchForm = { setup: { name: string; dir: string; run: string }[]; services: { name: string; dir: string; run: string; url: string; ports: string }[] };
+const { launchOfForm, formOfLaunch } = rest as {
+  launchOfForm: (form: LaunchForm) => { launch: LaunchList } | { error: string };
+  formOfLaunch: (list: LaunchList | null) => LaunchForm;
+};
+const LAUNCH: LaunchList = {
+  setup: [{ name: "install", run: "pnpm install --frozen-lockfile" }],
+  services: [{ name: "Web", dir: "apps/web", run: "pnpm dev", url: "http://localhost:3000/" }, { name: "Mailpit", run: "mailpit", ports: [8025, 1025] }],
+};
+
+// What the page sends is the list the host's schema reads (launch.write): the fields of a list give it back as it was.
+test("the launch list's fields give the list the host reads: empty lines dropped, empty fields left out, ports as numbers", () => {
+  assert.deepEqual(launchOfForm(formOfLaunch(LAUNCH)), { launch: LAUNCH });
+  const form = formOfLaunch(LAUNCH);
+  form.setup.push({ name: " ", dir: "", run: "" });
+  form.services[1]!.ports = " 8025,1025  ";
+  form.services.push({ name: "", dir: "", run: "", url: "", ports: "" });
+  assert.deepEqual(launchOfForm(form), { launch: LAUNCH });
+  // A list without one: one service to fill in, which must be filled.
+  assert.match((launchOfForm(formOfLaunch(null)) as { error: string }).error, /au moins un service/);
+});
+
+test("a line of the launch list without its name, its command or with a port out of range is refused, with where", () => {
+  const form = () => formOfLaunch(LAUNCH);
+  const noRun = form(); noRun.setup[0]!.run = "";
+  assert.match((launchOfForm(noRun) as { error: string }).error, /Étape 1/);
+  const noName = form(); noName.services[0]!.name = "";
+  assert.match((launchOfForm(noName) as { error: string }).error, /Service 1/);
+  for (const ports of ["80", "70000", "8025a"]) {
+    const bad = form(); bad.services[1]!.ports = ports;
+    assert.match((launchOfForm(bad) as { error: string }).error, /Service Mailpit/, ports);
+  }
+});
+
+// Removing the list greys Voir for the whole team: the first click asks, Annuler writes nothing.
+test("removing the launch list asks first: Annuler writes nothing, Supprimer writes null", async () => {
+  const h = harness();
+  const sent: unknown[] = [];
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "launch.read") return { data: { launch: LAUNCH } };
+    if (action === "launch.write") { sent.push(payload); return { data: { launch: null } }; }
+    return new Promise(() => {});
+  };
+  const page = h.view({ part: "page" }) as any;
+  page.page = "settings";
+  page.project = "forge-a";
+  h.act(page, () => page.readLaunch("forge-a", h.cx));
+  await flush();
+  await h.click(page, "launch-remove");
+  assert.deepEqual(sent, []);
+  await h.click(page, "launch-remove-no");
+  assert.deepEqual(sent, []);
+  assert.deepEqual(page.launchBy.get("forge-a").list, LAUNCH);
+  await h.click(page, "launch-remove");
+  await h.click(page, "launch-remove-yes");
+  assert.deepEqual(sent, [{ host: "forge-a", launch: null }]);
+  assert.equal(page.launchBy.get("forge-a").list, null);
 });

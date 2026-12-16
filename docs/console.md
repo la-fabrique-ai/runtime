@@ -100,6 +100,32 @@ may have observations in `runtime/default/` with no recorded host. The
 engine leaves them there. A ticket handed to the Pilot can temporarily
 drop out of the mission list until forge reports it in preparation.
 
+## Project settings
+
+Each project's menu in the sidebar, under **Issues** and **Development**, ends
+with **Paramètres**: the project's own settings, kept on its host, so every
+machine of the team reads the same. (The **Modèles** entry at the top keeps
+the tool, model and effort of each role.)
+
+For now the page holds the preview's **launch list** (`launch.read`,
+`launch.write`), what **Voir** runs ([Previewing a ticket](preview.md#the-launch-list)):
+
+- Without one, the page says so and **Voir** stays greyed; **Écrire la liste**
+  opens the fields.
+- **Modifier** opens the list's fields: a line per preparation step (name,
+  folder, command) and per service (name, folder, command, the address of its
+  page, other ports such as `4000, 8025`). `+` adds a line, `×` removes one, an
+  empty line is dropped. **Enregistrer** writes the whole list; **Annuler**
+  leaves it as the host keeps it.
+- The page checks that each line has its name and command and that each port
+  is a number from 1024 to 65535. The engine then checks the list against the
+  host's own rules (a folder of the repository, a local address with its
+  port, no port twice, eight at most) before anything is sent, and the host
+  checks it again. A refused list stays in the fields, with the first fault
+  and where it is.
+- **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
+  **Voir** is greyed again.
+
 ## Follow a ticket
 
 The open ticket is the selected entry of the side menu, under its project.
@@ -157,7 +183,7 @@ executable and check that the host and ID match the ticket on screen.
 **See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
 `forge preview <ticket> --yes --host <host>`. The code never runs on your
 Mac: the host runs it in the project's preview container, `agent-preview`,
-by the project's launch list ([project](project.md)), on the top of the
+by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
 ticket's stack as the agents pushed it. The click is your yes (run by hand,
 `forge preview` asks first; `--yes` skips the question; `forge preview
 --main` runs the project's base branch).
