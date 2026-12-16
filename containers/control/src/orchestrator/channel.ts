@@ -36,7 +36,7 @@ import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
-import { PASSED_QA } from "./waits.ts";
+import { PASSED_QA, startsFrom } from "./waits.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -719,8 +719,23 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Ce qu'il attend (T-12) : l'état de chaque ticket attendu, et s'il est retenu par eux.
       const waits = waitLines(ticket, new Map((ticket.dependsOn ?? []).length === 0 ? [] : (await tickets.listTickets({})).tickets.map((t) => [t.id, t])));
       const retained = isRetained(ticket, waits, subtasks.some((s) => s.status === "in-dev" || s.status === "done") || runs.length > 0);
+      // `startsFrom` (T-23) : « part de la branche de T-x », seulement quand le ticket est posé sur la pile
+      // du ticket attendu (le sommet de cette pile, non fusionnée) ; null quand il part de la branche
+      // par défaut, la pile attendue fusionnée ou le ticket attendu terminé comprise.
+      let from: string | null = null;
+      const on = ticket.dependsOn ?? [];
+      if (on.length === 1) {
+        const waited = await tickets.getTicket({ id: on[0]! }).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
+        if (waited !== null) {
+          const begun = runs.length > 0 || subtasks.some((s) => s.status === "in-dev" || s.status === "done");
+          from = startsFrom(ticket, {
+            ticket: waited, subtasks: await tickets.listSubtasks({ ticket: waited.id }),
+            merged: mergedOf((await tickets.listComments({ ticket: waited.id })).comments),
+          }, begun);
+        }
+      }
       return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
-        questions: questionsOf(requests), revisions, dependsOn: waits, retained };
+        questions: questionsOf(requests), revisions, dependsOn: waits, retained, startsFrom: from };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };

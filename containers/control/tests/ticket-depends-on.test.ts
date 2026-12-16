@@ -10,6 +10,7 @@ import { execAdapter, serveLine } from "../src/tickets/adapter-protocol.ts";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 import type { Connector } from "../src/tickets/connector.ts";
+import { mergedText } from "../../../shared/src/ticket/merged.ts";
 import { fakeContext } from "../../../tests/lib/fake-context.ts";
 
 type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
@@ -185,4 +186,24 @@ test("the Pilot cannot change what a started ticket waits for, even when the awa
   const r = await pilot(d, { op: "set-depends-on", id: "T-3", on: [] });
   assert.deepEqual([r.ok, r.code], [false, "refused"]);
   assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
+});
+
+// `ticket.read` n'annonce « part de la branche de T-x » (`startsFrom`) que pour un ticket réellement
+// posé sur la pile attendue (règles 2 et 3) : pas parce que cette pile est fusionnée.
+test("ticket read says startsFrom only for a ticket stacked on the waited ticket's top, not for a merged stack", async () => {
+  const { d, tickets } = await setup(2);
+  const sub = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  await tickets.setSubtaskStatus({ id: sub.id, status: "done" });
+  // Le ticket attendu a passé sa QA, T-2 est commencé : posé sur le sommet de la pile attendue.
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
+  assert.equal((await pilot(d, { op: "ticket", id: "T-2" })).startsFrom, `agent/${sub.id}`);
+  // La pile attendue est fusionnée, le ticket attendu terminé : T-2 part de la branche par défaut.
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: sub.id, text: mergedText([sub.id]) });
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.equal((await pilot(d, { op: "ticket", id: "T-2" })).startsFrom, null);
+  // Un ticket qui n'attend rien ne part de rien.
+  assert.equal((await pilot(d, { op: "ticket", id: "T-1" })).startsFrom, null);
 });
