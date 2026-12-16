@@ -31,6 +31,7 @@ import { briefsSend } from "./briefs-send.ts";
 import { briefsSent } from "./briefs-sent.ts";
 import { briefsChangedCommand } from "./briefs-changed.ts";
 import { briefsRemoveCommand } from "./briefs-remove.ts";
+import { applyCommand } from "./apply.ts";
 import { projectReadCommand } from "./project-read.ts";
 import { projectWriteCommand } from "./project-write.ts";
 import { studioWriteCommand } from "./studio-write.ts";
@@ -42,7 +43,7 @@ import { briefsListCommand } from "./briefs-list.ts";
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "repo-check", "studio-write", "studio-sync",
+  "project-read", "project-write", "apply", "repo-check", "studio-write", "studio-sync",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -70,6 +71,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   const p = cfg.project;
   switch (sub) {
     case "converge": return converge(ctx, p, cfg, a, opts);
+    case "apply": return applyCommand(ctx, p, cfg, args.slice(1));
     case "status": return status(ctx, p, opts.json === true, opts.quick === true);
     case "sync": return sync(ctx, p, a);
     case "assign": return assignCommand(ctx, p, a, b, opts);

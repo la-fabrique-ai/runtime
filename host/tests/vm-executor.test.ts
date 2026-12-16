@@ -170,6 +170,41 @@ test("the converge after the release restarts a marked VM and clears its mark", 
   assert.ok(flat(ctx).some((c) => c.includes(`stop ${EXEC}`)));
 });
 
+// Raison 4, le geste qui dérange : forge team apply n'installe ni ne redémarre chez un agent au travail ; la VM
+// est marquée, et l'hôte fait le reste quand elle est libre (le converge d'une VM libre installe les paquets).
+test("apply installs the packages in a free VM, and only marks a busy one: no apt, no stop", async () => {
+  vmProject({ packages: ["git"], memory: "4GiB" });
+  const free = vmHost();
+  existingVm(free);
+  const ctx = fakeContext({ incus: free, rules: RULES });
+  assert.equal(await cmdTeam(ctx, ["apply", "install"], { kvm: KVM }), 0);
+  assert.ok(flat(ctx).some((c) => c.includes(`exec ${EXEC}`) && c.includes("apt-get install") && c.includes("git")), flat(ctx).join("\n"));
+  // Seulement l'installation : la mémoire demandée attend un restart que personne n'a demandé.
+  assert.ok(!flat(ctx).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx).join("\n"));
+  assert.equal(free.instances.get("agent-forge")!.get(EXEC)!.config["user.forge.packages"], "git");
+
+  const busy = vmHost();
+  existingVm(busy, { "user.forge.mission": JSON.stringify(HELD) });
+  const ctx2 = fakeContext({ incus: busy, rules: RULES });
+  assert.equal(await cmdTeam(ctx2, ["apply", "install", "restart"], { kvm: KVM }), 0);
+  const vm = busy.instances.get("agent-forge")!.get(EXEC)!;
+  assert.ok(!flat(ctx2).some((c) => c.includes("apt-get") || c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
+  assert.equal(vm.config["limits.memory"], "2GiB");
+  const waits = vm.config[RESTART_KEY] ?? "";
+  assert.ok(waits.includes("packages") && waits.includes("memory"), JSON.stringify(vm.config));
+});
+
+// Raison 4 : un converge qui passe chez une VM occupée ne lui installe pas non plus de paquet ; il la marque.
+test("converge does not install packages in a VM that holds a mission: it marks it", async () => {
+  vmProject({ packages: ["git"] });
+  const busy = vmHost();
+  existingVm(busy, { "user.forge.mission": JSON.stringify(HELD), "limits.memory": "" });
+  const ctx = fakeContext({ incus: busy, rules: RULES });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  assert.ok(!flat(ctx).some((c) => c.includes("apt-get")), flat(ctx).join("\n"));
+  assert.ok((busy.instances.get("agent-forge")!.get(EXEC)!.config[RESTART_KEY] ?? "").includes("packages"));
+});
+
 // Raison 1 : converge ne convertit jamais un exécuteur d'un genre à l'autre.
 test("converge refuses to change the kind of existing executors, names them, and changes nothing", async () => {
   vmProject();
