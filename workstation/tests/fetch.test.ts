@@ -440,3 +440,18 @@ test("forge fetch T-3: an announced branch that is not the top of the awaited ti
   assert.equal(JSON.parse(ctx.out_lines[0]!).baseSha, git(layout.clone, "rev-parse", "refs/remotes/origin/main").trim());
   assert.ok(ctx.err_lines.some((l) => /not the top of T-2's stack/.test(l)), ctx.err_lines.join("\n"));
 });
+
+test("forge fetch T-3: an announced branch absent from the clone reads from the base", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-2.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.1", "agent/T-2.1");
+  layout.commit(layout.container, "agent/T-3.1", "c.txt");
+  git(layout.container, "checkout", "-q", "main");
+  // The awaited ticket's top is agent/T-2.2, announced and read alike, but the team mirror has no such branch.
+  const top = awaitedReply.stdout.replace('"branch":"agent/T-2.1"', '"branch":"agent/T-2.2"');
+  const ctx = teamContext({ rules: [taskBase(""), { ...awaitedReply, stdout: top }, ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
+    startsFrom: { ticket: "T-2", branch: "agent/T-2.2" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
+  assert.equal(JSON.parse(ctx.out_lines[0]!).baseSha, git(layout.clone, "rev-parse", "refs/remotes/origin/main").trim());
+  assert.ok(ctx.err_lines.some((l) => /forge fetch T-2/.test(l)), ctx.err_lines.join("\n"));
+});

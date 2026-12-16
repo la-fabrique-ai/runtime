@@ -2,7 +2,8 @@
 // branch (`startsFrom`); this clone does not take it on trust: that branch must be the top of the awaited ticket's
 // stack as this clone reads it (its last sub-task in the repository), present in the team mirror, and an ancestor
 // of the ticket's own bottom branch (realStartsFrom). A read (fetch, review, stack) falls back to the repository's
-// base and says so; a ship refuses, since signing from the wrong limit would sign commits that are not the ticket's.
+// base and says so; a ship refuses when the branch is not the top or is absent (signing from the wrong limit would sign commits that
+// are not the ticket's); when the ticket does not stand on it (not an ancestor) it takes the base, as before, and says so.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { agentRef, realStartsFrom, refExists } from "./ship-plan.ts";
@@ -17,7 +18,15 @@ export async function checkedStartsFrom(
 ): Promise<Awaited | null> {
   if (t.startsFrom === null) return null;
   const { ticket, branch } = t.startsFrom;
-  const stack = await readTicket(ctx, host, ticket, team);
+  let stack: TicketStack;
+  try {
+    stack = await readTicket(ctx, host, ticket, team);
+  } catch (e) {
+    // A read goes on from the base; a ship cannot tell what it would sign.
+    if (mode === "refuse" || !(e instanceof ForgeError)) throw e;
+    ctx.err(`${t.id} starts from ${ticket}'s ${branch}, but ${ticket} cannot be read (${printable(e.message)}): read from ${t.base} instead.`);
+    return null;
+  }
   const top = stack.subtasks.at(-1);
   const problem = async (): Promise<string | null> => {
     if (top === undefined || top.branch !== branch) {
