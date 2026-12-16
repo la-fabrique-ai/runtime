@@ -148,11 +148,14 @@ test("forge api serve with no project keeps running, and stops cleanly on SIGTER
     child.on("close", (code) => { exited = code; });
     let out = "";
     child.stdout.on("data", (c) => (out += c));
-    for (let i = 0; i < 100 && !out.includes("serving 0 socket(s)"); i++) await new Promise((r) => setTimeout(r, 50));
+    // Le démarrage d'un programme TypeScript sous la charge d'une suite entière dépasse 5 s : on attend
+    // la ligne jusqu'à 60 s, et sans elle le SIGTERM tuerait le programme avant son gestionnaire.
+    for (let i = 0; i < 1200 && !out.includes("serving 0 socket(s)") && exited === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(out.includes("serving 0 socket(s)"), `the service never became ready: ${out}`);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(exited, undefined, "the service exited by itself");
     child.kill("SIGTERM");
-    for (let i = 0; i < 100 && exited === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 200 && exited === undefined; i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal(exited, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
