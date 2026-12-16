@@ -153,7 +153,8 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   the control container and the container executors (`boot.autostart` is `true`
   on the control container and `false` on the VM executors; `forge team up`
   sets it, live, and leaves a container executor on Incus's own default). The forge service, which starts
-  with the host, then starts the stopped executors one by one, the ones that
+  with the host, then starts the stopped executors that were running when the host
+  stopped (Incus notes it; one you stopped by hand stays stopped) one by one, the ones that
   hold a mission first and the others in the order of the configuration, as
   long as the same rule holds (VM executors only: a container executor restarts with
   Incus as before), counting the control container even if it is not
