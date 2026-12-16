@@ -1,0 +1,89 @@
+// Layer 2: real git. What the origin mirror of a level-2 repository (pushed by the human's machine) accepts:
+// only branches and tags of the remote repository, never `agent/*`, never another reference, no hook of the
+// mirror runs, and an object that would write a config or a hook through a path is refused (fsck).
+// The push goes through `git push --receive-pack`, as the human's machine does, with receivePackArgv.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createContext } from "../../../shared/src/system/context.ts";
+import { ensureEmptyMirror, receivePackArgv } from "../../src/services/git/mirror.ts";
+
+let root: string;
+let work: string;
+let mirror: string;
+const git = (args: string[], cwd: string) =>
+  execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    { cwd, encoding: "utf8" }).trim();
+// The refs of the mirror, by name.
+const refs = () => git(["--git-dir", mirror, "for-each-ref", "--format=%(refname)"], root).split("\n").filter(Boolean);
+// git adds the path of the repository to the command: the argv given here stops before it.
+// One push of `src` to `dst`, the way the human's machine runs it; the result is git's exit code and its words.
+function push(src: string, dst: string): { ok: boolean; out: string } {
+  const r = spawnSync("git", ["push", `--receive-pack=${receivePackArgv(mirror).slice(0, -1).join(" ")}`, mirror, `${src}:${dst}`],
+    { cwd: work, encoding: "utf8" });
+  return { ok: r.status === 0, out: r.stdout + r.stderr };
+}
+
+before(async () => {
+  root = mkdtempSync(join(tmpdir(), "forge-receive-"));
+  process.env.FORGE_MIRRORS = join(root, "mirrors");
+  work = join(root, "work");
+  mkdirSync(work);
+  git(["init", "-q", "-b", "main", "."], work);
+  git(["commit", "-q", "--allow-empty", "-m", "base"], work);
+  mirror = join(root, "mirrors", "repo-web.git");
+  await ensureEmptyMirror(createContext(), mirror, "acme/web");
+  // Hooks planted in the mirror: none may run.
+  mkdirSync(join(mirror, "hooks"), { recursive: true });
+  for (const h of ["pre-receive", "update", "post-receive", "reference-transaction", "post-update"]) {
+    const f = join(mirror, "hooks", h);
+    writeFileSync(f, `#!/bin/sh\ntouch '${join(root, "hook-ran")}'\n`);
+    chmodSync(f, 0o755);
+  }
+});
+after(() => {
+  rmSync(root, { recursive: true, force: true });
+  delete process.env.FORGE_MIRRORS;
+});
+
+test("an empty mirror knows the origin it will be read from", () => {
+  assert.equal(git(["--git-dir", mirror, "config", "--get", "remote.origin.url"], root), "git@github.com:acme/web.git");
+});
+
+test("branches and tags arrive, a tag and a deleted branch go; no hook of the mirror runs", () => {
+  assert.ok(push("HEAD", "refs/heads/main").ok);
+  assert.ok(push("HEAD", "refs/heads/feat/x").ok);
+  git(["tag", "v1"], work);
+  assert.ok(push("refs/tags/v1", "refs/tags/v1").ok);
+  assert.deepEqual(refs().sort(), ["refs/heads/feat/x", "refs/heads/main", "refs/tags/v1"]);
+  assert.ok(push("", "refs/heads/feat/x").ok);
+  assert.deepEqual(refs().sort(), ["refs/heads/main", "refs/tags/v1"]);
+  assert.ok(!existsSync(join(root, "hook-ran")));
+});
+
+test("an agent branch is refused", () => {
+  assert.equal(push("HEAD", "refs/heads/agent/T-1.1").ok, false);
+  assert.ok(!refs().some((r) => r.startsWith("refs/heads/agent/")));
+});
+
+test("a reference outside the branches and tags of the remote is refused (one way in each)", () => {
+  for (const ref of ["refs/notes/commits", "refs/changes/1", "refs/remotes/origin/main", "refs/stash", "refs/pull/1/head", "refs/heads-x/y"]) {
+    assert.equal(push("HEAD", ref).ok, false, ref);
+  }
+  assert.deepEqual(refs().sort(), ["refs/heads/main", "refs/tags/v1"]);
+});
+
+test("an object that names a path of the git directory (a config, a hook) is refused by fsck", () => {
+  // A commit whose tree holds .git/config, built without a working tree.
+  const sh = (args: string[], input?: string) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    { cwd: work, encoding: "utf8", input }).trim();
+  const blob = sh(["hash-object", "-w", "--stdin"], "[core]\nhooksPath=x\n");
+  const inner = sh(["mktree"], `100644 blob ${blob}\tconfig\n`);
+  const tree = sh(["mktree"], `040000 tree ${inner}\t.git\n`);
+  git(["update-ref", "refs/heads/evil", sh(["commit-tree", tree, "-m", "evil"])], work);
+  assert.equal(push("refs/heads/evil", "refs/heads/evil").ok, false);
+  assert.ok(!refs().includes("refs/heads/evil"));
+});

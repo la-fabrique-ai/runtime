@@ -326,6 +326,11 @@ on the host `api serve`, `notify`, `upload-pack`, `hc-exec`, the `forge team`
 verbs your machine's commands read). A host command typed on your machine says
 where it runs and what does it for you from here.
 
+`forge team receive init|pack|default|end <repository>` is on the host too: it is the receiving end of a
+repository whose origin mirror your machine pushes (level 2; the protocol is in
+[the protocol page](reading.md#forge-team-receive-level-2-a-mirror-pushed-by-your-machine)). Nothing
+on your machine calls it yet.
+
 The single-agent `forge start`, `forge attach`, `forge resume` and
 `forge finish`, and the herdr tabs, popups and key bindings that went with
 them, are gone (`forge start` now brings an installed forge back), as is `forge open`
