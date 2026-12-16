@@ -298,7 +298,7 @@ export async function briefSets(forge: Forge): Promise<Results["briefs.sets"]> {
   }) };
 }
 
-/** One brief file (`forge briefs show <set>/<file> --json`): its text when forge gives it. */
+/** One brief file (`brief.read`): its text when forge gives it. */
 export async function briefFile(forge: Forge, path: string): Promise<Results["briefs.file"]> {
   if (!isBriefPath(path)) throw new CommandError("Ce fichier de brief n’a pas un chemin lisible.");
   const { data } = await call(forge.host, "brief.read", { path });

@@ -33,7 +33,7 @@ without a manual `forge sync`. The watch never forwards your SSH agent, so it
 does not fetch a repository without a deploy key (a repository with one is
 refreshed by the host itself): it writes to `sync-<host>.log` in the
 installation which repositories it leaves, why, and that a deploy key refreshes
-them. The Issues page says the same, with a **Rafraîchir maintenant** button
+them. A project's page says the same, with a **Rafraîchir maintenant** button
 that runs `forge sync` for the host (your agent forwarded in a connection of
 its own, as when you type it: a hardware key asks for a touch). One watch runs per
 installation (`sync.pid`): launching a console that is already open starts it
@@ -50,7 +50,7 @@ this checkout: keep the checkout in place. It then makes `console` the layout
 Herdr opens on (`layout` in the home's `shared.json`, the other keys kept) and
 asks the console to open on the Pilot's page (`console.start`, cleared once the
 Pilot's terminal is known): until then the page says it is opening the Pilot,
-and gives the Issues back after 30 seconds without its terminal. When the
+and gives the project's page back after 30 seconds without its terminal. When the
 console is already open, the launcher tells it through its socket instead
 (`layout.switch`, then the command `console.pilot`), since the running app
 writes its own state over the installer's. The standard `forge install` command installs the
@@ -100,16 +100,65 @@ may have observations in `runtime/default/` with no recorded host. The
 engine leaves them there. A ticket handed to the Pilot can temporarily
 drop out of the mission list until forge reports it in preparation.
 
+## The side menu and its pages
+
+The side menu chooses the console's page. Four entries sit at its top, in
+the order of a development:
+
+| Entry | Page |
+|---|---|
+| **Briefs** | Every project's brief folders, where a development starts. |
+| **Pilote** | The Pilot's conversation and terminal. A green dot says its terminal is connected; the entry is dimmed until then. |
+| **Inbox** | The tickets that wait for you, on every project. The entry counts them in red. |
+| **Suivi** | The work under way, forge by forge. It takes the place of the former Issues and Development entries. |
+
+Under them, **Projets** lists each host. Click a project to see its tickets:
+what is under way, then what is to do. The tickets handed to the Pilot or
+launched are listed under their project, each with who has it in hand and
+since when; click one to open it.
+
+**Briefs.** The list groups the brief folders by project. Each card gives a
+folder's content, its size, the files the Pilot wrote on the host that this
+machine has not pulled yet, and the tickets made from it. The chips above the
+list keep one project, or the folders without a ticket, with tickets under
+way, with every ticket finished, or with files to pull. Click a card to open
+the folder: its main document is read large, **Fichiers** lists the others, and
+the side column shows the way from the brief to its tickets. Forge does not
+give an image, a PDF or a file over 1 MiB: the page says so instead of showing
+it. When some tickets could not be read, the page says that the list of
+tickets may be short. Depositing and pulling stay `forge briefs push` and
+`forge briefs pull` ([Working with briefs](briefs.md)).
+
+**Suivi.** Each forge has a panel and a row of columns. The panel gives the
+machine's figures, the project's repositories and Studio, which tools the host
+holds a login for, and the tool, model and effort of each role (Pilote,
+Développement, QA). Choosing another one sends `agents.set` to the host; a
+tool without a login cannot be chosen. The columns are the team: the Pilot
+first, with the tickets it prepares, then each executor with its mission, or
+**Libre**. Click a ticket to open it.
+
+**Restart the Pilot.** A change to the Pilot's own setting applies when its
+session starts again. Suivi then shows **Relancer le Pilote maintenant** beside
+the note of the change: it restarts the Pilot (`agents.restartPilot`), whose
+conversation starts from nothing. If forge does not confirm, the page says to
+look at the Pilot's terminal.
+
+**Pin a page.** The pin before the title of Inbox, Suivi, Briefs, a
+project's page and an open ticket keeps that page as a tab of the strip, between **PILOT** and the
+browsers. Click the tab to show the page; its cross, or a second click on the
+pin, takes the tab away and leaves the page. The pins are kept in the
+console's shared state (`console.pins`).
+
 ## Follow a ticket
 
 The open ticket is the selected entry of the side menu, under its project.
-The tab strip starts with **PILOT**, always first, then the console's own
-page: its tab shows the open ticket's ID (or **ISSUES**, **DEVELOPMENT**).
-The browsers come after it. Click a tab to switch between the ticket, the Pilot and each browser.
+The tab strip starts with **PILOT**, always first, then the pinned pages, then
+the browsers. The console's own page has no tab: the side menu, or a pin,
+brings it back from the Pilot or a browser.
 
 | Step | What you can do |
 |---|---|
-| Request | Open an existing ticket in **Issues**. Read its description and validate the request to hand it to the Pilot. Give the Pilot any extra details in its terminal. |
+| Request | Open an existing ticket from its project's page. Read its description and validate the request to hand it to the Pilot. Give the Pilot any extra details in its terminal. |
 | Questions | Open the Pilot's terminal when it appears and answer its preparation questions there. **Revenir à la console** closes the terminal window and leaves the session running. |
 | Spec | Read the Pilot's spec in the console. Ask for changes or give your approval in the Pilot's terminal. |
 | Plan | Agree on the split with the Pilot. The plan shows the sub-tasks forge has published, their descriptions and their dependencies. |
@@ -389,6 +438,27 @@ inspect the named set before sending the folder again. [Working with briefs](bri
 A successful deposit with `data.pilotNotified: false` needs an operator notice.
 Show that the set was deposited and ask them to tell the Pilot about the change.
 
+The pages read through these actions. Each is one request of the protocol and
+writes nothing.
+
+| Engine action | Payload | Successful reply in `data` | Protocol verb |
+|---|---|---|---|
+| `briefs.sets` | `{ host }` | `{ host, sets: [{ set, files, bytes, modified, pilot }] }` | `briefs.list` |
+| `briefs.file` | `{ host, path }` | `{ host, path, bytes, text }` | `brief.read` |
+| `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
+| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart? }]` | `status` |
+| `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
+
+In `briefs.sets`, `pilot` counts the files the Pilot wrote in the folder that
+this machine has not pulled. In `briefs.file`, `path` is `<set>/<file>` and
+`text` is `null` for what forge does not give (an image, a PDF, a file over
+1 MiB). In `briefs.tickets`, each of `paths` is `<set>/<file>`, and `unread`
+counts the tickets whose line has no `briefs` field (an older host): the list
+may then be short. In `team.list`, the control's `mission` is always `null`.
+In `host.size`, `null` in `executors` or `control` means forge leaves the value
+to its default. On a host that does not know one of these verbs, the engine
+says to run `forge update --host`.
+
 For `briefs.list`, `path` is relative to the set, `bytes` is the file size,
 and `text` is a boolean. An empty set returns `files: []`. Omitting `set`
 requests the host's inventory and returns `error.code = "brief_inventory_unavailable"`
@@ -404,10 +474,6 @@ Inspect the Pilot terminal before starting another fresh conversation.
 
 ## What the console still needs from forge
 
-- The brief sets and the project's size now have their verbs, `briefs.list` and
-  `project.read` ([reading](reading.md#forge-briefs-briefslist)); the console's
-  pages still read them through the commands' text until a console change
-  moves them.
 - The screen's preparation gestures (spec, split, approvals, ticket
   creation): the protocol has their verbs (`ticket.*`), and `ticket.read`
   says which ones a ticket accepts (`actions`); the screen does not call
