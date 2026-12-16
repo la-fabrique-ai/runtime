@@ -146,7 +146,7 @@ export function launchOfForm(form: LaunchForm): { launch: LaunchList } | { error
 }
 
 /** A project's launch list on the Paramètres page, and the list being edited. */
-interface LaunchState { list: LaunchList | null; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface LaunchState { list: LaunchList | null; previewMain?: string[]; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
 interface LaunchEdit {
   host: string;
   setup: Record<"name" | "dir" | "run", InputState>[];
@@ -3203,6 +3203,7 @@ export default class Console extends View {
   refresh(cx: Spawner) {
     if (this.page === "settings" && this.settingsTab === "models") this.readAgents(this.settingsOn(), cx);
     if (this.page === "settings" && this.settingsTab === "preview") this.readLaunch(this.settingsOn(), cx);
+    if (this.page === "issues") this.readLaunch(this.hostOnScreen(), cx); // Prévisualiser is offered once the project has a launch list
     this.loadProjects(cx);
     for (const host of this.hosts()) { this.readIssues(host, cx); this.readMirrors(host, cx); }
     this.relist(cx);
@@ -6133,7 +6134,7 @@ export default class Console extends View {
     // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
-      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")])), this.previewMainButton()),
       ...this.mirrorsNotice(this.project ?? this.servers()[0]?.host),
       this.list("issues", "", issues ? issueSections(issues).flatMap((section, index) => [
         ...(section.title === null ? [] : [this.sectionTitle(`issues-section-${index}`, section.title, section.issues.length, index === 0)]),
@@ -6141,6 +6142,60 @@ export default class Console extends View {
       ]) : undefined,
         list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
     ];
+  }
+
+  // ---- the base branch's preview, without a ticket (forge preview --main) ----
+  /** Per host: the terminal of its last preview of the base branch, while one starts, and why one did not. */
+  mainPreviews = new Map<string, { starting: boolean; terminal?: string; error?: string }>();
+
+  /**
+   * Prévisualiser, on the Issues page: the project's base branch run in the host's preview container, in a terminal
+   * over the console, as Voir does for a ticket. Without a launch list, it opens the Prévisualisation settings.
+   */
+  previewMainButton(): NativeElement | undefined {
+    const host = this.hostOnScreen();
+    if (!host) return undefined;
+    const state = this.launchBy.get(host);
+    const run = this.mainPreviews.get(host);
+    const button = h_flex().id("preview-main").flex_none().h(36).px(16).gap(8).items_center().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E")
+      .text_size(14).font_semibold().text_color("#F4F6F8").child("▶").child(run?.starting ? "Prévisualisation…" : "Prévisualiser");
+    const unread = !state?.read;
+    const act = unread || run?.starting ? undefined
+      : state!.previewMain ? (cx: Context) => this.previewMain(host, cx)
+      : (cx: Context) => { this.settingsTab = "preview"; this.navigate({ kind: "show", page: "settings" }, cx); };
+    const tip = state?.previewMain ? "Lance la branche de base dans le container d’aperçu de l’hôte, sans ticket"
+      : unread ? "Lecture de la liste de lancement…" : "Aucune liste de lancement : l’écrire dans Paramètres › Prévisualisation";
+    return v_flex().flex_none().items_end().gap(4)
+      .child(act ? button.tooltip(tip).cursor_pointer().hover((style) => style.bg("#33357A")).on_click((_event, cx) => act(cx)) : button.tooltip(tip).opacity(0.5))
+      .when(run?.error !== undefined, (el) => el.child(div().text_size(12).text_color("#F1C25B").child(run!.error!)));
+  }
+
+  /** Starts the base branch's preview; clicked again, the previous one is ended first (its services with it). */
+  previewMain(host: string, cx: Context) {
+    const argv = this.launchBy.get(host)?.previewMain;
+    let run = this.mainPreviews.get(host);
+    if (!run) this.mainPreviews.set(host, (run = { starting: false }));
+    if (!argv || run.starting) return;
+    run.starting = true;
+    run.error = undefined;
+    cx.notify();
+    const title = `Prévisualisation · ${this.projectName(host) || host}`;
+    cx.spawn(async (cx) => {
+      const failed = "Le terminal de la prévisualisation n’a pas démarré.";
+      try {
+        if (run.terminal !== undefined && await this.endTerminal(run.terminal)) run.terminal = undefined;
+        const started = await hc(deliveryStart(argv, home()));
+        const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+        if (typeof address === "string") {
+          run.terminal = address;
+          if (this.page === "issues" && this.hostOnScreen() === host) this.showTerminal(address, title);
+        } else run.error = failed;
+      } catch {
+        run.error = failed;
+      }
+      run.starting = false;
+      cx.notify();
+    });
   }
 
   // ---- the agents' settings (forge agents) ---------------------------------
@@ -6375,7 +6430,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("launch.read", { host });
       state.loading = false;
-      if ("data" in reply) { state.list = reply.data.launch; state.read = true; state.error = ""; }
+      if ("data" in reply) { state.list = reply.data.launch; state.previewMain = reply.data.previewMain; state.read = true; state.error = ""; }
       else if (!state.read) state.error = reply.error.message;
       cx.notify();
     });
@@ -6418,6 +6473,9 @@ export default class Console extends View {
         state.list = reply.data.launch;
         state.read = true;
         if (this.launchEdit?.host === host) this.launchEdit = null;
+        // The base branch's preview follows the list: none without one, its command read back with a new one.
+        state.previewMain = undefined;
+        if (reply.data.launch !== null) this.readLaunch(host, cx);
         state.note = reply.data.launch === null ? "Liste supprimée : Voir reste grisé tant qu’il n’y en a pas." : "Liste enregistrée sur l’hôte : Voir la lance, pour toute l’équipe.";
       } else if (gestureOutcome(reply) === "unknown") {
         state.warn = true;

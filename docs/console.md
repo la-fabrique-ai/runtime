@@ -133,6 +133,12 @@ its own setting is named, since it overrides its roles'.
 - **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
   **Voir** is greyed again.
 
+**Prévisualiser**, at the top right of the Issues page, previews the project's
+base branch without a ticket: a terminal running `forge preview --main --yes
+--host <host>` opens over the console, as **Voir** does for a ticket, and the
+click is your yes. Clicked again, it ends the previous preview first. Without a
+launch list, it opens the **Prévisualisation** tab of **Paramètres** instead.
+
 ## Follow a ticket
 
 The open ticket is the selected entry of the side menu, under its project.

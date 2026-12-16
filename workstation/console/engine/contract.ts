@@ -376,8 +376,9 @@ export interface Results {
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": null;
-  /** The list as the host keeps it after the read or the write. */
-  "launch.read": { launch: LaunchList | null };
+  /** The list as the host keeps it after the read or the write. `previewMain`: the command that previews the
+   * project's base branch (forge preview --main), with its forge and host; only when the project has a list. */
+  "launch.read": { launch: LaunchList | null; previewMain?: string[] };
   "launch.write": { launch: LaunchList | null };
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */

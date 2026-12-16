@@ -219,7 +219,11 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const warnings = await restartPilot(forge);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      "launch.read": async () => ({ data: { launch: await readLaunchList(forge) } }),
+      // The base branch's preview needs no ticket: the Issues page offers it once the project has a list.
+      "launch.read": async () => {
+        const launch = await readLaunchList(forge);
+        return { data: { launch, ...(launch !== null ? { previewMain: [bin, "preview", "--main", "--yes", "--host", host] } : {}) } };
+      },
       "launch.write": async ({ launch }) => {
         // Only an explicit null removes the list: a payload without one never does.
         if (launch !== null && (typeof launch !== "object" || Array.isArray(launch))) throw new CommandError("Liste de lancement invalide.");

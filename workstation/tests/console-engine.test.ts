@@ -287,9 +287,12 @@ test("the launch list is read and written through the protocol", async (t) => {
   const r = runtime(t);
   r.put("launch.read", { launch: null });
   r.put("launch.write", { launch });
-  assert.equal((await r.action("launch.read", {})).data.launch, null);
+  assert.deepEqual((await r.action("launch.read", {})).data, { launch: null }); // no list, no preview of main
   assert.deepEqual((await r.action("launch.write", { launch })).data.launch, launch);
   assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("launch.")).map((c) => [c.verb, c.params]), [["launch.read", {}], ["launch.write", { launch }]]);
+  // With a list, the base branch's preview: forge preview --main, on this host, the click being the yes.
+  r.put("launch.read", { launch });
+  assert.deepEqual((await r.action("launch.read", {})).data.previewMain?.slice(1), ["preview", "--main", "--yes", "--host", "forge-dev"]);
 });
 
 test("a launch list the host's schema refuses, or a payload without one, never reaches the host", async (t) => {

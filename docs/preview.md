@@ -69,7 +69,9 @@ it, never a production key.
 ## Running it
 
 - **The console**: **Voir** on a ticket waiting for your review. Its terminal
-  opens over the console; the click is your yes.
+  opens over the console; the click is your yes. **Prévisualiser**, at the top
+  of the Issues page, does the same for the project's base branch, without a
+  ticket (`forge preview --main`).
 - **By hand**: `forge preview T-24` asks first (`--yes` skips the question);
   `forge preview --main` shows the project's base branch.
 
