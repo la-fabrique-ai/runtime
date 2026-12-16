@@ -10,7 +10,7 @@ import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
 import { cmdTeam } from "../src/commands/team/index.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import { PREVIEW } from "../src/services/project/provision.ts";
-import { boundedLines, type Streamed, type Streamer } from "../src/services/project/preview-run.ts";
+import { boundedLines, pauseOrder, type Streamed, type Streamer } from "../src/services/project/preview-run.ts";
 import { readPreviewState, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
@@ -284,4 +284,79 @@ test("a state file whose run is gone counts as none, and pipe needs forge's prev
   const ctx = fakeContext({ incus: fake, rules: rules() });
   await assert.rejects(cmdTeam(ctx, ["preview", "pipe", "3000"]), /does not run/);
   assert.deepEqual(ctx.attachCalls, []);
+});
+
+// Un hôte de trois exécuteurs : 1 libre, 2 sur une mission dont la session a démarré tôt, 3 plus tard.
+function busyHost(): FakeIncus {
+  const fake = host();
+  const mission = (subtask: string) => JSON.stringify({ kind: "implementation", ticket: "T-31", subtask, repository: "web", branch: `agent/${subtask}`, base: "origin/main" });
+  for (const [name, subtask, at] of [["agent-executor-2", "T-31.1", "2026-12-16T08:00:00Z"], ["agent-executor-3", "T-31.2", "2026-12-16T09:00:00Z"]] as const) {
+    fake.addInstance("agent-forge", name, { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": mission(subtask),
+      "user.forge.sessions": JSON.stringify([{ id: null, at }]) } });
+  }
+  return fake;
+}
+function room(free: number[], answers: number[]) {
+  const ctx = fakeContext({ incus: busyHost(), rules: rules(), answers });
+  const paused: string[] = [], resumed: string[] = [];
+  let i = 0;
+  const run = {
+    available: async () => free[Math.min(i++, free.length - 1)]! * 2 ** 30,
+    pause: async (name: string) => { paused.push(name); },
+    resume: async (name: string) => { resumed.push(name); return `Resumed ${name}`; },
+  };
+  return { ctx, paused, resumed, run };
+}
+function projectOf(executors: number) {
+  previewProject();
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: executors } },
+  }));
+}
+
+// Raison 7 : l'ordre proposé : les libres d'abord, puis la session la plus récente.
+test("the preview proposes the free executors first, then those whose session started last", () => {
+  const order = pauseOrder([
+    { name: "e2", busy: true, since: "2026-12-16T08:00:00Z" }, { name: "e1", busy: false }, { name: "e3", busy: true, since: "2026-12-16T09:00:00Z" },
+  ]);
+  assert.deepEqual(order.map((m) => m.name), ["e1", "e3", "e2"]);
+});
+
+// Raisons 3 et 4 : à court de mémoire, chaque oui met en pause le suivant et relit la mémoire, jusqu'à la place ;
+// l'aperçu tourne, puis reprend ceux qu'il a mis en pause, un par un. Jamais le contrôle.
+test("short of memory, each yes pauses the next executor until the preview fits, and its end resumes them", async () => {
+  projectOf(3);
+  const r = room([1, 1, 3], [1, 1]);
+  const s = streamer({});
+  assert.equal(await cmdTeam(r.ctx, ["preview", "run", "T-24"], { run: { ...r.run, stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
+  assert.deepEqual(r.paused, ["agent-executor-1", "agent-executor-3"]);
+  assert.deepEqual(r.resumed, ["agent-executor-1", "agent-executor-3"]);
+  assert.ok(s.calls.length > 0);
+});
+
+// Raison 4 : un non ne met rien en pause et ne démarre rien ; ceux déjà mis en pause par cet aperçu reprennent.
+test("a no starts nothing, and the executors this preview paused resume", async () => {
+  projectOf(3);
+  const r = room([1, 1], [1, 2]);
+  const s = streamer({});
+  await assert.rejects(cmdTeam(r.ctx, ["preview", "run", "T-24"], { run: { ...r.run, stream: s.stream, onSignal: noSignal } }), /Nothing started/);
+  assert.deepEqual(r.paused, ["agent-executor-1"]);
+  assert.deepEqual(r.resumed, ["agent-executor-1"]);
+  assert.deepEqual(s.calls, []);
+});
+
+// Raison 3 : un Ctrl-C pendant l'attente du repos arrête l'aperçu avant tout, et annule la pause demandée.
+test("a signal while waiting for an executor's rest starts nothing, and cancels that pause", async () => {
+  projectOf(3);
+  const r = room([1], [1]);
+  let hangUp!: () => void;
+  const s = streamer({});
+  const run = cmdTeam(r.ctx, ["preview", "run", "T-24"], { run: { ...r.run, pause: (name) => { r.paused.push(name); return new Promise(() => {}); },
+    stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; } } });
+  while (r.paused.length === 0) await new Promise((res) => setImmediate(res));
+  hangUp();
+  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the run did not stop")), 2000).unref());
+  assert.equal(await Promise.race([run, late]), 130);
+  assert.deepEqual(r.resumed, ["agent-executor-1"]);
+  assert.deepEqual(s.calls, []);
 });

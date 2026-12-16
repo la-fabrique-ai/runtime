@@ -196,8 +196,17 @@ launch list, and it asks first. A preview of `--main` notes nothing.
 Ctrl-C, or closing the terminal, stops the services, the container and the
 forwarding. A new preview, of any ticket, first stops the one before: there
 is one preview container per project. **Voir** is greyed when the host has no
-launch list. When the host lacks the memory, the terminal says how much it
-has and which executor to pause (`forge team pause`), and nothing starts.
+launch list.
+
+When the host lacks the memory, the terminal says how much the preview needs
+and how much the host has, then proposes to pause an executor for it: the
+free ones first, then the one whose session started last (`Pause
+agent-executor-3 for the preview (T-31.2 waits for it)?`). A yes waits for
+that executor's rest, as `forge team pause` does, then reads the memory
+again, and proposes the next one if it is still short. A no starts nothing.
+When the preview stops, however it stops (Ctrl-C included, even while it
+waits), the executors it paused resume one after the other, their
+conversation with them. The control and the proxy are never paused.
 
 ## Show the app or a mockup in the browser
 

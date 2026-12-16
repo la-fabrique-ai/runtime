@@ -20,6 +20,9 @@ import { TICKET_MS } from "../../workstation-api/control.ts";
 import { ticketStacks, type ReplyTicket } from "../../commands/team/ticket.ts";
 import { readLaunch } from "./launch.ts";
 import { humanClient } from "../../workstation-api/control.ts";
+import { Journal, journalPath } from "../../container-api/journal.ts";
+import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
+import { humanPause, humanResume } from "../../container-api/pause.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
 import { clonePreview, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
 import { clearPreviewState, readPreviewState, writePreviewState } from "./preview-state.ts";
@@ -93,8 +96,14 @@ export async function previewTarget(ctx: Context, p: ProjectConfig, what: string
   return { label: what, repository: stack.repository, mirror: "team", sha, unfinished };
 }
 
-/** An executor that runs, and whether it holds a mission. */
-export type RunningExecutor = { name: string; busy: boolean };
+/** An executor that runs: whether it holds a mission (its sub-task), and when its last session started. */
+export type RunningExecutor = { name: string; busy: boolean; subtask?: string; since?: string };
+
+/** The order the preview proposes to pause them: the free ones first, then those whose session started last. */
+export function pauseOrder(executors: RunningExecutor[]): RunningExecutor[] {
+  const busy = executors.filter((m) => m.busy).sort((a, b) => (b.since ?? "").localeCompare(a.since ?? ""));
+  return [...executors.filter((m) => !m.busy), ...busy];
+}
 
 /**
  * What the preview needs (its limit) against what the host has free now (MemAvailable). The limits of the instances
@@ -116,7 +125,10 @@ function runningExecutors(p: ProjectConfig, instances: Instance[]): RunningExecu
   return projectMembers(p).flatMap((m) => {
     const inst = instances.find((i) => i.name === m.name);
     if (m.kind !== "executor" || inst?.status !== "Running") return [];
-    return [{ name: m.name, busy: (inst.config["user.forge.mission"] ?? "") !== "" }];
+    const held = readHeld(inst.config[MISSION_KEY]);
+    const since = readSessionMarks(inst.config[SESSIONS_KEY]).at(-1)?.at;
+    return [{ name: m.name, busy: (inst.config[MISSION_KEY] ?? "") !== "",
+      ...(held !== null && held !== "unreadable" ? { subtask: held.subtask } : {}), ...(since !== undefined ? { since } : {}) }];
   });
 }
 
@@ -205,6 +217,11 @@ export type RunDeps = {
   stream?: Streamer;
   // Ce qui arrête l'aperçu de l'extérieur (la fin du terminal) : appelle `stop`, rend de quoi s'en détacher.
   onSignal?: (stop: () => void) => () => void;
+  // La mémoire libre de l'hôte, relue après chaque pause.
+  available?: () => Promise<number>;
+  // La pause d'un exécuteur, attendue jusqu'à son repos, et sa reprise (container-api/pause.ts) ; la reprise rend sa ligne.
+  pause?: (name: string) => Promise<void>;
+  resume?: (name: string) => Promise<string>;
   // La note du commit montré sur le ticket ; son code (0 : notée).
   record?: (ctx: Context, ticket: string, commit: string) => Promise<number>;
 };
@@ -225,8 +242,9 @@ const processSignals = (stop: () => void): (() => void) => {
 /** `forge-host team preview run <ticket|--main> [--ports c=m,…]`: the run, attached; its exit code. */
 export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, rawPorts: string | undefined, deps: RunDeps = {}): Promise<number> {
   const p = requireProject(cfg);
-  const launch = readLaunch();
-  if (launch === null) throw new ForgeError("the project has no launch list: write it with forge call launch.write");
+  const read = readLaunch();
+  if (read === null) throw new ForgeError("the project has no launch list: write it with forge call launch.write");
+  const launch: Launch = read;
   const ports = parsePorts(rawPorts, launch);
   const target = await previewTarget(ctx, p, what);
   ctx.out(`${target.label} at ${target.sha.slice(0, 12)}, in the preview container (${target.repository})`);
@@ -234,21 +252,37 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
 
   // Une seule preview à la fois : la précédente s'arrête d'abord, et sa mémoire revient avant le calcul.
   if (await stopPreview(ctx)) ctx.err("The preview that ran is stopped.");
-  const refusal = previewRoom(limitBytes(previewMemory(p), totalmem()), await availableBytes(ctx),
-    runningExecutors(p, await listInstancesOrFail(ctx)));
-  if (refusal !== null) throw new ForgeError(`${refusal} Nothing started.`);
-
-  await preparePreview(ctx, cfg);
-  // Les ports que pipe relaie, tant que ce run vit : ceux de la liste, rien d'autre.
-  writePreviewState({ pid: process.pid, ports: forwardedPorts(launch).map((f) => f.port) });
   const stream = deps.stream ?? spawnStreamed;
   const children: Streamed[] = [];
   let stopped = false;
+  let onStop: (() => void) | null = null;
   const stopAll = () => {
     stopped = true;
     for (const c of children) c.kill();
+    onStop?.();
   };
   const detach = (deps.onSignal ?? processSignals)(stopAll);
+  // Les exécuteurs que cet aperçu a mis en pause (ou dont il attend le repos) : repris à sa fin, quelle qu'elle soit.
+  const paused: string[] = [];
+  try {
+    if (!(await makeRoom(ctx, p, deps, paused, () => stopped, (f) => { onStop = f; }))) return 130;
+    await preparePreview(ctx, cfg);
+    // Les ports que pipe relaie, tant que ce run vit : ceux de la liste, rien d'autre.
+    writePreviewState({ pid: process.pid, ports: forwardedPorts(launch).map((f) => f.port) });
+    return await runPrepared();
+  } finally {
+    detach();
+    const resume = deps.resume ?? ((name: string) => humanResume(ctx, p, Journal.open(journalPath()), name));
+    for (const name of paused) {
+      try {
+        ctx.err(await resume(name));
+      } catch (e) {
+        ctx.err(`${name} was not resumed (${printableText((e as Error).message)}): forge team resume ${name}`);
+      }
+    }
+  }
+
+  async function runPrepared(): Promise<number> {
   try {
     await clonePreview(ctx, p, target.repository, target.mirror, target.sha);
     // Le commit montré, noté sur le ticket : forge ship dira s'il en livre un autre. Une note manquée rend
@@ -281,11 +315,49 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     await Promise.all(running);
     return stopped ? 130 : 0;
   } finally {
-    detach();
     clearPreviewState(process.pid);
     // Le container s'arrête avec tout ce qui tourne dedans, quelle que soit la fin.
     await stopPreviewInstance(ctx).catch(() => undefined);
   }
+  }
+}
+
+/**
+ * Room for the preview, by the human's yes (spec §7.3): short of memory, the terminal proposes to pause the executors
+ * one by one, free ones first, then those whose session started last; each waits for its rest (container-api/pause.ts),
+ * then the memory is read again. A no, or no terminal to ask, refuses with the numbers: nothing started. Never the
+ * control or forge-proxy: only the project's executors. False when a signal stopped the wait.
+ */
+async function makeRoom(
+  ctx: Context, p: ProjectConfig, deps: RunDeps, paused: string[], stopped: () => boolean, onStop: (f: (() => void) | null) => void,
+): Promise<boolean> {
+  const need = limitBytes(previewMemory(p), totalmem());
+  const measure = deps.available ?? (() => availableBytes(ctx));
+  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name));
+  const candidates = pauseOrder(runningExecutors(p, await listInstancesOrFail(ctx)));
+  let available = await measure();
+  while (need > available) {
+    if (stopped()) return false;
+    const refusal = previewRoom(need, available, candidates)!;
+    const next = candidates.shift();
+    if (next === undefined) throw new ForgeError(`${refusal} Nothing started.`);
+    ctx.err(`The preview needs ${gib(need)} and this host has ${gib(available)} free now.`);
+    const what = next.busy ? `${next.subtask ?? "its sub-task"} waits for it` : "it is free";
+    const yes = await ctx.prompt.pick(`Pause ${next.name} for the preview (${what})? It resumes when the preview stops.`, ["yes", "no"]);
+    if (yes !== 1) throw new ForgeError(`${refusal} Nothing started.`);
+    // Noté avant l'attente : un Ctrl-C pendant l'attente annule sa pause à la fin.
+    paused.push(next.name);
+    const done = pause(next.name);
+    const signal = new Promise<"signal">((resolve) => onStop(() => resolve("signal")));
+    const won = await Promise.race([done.then(() => "paused" as const), signal]);
+    onStop(null);
+    if (won === "signal") {
+      done.catch(() => undefined);
+      return false;
+    }
+    available = await measure();
+  }
+  return true;
 }
 
 /**
