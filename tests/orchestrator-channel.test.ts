@@ -266,6 +266,7 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
     return { ...r, comments: r.comments.map((c) => ({ ...c, text: c.text.replace(/\n$/, "").replace(/"/g, "'") })) };
   };
   refusal(await ask({ ...d, tickets: lossy }, { op: "create-fixes", id: "T-1", fixes }), "refused", /did not keep the review comment/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
   const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
   refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /at most 262144/);
 });
