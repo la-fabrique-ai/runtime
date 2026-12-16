@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { pilotInstructionsStale } from "../src/services/sessions/pilot.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -352,7 +353,9 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake, [LIVE_IDLE]);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
-  assert.ok(ctx.out_lines.some((l) => l.startsWith("NOTE: the Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  // Not a line of converge's output: the workstation reads it in status and writes it in its final block.
+  assert.ok(!ctx.out_lines.some((l) => l.includes("Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  assert.equal(pilotInstructionsStale(), true);
   assert.ok(!ctx.calls.some((c) => c.includes("agent-control") && c.join(" ").includes("-- hc run ")));
 
   const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
@@ -365,6 +368,7 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
     return exec(argv, opts);
   };
   assert.equal(await cmdTeam(none, ["converge"]), 0);
+  assert.equal(pilotInstructionsStale(), false, "a started session reads the new instructions");
   assert.ok(none.calls.some((c) => c.join(" ").includes("exec agent-control") && c.join(" ").includes("-- hc run ")), none.calls.map((c) => c.join(" ")).join("\n"));
 });
 

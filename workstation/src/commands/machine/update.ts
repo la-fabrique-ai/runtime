@@ -166,7 +166,7 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
     if (image === "build") install(`${name} is older than what builds it in this release`, `rebuilds ${name}: long`);
     else if (image === "ask") install(`${name} was built from a commit this checkout does not know`, `asks whether to rebuild ${name}`);
   }
-  const code = await up(ctx, host);
+  const code = await up(ctx, host, todo);
   for (const l of lines) ctx.out(l);
   printNextSteps(ctx, todo);
   return code;
