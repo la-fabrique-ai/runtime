@@ -895,6 +895,15 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     }
   }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
+  // Un ticket déjà revu qui revient en revue (T-26) : le Pilote, qui a pu attendre l'accord
+  // de l'humain pendant le replacement, est réveillé par forge, jamais par l'humain.
+  if (outcome !== "fixes" && !marked && wasReviewed(comments)) {
+    try {
+      await host.notify("pilot", "returned", ev.ticket);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+    }
+  }
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);

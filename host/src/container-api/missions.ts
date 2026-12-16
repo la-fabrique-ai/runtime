@@ -111,7 +111,7 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "fixes-created"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -408,7 +408,7 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
-      if (what !== "qa-stopped" && what !== "fixes-created") throw new ForgeError("tell: what must be qa-stopped or fixes-created");
+      if (what !== "qa-stopped" && what !== "fixes-created" && what !== "returned") throw new ForgeError("tell: what must be qa-stopped, fixes-created or returned");
       if (what === "qa-stopped" ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
         throw new ForgeError(`tell: ${what} goes to ${what === "qa-stopped" ? "an executor (agent-executor-<n>)" : "the pilot"}`);
       }
@@ -598,6 +598,10 @@ export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
 
+export const returnedNotice = (ticket: string): string =>
+  `[forge] review ${ticket}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
+  "(it is an order, the ticket is open to it); otherwise tell the human the ticket is ready for review. Never ask the human to wake you.";
+
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
 type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean };
@@ -646,8 +650,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
       let told = false;
       try {
-        if (req.what === "fixes-created") {
-          notifyPilot(d.ctx, fixesCreatedNotice(req.ticket, req.subtasks));
+        if (req.what === "fixes-created" || req.what === "returned") {
+          notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
           told = true;
         } else {
           requireExecutor(req.to);

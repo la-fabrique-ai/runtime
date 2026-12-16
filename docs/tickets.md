@@ -358,7 +358,7 @@ findings it has (the QA's verdict and defects are kept), has five minutes to do 
 then its mission is released, the fixes are created and the ticket goes back to `dev`.
 On a ticket in development, a question of yours still open holds the fixes until you answer.
 When forge creates the fixes on its own, it wakes the Pilot with a line that names them,
-so that you are told; you never have to call the Pilot back. Until then `forge tickets`,
+so that you are told; you never have to call the Pilot back. It also wakes the Pilot when a ticket that was already reviewed comes back to `human-review` after a replacement and a QA, so that a review you gave and it had not yet filed is filed then. Until then `forge tickets`,
 `forge ticket`, `forge team status` and the console say how many fixes are deposited and
 not yet created, with what they wait for: the end of a replacement, of the current
 development, the QA delay, your answer to a request, or the next orchestrator turn. A review

@@ -111,7 +111,7 @@ class FakeHost implements HostApi {
   }
   // Les lignes que forge a fait taper (T-26) : à qui, quoi, quel ticket, quelles sous-tâches.
   notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
-  async notify(to: string, what: "qa-stopped" | "fixes-created", ticket: string, subtasks: string[] = []): Promise<boolean> {
+  async notify(to: string, what: "qa-stopped" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
     this.notices.push({ to, what, ticket, subtasks });
     return true;
   }
@@ -2131,4 +2131,22 @@ test("a QA told to stop that reports its findings in time keeps them; the review
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
   assert.equal(pendingReviews((await tickets.listComments({ ticket: "T-2" })).comments).length, 0);
   assert.equal(host.assigned.filter((a) => a.mission.kind === "qa").length, 1);
+});
+
+test("a ticket that comes back to human-review after a first review wakes the Pilot; its first review does not", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal(host.notices.length, 0);
+  // A replacement and a second QA: the Pilot, who may wait for the human, is told by forge.
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  await backInQa(tickets, host);
+  host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(host.notices.map((n) => [n.to, n.what, n.ticket]), [["pilot", "returned", "T-2"]]);
+  // Replayed, it is not told twice.
+  await turn({ tickets, host, cursor });
+  assert.equal(host.notices.length, 1);
 });
