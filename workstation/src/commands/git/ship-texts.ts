@@ -64,6 +64,7 @@ export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextI
         const p = written === null ? null : parseProposal(written);
         if (p === null) { if (ctx.prompt.edit) ctx.out("  nothing written: the text stays as it was"); continue; }
         text = cleanPrText(p);
+        mechanical = false;
         continue;
       }
       throw new ForgeError(`nothing shipped: the text of ${item.branch}'s pull request was not confirmed`);
