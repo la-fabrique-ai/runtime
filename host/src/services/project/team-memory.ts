@@ -202,6 +202,8 @@ export function fitsInPlace(entries: MemoryEntry[], outsideBytes: number, ramByt
   name: string, newBytes: number): MemoryFit {
   const self = entries.find((e) => e.name === name);
   if (self === undefined || !self.vm) return { fits: true };
+  // Une VM qui tourne et ne grandit pas ne prend rien de plus : une réduction passe toujours, même dans un hôte déjà en dépassement.
+  if (self.exists && self.running && newBytes <= self.inPlace) return { fits: true };
   const room = Math.max(0, ramBytes - reserveBytes);
   const inPlace = outsideBytes + entries.reduce((s, e) => s + (e.exists && e.running && e.name !== name ? e.inPlace : 0), 0);
   const missing = inPlace + newBytes - room;

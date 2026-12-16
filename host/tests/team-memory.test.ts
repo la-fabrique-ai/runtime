@@ -148,3 +148,10 @@ test("a shrink that did not happen frees nothing: the VM to create still waits",
   assert.equal(fits(entries, "exec-2", 8 * GIB), false); // ...the state in place does not.
   assert.equal(fits([entries[0], { ...entries[1], inPlace: 8 * GIB }, entries[2]], "exec-2", 8 * GIB), true);
 });
+
+// Une réduction libère de la place : elle passe même quand l'hôte est déjà en dépassement.
+test("a running VM that shrinks always fits, even on a host already over its room", () => {
+  const entries = [e("exec-1", { inPlace: 24 * GIB, target: 8 * GIB }), e("exec-2", { inPlace: 24 * GIB, target: 24 * GIB })];
+  assert.equal(fits(entries, "exec-1", 8 * GIB), true);
+  assert.equal(fits(entries, "exec-1", 28 * GIB), false);
+});
