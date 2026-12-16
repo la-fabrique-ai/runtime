@@ -151,7 +151,7 @@ ticket, in any phase (`dev`, `qa`, `human-review`, `pr-review`): forge asks you
 once, as a request of its first sub-task, and nothing is thrown away before your
 answer. Three choices: start from the default branch (`undepend`: the ticket is
 rebased onto it, without the commits of the cancelled ticket, and goes through QA
-again), wait for another ticket (`depend` a ticket that passed its QA, then
+again; the gesture answers the question), wait for another ticket (`depend` a ticket that passed its QA, then
 `undepend` the cancelled one), or cancel. Removing the last wait that was not satisfied launches
 the ticket. In the console, the ticket's page lists what it waits for, each
 with a way to stop, and a way to wait for another open ticket. The fields are in

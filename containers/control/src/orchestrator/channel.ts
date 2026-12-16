@@ -467,8 +467,24 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
   if (r === undefined) {
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
   }
+  if (human && !unlaunched) await answerCancelledQuestions(d, r, t.dependsOn ?? []);
   if (recovers) await replaceOnNewBase(d, r);
   return r;
+}
+
+// Le geste de l'humain est la réponse à la question de l'annulation (`[forge wait] cancelled <id>`,
+// tick.ts) pour chaque ticket annulé qu'il retire de l'attente : sa demande est répondue, sinon elle
+// resterait ouverte et le ticket, compté en attente de l'humain, ne recevrait aucune mission.
+async function answerCancelledQuestions(d: ChannelDeps, ticket: Ticket, had: string[]): Promise<void> {
+  const left = ticket.dependsOn ?? [];
+  const removed = had.filter((x) => !left.includes(x));
+  if (removed.length === 0) return;
+  for (const q of await d.tickets.listRequests({ ticket: ticket.id, open: true })) {
+    const head = q.text.split("\n", 1)[0] ?? "";
+    const id = removed.find((x) => head === `[forge wait] cancelled ${x}`);
+    if (id === undefined || q.subtask === null) continue;
+    await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n` });
+  }
 }
 
 // Un ticket commencé dont le ticket de base annulé vient d'être remplacé (T-23) : sa première

@@ -14,6 +14,7 @@ import { clearWaits, fileCursor, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, ty
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
+import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 // Un tour : les tests passent leurs dépendances telles quelles.
 const turn = tick;
 // Les lignes des problèmes d'un tour, telles que le journal les écrit.
@@ -2032,6 +2033,44 @@ test("the awaited ticket cancelled: a ticket in any phase stops on the question,
     assert.equal(asked[0]!.subtask, "T-3.1", phase);
     assert.equal(host.assigned.some((x) => x.mission.ticket === "T-3"), false, phase);
     assert.equal((await tickets.getTicket({ id: "T-3" })).status, phase, phase);
+  }
+});
+
+test("the awaited ticket cancelled, then the wait removed by the human: the ticket is rebased onto the default branch, in every phase", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { tickets } = await setup();
+    await waiter(tickets, ["T-1"]);
+    await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+    await tickets.setTicketStatus({ id: "T-3", status: phase });
+    await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const host = new FakeHost(["a", "b", "c", "d"]);
+    const cursor = memCursor();
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    assert.equal((await tickets.listRequests({ ticket: "T-3", open: true })).length, 1, phase);
+    const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+    const r = await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-3", on: "T-1" }), "human");
+    assert.equal((r as { ok: boolean }).ok, true, phase);
+    assert.equal((await tickets.listRequests({ ticket: "T-3", open: true })).length, 0, phase);
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    assert.deepEqual(host.assigned.filter((x) => x.mission.ticket === "T-3").map((x) => [x.mission.kind, x.mission.subtask, x.mission.base]), [["rebase", "T-3.1", "origin/main"]], phase);
+  }
+});
+
+test("the awaited ticket cancelled, then the ticket cancelled by the human: nothing is launched for it", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { tickets } = await setup();
+    await waiter(tickets, ["T-1"]);
+    await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+    await tickets.setTicketStatus({ id: "T-3", status: phase });
+    await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const host = new FakeHost(["a", "b", "c", "d"]);
+    const cursor = memCursor();
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+    await handleChannel(d, JSON.stringify({ op: "cancel", id: "T-3" }), "human");
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    assert.equal((await tickets.getTicket({ id: "T-3" })).status, "cancelled", phase);
+    assert.equal(host.assigned.some((x) => x.mission.ticket === "T-3"), false, phase);
   }
 });
 
