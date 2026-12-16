@@ -56,6 +56,10 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
     ? await pickTicketOr2(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
     : ticketArg(args);
   if (id === null) return 2;
+  // The bounded clock probe comes first: an unreachable host exits there, before any other SSH command
+  // (the mirror preparation reads the declared repositories). The deadline is sampled again after the pushes,
+  // which may take a while and must not eat the budget the host sees.
+  await pilotStartupCommand(ctx, host, []);
   const prepared = await prepareMirrors(ctx, host);
   for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
   const argv = await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]);
