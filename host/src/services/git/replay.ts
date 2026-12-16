@@ -1,0 +1,187 @@
+// Rejouer une branche sans conflit, par un programme, sans mission ni exécuteur
+// (la-fabrique-ai/runtime, ticket T-42). Constat de sécurité :
+// docs/superpowers/specs/2026-12-16-replay-without-agent-security.md.
+//
+// Où et sur quoi : sur l'hôte, dans le miroir des agents d'un dépôt (un dépôt
+// nu que forge remplit et que les containers montent en lecture seule), jamais
+// dans un clone ni un arbre de travail. Aucun fichier d'un dépôt n'est extrait :
+// `merge-tree` fait la fusion sur les objets, `commit-tree` écrit le commit.
+// Aucun crochet, filtre ou pilote de fusion ne peut tourner : la configuration
+// globale et système de l'hôte est coupée, celle du miroir est celle de forge
+// (l'agent n'y écrit pas), et rien ici n'extrait un fichier.
+//
+// Ce que le programme ne fait jamais : résoudre un conflit, changer ce que fait
+// une sous-tâche, signer. Quand un commit ne se rejoue pas tel quel, il rend
+// `needs-agent` avec la raison, et la branche reste intacte.
+//
+// Atomique : les objets nouveaux s'écrivent d'abord, sans réf (un échec n'en
+// laisse que des objets sans réf) ; la branche ne bouge que par un seul
+// `update-ref` avec l'ancienne valeur attendue : à l'ancien état, ou replacée en entier.
+import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { branchRecord, setBuiltOn } from "./branch-records.ts";
+import { HOST_GIT_CWD } from "./mirror.ts";
+import { repoOriginMirror, repoTeamMirror } from "../project/project.ts";
+
+const GIT_MS = 20_000;
+const FETCH_MS = 120_000;
+// Une branche plus longue, ou un rejeu plus long, va à un agent.
+export const REPLAY_MAX_COMMITS = 100;
+const REPLAY_BUDGET_MS = 5 * 60_000;
+const SHA = /^[0-9a-f]{40}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const isSha = (s: string) => SHA.test(s) || SHA256.test(s);
+// La ligne d'identité d'un commit : `Nom <adresse> <secondes> <fuseau>`.
+const IDENT = /^([^<>\n]*) <([^<>\n]*)> (\d{1,12}) ([+-]\d{4})$/;
+
+export type ReplayReason =
+  | "no-base-record" | "base-not-ancestor" | "too-many-commits" | "too-slow" | "merge-commit" | "conflict"
+  | "empty-commit" | "odd-commit" | "branch-moved";
+
+export type ReplayOutcome =
+  | { kind: "current"; onto: string }
+  | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
+  | { kind: "needs-agent"; reason: ReplayReason; detail: string };
+
+const needs = (reason: ReplayReason, detail: string): ReplayOutcome => ({ kind: "needs-agent", reason, detail });
+
+// Chaque appel de git : miroir nommé, aucune config de l'hôte, aucun crochet,
+// aucune question, rien d'hérité qui redirige git (GIT_DIR, GIT_EXEC_PATH…).
+const UNSET = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_EXEC_PATH", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NAMESPACE", "GIT_SSH_COMMAND",
+  "GIT_EXTERNAL_DIFF", "GIT_ATTR_SOURCE", "GIT_REPLACE_REF_BASE"];
+const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" };
+const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
+
+function gitIn(ctx: Context, mirror: string) {
+  return (timeoutMs: number, args: string[], extra: { input?: string; env?: Record<string, string> } = {}) =>
+    ctx.exec(["git", `--git-dir=${mirror}`, ...CONFIG, ...args], {
+      cwd: HOST_GIT_CWD, timeoutMs, env: { ...SAFE_ENV, ...extra.env }, unsetEnv: UNSET,
+      ...(extra.input === undefined ? {} : { input: extra.input }),
+    });
+}
+
+// Un commit lu : ses parents, son arbre, son auteur, son committer, son message
+// exact. null : un commit que le programme ne rejoue pas tel quel.
+type Commit = { tree: string; parents: string[]; author: RegExpExecArray; committer: RegExpExecArray; message: string };
+
+function parseCommit(text: string): Commit | "encoding" | null {
+  const cut = text.indexOf("\n\n");
+  if (cut < 0) return null;
+  const head = text.slice(0, cut).split("\n");
+  const message = text.slice(cut + 2);
+  if (message.includes("�") || message.includes("\0")) return "encoding";
+  let tree = "";
+  const parents: string[] = [];
+  let author: RegExpExecArray | null = null;
+  let committer: RegExpExecArray | null = null;
+  for (const line of head) {
+    if (line.startsWith("tree ")) tree = line.slice(5);
+    else if (line.startsWith("parent ")) parents.push(line.slice(7));
+    else if (line.startsWith("author ") && author === null) author = IDENT.exec(line.slice(7));
+    else if (line.startsWith("committer ") && committer === null) committer = IDENT.exec(line.slice(10));
+    else if (line.startsWith("encoding ")) return "encoding";
+  }
+  if (!isSha(tree) || author === null || committer === null || parents.some((p) => !isSha(p))) return null;
+  return { tree, parents, author, committer, message };
+}
+
+// Replace `branch` (de `repository`) sur la pointe de sa base `base`
+// (`origin/<b>` ou `agent/<x>`), sans exécuteur. Les commits propres à la
+// branche sont ceux de `builtOn` (la pointe de la base sur laquelle sa fiche dit
+// qu'elle était posée) à sa pointe. Une base qui n'est pas dans son miroir, ou
+// un git qui échoue autrement que par un conflit, est une ForgeError : rien n'a bougé.
+export async function replayBranch(
+  ctx: Context, repository: string, branch: string, base: string,
+): Promise<ReplayOutcome> {
+  const team = repoTeamMirror(repository);
+  const git = gitIn(ctx, team);
+  const must = async (what: string, p: ReturnType<typeof git>) => {
+    const r = await p;
+    if (r.timedOut) throw new ForgeError(`cannot replace ${branch}: ${what} timed out`);
+    if (r.code !== 0) throw new ForgeError(`cannot replace ${branch}: ${what}: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+    return r.stdout;
+  };
+
+  const oldTip = (await must("rev-parse", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]))).trim();
+  // La pointe de la base, lue dans le miroir où elle vit.
+  let onto: string;
+  if (base.startsWith("origin/")) {
+    const origin = repoOriginMirror(repository);
+    const ref = `refs/heads/${base.slice("origin/".length)}`;
+    onto = (await must("rev-parse of the base", gitIn(ctx, origin)(GIT_MS, ["rev-parse", "--verify", `${ref}^{commit}`]))).trim();
+    // Les objets de la base entrent dans le miroir des agents (les commits
+    // rejoués y auraient sinon un parent absent) : par un fetch local, qui
+    // vérifie chaque objet reçu et ne prend que cette branche.
+    await must("fetching the base", git(FETCH_MS, ["-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-write-fetch-head",
+      "--no-recurse-submodules", "--no-auto-gc", origin, ref]));
+  } else {
+    onto = (await must("rev-parse of the base", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${base}^{commit}`]))).trim();
+  }
+  if (!isSha(onto) || !isSha(oldTip)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a commit id`);
+  await must("the base is in the team mirror", git(GIT_MS, ["cat-file", "-e", `${onto}^{commit}`]));
+
+  const record = branchRecord(repository, branch);
+  // Déjà posée sur la base (un rejeu interrompu entre `update-ref` et la fiche,
+  // ou une base qui n'a pas bougé) : rien à rejouer, la fiche est mise à jour.
+  if ((await git(GIT_MS, ["merge-base", "--is-ancestor", onto, oldTip])).code === 0) {
+    if (record !== null && record.builtOn !== onto) setBuiltOn(repository, branch, onto);
+    return { kind: "current", onto };
+  }
+  const upstream = record?.builtOn ?? null;
+  if (upstream === null) return needs("no-base-record", `${branch} has no record of the base it stands on`);
+  if ((await git(GIT_MS, ["merge-base", "--is-ancestor", upstream, oldTip])).code !== 0) {
+    return needs("base-not-ancestor", `${branch} no longer contains ${upstream.slice(0, 12)}, the base it was built on`);
+  }
+
+  const listed = (await must("rev-list", git(GIT_MS, ["rev-list", "--reverse", "--topo-order", "--parents",
+    `--max-count=${REPLAY_MAX_COMMITS + 1}`, oldTip, "--not", upstream]))).split("\n").filter((l) => l !== "");
+  if (listed.length === 0) return needs("odd-commit", `${branch} has no commit of its own`);
+  if (listed.length > REPLAY_MAX_COMMITS) return needs("too-many-commits", `${branch} has more than ${REPLAY_MAX_COMMITS} commits of its own`);
+
+  const started = Date.now();
+  let parent = onto;
+  for (const line of listed) {
+    if (Date.now() - started > REPLAY_BUDGET_MS) return needs("too-slow", "the replay took longer than its budget");
+    const [sha, ...parents] = line.split(" ");
+    if (!isSha(sha!)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a commit id`);
+    if (parents.length !== 1) return needs("merge-commit", `${sha!.slice(0, 12)} is not a commit with one parent`);
+    const commit = parseCommit(await must(`reading ${sha!.slice(0, 12)}`, git(GIT_MS, ["cat-file", "commit", sha!])));
+    if (commit === null) return needs("odd-commit", `${sha!.slice(0, 12)} has a header that is not replayed as it is`);
+    if (commit === "encoding") return needs("odd-commit", `${sha!.slice(0, 12)} has a message that is not plain UTF-8`);
+
+    // La fusion à trois voies de ce commit sur le nouveau parent, la base étant
+    // son parent d'origine : ce que `git rebase` fait, sans arbre de travail.
+    const merged = await git(GIT_MS, ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${parents[0]!}`, parent, sha!]);
+    if (merged.timedOut) throw new ForgeError(`cannot replace ${branch}: merge-tree timed out`);
+    if (merged.code === 1) return needs("conflict", `${sha!.slice(0, 12)} conflicts with ${parent.slice(0, 12)}`);
+    if (merged.code !== 0) throw new ForgeError(`cannot replace ${branch}: merge-tree: ${merged.stderr.trim().split("\n")[0] || `exit code ${merged.code}`}`);
+    const tree = merged.stdout.split("\n", 1)[0]!.trim();
+    if (!isSha(tree)) throw new ForgeError(`cannot replace ${branch}: merge-tree answered with something that is not a tree id`);
+    const parentTree = (await must("rev-parse tree", git(GIT_MS, ["rev-parse", `${parent}^{tree}`]))).trim();
+    // Un commit devenu vide (ce qu'il change y est déjà) : un rebase le
+    // lâcherait, ce qui change la sous-tâche ; un agent le juge.
+    if (tree === parentTree) return needs("empty-commit", `${sha!.slice(0, 12)} changes nothing on ${parent.slice(0, 12)}`);
+
+    // Mêmes auteur (date comprise), committer (identité) et message, octet pour
+    // octet ; jamais signé. L'identité va dans l'environnement, jamais dans une option.
+    const [, an, ae, at, az] = commit.author;
+    const [, cn, ce] = commit.committer;
+    parent = (await must("commit-tree", git(GIT_MS, ["commit-tree", tree, "-p", parent, "-F", "-"], {
+      input: commit.message,
+      env: {
+        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!, GIT_AUTHOR_DATE: `${at} ${az}`,
+        GIT_COMMITTER_NAME: cn!, GIT_COMMITTER_EMAIL: ce!,
+      },
+    }))).trim();
+    if (!isSha(parent)) throw new ForgeError(`cannot replace ${branch}: commit-tree answered with something that is not a commit id`);
+  }
+
+  // Le seul geste qui change quelque chose : la réf avance si, et seulement si,
+  // elle est encore à `oldTip` (un `done` qui l'a copiée entre-temps l'emporte).
+  const moved = await git(GIT_MS, ["update-ref", `refs/heads/${branch}`, parent, oldTip]);
+  if (moved.timedOut) throw new ForgeError(`cannot replace ${branch}: update-ref timed out`);
+  if (moved.code !== 0) return needs("branch-moved", `${branch} changed while it was being replayed`);
+  if (record !== null) setBuiltOn(repository, branch, onto);
+  return { kind: "replaced", onto, oldTip, tip: parent, commits: listed.length };
+}
