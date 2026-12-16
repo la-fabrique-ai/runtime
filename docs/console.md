@@ -102,9 +102,10 @@ drop out of the mission list until forge reports it in preparation.
 
 ## Project settings
 
-Each project's menu in the sidebar, under **Issues** and **Development**, ends
-with **Paramètres**: the project's own settings, kept on its host, so every
-machine of the team reads the same. (The **Modèles** entry at the top keeps
+The gear at the end of the sidebar's top bar, and with several projects the
+last line of each project's menu (under **Issues** and **Development**), open
+**Paramètres**: the settings of the project on screen, kept on its host, so
+every machine of the team reads the same. (The **Modèles** entry at the top keeps
 the tool, model and effort of each role.)
 
 For now the page holds the preview's **launch list** (`launch.read`,

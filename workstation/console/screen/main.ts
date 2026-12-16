@@ -2265,7 +2265,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" | "settings" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
@@ -3440,7 +3440,7 @@ export default class Console extends View {
     return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
   }
 
-  show(page: "inbox" | "issues" | "development" | "agents", cx: Context) {
+  show(page: "inbox" | "issues" | "development" | "agents" | "settings", cx: Context) {
     this.page = page;
     // The menu's entry: the project on screen, no ticket in focus.
     if (page === "agents") { this.agentsHost = undefined; this.agentsOpen = null; }
@@ -4168,7 +4168,7 @@ export default class Console extends View {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "inbox" | "issues" | "development" | "agents", picto: "inbox" | "issues" | "devs" | "models", label: string, waiting = 0) => {
+    const item = (page: "inbox" | "issues" | "development" | "agents" | "settings", picto: "inbox" | "issues" | "devs" | "models" | "settings", label: string, waiting = 0) => {
       // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
       const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
@@ -4195,7 +4195,9 @@ export default class Console extends View {
         .child(item("inbox", "inbox", "Inbox", waiting.length))
         .child(item("issues", "issues", "Issues"))
         .child(item("development", "devs", "Development"))
-        .child(item("agents", "models", "Modèles : l’outil, le modèle et l’effort de chaque rôle")))
+        .child(item("agents", "models", "Modèles : l’outil, le modèle et l’effort de chaque rôle"))
+        // The project on screen's own settings (its preview's launch list): reached here too, since a lone project has no menu of its own.
+        .child(item("settings", "settings", "Paramètres du projet : ce que lance l’aperçu")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
