@@ -2015,6 +2015,26 @@ test("the awaited ticket cancelled after the ticket started from it: it stops wi
   assert.equal(await status(tickets, "T-3.1"), "done");
 });
 
+test("the awaited ticket cancelled: a ticket in any phase stops on the question, asked once, and nothing is launched for it", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { tickets } = await setup();
+    await waiter(tickets, ["T-1"]);
+    await tickets.createSubtask({ ticket: "T-3", repository: "web", position: 2, rank: 2, kind: "implementation", title: "Second", text: "s2" });
+    await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+    await tickets.setTicketStatus({ id: "T-3", status: phase });
+    if (phase !== "dev") await tickets.setSubtaskStatus({ id: "T-3.2", status: "done" });
+    await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const host = new FakeHost(["a", "b", "c", "d"]);
+    const cursor = memCursor();
+    for (let i = 0; i < 2; i++) await turn({ tickets, host, cursor, satisfied: new Map() });
+    const asked = (await tickets.listRequests({ ticket: "T-3" })).filter((r) => r.text.startsWith("[forge wait] cancelled T-1"));
+    assert.equal(asked.length, 1, phase);
+    assert.equal(asked[0]!.subtask, "T-3.1", phase);
+    assert.equal(host.assigned.some((x) => x.mission.ticket === "T-3"), false, phase);
+    assert.equal((await tickets.getTicket({ id: "T-3" })).status, phase, phase);
+  }
+});
+
 // L'ordre de distribution (T-15) : priorité 1 à 4, puis 0, puis le numéro ;
 // à égalité, un ticket déjà revu avant un jamais revu ; la QA avant une
 // sous-tâche neuve ; une mission tenue n'est jamais retirée.

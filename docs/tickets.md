@@ -146,9 +146,13 @@ then `forge tickets`, `forge ticket`, `forge team status` and the console say
 ticket waiting for an executor. (For the moment between the last wait
 being merged and the mirror being refreshed, the ticket reads as waiting
 for tickets that are all `done`, and the orchestrator's notice says why it is
-not launched yet.) A waited ticket that is cancelled launches
-nothing: the ticket shows a problem naming it, and you remove the wait
-(`undepend`) or cancel. Removing the last wait that was not satisfied launches
+not launched yet.) A waited ticket that is cancelled stops the
+ticket, in any phase (`dev`, `qa`, `human-review`, `pr-review`): forge asks you
+once, as a request of its first sub-task, and nothing is thrown away before your
+answer. Three choices: start from the default branch (`undepend`: the ticket is
+rebased onto it, without the commits of the cancelled ticket, and goes through QA
+again), wait for another ticket (`depend` a ticket that passed its QA, then
+`undepend` the cancelled one), or cancel. Removing the last wait that was not satisfied launches
 the ticket. In the console, the ticket's page lists what it waits for, each
 with a way to stop, and a way to wait for another open ticket. The fields are in
 [reading](reading.md); a ticket base that does not keep the data is in

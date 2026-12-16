@@ -36,6 +36,7 @@ import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
+import { PASSED_QA } from "./waits.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -425,14 +426,31 @@ function dependsList(v: unknown, what: string): string[] {
 // lancé, un adaptateur qui ne tient pas la donnée, puis ceux de checkDependsOn
 // (inconnu, lui-même, boucle, annulé), pour tout adaptateur : le canal les vérifie
 // avant d'écrire.
+// Un ticket commencé (T-23) dont un ticket attendu est annulé change son attente, dans toute phase
+// (dev, qa, human-review, pr-review) : c'est la réponse de l'humain à la question de l'annulation
+// (repartir de la branche par défaut, ou attendre un autre ticket). Il n'ajoute qu'un ticket qui a
+// passé sa QA (la branche d'où il sera replacé existe), et, une fois l'annulé retiré, il est replacé
+// (`replaceOnNewBase`) : un ticket commencé qui change d'attente sans cela reste refusé.
 async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: string): Promise<Ticket> {
   const { tickets } = d;
   const t = await tickets.getTicket({ id });
   const same = (t.dependsOn ?? []).length === next.length && next.every((x) => (t.dependsOn ?? []).includes(x));
   if (same) return t;
   // Un ticket préparé et retenu (`dev`, rien de confié ni ouvert) n'est pas encore lancé : son attente se change.
-  if (t.status !== "todo" && t.status !== "spec" && !(t.status === "dev" && (await notBegun(tickets, id)))) {
-    throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
+  const unlaunched = t.status === "todo" || t.status === "spec" || (t.status === "dev" && (await notBegun(tickets, id)));
+  let recovers = false;
+  if (!unlaunched) {
+    const all = (await tickets.listTickets({})).tickets;
+    const byId = new Map(all.map((x) => [x.id, x]));
+    const base = ["dev", "qa", "human-review", "pr-review"].includes(t.status) &&
+      (t.dependsOn ?? []).some((x) => byId.get(x)?.status === "cancelled");
+    if (!base) throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
+    const added = next.filter((x) => !(t.dependsOn ?? []).includes(x));
+    const early = added.find((x) => !PASSED_QA.includes(byId.get(x)?.status ?? ""));
+    if (early !== undefined) {
+      throw new ChannelError(`${id} is started: it can wait only for a ticket that passed its QA, and ${early} did not`, "refused");
+    }
+    recovers = !next.some((x) => byId.get(x)?.status === "cancelled");
   }
   if (tickets.setTicketDependsOn === undefined) {
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
@@ -448,7 +466,29 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
   if (r === undefined) {
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
   }
+  if (recovers) await replaceOnNewBase(d, r);
   return r;
+}
+
+// Un ticket commencé dont le ticket de base annulé vient d'être remplacé (T-23) : sa première
+// sous-tâche, posée sur les commits du ticket annulé, repart en rebase (`git rebase --onto <nouvelle
+// base> <ancienne>` : l'hôte retient l'ancienne), et le ticket repasse en `dev`, puis par la QA. La
+// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas finie, que la
+// photographie remet en `dev`. Rien n'est replacé quand elle n'a aucun travail (jamais confiée), ni
+// quand un exécuteur la tient (`in-dev`) : il n'est pas arraché à sa mission.
+async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
+  const { tickets } = d;
+  if (ticket.repositories.length !== 1) return;
+  const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+  const merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+  const first = stackOf(subtasks, ticket.repositories[0]!.name, merged)[0];
+  if (first === undefined) return;
+  const worked = first.status === "done" ||
+    (first.status === "ready" && (await tickets.listRuns({ ticket: ticket.id })).some((r) => r.subtask === first.id));
+  if (!worked) return;
+  await tickets.setSubtaskStatus({ id: first.id, status: "ready", reason: "rebase" });
+  if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
+  d.log(`replace ${ticket.id}: ${first.id} to rebase onto its new base`);
 }
 
 // Aucune sous-tâche confiée ou finie, aucun passage : le ticket n'a pas encore reçu d'exécuteur.

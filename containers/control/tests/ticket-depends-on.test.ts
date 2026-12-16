@@ -136,3 +136,46 @@ test("the tickets and ticket reads say what a ticket waits for, which wait is sa
   const none = await pilot(d, { op: "ticket", id: "T-1" });
   assert.deepEqual([none.dependsOn, none.retained], [[], false]);
 });
+
+// T-23 : un ticket commencé dont le ticket attendu est annulé choisit, dans toute phase (règle 3).
+async function startedOnCancelled(phase: "dev" | "qa" | "human-review" | "pr-review") {
+  const { d, tickets } = await setup();
+  for (const id of ["T-1", "T-2", "T-3"]) {
+    await tickets.createSubtask({ ticket: id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "S", text: "s" });
+  }
+  for (const id of ["T-1", "T-2", "T-3"]) await tickets.setTicketStatus({ id, status: "dev" });
+  await tickets.setTicketDependsOn!({ id: "T-3", dependsOn: ["T-1"] });
+  await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-3", status: phase });
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  return { d, tickets };
+}
+
+test("a started ticket whose awaited ticket is cancelled starts from the default branch: replaced, in every phase", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { d, tickets } = await startedOnCancelled(phase);
+    assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, dependsOn: [] });
+    const s = (await tickets.listSubtasks({ ticket: "T-3" }))[0]!;
+    assert.deepEqual([s.status, s.reason], ["ready", "rebase"], phase);
+    assert.equal((await tickets.getTicket({ id: "T-3" })).status, "dev", phase);
+  }
+});
+
+test("a started ticket whose awaited ticket is cancelled waits for another ticket only once it passed its QA", async () => {
+  const { d, tickets } = await startedOnCancelled("human-review");
+  const early = await human(d, { op: "depends-add", id: "T-3", on: "T-2" });
+  assert.deepEqual([early.ok, early.code], [false, "refused"]);
+  await tickets.setTicketStatus({ id: "T-2", status: "human-review" });
+  assert.equal((await human(d, { op: "depends-add", id: "T-3", on: "T-2" })).ok, true);
+  // Le ticket annulé reste attendu : rien n'est replacé encore.
+  assert.equal((await tickets.listSubtasks({ ticket: "T-3" }))[0]!.status, "done");
+  assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, dependsOn: ["T-2"] });
+  assert.equal((await tickets.listSubtasks({ ticket: "T-3" }))[0]!.reason, "rebase");
+});
+
+test("a started ticket whose awaited ticket is not cancelled keeps what it waits for", async () => {
+  const { d, tickets } = await startedOnCancelled("qa");
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  const r = await human(d, { op: "depends-remove", id: "T-3", on: "T-1" });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+});

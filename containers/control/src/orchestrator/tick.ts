@@ -290,9 +290,12 @@ async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean): Pr
   }
 }
 
-// Un ticket attendu annulé (T-23) : le ticket qui l'attend s'arrête et la question va à l'humain
-// (repartir de la branche par défaut, annuler aussi, attendre). Une demande de la première
-// sous-tâche, écrite une fois par ticket attendu, répondue ou non : rien n'est jeté sans sa réponse.
+// Un ticket attendu annulé (T-23) : le ticket qui l'attend, dans toute phase (dev, qa, human-review,
+// pr-review), s'arrête et la question va à l'humain : repartir de la branche par défaut (le ticket
+// est replacé dessus, sans les commits du ticket annulé), attendre un autre ticket, ou annuler.
+// Une demande de la première sous-tâche, écrite une fois par ticket attendu, répondue ou non :
+// rien n'est jeté sans sa réponse. Les trois choix sont des gestes de l'humain (`depends-remove`,
+// `depends-add`, `cancel`) que le canal accepte aussi pour un ticket commencé.
 const CANCELLED_WAIT = "[forge wait] cancelled ";
 async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: string[], report: TickReport): Promise<boolean> {
   let opened = false;
@@ -307,7 +310,8 @@ async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: 
         ticket: ticket.id, subtask: first.id, recommended: "Start from the default branch: remove the wait on the cancelled ticket",
         text: `${CANCELLED_WAIT}${id}\n${id} is cancelled and ${ticket.id} waits for it` +
           `${(ticket.dependsOn ?? []).length === 1 ? ", starting from its branch" : ""}. Decide: start from the default branch ` +
-          `(remove the wait), cancel ${ticket.id} too, or keep waiting. Nothing is thrown away before your answer.\n`,
+          `(depends-remove ${id}: ${ticket.id} is rebased onto it, without the commits of ${id}), wait for another ticket ` +
+          `(depends-add that ticket, then depends-remove ${id}), or cancel ${ticket.id} too. Nothing is thrown away before your answer.\n`,
       });
       opened = true;
     }
@@ -316,6 +320,36 @@ async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: 
     say(report, codeOf(e), `${ticket.id}: question about ${cancelled.join(", ")}, cancelled: ${message(e)}`);
   }
   return opened;
+}
+
+// La question de l'annulation, dans toute phase (T-23) : un ticket de `dev`, `qa`, `human-review` ou
+// `pr-review` qui attend un ticket annulé s'arrête sur une demande ouverte (la photographie la compte
+// dans `waiting` : ni mission, ni QA ; `watchStacks` ne le renvoie pas au rebase). Une demande déjà
+// écrite, répondue ou non, n'est pas réécrite.
+const ASKED_PHASES = ["dev", "qa", "human-review", "pr-review"];
+async function askAboutCancelledBases(d: TickDeps, picture: Picture[], report: TickReport): Promise<void> {
+  let all: Ticket[];
+  try {
+    all = (await d.tickets.listTickets({})).tickets;
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `tickets waited for: ${message(e)}`);
+    return;
+  }
+  const byId = new Map(all.map((t) => [t.id, t]));
+  for (const ticket of all) {
+    if (!ASKED_PHASES.includes(ticket.status)) continue;
+    const gone = (ticket.dependsOn ?? []).filter((id) => byId.get(id)?.status === "cancelled");
+    if (gone.length === 0 || !(await askAboutCancelled(d.tickets, ticket, gone, report))) continue;
+    const p = picture.find((x) => x.ticket.id === ticket.id);
+    if (p === undefined) continue;
+    try {
+      p.requests = await d.tickets.listRequests({ ticket: ticket.id });
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+    }
+  }
 }
 
 // Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
@@ -339,9 +373,8 @@ async function retainedByWaits(
   }
   const at = (d.now ?? Date.now)();
   for (const { ticket, from } of waiters) {
-    // Un ticket commencé (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu ;
-    // si le ticket dont il part est annulé, il s'arrête sur la question de l'humain (une fois), et
-    // ce tour-ci ne lui confie rien de plus.
+    // Un ticket commencé (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu
+    // par une attente ; le ticket annulé dont il part l'arrête par la question de l'humain.
     let started = begun.has(ticket.id);
     try {
       started = started || (await d.tickets.listRuns({ ticket: ticket.id })).length > 0;
@@ -351,11 +384,8 @@ async function retainedByWaits(
       out.add(ticket.id);
       continue;
     }
-    if (started) {
-      const gone = (ticket.dependsOn ?? []).filter((id) => byId.get(id)?.status === "cancelled");
-      if (gone.length > 0 && (await askAboutCancelled(d.tickets, ticket, gone, report))) out.add(ticket.id);
-      continue;
-    }
+    // (Un ticket attendu annulé : la question a déjà été posée par `askAboutCancelledBases`.)
+    if (started) continue;
     // Il part de la branche du ticket attendu (T-23) : ni la fusion ni le miroir ne le retiennent.
     if (from !== null) {
       satisfied.delete(ticket.id);
@@ -367,7 +397,6 @@ async function retainedByWaits(
       out.add(ticket.id);
       if (w.kind === "cancelled") {
         say(report, "ticket-invalid", `${ticket.id}: waits for ${w.on.join(", ")}, cancelled: remove the wait or cancel ${ticket.id}`);
-        await askAboutCancelled(d.tickets, ticket, w.on, report);
       }
       continue;
     }
@@ -529,6 +558,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // Un ticket dont une demande attend l'humain ne reçoit aucune mission, et sa
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
+  await askAboutCancelledBases(d, picture, report);
   const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
 
   // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
