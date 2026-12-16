@@ -572,7 +572,7 @@ with no brief command. The operator can find a set name with `forge briefs --hos
 Opening a ticket normally keeps the Pilot's current conversation.
 `fresh: true` stops that session and opens the ticket in a new one with
 no previous conversation context. `pilot.open` first pushes the mirrors this machine can push (level 2, no agent), as
-`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way, never to a cloud host. A
+`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way, the Pilot does not open on a cloud host. A
 repository that is not up to date does not refuse the opening: the answer's `warnings` carries a `pilot-mirror-stale` entry
 naming it and the date of its last refresh. Only a repository with no mirror at all is refused.
 

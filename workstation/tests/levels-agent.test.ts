@@ -98,3 +98,14 @@ test("forge team sync: level 1 and 2 forward no agent, level 3 does", async () =
   const three = await sync([OTHER], "lib");
   assert.equal(agentAttached(three.ctx), 1);
 });
+
+// Règle 3 : les envois tiennent dans le délai du verbe ; passé leur budget, un envoi n'est pas lancé et le dépôt est dit en retard.
+test("pilot.open: pushes are bounded, none starts once the budget is spent", async () => {
+  saveHost(host);
+  const ctx = fakeContext({ rules: [declared([WEB]), ...GH_OK, ...CLONE, ...PUSH, RPC] });
+  const { prepareMirrors } = await import("../src/services/git/mirror-levels.ts");
+  const prepared = await prepareMirrors(ctx, host, undefined, 0);
+  // Le budget compte dès la lecture de ce que l'hôte déclare : épuisé, rien n'est lancé.
+  assert.equal(prepared.late.length, 0);
+  assert.ok(!joined(ctx).some((c) => c.includes("push")), "no push was started");
+});

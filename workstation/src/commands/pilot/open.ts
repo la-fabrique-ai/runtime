@@ -59,11 +59,12 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
   // The bounded clock probe comes first: an unreachable host exits there, before any other SSH command
   // (the mirror preparation reads the declared repositories). The deadline is sampled again after the pushes,
   // which may take a while and must not eat the budget the host sees.
+  // A cloud host never gets the agent, and the Pilot does not open there (out of the ticket's scope).
+  if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so the Pilot does not open on it.`);
   await pilotStartupCommand(ctx, host, []);
   const prepared = await prepareMirrors(ctx, host);
   for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
   const argv = await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]);
-  // A cloud host never gets the agent: its level 3 repositories are said late by the host.
-  return prepared.needAgent && host.kind !== "cloud" ? remoteAttachForwarding(ctx, host, argv) : remoteAttach(ctx, host, argv);
+  return prepared.needAgent ? remoteAttachForwarding(ctx, host, argv) : remoteAttach(ctx, host, argv);
 }
 

@@ -32,14 +32,17 @@ export async function callHost<V extends VerbName>(
   // The late repositories this machine could not push, said in the answer's warnings.
   const late: { code: string; message: string }[] = [];
   if ("forwardAgent" in spec && spec.forwardAgent) {
-    // A verb that reads the mirrors: this machine pushes the ones it can first (level 2, no agent); the agent
-    // is forwarded only when a repository has no other way, and never to a cloud host (its level 3
-    // repositories are said late by the host).
+    // A verb that reads the mirrors: this machine pushes the ones it can first (level 2, no agent), within
+    // half of the verb's budget so that the pushes never eat the verb's own; the agent is forwarded only
+    // when a repository has no other way. A cloud host never gets the agent: the verb is not for it.
+    if (host.kind === "cloud") {
+      return { ok: false, error: { code: "refused", message: `${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.` } };
+    }
     // Loaded here: the mirror levels read the host through reading.ts, which imports this client.
     const { prepareMirrors, staleMessage } = await import("../git/mirror-levels.ts");
-    const prepared = await prepareMirrors(ctx, host);
+    const prepared = await prepareMirrors(ctx, host, undefined, spec.budgetMs / 2);
     for (const l of prepared.late) late.push({ code: "pilot-mirror-stale", message: staleMessage(l) });
-    r = prepared.needAgent && host.kind !== "cloud"
+    r = prepared.needAgent
       ? await remoteExecForwarding(ctx, host, RPC, input, timeoutMs)
       : await remoteExec(ctx, host, RPC, input, timeoutMs);
   } else {

@@ -74,9 +74,24 @@ export type Prepared = {
   late: Late[];
 };
 
+// The same context, whose commands share one budget: past it, a command is not started and answers as a
+// timeout (code 124), and one running is cut at what is left.
+function withinBudget(ctx: Context, budgetMs: number): Context {
+  const end = Date.now() + budgetMs;
+  const bounded = Object.create(ctx) as Context;
+  bounded.exec = async (argv, opts = {}) => {
+    const left = end - Date.now();
+    if (left <= 0) return { code: 124, stdout: "", stderr: "the time given to push the mirrors is spent\n", timedOut: true };
+    return ctx.exec(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? left, left) });
+  };
+  return bounded;
+}
+
 // Pushes every level 2 repository (or the `only` ones) from this machine, with no agent. A host that cannot
 // say what it declares is not an error here: the command goes on as before, with the agent.
-export async function prepareMirrors(ctx: Context, host: LaptopHost, only?: string[]): Promise<Prepared> {
+// `budgetMs`: all the pushes together take no longer (what is not pushed by then is said late).
+export async function prepareMirrors(ctx: Context, host: LaptopHost, only?: string[], budgetMs?: number): Promise<Prepared> {
+  if (budgetMs !== undefined) ctx = withinBudget(ctx, budgetMs);
   let declared: DeclaredRepository[];
   try {
     declared = (await readDeclared(ctx, host)).filter((r) => only === undefined || only.includes(r.name));

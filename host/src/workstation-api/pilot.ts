@@ -82,12 +82,16 @@ async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig
   }
   for (const repo of Object.keys(project.repositories)) {
     const mirror = repoOriginMirror(repo);
-    // Niveau 2 : la machine de l'humain pousse ce miroir avant l'ouverture ; l'hôte n'en lit rien. Aucune
-    // poussée reçue, c'est aucun miroir de ce dépôt.
+    // Niveau 2 : la machine de l'humain pousse ce miroir avant l'ouverture ; l'hôte n'en lit rien. Sans
+    // miroir, rien à lire : refus. Un miroir qui existe (même vide, noté par `receive init`, ou resté sur
+    // sa dernière poussée) s'ouvre en retard, avec la date de sa dernière poussée reçue.
     const pushed = pushedNote(project, repo);
     if (pushed !== null) {
-      if (!existsSync(mirror) || pushed.pushedAt === null) {
+      if (!existsSync(mirror)) {
         throw new RpcError("refused", `${repo} has no mirror yet: nothing of it was pushed by your machine. Run forge sync from your machine.`);
+      }
+      if (pushed.pushedAt === null) {
+        warn({ code: "pilot-mirror-stale", message: `${repo} is not up to date: nothing pushed by your machine yet; last refreshed never` });
       }
       continue;
     }

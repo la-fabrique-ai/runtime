@@ -6,7 +6,7 @@ import { answerLine, type RpcDeps } from "../src/workstation-api/server.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
@@ -308,13 +308,20 @@ test("pilot.open: a repository with no mirror at all is refused, and the Pilot i
     delete process.env.FORGE_MIRRORS;
   }
 });
-test("pilot.open: a repository pushed by the human's machine is never read by the host, and refused until something was pushed", async () => {
+test("pilot.open: a repository pushed by the human's machine is never read by the host; it opens late on an existing mirror, and is refused with none", async () => {
   process.env.FORGE_MIRRORS = join(home, "mirrors-pushed");
   try {
     for (const name of ["web", "api"]) mkdirSync(repoOriginMirror(name), { recursive: true });
     markPushed("web", new Date("2026-12-01T10:00:00.000Z"));
+    // Le miroir existe (noté par receive init), le premier envoi a échoué : le Pilote s'ouvre, en retard.
     const before = pilotUp();
-    assert.equal((await rpc(before, { v: 1, verb: "pilot.open", params: { id: "T-1" } })).error.code, "refused");
+    const early = await rpc(before, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(early.ok, true, JSON.stringify(early));
+    assert.ok(early.data.warnings.some((w: { code: string; message: string }) => w.code === "pilot-mirror-stale" && /^web is not up to date/.test(w.message)), JSON.stringify(early));
+    // Aucun miroir : refus.
+    rmSync(repoOriginMirror("web"), { recursive: true });
+    assert.equal((await rpc(pilotUp(), { v: 1, verb: "pilot.open", params: { id: "T-1" } })).error.code, "refused");
+    mkdirSync(repoOriginMirror("web"), { recursive: true });
     markPushReceived("web", new Date("2026-12-01T11:00:00.000Z"));
     const after = pilotUp(undefined, [FETCH_FAILS]);
     const a = await rpc(after, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
