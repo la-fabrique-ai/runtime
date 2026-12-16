@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTickets } from "../src/commands/ticket/list.ts";
 import { cmdTicket } from "../src/commands/ticket/show.ts";
+import { cmdTicketPriority } from "../src/commands/ticket/priority.ts";
 import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { RPC, requests, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
+import { RPC, requests, rpcAnswers, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -284,4 +285,25 @@ test("tickets.list briefs: paths pass, absent (an older host) passes and stays a
   for (const bad of [{ briefs: "shop/a.md" }, { briefs: [{ path: "shop/a.md" }] }, { briefs: null }]) {
     await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local" }), /another shape|not a list of tickets/, JSON.stringify(bad));
   }
+});
+
+// Contrat (règle 5) : la commande envoie ticket.priority ; un refus de l'hôte (adaptateur sans l'opération) est son échec.
+test("forge ticket <id> priority sends ticket.priority; the host's refusal fails the command", async () => {
+  const ok = fakeContext({ rules: [rpcAnswers("ticket.priority", { ok: true, ticket: "T-3", already: false, phase: "dev", wake: false, pilot: null })] });
+  assert.equal(await cmdTicketPriority(ok, "T-3", "1", { host: "forge-local" }), 0);
+  const sent = requests(ok).find((r) => r.verb === "ticket.priority");
+  assert.deepEqual(sent?.params, { id: "T-3", priority: 1 });
+  const refused = fakeContext({ rules: [rpcRefuses("ticket.priority", "refused", "the ticket manager's adapter does not take priority changes")] });
+  await assert.rejects(cmdTicketPriority(refused, "T-3", "2", { host: "forge-local" }), /does not take priority/);
+  const bad = fakeContext({ rules: [] });
+  await assert.rejects(cmdTicketPriority(bad, "T-3", "5", { host: "forge-local" }));
+  assert.equal(requests(bad).length, 0);
+});
+
+test("forge tickets lists in the order of passage: priority 1 to 4, then 0, then the number", async () => {
+  const t = (id: string, priority: number) => ({ id, title: id, status: "dev", priority, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts });
+  const data = line({ tickets: [t("T-1", 0), t("T-2", 3), t("T-3", 1), t("T-4", 0)], problems: [] });
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", data)] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  assert.deepEqual(ctx.out_lines.map((l) => l.slice(0, 3)), ["T-3", "T-2", "T-1", "T-4"]);
 });

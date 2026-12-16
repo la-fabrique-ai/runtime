@@ -121,6 +121,8 @@ const HUMAN_VERBS: VerbSet = {
 // `cancel` et `retry` prennent le nom d'un écran sans le garder (décision 98).
 HUMAN_VERBS.cancel = { need: ["id"], may: ["by"] };
 HUMAN_VERBS.retry = { need: ["id"], may: ["by"] };
+// Changer la priorité d'un ticket (spec T-15) : même verbe pour l'humain et le Pilote.
+HUMAN_VERBS.priority = { need: ["id", "priority"], may: ["by"] };
 // `answer` répond aussi à une question du Pilote : par un texte ou sa proposition
 // (`accept`), sur la révision que l'écran a vue.
 HUMAN_VERBS.answer = { need: ["id", "request"], may: ["text", "accept", "revision", "by"] };
@@ -137,7 +139,8 @@ const VERBS: VerbSet = {
   "answer-request": { need: ["id", "request", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
-  "create-ticket": { need: ["from", "title", "text"], may: ["on"] },
+  "create-ticket": { need: ["from", "title", "text"], may: ["priority", "on"] },
+  priority: { need: ["id", "priority"] },
   "create-tickets": { need: ["tickets"] },
   // Les tickets que `id` attend (T-12) : la liste complète, qui remplace l'ancienne.
   "set-depends-on": { need: ["id", "on"] },
@@ -163,6 +166,15 @@ const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
 const FIXES_MAX = 20;
 const TITLE_MAX = 200;
+
+const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
+
+// La priorité d'un ticket : un entier de 0 (aucune) à 4 (1, la plus urgente) ; absente, 0.
+type Priority = 0 | 1 | 2 | 3 | 4;
+function priorityOf(v: unknown, at: string): Priority {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 4) throw new ChannelError(`${at}: priority must be an integer from 0 (none) to 4 (1 the most urgent)`, "refused");
+  return v as Priority;
+}
 
 // Un texte non vide, sous son plafond.
 function text(v: unknown, what: string, max = CHANNEL_TEXT_MAX): string {
@@ -263,7 +275,7 @@ function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLi
 }
 
 // `base` null : la branche par défaut du dépôt, que l'hôte dit (première installation, §6.1).
-type NewTicket = { title: string; text: string; repository: string; base: string | null; links: BriefLink[]; on: string[] };
+type NewTicket = { title: string; text: string; repository: string; base: string | null; priority: Priority; links: BriefLink[]; on: string[] };
 
 function newTickets(dir: string, v: unknown): NewTicket[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > TICKETS_MAX) {
@@ -271,8 +283,8 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
   }
   return v.map((x, i) => {
     const at = `create-tickets: ticket ${i + 1}`;
-    const keys = ["title", "text", "repository", "base", "briefs", "on"];
-    if (!isObj(x) || Object.keys(x).some((k) => !keys.includes(k))) throw new ChannelError(`${at} must be {title, text, repository, base?, briefs, on?}`);
+    const keys = ["title", "text", "repository", "base", "briefs", "priority", "on"];
+    if (!isObj(x) || Object.keys(x).some((k) => !keys.includes(k))) throw new ChannelError(`${at} must be {title, text, repository, base?, briefs, priority?, on?}`);
     if (typeof x.title !== "string" || x.title.trim() === "" || /[\r\n]/.test(x.title) || Buffer.byteLength(x.title, "utf8") > TITLE_MAX) {
       throw new ChannelError(`${at}: title must be one line of at most ${TITLE_MAX} bytes`);
     }
@@ -280,7 +292,8 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
     const base = x.base ?? null;
     // Une pile d'un autre ticket (stack:) vient avec la partie 4.
     if (base !== null && (!isBranchBase(base) || base.startsWith("stack:"))) throw new ChannelError(`${at}: base must be a branch name`);
-    return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, links: briefLinks(dir, x.briefs, at, 1), on: dependsList(x.on, at) };
+    const priority = x.priority === undefined ? 0 : priorityOf(x.priority, at);
+    return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, priority, links: briefLinks(dir, x.briefs, at, 1), on: dependsList(x.on, at) };
   });
 }
 
@@ -381,7 +394,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
       continue;
     }
     const t = await d.tickets.createTicket({
-      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: bases[i]! }],
+      title: it.title, description: it.text, priority: it.priority, repositories: [{ name: it.repository, base: bases[i]! }],
     });
     await writeLinksBy(host, t.id, it.links);
     if (it.on.length > 0) await writeDependsOn(d, t.id, it.on, "create-tickets");
@@ -700,7 +713,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Un point non bloquant d'une revue : un ticket neuf, `todo`, que rien ne
       // fait démarrer seul ; son texte est copié tel quel.
       const t = await tickets.createTicket({
-        title, description: text(req.text, "create-ticket: text"), priority: 0, repositories: from.repositories,
+        title, description: text(req.text, "create-ticket: text"), priority: req.priority === undefined ? 0 : priorityOf(req.priority, "create-ticket"),
+        repositories: from.repositories,
       });
       if (on.length > 0) await writeDependsOn(d, t.id, on, "create-ticket");
       d.log(`create-ticket ${t.id} from ${from.id}`);
@@ -828,6 +842,25 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
       d.log(`cancel ${id}`);
       return { ok: true, already: t.status === "cancelled", phase, wake: false };
+    }
+    case "priority": {
+      // Le geste de l'humain (ticket.priority) ou du Pilote : de tout statut sauf
+      // `done` et `cancelled`. Une mission en cours n'est jamais retirée : la
+      // priorité compte à la prochaine distribution.
+      const id = ticketId(req.id);
+      label(req.by, "priority");
+      const priority = priorityOf(req.priority, "priority");
+      const t = await tickets.getTicket({ id });
+      if (t.status === "done" || t.status === "cancelled") throw new ChannelError(`${id} is ${t.status}`, "phase");
+      if (tickets.setTicketPriority === undefined) throw new ChannelError(NO_PRIORITY, "refused");
+      const phase = await phaseOf(tickets, id);
+      if (t.priority !== priority) {
+        // Un adaptateur qui répond `unknown op` rend `undefined` (client de adapter-protocol).
+        const after: Ticket | undefined = await tickets.setTicketPriority({ id, priority });
+        if (after === undefined) throw new ChannelError(NO_PRIORITY, "refused");
+      }
+      d.log(`priority ${id}: ${t.priority} -> ${priority}`);
+      return { ok: true, already: t.priority === priority, phase, wake: false };
     }
     case "new":
       return newTicket(d, req);

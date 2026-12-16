@@ -2420,7 +2420,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -2452,7 +2452,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.depend", "tickets.undepend", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2473,7 +2473,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -2656,6 +2656,9 @@ export default class Console extends View {
   /** What a ticket waits for (T-12): the ticket whose list of tickets to wait for is open, and why the last change failed. */
   waitsMenu: { key: string; host: string | undefined } | null = null;
   waitsError = "";
+  /** The priority being sent for a ticket (the buttons wait meanwhile), and why the last change failed. */
+  prioritizing: { key: string; host: string | undefined } | null = null;
+  priorityError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -3375,6 +3378,8 @@ export default class Console extends View {
     this.requestError = "";
     this.closing = null;
     this.closeError = "";
+    this.prioritizing = null;
+    this.priorityError = "";
     this.detail = null;
     this.detailError = "";
     this.tab = "";
@@ -7971,6 +7976,7 @@ export default class Console extends View {
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
     const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
       h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, issue)!))
+      .when(this.priorityControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, issue)!))
       .when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
       : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
@@ -8061,6 +8067,47 @@ export default class Console extends View {
       const outcome = gestureOutcome(reply);
       if (outcome === "unknown") this.waitsError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
       else if ("error" in reply) this.waitsError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
+  }
+
+  /**
+   * Priority, beside Close: 0 (none) and 1 to 4 (1 the most urgent), the current one lit. A press sends ticket.priority
+   * (the human's gesture, undone by pressing another); it counts at the next hand-out, a mission under way is kept.
+   */
+  priorityControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedStatus(issue.status) || issue.priority === undefined) return undefined;
+    const busy = this.prioritizing !== null && this.prioritizing.key === key;
+    const chip = (value: number) => {
+      const on = issue.priority === value;
+      const el = h_flex().id(`ticket-priority-${value}`).flex_none().h(36).w(36).items_center().justify_center().rounded(9).border_1()
+        .border_color(on ? "#3B6EA8" : "#262A33").bg(on ? "#243A55" : "#20242D").text_size(13.5).font_semibold()
+        .text_color(on ? "#9CC4F2" : "#C0C6CF").child(value === 0 ? "–" : `P${value}`);
+      return busy ? el.opacity(0.6) : el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => this.setPriority(key, host, value, cx));
+    };
+    return h_flex().flex_none().items_center().gap(6)
+      .when(this.priorityError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.priorityError)))
+      .child(div().text_size(13).text_color("#9AA2AD").child("Priorité"))
+      .children([0, 1, 2, 3, 4].map(chip));
+  }
+
+  /** ticket.priority, then the ticket read again, whatever the answer. */
+  setPriority(key: string, host: string | undefined, priority: number, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.prioritizing !== null || this.issue?.priority === priority) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify(); // its readings disagree, or no project is sure
+    this.prioritizing = { key, host: target };
+    this.priorityError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.priority", { issueKey: key, priority, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.prioritizing = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.priorityError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
+      else if ("error" in reply) this.priorityError = reply.error.message;
       this.readIssue(turn, key, target, cx);
       cx.notify();
     });

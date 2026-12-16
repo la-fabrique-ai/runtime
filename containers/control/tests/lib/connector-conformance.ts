@@ -170,6 +170,19 @@ export function conformance(
     }
   });
 
+  // Optional operation: an adapter without it answers `unknown op`, which the client turns into `undefined`.
+  it("setTicketPriority (optional) sets 0 to 4 and changes nothing else; 5 and an unknown ticket are refused", async (c) => {
+    const t = await newTicket(c, { priority: 2 });
+    const first = await c.setTicketPriority?.({ id: t.id, priority: 1 });
+    if (first === undefined) return;
+    assert.deepEqual([first.priority, first.title, first.status, first.description], [1, t.title, t.status, t.description]);
+    assert.equal((await c.getTicket({ id: t.id })).priority, 1);
+    assert.equal((await c.setTicketPriority!({ id: t.id, priority: 0 })).priority, 0);
+    await assert.rejects(c.setTicketPriority!({ id: t.id, priority: 5 as 4 }), isConnectorError);
+    await assert.rejects(c.setTicketPriority!({ id: "T-999999999", priority: 1 }), isConnectorError);
+    assert.equal((await c.getTicket({ id: t.id })).priority, 0);
+  });
+
   it("a sub-task can be cancelled, and read back so", async (c) => {
     const t = await newTicket(c);
     const s = await newSubtask(c, t.id, 1, "to cancel");

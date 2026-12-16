@@ -40,6 +40,8 @@ export interface IssueSummary extends OnHost {
   waitingSince?: string;
   /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
   sprint?: { name: string; state: string };
+  /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
+  priority?: number;
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
   rank?: string;
   /** The tickets it waits for, each with its status as the list words it, and whether it is satisfied (`done`, merged). */
@@ -301,6 +303,8 @@ export interface Payloads {
   "tickets.depend": OfMission & { on: string };
   /** Stop waiting for the ticket `on` (ticket.depends-remove); removing the last wait not satisfied launches the ticket. */
   "tickets.undepend": OfMission & { on: string };
+  /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
+  "tickets.priority": OfMission & { priority: number };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -362,6 +366,7 @@ export interface Results {
   /** forge changed what the ticket waits for. It is read again. */
   "tickets.depend": null;
   "tickets.undepend": null;
+  "tickets.priority": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;

@@ -127,6 +127,12 @@ them together. A null report ID leaves the verdict on its own. If the
 association is missing or malformed, the console uses the last report since
 the preceding verdict. A report awaiting a verdict is visible on its own.
 
+**Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
+`–` (none) and `P1` to `P4` (1 the most urgent), the current one lit; pressing another sends
+`ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next
+hand-out: a mission under way is never taken back. If the ticket manager's adapter does not take priority
+changes, forge refuses and the console shows where to change it.
+
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
 protocol, as the ticket's **Cancel the ticket** in the loop of `forge` does). The ticket becomes `cancelled` (« Annulé »), its branches stay in

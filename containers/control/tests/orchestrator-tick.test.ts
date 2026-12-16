@@ -1692,3 +1692,81 @@ test("a ticket already started is not held by a wait added later", async () => {
   const r = await turn({ tickets, host, cursor, satisfied: new Map() });
   assert.deepEqual(assignedTo(r), ["T-2.2"]);
 });
+
+// L'ordre de distribution (T-15) : priorité 1 à 4, puis 0, puis le numéro ;
+// à égalité, un ticket déjà revu avant un jamais revu ; la QA avant une
+// sous-tâche neuve ; une mission tenue n'est jamais retirée.
+async function ticketIn(tickets: Connector, priority: 0 | 1 | 2 | 3 | 4, status: "dev" | "qa" = "dev"): Promise<string> {
+  const t = await tickets.createTicket({ title: `p${priority}`, description: "d", priority, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  const s = await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  if (status === "qa") {
+    await tickets.setSubtaskStatus({ id: s.id, status: "done" });
+    await tickets.setTicketStatus({ id: t.id, status: "qa" });
+  }
+  return s.id;
+}
+const reviewedBefore = (tickets: Connector, ticket: string) =>
+  tickets.addComment({ ticket, author: "orchestrator", kind: "note", subtask: null, text: "[forge qa] ok event 1: to human review\nSub-tasks done when decided: 1.\n" });
+const firstAssigned = async (tickets: Connector, host: FakeHost) => (await turn({ tickets, host, cursor: memCursor() })).assigned;
+
+test("ordre : 1 à 4 d'abord, puis 0, puis le numéro", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const zero = await ticketIn(tickets, 0);
+  const four = await ticketIn(tickets, 4);
+  const two = await ticketIn(tickets, 2);
+  const two2 = await ticketIn(tickets, 2);
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [two, two2, four, zero]);
+});
+
+test("ordre : à priorité égale, un ticket renvoyé de la revue passe avant un jamais revu, même de numéro plus grand", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const never = await ticketIn(tickets, 2);
+  const back = await ticketIn(tickets, 2);
+  await reviewedBefore(tickets, back.split(".")[0]);
+  const host = new FakeHost(["a", "b"]);
+  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [back, never]);
+});
+
+test("ordre : un ticket revu ne passe pas devant une priorité plus haute", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const back = await ticketIn(tickets, 3);
+  await reviewedBefore(tickets, back.split(".")[0]);
+  const urgent = await ticketIn(tickets, 1);
+  const host = new FakeHost(["a"]);
+  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [urgent]);
+});
+
+test("ordre : la QA d'un ticket peu prioritaire passe avant la sous-tâche neuve d'un ticket prioritaire", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  await ticketIn(tickets, 1);
+  await ticketIn(tickets, 4, "qa");
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "started" }]);
+  assert.deepEqual(r.assigned, []);
+});
+
+test("ordre : une mission en cours n'est jamais retirée quand une autre priorité monte", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const low = await ticketIn(tickets, 4);
+  await ticketIn(tickets, 0);
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: low, executor: "a" }]);
+  await tickets.setTicketPriority!({ id: "T-2", priority: 1 });
+  host.executors[0].session = "working";
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.assigned, []);
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("release")), []);
+  assert.equal(host.executors[0].mission?.subtask, low);
+  // L'exécuteur libéré, la nouvelle priorité décide.
+  host.executors[0].mission = null;
+  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: "T-2.1", executor: "a" }]);
+});
