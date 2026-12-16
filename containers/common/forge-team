@@ -347,6 +347,8 @@ function call(req) {
 function waitNote(t) {
   const on = t.dependsOn ?? [];
   if (on.length === 0) return "";
+  const gone = on.find((x) => x.status === "cancelled");
+  if (gone) return `\t(${gone.id} was cancelled: waits for the human's answer)`;
   if (t.startsFrom) return `\t(starts from ${t.startsFrom.ticket}'s branch)`;
   const list = on.map((x) => `${x.id} [${x.status}${x.satisfied ? ", satisfied" : ""}]`).join(", ");
   return `\t(${t.retained ? "held back: " : ""}waits for tickets ${list})`;
@@ -388,7 +390,7 @@ function printControl(req, reply) {
       w(`${t.id} [${t.status}] P${t.priority} ${t.title}`);
       w(`repositories: ${t.repositories.map((r) => `${r.name} (base ${r.base})`).join(", ")}`);
       if ((reply.dependsOn ?? []).length > 0) w(`waits for tickets: ${reply.dependsOn.map((x) => `${x.id} [${x.status}${x.satisfied ? ", satisfied" : ""}]`).join(", ")}${reply.retained ? " (held back: not launched yet)" : ""}`);
-      if (reply.startsFrom) w(`starts from ${reply.startsFrom.ticket}'s branch (${reply.startsFrom.branch}): it does not wait for the merge`);
+      if (reply.startsFrom && !(reply.dependsOn ?? []).some((x) => x.status === "cancelled")) w(`starts from ${reply.startsFrom.ticket}'s branch (${reply.startsFrom.branch}): it does not wait for the merge`);
       w("");
       w(t.description);
       w("");

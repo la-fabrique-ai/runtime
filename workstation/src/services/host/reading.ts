@@ -300,6 +300,9 @@ export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean; sta
   const on = t.dependsOn ?? [];
   if (on.length === 0) return null;
   // It does not wait for the merge: it starts from the other ticket's branch (T-23).
+  // The ticket it waits for was cancelled: it stopped and asks the human; it does not start from that branch any more.
+  const gone = on.find((x) => x.status === "cancelled");
+  if (gone) return `${p(gone.id)} was cancelled: waits for your answer`;
   if (t.startsFrom) return `starts from ${p(t.startsFrom.ticket)}'s branch`;
   const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;

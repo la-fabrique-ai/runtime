@@ -171,6 +171,8 @@ work is in the refreshed mirror starts from the default branch, as before.
 - `forge tickets`, `forge ticket`, `forge team status` and the console say
   `starts from T-3's branch` instead of `held back`; `startsFrom` in
   [reading](reading.md) names the ticket and its branch.
+  Once the ticket it starts from is cancelled, they say `T-3 was cancelled` and
+  that the ticket waits for your answer, not `starts from`.
 - When the ticket it starts from changes after its review (you send it back,
   fixes, a rebase), the sub-tasks that start from it are rebased on it, as a
   sub-task is when the one below changes: only when there is a conflict or the
