@@ -154,7 +154,7 @@ to sign, push and open the pull requests. This opens a terminal running
 `forge ship <ticket> --host <host>`. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
 
-**See the result.** Before them, **Voir** opens a visible terminal running
+**See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
 `forge preview <ticket> --yes --host <host>`. The code never runs on your
 Mac: the host runs it in the project's preview container, `agent-preview`,
 by the project's launch list ([project](project.md)), on the top of the

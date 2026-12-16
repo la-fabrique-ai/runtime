@@ -102,6 +102,7 @@ La documentation détaillée est en anglais.
 | [When something goes wrong](docs/troubleshooting.md) | Dépannage |
 | [Reading tickets from your machine](docs/reading.md) | Le protocole (`forge rpc`) et la sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
 | [The console](docs/console.md) | Installer l'écran Herdr App et suivre un ticket de la demande à la livraison |
+| [Previewing a ticket](docs/preview.md) | Voir l'application d'un ticket : la liste de lancement, les ports, le navigateur isolé, la mémoire |
 | [Ticket connectors](docs/connector.md) | Brancher un autre gestionnaire de tickets |
 | [host/ansible/README.md](host/ansible/README.md) | Provisionner un hôte à la main |
 

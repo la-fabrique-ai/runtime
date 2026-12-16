@@ -18,6 +18,8 @@ export const EXECUTOR_OFFERED = 4 * GIB;
 export const EXECUTOR_MIN = 2 * GIB;
 // Le container de contrôle : la mesure de 1,54 GiB, arrondie.
 export const CONTROL = 2 * GIB;
+// L'aperçu, le temps qu'il tourne (project.preview.memory par défaut, l'hôte le lit) : pris aux exécuteurs mis en pause.
+export const PREVIEW_MEMORY = 2 * GIB;
 // Ce qu'une VM locale laisse à la machine qui la porte, et ses CPU.
 export const LAPTOP_KEEPS = 6 * GIB;
 export const LAPTOP_KEEPS_CPUS = 2;

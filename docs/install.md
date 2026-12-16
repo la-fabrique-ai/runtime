@@ -44,7 +44,9 @@ order:
    than the line is resized after a yes (it is stopped and started). For
    another machine, the size is asked at the project step, from its memory;
    one too small for the control container and one executor of 2 GiB is told
-   so right after its first connection, before the playbook.
+   so right after its first connection, before the playbook. A preview takes
+   2 GiB more while it runs, taken from the executors (paused, after your
+   yes) when the host is full: see [Previewing a ticket](preview.md#memory).
 4. **Install**: what `forge install` does (below), with the VM's size.
 5. **Project**: `forge project`'s first run (see
    [Set up a project](project.md#set-up-a-project)).

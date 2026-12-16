@@ -98,6 +98,7 @@ again, review, approve; `forge tickets` shows what is under way.
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
 | [Reading tickets from your machine](docs/reading.md) | The protocol (`forge rpc`) and the `--json` output of `forge tickets`, `ticket`, `init` and the others |
 | [The console](docs/console.md) | Installing the Herdr App screen and following a ticket from the request to shipping |
+| [Previewing a ticket](docs/preview.md) | Seeing a ticket's app running: the launch list, the ports, the isolated browser, the memory |
 | [Ticket connectors](docs/connector.md) | Plugging in another ticket manager |
 | [host/ansible/README.md](host/ansible/README.md) | Provisioning a host by hand |
 

@@ -152,6 +152,7 @@ together, each in a folder of the repository. A service with a page gives its
 forward (a WebSocket, Mailpit's `8025`), at most four per service and eight in
 all. A port the list does not name is never forwarded. A service reads the
 address the Mac shows for a forwarded port in `FORGE_PREVIEW_URL_<port>`.
+An example list, and what a preview does: [Previewing a ticket](preview.md).
 
 The sizes `forge project` offers rest on one measure, on a real host after two
 days of small tickets with QA in a browser: a peak of 1.54 GiB for the control
