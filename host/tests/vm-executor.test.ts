@@ -194,6 +194,17 @@ test("apply installs the packages in a free VM, and only marks a busy one: no ap
   assert.ok(waits.includes("packages") && waits.includes("memory"), JSON.stringify(vm.config));
 });
 
+// Raison 4 : une clé de mission illisible n'est pas libre ; et apply refuse un mot inconnu.
+test("apply treats an unreadable mission key as busy, and refuses a word it does not know", async () => {
+  vmProject({ packages: ["git"] });
+  const fake = vmHost();
+  existingVm(fake, { "user.forge.mission": "{not json" });
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  await cmdTeam(ctx, ["apply", "install"], { kvm: KVM });
+  assert.ok(!flat(ctx).some((c) => c.includes("apt-get") || c.includes(`stop ${EXEC}`)), flat(ctx).join("\n"));
+  await assert.rejects(() => cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["apply", "converge"], { kvm: KVM }), /install and\/or restart/);
+});
+
 // Raison 4 : un converge qui passe chez une VM occupée ne lui installe pas non plus de paquet ; il la marque.
 test("converge does not install packages in a VM that holds a mission: it marks it", async () => {
   vmProject({ packages: ["git"] });
