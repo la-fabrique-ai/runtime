@@ -7,6 +7,8 @@ import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { Comment } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
+import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
+import { readLaunch } from "../../services/project/launch.ts";
 import { ticketComments } from "../../workstation-api/reads.ts";
 import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
 
@@ -70,6 +72,9 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     spec: mission.spec, answers: mission.answers,
     // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
     lastQa: lastVerdict(ticketComments(id, t))?.verdict ?? null,
+    // Le dernier commit vu en aperçu, et si le projet a de quoi en faire un : forge ship compare.
+    previewed: lastPreviewed(ticketComments(id, t), id),
+    launch: readLaunch() !== null,
   }));
   return 0;
 }

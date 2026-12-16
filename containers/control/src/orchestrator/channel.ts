@@ -38,6 +38,7 @@ import { activeSubtask, RuleError } from "./rule.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
 import {
@@ -104,6 +105,8 @@ const HUMAN_VERBS: VerbSet = {
   "depends-remove": { need: ["id", "on"], may: ["by"] },
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
+  // Le commit que l'humain a vu en aperçu, que forge ship compare (spec de l'aperçu, §6.3).
+  previewed: { need: ["id", "commit"] },
   retry: { need: ["id"] },
   // Une passe du Studio maintenant (forge start) : aucun ticket visé.
   "studio-sync": { need: [] },
@@ -757,6 +760,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "shipped":
       return shipped(d, ticketId(req.id), req.prs);
+    case "previewed": {
+      const id = ticketId(req.id);
+      if (typeof req.commit !== "string" || !COMMIT.test(req.commit)) throw new ChannelError("previewed: commit must be a full commit id");
+      await tickets.getTicket({ id });
+      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: previewedText(id, req.commit) });
+      d.log(`previewed ${id}: ${req.commit.slice(0, 12)}`);
+      return { ok: true };
+    }
     case "peer-comments":
       return peerComments(d, ticketId(req.id), req.comments);
     case "brief-changed":

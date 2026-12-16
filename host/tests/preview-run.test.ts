@@ -94,7 +94,11 @@ test("a ticket's preview runs the top of its stack, the steps then the services,
   const fake = host();
   const ctx = fakeContext({ incus: fake, rules: rules() });
   const s = streamer({ "pnpm dev": { lines: ["ready"] }, mailpit: { lines: ["listening"] } });
-  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { ports: "3000=49213", run: { stream: s.stream, onSignal: noSignal } }), 0);
+  const noted: string[][] = [];
+  const record = async (_: unknown, ticket: string, commit: string) => { noted.push([ticket, commit]); return 0; };
+  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { ports: "3000=49213", run: { stream: s.stream, onSignal: noSignal, record } }), 0);
+  // Raison 2 : le commit montré est celui que forge ship relira sur le ticket.
+  assert.deepEqual(noted, [["T-24", TOP]]);
   const calls = flat(ctx);
   assert.ok(calls.some((c) => c.includes("git clone") && c.includes("/forge/teams/web.git")), calls.join("\n"));
   assert.ok(calls.some((c) => c.includes(`checkout --detach ${TOP}`)));
@@ -173,7 +177,10 @@ test("--main runs the base of the first repository from the origin mirror", asyn
   const fake = host();
   const ctx = fakeContext({ incus: fake, rules: rules() });
   const s = streamer({});
-  assert.equal(await cmdTeam(ctx, ["preview", "run"], { main: true, run: { stream: s.stream, onSignal: noSignal } }), 0);
+  const noted: string[] = [];
+  const record = async (_: unknown, ticket: string) => { noted.push(ticket); return 0; };
+  assert.equal(await cmdTeam(ctx, ["preview", "run"], { main: true, run: { stream: s.stream, onSignal: noSignal, record } }), 0);
+  assert.deepEqual(noted, []);
   const calls = flat(ctx);
   assert.ok(calls.some((c) => c.includes("git clone") && c.includes("/forge/origins/web.git")), calls.join("\n"));
   assert.ok(calls.some((c) => c.includes(`checkout --detach ${BASE}`)));

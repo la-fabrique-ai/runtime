@@ -19,6 +19,7 @@ import { knownBase } from "../git/repo-base.ts";
 import { TICKET_MS } from "../../workstation-api/control.ts";
 import { ticketStacks, type ReplyTicket } from "../../commands/team/ticket.ts";
 import { readLaunch } from "./launch.ts";
+import { humanClient } from "../../workstation-api/control.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
 import { clonePreview, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
 import { clearPreviewState, readPreviewState, writePreviewState } from "./preview-state.ts";
@@ -204,7 +205,14 @@ export type RunDeps = {
   stream?: Streamer;
   // Ce qui arrête l'aperçu de l'extérieur (la fin du terminal) : appelle `stop`, rend de quoi s'en détacher.
   onSignal?: (stop: () => void) => () => void;
+  // La note du commit montré sur le ticket ; son code (0 : notée).
+  record?: (ctx: Context, ticket: string, commit: string) => Promise<number>;
 };
+
+// Par le canal réservé du contrôle, au nom de l'orchestrateur (shared/src/ticket/previewed.ts).
+async function recordPreviewed(ctx: Context, ticket: string, commit: string): Promise<number> {
+  return (await humanClient(ctx, { op: "previewed", id: ticket, commit })).code;
+}
 
 // La fin du terminal : un signal, ou, sans terminal (ssh sans -t), une sortie qui ne s'écrit plus (EPIPE).
 const processSignals = (stop: () => void): (() => void) => {
@@ -243,6 +251,11 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
   const detach = (deps.onSignal ?? processSignals)(stopAll);
   try {
     await clonePreview(ctx, p, target.repository, target.mirror, target.sha);
+    // Le commit montré, noté sur le ticket : forge ship dira s'il en livre un autre. Une note manquée rend
+    // seulement forge ship plus prudent (il demande).
+    if (target.mirror === "team" && (await (deps.record ?? recordPreviewed)(ctx, what, target.sha)) !== 0) {
+      ctx.err(`${what}: the commit previewed could not be noted on the ticket (forge ship will ask)`);
+    }
     const urls = Object.fromEntries(forwardedPorts(launch).map((f) =>
       [`FORGE_PREVIEW_URL_${f.port}`, `http://localhost:${ports.get(f.port) ?? f.port}`]));
     for (const step of launch.setup) {

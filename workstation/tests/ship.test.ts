@@ -386,3 +386,20 @@ test("forge ship with a configured path that is now a clone of another repositor
   assert.deepEqual(pushes(ctx), []);
 });
 
+
+// Raison 4 : livrer ce que l'humain n'a pas vu demande ; un non ne signe et ne pousse rien. Le commit vu, livré
+// tel quel, ne demande rien de plus.
+test("a stack whose top is not the commit previewed ships only after a yes; the commit previewed ships without the question", async () => {
+  chain(["T-1.1", "a.txt"]);
+  await fetched();
+  const top = git(layout.container, "rev-parse", "refs/heads/agent/T-1.1");
+  const other = ticket({ subtasks: [sub(1, "The API")], previewed: "c".repeat(40), launch: true });
+  const no = teamContext({ rules: [other], answers: [2] });
+  await assert.rejects(shipNow(no), /not what was previewed/);
+  assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
+  const never = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], previewed: null, launch: true })], answers: [2] });
+  await assert.rejects(shipNow(never), /not what was previewed/);
+  const same = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], previewed: top, launch: true }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await shipNow(same), 0);
+  assert.ok(shippedSent(same));
+});

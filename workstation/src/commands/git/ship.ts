@@ -24,6 +24,19 @@ const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 
 type Step = { plan: TaskPlan; merged: boolean; subtask: TicketStack["subtasks"][number]; n: number };
 
+// What is shipped is what the human saw (spec of the host preview, §6.3): the top of the stack, as the agents
+// pushed it, against the last commit previewed. Another one, or none while the project can preview, asks; a no
+// ships nothing.
+async function confirmPreviewed(ctx: Context, root: string, remote: string, t: TicketStack): Promise<void> {
+  const top = await resolveRef(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)));
+  if (top === null || top === t.previewed || (t.previewed === null && !t.launch)) return;
+  const what = t.previewed === null
+    ? `${t.id} was never previewed (its top is ${top.slice(0, 12)})`
+    : `what you ship is not what was previewed: ${t.previewed.slice(0, 12)} previewed, ${top.slice(0, 12)} now`;
+  const yes = await ctx.prompt.pick(`${what}: ship it anyway?`, ["yes", "no"]);
+  if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id} is not what was previewed, and shipping it was not confirmed`);
+}
+
 export async function cmdShip(
   ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string; sign?: boolean } = {},
 ): Promise<number> {
@@ -62,6 +75,7 @@ export async function cmdShip(
       throw new ForgeError(`${s.branch} is not in the team mirror: nothing shipped (forge fetch ${t.id})`);
     }
   }
+  await confirmPreviewed(ctx, root, remote, t);
   const spec = specFile(t);
   if (spec) await requireSpecPath(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)), spec);
 
