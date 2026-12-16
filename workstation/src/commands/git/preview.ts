@@ -60,7 +60,11 @@ export async function cmdPreview(
   const deps = opts.deps ?? {};
   if (deps.open === undefined) sweepProfiles();
   const forwarded = forwardedPorts(launch);
-  const tunnel = await openTunnel(forwarded.map((f) => f.port), deps.pipe ?? sshPipe(host, ctx.err), ctx.err);
+  // Tant que la page n'est pas prête, l'attente essaie le relais chaque seconde et ses échecs sont attendus
+  // (le container se construit, le service démarre) : ils ne se disent qu'une fois la page prête.
+  let shown = false;
+  const pipeSay = (line: string) => { if (shown) ctx.err(line); };
+  const tunnel = await openTunnel(forwarded.map((f) => f.port), deps.pipe ?? sshPipe(host, pipeSay), ctx.err);
   const ports = [...tunnel.mac].map(([c, m]) => `${c}=${m}`).join(",");
   const argv = ["forge-host", "team", "preview", "run", target, ...(ports === "" ? [] : ["--ports", ports])];
   const run = (deps.run ?? attached)(previewSsh(host, argv, { tty: process.stdin.isTTY === true }));
@@ -70,7 +74,7 @@ export async function cmdPreview(
   // Un signal arrête le run ; le finally ferme alors le navigateur, son profil et le relais.
   const detach = (deps.onSignal ?? processSignals)(() => run.kill());
   try {
-    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over).then((b) => { browser = b; });
+    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over, () => { shown = true; }).then((b) => { browser = b; });
     const code = await finished;
     await ready;
     return code;
@@ -85,7 +89,7 @@ export async function cmdPreview(
 // Chaque page attendue par le relais du Mac ; toutes prêtes, la table des ports, puis la première dans le navigateur
 // isolé. Rien si le run finit avant.
 async function showWhenReady(
-  ctx: Context, launch: Launch, mac: Map<number, number>, deps: PreviewDeps, over: () => boolean,
+  ctx: Context, launch: Launch, mac: Map<number, number>, deps: PreviewDeps, over: () => boolean, onReady: () => void,
 ): Promise<{ close(): Promise<void> } | null> {
   const probe = deps.probe ?? httpAnswers;
   const pages = launch.services.flatMap((s) => {
@@ -103,6 +107,7 @@ async function showWhenReady(
     ctx.err(`[${printable(page.name)}] ready`);
   }
   if (over()) return null;
+  onReady();
   ctx.err("Forwarded (this Mac → the preview):");
   for (const f of forwardedPorts(launch)) ctx.err(`  ${printable(f.service)}  http://localhost:${mac.get(f.port)} → :${f.port}`);
   const first = pages[0];
