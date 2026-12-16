@@ -432,7 +432,7 @@ function printControl(req, reply) {
       return;
     case "create-stack":
     case "create-fixes":
-      w(`ok ${reply.subtasks.join(" ")}`);
+      w(reply.pending ? "ok pending (forge creates the fixes at the first safe moment)" : `ok ${reply.subtasks.join(" ")}`);
       return;
     case "create-ticket":
       w(`ok ${reply.id}`);
