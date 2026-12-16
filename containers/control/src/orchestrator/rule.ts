@@ -129,7 +129,11 @@ export function qaCandidates(
       // Une branche posée sur l'origine se fusionne à l'essai par le haut de sa pile (décision 48).
       const branches = stack.map((s) => {
         const base = missionBase(ticket, subtasks, s, merged, from);
-        return { repository: s.repository, branch: `agent/${s.id}`, base, top: base.startsWith("origin/") ? `agent/${top.id}` : null };
+        return {
+          repository: s.repository, branch: `agent/${s.id}`, base, top: base.startsWith("origin/") ? `agent/${top.id}` : null,
+          // La première branche d'un ticket qui part d'un autre : replacée seulement sur une base réécrite ou un conflit.
+          ...(from !== null && base === from && { fromTicket: true }),
+        };
       });
       const fixes = live(subtasks).filter((s) => s.kind === "fix" && s.repository === repository).sort((a, b) => a.rank - b.rank);
       out.push({ ticket, top, base: branches[branches.length - 1]!.base, stack: branches, subtasks: stack, fixes });

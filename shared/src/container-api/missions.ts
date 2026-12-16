@@ -64,7 +64,11 @@ export type HostEvent = DoneEvent | AskEvent;
 // depuis que la branche y est posée ; `current` faux : la branche doit être
 // rebasée (dans la pile, sa branche d'en dessous a changé ; sur l'origine,
 // le haut de la pile entre en conflit avec la base). Décision 48.
-export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
+// `fromTicket` (T-23, optionnel) : la base est le sommet de la pile d'un autre ticket, dont ce ticket part ;
+// `current` y est faux seulement si cette base a été réécrite (le commit sur lequel la branche est posée n'en
+// est plus un ancêtre) ou si la fusion d'essai de la branche avec la base entre en conflit, jamais parce que
+// la base a seulement avancé. Absent : l'égalité de pointe, comme une base de la même pile.
+export type StackBranch = { repository: string; branch: string; base: string; top?: string | null; fromTicket?: boolean };
 export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
 
 // Ce que rend le verbe `replace` (T-42) : la branche déjà posée sur sa base

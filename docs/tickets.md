@@ -550,6 +550,11 @@ case.
   `already stands on`. Nothing is replayed twice. Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
   keeps the pull requests.
+  A ticket that starts from another ticket's branch follows the same rule: it
+  is put back on that branch only when the branch was rewritten (the commit it
+  is built on is no longer an ancestor) or when the trial merge conflicts, never
+  because the awaited ticket only moved, and never before that ticket has
+  passed its QA again.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is

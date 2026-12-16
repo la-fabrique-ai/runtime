@@ -149,7 +149,9 @@ class FakeHost implements HostApi {
     if (out.kind === "replaced") this.replacedBranches.push(b.branch);
     return out;
   }
+  stackCalls: StackBranch[] = [];
   async stack(branches: StackBranch[]): Promise<StackState[]> {
+    this.stackCalls.push(...branches);
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
     return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, behind: false, ...this.stackStates.get(b.branch) }));
   }
@@ -1984,6 +1986,32 @@ test("a ticket that starts from another is put back on it when it conflicts with
   await turn({ tickets, host, cursor, satisfied: new Map() });
   assert.equal(await status(tickets, "T-3.1"), "in-dev");
   assert.deepEqual(host.assigned.filter((x) => x.mission.ticket === "T-3").map((x) => [x.mission.kind, x.mission.subtask, x.mission.base]), [["rebase", "T-3.1", "agent/T-1.1"]]);
+});
+
+test("a ticket that starts from another is not put back while that ticket is back in dev or qa, only once it passed its QA again", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await waited(tickets, "human-review");
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  host.finish(host.assigned.find((x) => x.mission.subtask === "T-3.1")!.to);
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  await tickets.setTicketStatus({ id: "T-3", status: "human-review" });
+  // The host says the first branch is stale (its base was rewritten or conflicts), the awaited ticket is back in dev.
+  host.stackStates.set("agent/T-3.1", { current: false, builtOn: "old" });
+  host.stackCalls.length = 0;
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "done");
+  assert.equal(host.stackCalls.some((b) => b.branch === "agent/T-3.1" && b.fromTicket === true), true);
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "done");
+  // Its QA passed again: the stale branch is put back.
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "ready");
 });
 
 test("the awaited ticket cancelled: a ticket that has not started stops with a question, asked once", async () => {

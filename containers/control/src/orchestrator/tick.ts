@@ -22,7 +22,7 @@ import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outc
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
-import { mirrorStale, startsFrom, waitsOf } from "./waits.ts";
+import { PASSED_QA, mirrorStale, startsFrom, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -288,6 +288,23 @@ async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean): Pr
     if (!(e instanceof ConnectorError)) throw e;
     return null;
   }
+}
+
+// Le ticket attendu a-t-il (re)passé sa QA ? Tant qu'il est en `dev` ou `qa`, ses branches sont encore
+// réécrites par les correctifs : le ticket qui en part n'est pas replacé (T-23, jamais avant sa QA).
+async function waitedPassedQa(tickets: Connector, ticket: Ticket): Promise<boolean> {
+  try {
+    return PASSED_QA.includes((await tickets.getTicket({ id: (ticket.dependsOn ?? [])[0]! })).status);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return false;
+  }
+}
+
+// L'index de la plus basse branche à rebaser, ou -1. La première branche d'un ticket qui part d'un
+// autre (`fromTicket`) est ignorée tant que le ticket attendu n'a pas repassé sa QA.
+function staleIndex(states: { current: boolean }[], hold: boolean): number {
+  return states.findIndex((x, i) => !x.current && !(hold && i === 0));
 }
 
 // Un ticket attendu annulé (T-23) : le ticket qui l'attend, dans toute phase (dev, qa, human-review,
@@ -765,7 +782,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
       continue;
     }
-    const stale = states.findIndex((x) => !x.current);
+    const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
     if (stale >= 0) {
       touched.add(q.ticket.id);
       // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
@@ -1348,7 +1365,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
         say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
         continue;
       }
-      const stale = states.findIndex((x) => !x.current);
+      const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) continue;
       touched.add(q.ticket.id);
       // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
