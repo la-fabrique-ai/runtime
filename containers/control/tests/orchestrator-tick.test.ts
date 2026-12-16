@@ -2084,6 +2084,30 @@ test("the awaited ticket cancelled, then the wait removed by the human: the tick
   }
 });
 
+test("the awaited ticket cancelled, the wait removed while the first sub-task is in-dev: it is not rebased, and the ticket says so once", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setSubtaskStatus({ id: "T-3.1", status: "in-dev" });
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+  await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-3", on: "T-1" }), "human");
+  assert.equal(await status(tickets, "T-3.1"), "in-dev");
+  const notes = (await tickets.listComments({ ticket: "T-3" })).comments.filter((c) => c.text.startsWith("[forge replace] T-3.1"));
+  assert.equal(notes.length, 1);
+});
+
+test("a Pilot question that starts like the cancellation question does not silence it", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.openRequest({ ticket: "T-3", subtask: null, text: "[forge wait] cancelled T-1\nnoise\n", context: "ctx" });
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 1e15;
+  await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+  const asked = (await tickets.listRequests({ ticket: "T-3" })).filter((r) => r.subtask === "T-3.1" && r.text.startsWith("[forge wait] cancelled T-1"));
+  assert.equal(asked.length, 1);
+});
+
 test("the awaited ticket cancelled, then the ticket cancelled by the human: nothing is launched for it", async () => {
   for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
     const { tickets } = await setup();

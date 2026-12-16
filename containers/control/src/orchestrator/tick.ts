@@ -320,7 +320,9 @@ async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: 
     const subtasks = live(await tickets.listSubtasks({ ticket: ticket.id }));
     const first = subtasks.sort((a, b) => a.position - b.position)[0];
     if (first === undefined) return false;
-    const asked = (await tickets.listRequests({ ticket: ticket.id })).map((r) => r.text.split("\n", 1)[0]);
+    // Seule une demande de développeur (sur une sous-tâche) compte : une question du Pilote, avec ou sans
+    // contexte, ne fait pas taire celle de l'annulation.
+    const asked = (await tickets.listRequests({ ticket: ticket.id })).filter(fromDeveloper).map((r) => r.text.split("\n", 1)[0]);
     for (const id of cancelled) {
       if (asked.includes(`${CANCELLED_WAIT}${id}`)) continue;
       await tickets.openRequest({

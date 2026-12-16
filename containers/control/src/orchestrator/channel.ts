@@ -500,9 +500,23 @@ async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
   const merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
   const first = stackOf(subtasks, ticket.repositories[0]!.name, merged)[0];
   if (first === undefined) return;
-  const worked = first.status === "done" ||
+  const worked = first.status === "done" || first.status === "in-dev" ||
     (first.status === "ready" && (await tickets.listRuns({ ticket: ticket.id })).some((r) => r.subtask === first.id));
   if (!worked) return;
+  if (first.status === "in-dev") {
+    // Un exécuteur la tient : elle garde les commits du ticket annulé, que `forge ship` listerait comme
+    // ceux du ticket. Le dire (une fois) : l'humain la replace d'une correction une fois la mission finie.
+    const note = `[forge replace] ${first.id} is under way and still carries the commits of the cancelled ticket`;
+    const { comments } = await tickets.listComments({ ticket: ticket.id });
+    if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
+      await tickets.addComment({
+        ticket: ticket.id, author: "orchestrator", kind: "note", subtask: first.id,
+        text: `${note}.\nIt was not rebased onto its new base, an executor holds it: once it is done, ask for a rebase of ${first.id}, or the ticket ships those commits.\n`,
+      });
+    }
+    d.log(`replace ${ticket.id}: ${first.id} is in-dev, not rebased`);
+    return;
+  }
   await tickets.setSubtaskStatus({ id: first.id, status: "ready", reason: "rebase" });
   if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
   d.log(`replace ${ticket.id}: ${first.id} to rebase onto its new base`);
