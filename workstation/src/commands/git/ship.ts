@@ -244,11 +244,11 @@ async function startingPoint(
   const base: Base = { kind: "task", task: branch.slice("agent/".length) };
   const pr = await prState(ctx, root, ownerRepo, branch);
   const merged = waited.status === "done" || (pr.merged && pr.open === undefined);
-  // Said before anything is signed: the commits of the awaited ticket are never this ship's, however it was merged.
-  ctx.out(`${t.id} starts from ${ticket}'s ${branch}${merged ? ", merged" : ""}: only ${t.id}'s own commits are signed and pushed, not ${ticket}'s.`);
   if (!merged && pr.open === undefined && pr.closedUrl !== undefined) {
     throw new ForgeError(`${ticket}'s pull request for ${branch} was closed without being merged (${printable(pr.closedUrl)}): ${t.id} stands on a branch that will not land; reopen it, or put ${t.id} back on ${t.base}, nothing shipped`);
   }
+  // Said before anything is signed: the commits of the awaited ticket are never this ship's, however it was merged.
+  ctx.out(`${t.id} starts from ${ticket}'s ${branch}${merged ? ", merged" : ""}: only ${t.id}'s own commits are signed and pushed, not ${ticket}'s.`);
   if (merged) return { base, below: { prBase: t.base.slice("origin/".length), merged: true } };
   // Not merged: the awaited ticket's branch is the PR base, and `below` says so, so that a re-ship checks the
   // branch it stands on is still under the ticket's own (a rewrite of the awaited ticket is seen, not skipped).
