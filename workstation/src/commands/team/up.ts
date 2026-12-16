@@ -68,7 +68,8 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
     throw new ForgeError(`forge team status failed on ${host.name}: ${status.stderr.trim() || `exit code ${status.code}`}`);
   }
   const rows = parseMembers(status.stdout);
-  if (rows !== null && pilotIsStale(status.stdout)) {
+  if (rows === null) throw new ForgeError(`forge team status on ${host.name} printed something unreadable`);
+  if (pilotIsStale(status.stdout)) {
     (todo ?? mine).push({
       todo: "give the Pilot a new session",
       command: `forge pilot <ticket> --fresh --host ${host.name}`,
@@ -77,7 +78,6 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
       canWait: true,
     });
   }
-  if (rows === null) throw new ForgeError(`forge team status on ${host.name} printed something unreadable`);
   const recreated = before === null ? [] : rows.filter((r) => r.present === true && !before.has(r.name)).map((r) => r.name);
   const { added, removed, replaced, stale } = await syncMachines(ctx, host, rows.map((m) => m.name), recreated);
   for (const name of added) ctx.out(`Added Herdr App machine ${name}.`);

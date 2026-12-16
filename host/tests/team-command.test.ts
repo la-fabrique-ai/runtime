@@ -1,8 +1,9 @@
 import { test } from "node:test";
-import { pilotInstructionsStale } from "../src/services/sessions/pilot.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pilotInstructionsStale } from "../src/services/sessions/pilot.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { INSTANCE_CALL_MS } from "../src/services/incus/incus.ts";
@@ -348,6 +349,11 @@ test("assign to a busy executor is refused by the host and journaled refused; re
 });
 
 test("converge: a running Pilot is left alone, and a change of its instructions is said; with none, it is started", async () => {
+  // The stale marker lives in the data dir: a dir of its own, never the developer's.
+  const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
+  const before = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = data;
+  try {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
@@ -370,6 +376,10 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
   assert.equal(await cmdTeam(none, ["converge"]), 0);
   assert.equal(pilotInstructionsStale(), false, "a started session reads the new instructions");
   assert.ok(none.calls.some((c) => c.join(" ").includes("exec agent-control") && c.join(" ").includes("-- hc run ")), none.calls.map((c) => c.join(" ")).join("\n"));
+  } finally {
+    if (before === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = before;
+    rmSync(data, { recursive: true, force: true });
+  }
 });
 
 test("status shows the kind of a mission that is not dev", async () => {
