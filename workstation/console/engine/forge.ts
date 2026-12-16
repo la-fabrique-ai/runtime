@@ -187,7 +187,7 @@ export async function syncNow(forge: Forge): Promise<Results["sync.run"]> {
     if (typeof r?.name !== "string" || r.by !== "agent") continue;
     out.manual.push(r.name);
     if (r.refreshed === true) out.refreshed.push(r.name);
-    else out.failed.push({ name: r.name, error: typeof r.error === "string" ? r.error : "" });
+    else out.failed.push({ name: r.name, error: typeof r.error === "string" ? r.error.slice(0, 200) : "" });
   }
   return out;
 }
