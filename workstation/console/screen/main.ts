@@ -3161,7 +3161,8 @@ export default class Console extends View {
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
-    if (this.part === undefined && typeof ScrollHandle.new === "function") this.planScroll = ScrollHandle.new();
+    // The copy that draws the page: the whole view, or the layout's "page" block.
+    if ((this.part === undefined || this.part === "page") && typeof ScrollHandle.new === "function") this.planScroll = ScrollHandle.new();
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
       // Several lines: Enter sends, Shift+Enter goes to the next line; the field grows up to eight of them.

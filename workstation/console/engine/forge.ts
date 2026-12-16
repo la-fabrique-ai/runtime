@@ -15,7 +15,7 @@ import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
-import { SUBTASK_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
+import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
 import { CommandError, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
@@ -64,8 +64,9 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
   }));
 }
 
-export async function tickets(forge: Forge): Promise<{ tickets: TicketLine[]; problems: string[] }> {
-  const { data } = await call(forge.host, "tickets.list", {});
+/** The host's tickets. Without `statuses`, the host leaves out those done or cancelled. */
+export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["statuses"]): Promise<{ tickets: TicketLine[]; problems: string[] }> {
+  const { data } = await call(forge.host, "tickets.list", statuses ? { statuses } : {});
   const { tickets, problems } = data as unknown as { tickets: TicketLine[]; problems: string[] };
   return { tickets, problems: problems.filter((text) => text.trim()).map((text) => `${forge.host}: ${text}`) };
 }
@@ -322,8 +323,9 @@ export function briefTicketsOf(lines: (Pick<TicketLine, "id" | "title" | "status
   return { tickets: found, unread };
 }
 
+/** Every status is asked for: a folder whose tickets are all done or cancelled keeps them, and is not read as without a ticket. */
 export async function briefTickets(forge: Forge): Promise<Results["briefs.tickets"]> {
-  return { host: forge.host, ...briefTicketsOf((await tickets(forge)).tickets) };
+  return { host: forge.host, ...briefTicketsOf((await tickets(forge, [...TICKET_STATUSES])).tickets) };
 }
 
 /**
