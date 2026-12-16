@@ -32,7 +32,8 @@ export type AttachOptions = { env?: Record<string, string>; cwd?: string };
 export type Prompt = {
   // Le numéro affiché que l'utilisateur a choisi, de 1 à items.length (pas
   // un index : items[n - 1]), ou null sans terminal ni réponse.
-  pick(label: string, items: string[]): Promise<number | null>;
+  // `initial` : le numéro sur lequel la sélection s'ouvre (la valeur en place) ; une réponse vide le prend.
+  pick(label: string, items: string[], initial?: number): Promise<number | null>;
   ask(label: string): Promise<string | null>;
   askSecret(label: string): Promise<string | null>;
   // Oui ou non : null sans terminal, ou quand la question est abandonnée (Ctrl-C).

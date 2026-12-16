@@ -82,8 +82,8 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
   };
 
   const prompt: Prompt = {
-    async pick(label, items) {
-      err_lines.push(`${label}> [${items.join(" | ")}]`);
+    async pick(label, items, initial) {
+      err_lines.push(`${label}> [${items.join(" | ")}]${initial === undefined ? "" : ` (opens on ${initial})`}`);
       if (!tty) return null;
       const a = answers.shift();
       if (typeof a !== "number") return null;

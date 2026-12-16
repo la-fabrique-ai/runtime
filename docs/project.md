@@ -40,7 +40,8 @@ forge project
 - **the executors' kind**, only on a host that can start a VM (QEMU and
   `/dev/kvm`): containers, or VMs where the agent is root. The guide says
   what a VM costs (minutes to start, its memory held, a restart for a change
-  of memory, CPU, disk or repositories), then asks each VM's root disk (the
+  of memory, CPU, disk or repositories). The question opens on the kind in
+  place; keeping it asks nothing more. Going to VMs asks each VM's root disk (the
   profile's size by default), its CPUs (see below) and the apt packages installed in it (see
   [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
@@ -57,7 +58,7 @@ guide before the team, with what to check. The repositories read with your
 agent go through one forwarded connection, whatever their number: one touch
 of a hardware key for that connection, then one for each fetch from GitHub.
 It ends on
-`Next: forge team up --host <host>`.
+`Next: forge team up --host <host>`, with what that creates.
 
 Run again on a host that has a project, `forge project` first checks the
 repositories the host has never read (showing a deploy key's public half
@@ -68,7 +69,22 @@ and offers to add a repository, change the size, change how a repository is
 refreshed, change a clone's path, change the briefs folder or remove a
 repository; on a host that can start a VM, or for a project of VMs, also
 change the executors' kind (the executors already made stay as they are
-until removed: [VM executors](executors.md#vm-executors)). While a repository does not read, it ends on 1, and `forge init`
+until removed: [VM executors](executors.md#vm-executors)). A project of VMs
+has one entry per setting of its own: the CPUs of each VM, the root disk, and
+the apt packages, which are added or removed one at a time (the others stay,
+and nothing else is asked). Every question opens on the value in place.
+Before writing, the guide says what the change does to the team that runs:
+nothing, an install of the apt packages in each VM, a restart of each VM (a
+change of memory, CPUs or root disk), or, for anything else (a repository, the
+number of executors, a size), `forge team up`, which converges the whole team.
+It names each VM executor and whether it holds a mission. After writing it
+offers to apply it now, and applies only that: `forge-host team apply install`
+and/or `restart` on the host, never a whole converge. A VM that holds a mission
+is never restarted or installed into: it is marked, takes no new mission, and
+the host does the work once the mission is released (the restart of a free VM
+the host already does). `forge team up` keeps its role, converging everything
+on request; like `apply`, it no longer installs packages in a VM that holds a
+mission, it marks it. While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. « Change the size »
 asks which: the executors (their number and size, beside the control
 container's size as it is set) or the control container (2 GiB by default and
@@ -682,8 +698,9 @@ Both files live on the host and are optional; `forge setup` reads them.
       is used; otherwise, from 4 host CPUs, forge pins the VM to the range
       `1-(N-1)` (8 CPUs: `1-7`), so CPU 0 stays with the host; below 4 CPUs it
       picks the host's CPUs minus one, at least 1. Whatever the number of VMs:
-      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, proposing the
-      project's `cpu` or that value, and refuses more CPUs than the host has;
+      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, showing it as
+      automatic when `cpu` is `null` (Enter leaves it unwritten; only a typed number is written,
+      `auto` puts a written one back to `null`), and refuses more CPUs than the host has;
       choosing containers afterwards keeps `cpu` (it is then a container's
       CPU limit). A VM made before this keeps one CPU until
       its next restart, which `forge team up` plans like any other change;

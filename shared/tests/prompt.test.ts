@@ -126,3 +126,8 @@ test("askSecret resolves null when stdin errors", { timeout: 2000 }, async () =>
   assert.equal(stdin.listenerCount("data"), 0);
   assert.equal(stdin.listenerCount("error"), 0);
 });
+
+test("pick with an initial choice takes it on an empty answer, and still takes another number", async () => {
+  assert.equal(await createPrompt(tty("\n"), () => {}).pick("Kind", ["containers", "VMs"], 2), 2);
+  assert.equal(await createPrompt(tty("1\n"), () => {}).pick("Kind", ["containers", "VMs"], 2), 1);
+});
