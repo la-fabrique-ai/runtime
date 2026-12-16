@@ -5863,8 +5863,12 @@ test("after a write whose answer is lost, an older reading never replaces what w
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // applied on the host, its answer lost; Suivi reads again
   await flush();
   assert.equal(page.listsOf("forge-a").agents.roles.dev.agent, "codex");
-  for (let turn = 0; turn < 4 && late.length; turn++) { for (const answer of late.splice(0)) answer(); await flush(); } // the old catalogue, then those read again
-  for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex");
+  // The old catalogue answers, then those read again: at no moment is the former tool on screen, where a click would write it.
+  for (let turn = 0; turn < 4 && late.length; turn++) {
+    for (const answer of late.splice(0)) answer();
+    await flush();
+    for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex", `tour ${turn}`);
+  }
   assert.ok(page.agentsState("forge-a").view.models, "le catalogue tardif enrichit toujours les choix");
   const now = page.listsOf("forge-a").agents.roles.dev;
   h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
@@ -5908,10 +5912,54 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   assert.match(textIn(settings()), /Le Pilote est occupé/);
   assert.ok(find(settings(), "agents-restart-pilot")?.click);
   assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
-  // Not confirmed: the offer goes, the terminal is to be looked at.
+  assert.match(textIn(suivi()), /Le Pilote est occupé/);
+  // Tried again from Suivi, with success: Paramètres no longer shows the refusal.
+  restart = { data: null };
+  await h.click(page, "suivi-restart-pilot-forge-a");
+  assert.match(textIn(suivi()), done);
+  assert.match(textIn(settings()), done);
+  assert.doesNotMatch(textIn(settings()), /Le Pilote est occupé/);
+  // A new setting, then a restart not confirmed, from Suivi: the offer goes, and both say to look at the terminal.
+  h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
+  await flush();
   restart = unknownOutcome;
+  suivi();
   await h.click(page, "suivi-restart-pilot-forge-a");
   assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
   assert.match(textIn(suivi()), /regardez le terminal du Pilote/);
+  assert.match(textIn(settings()), /regardez le terminal du Pilote/);
+  assert.doesNotMatch(textIn(settings()), done);
 });
 
+// The bug: the reading promised after an answer lost was the one already in flight; when that one failed, nothing read
+// the host again, and the next choice wrote the former tool over the one the host had taken.
+test("a reading that fails after a write whose answer is lost is done again, in Paramètres as in Suivi", async () => {
+  for (const place of ["settings", "suivi"] as const) {
+    const h = harness();
+    const sent: any[] = [];
+    let roles = { pilot: claude, dev: claude, qa: claude };
+    const late: ((reply: unknown) => void)[] = [];
+    let hold = true, lose = true;
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; if (lose) { lose = false; return unknownOutcome; } return { data: agentsView("forge-a", roles) }; }
+      if (action === "host.size") return hold ? new Promise((resolve) => late.push(resolve)) : { data: {} };
+      if (action === "agents.read") return hold && (place === "suivi" || payload.models !== false) ? new Promise((resolve) => late.push(resolve)) : { data: agentsView("forge-a", roles) };
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+    page.agentsState("forge-a").view = agentsView("forge-a", roles);
+    h.act(page, () => place === "settings" ? page.readAgents("forge-a", h.cx) : page.readFacts("forge-a", h.cx, true)); // in flight
+    await flush();
+    h.act(page, () => place === "settings" ? page.setAgent("forge-a", "dev", codex, h.cx) : page.assign("forge-a", "dev", codex, h.cx)); // applied, answer lost
+    await flush();
+    hold = false; // the host answers again
+    for (const answer of late.splice(0)) answer(failed); // the reading in flight fails
+    await flush();
+    const held = place === "settings" ? page.agentsState("forge-a").view : page.listsOf("forge-a").agents;
+    assert.equal(held.roles.dev.agent, "codex", place);
+    h.act(page, () => place === "settings" ? page.setAgent("forge-a", "dev", { ...held.roles.dev, effort: "low" }, h.cx) : page.assign("forge-a", "dev", { ...held.roles.dev, effort: "low" }, h.cx));
+    await flush();
+    assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" }, place);
+  }
+});
