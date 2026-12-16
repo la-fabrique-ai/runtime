@@ -73,15 +73,15 @@ const fallback = (name: string) => `refresh it once with your SSH key instead: f
 // Un clone dont la configuration réécrit https en ssh (`insteadOf`), un `gh` connecté sans accès à ce dépôt ;
 // sinon la dernière ligne de git.
 async function readFailure(ctx: Context, clone: string, url: string, r: DeclaredRepository, stderr: string, code: number): Promise<string> {
-  const prefix = `reading ${r.repo} with gh failed`;
+  const prefix = `reading ${printableText(r.repo)} with gh failed`;
   // `--get-url` applique les réécritures de la configuration : une adresse qui n'est plus https est un `insteadOf`.
   const resolved = await ctx.exec(["git", ...readOptions(), "ls-remote", "--get-url", url], { cwd: clone, env: READ_ENV });
   if (resolved.code === 0 && !resolved.stdout.trim().startsWith("https://")) {
-    return `${prefix}: the git configuration of ${clone} rewrites https://github.com/ to ssh (an insteadOf rule), and this read is HTTPS only; remove that rule ` +
+    return `${prefix}: the git configuration of ${printableText(clone)} rewrites https://github.com/ to ssh (an insteadOf rule), and this read is HTTPS only; remove that rule ` +
       `(git config --show-origin --get-regexp 'url\\..*\\.insteadof'), or ${fallback(r.name)}`;
   }
   const line = said(stderr, code);
-  if (/repository not found|not found|403|401|authentication failed|could not read (username|password)|access denied|denied to/i.test(stderr)) {
+  if (/repository '[^']*' not found|repository not found|returned error: 40[13]|HTTP 40[13]|authentication failed|could not read (username|password)|denied to /i.test(stderr)) {
     return `${prefix}: ${line}; the account gh is logged in with cannot read this repository: run gh auth login with an account that can ` +
       `(gh auth status shows the current one), or ${fallback(r.name)}`;
   }
@@ -127,8 +127,8 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
     // Un clone superficiel n'a pas les objets d'un historique entier : l'hôte refuse la mise à jour.
     const shallow = await ctx.exec(["git", "rev-parse", "--is-shallow-repository"], { cwd: clone });
     if (shallow.code === 0 && shallow.stdout.trim() === "true") {
-      return `pushing to ${host.name} failed: the clone ${clone} is shallow, so its history cannot be pushed; run git -C ${clone} fetch --unshallow, ` +
-        `or ${fallback(r.name)}`;
+      return `pushing to ${host.name} failed: the clone ${printableText(clone)} is shallow, so its history cannot be pushed; run git -C ${printableText(clone)} fetch --unshallow, ` +
+        `or ${fallback(r.name)} (git said: ${said(pushed.stderr, pushed.code)})`;
     }
     return `pushing to ${host.name} failed: ${said(pushed.stderr, pushed.code)}`;
   }
