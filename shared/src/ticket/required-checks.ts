@@ -24,13 +24,14 @@ const HEADING = /^#{1,6}\s/;
 const strip = (s: string): string => s.replace(/\*\*|__|`/g, "").trim();
 const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const SECTION_TITLE = /^(?:verifications?\s+(?:exigees?|requises?)|required\s+checks?)(?:\s*[:(\-–—].*)?$/;
-const LOOKS_LIKE_TITLE = /verif|required\s+check|checks?\s+required/;
+const LOOKS_LIKE_TITLE = /verifications?\s+(?:exig|requis|obligat|a\s+faire|necessaires?)|required\s+(?:check|verif)|(?:checks?|verifications?)\s+required/;
 const BULLET = /^(?:[-*+]|[0-9]+[.)])\s+/;
 const SPEC_LINE = /^(V[1-9][0-9]{0,3})\s*[.:)]?\s*[\[(]\s*([^\])\s]+)\s*[\])]\s*(.*)$/i;
 const WHO: Record<string, Who> = { equipe: "équipe", qa: "QA", humain: "humain" };
 const DONE_LINE = /^[-*]\s+(V[1-9][0-9]{0,3}):\s*faite\s*\|([^|\n]+)\|([^|\n]+)\|\s*([0-9a-f]{7,40})\s*$/;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
+const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
 const isSection = (line: string): boolean => SECTION_TITLE.test(titleOf(line.trim()) ?? "\0");
 
 function specLine(line: string): RequiredCheck | null {
@@ -46,9 +47,11 @@ export function requiredChecks(spec: string | null): RequiredCheck[] {
   if (spec === null) return [];
   const out: RequiredCheck[] = [];
   let inside = false;
+  let level = 0;
   for (const line of spec.split(/\r?\n/)) {
-    if (isSection(line)) { inside = true; continue; }
-    if (inside && HEADING.test(line)) inside = false;
+    if (isSection(line)) { inside = true; level = levelOf(line); continue; }
+    if (inside && HEADING.test(line) && levelOf(line) <= level) inside = false;
+    if (inside && HEADING.test(line)) continue;
     if (!inside) continue;
     const m = specLine(line);
     if (m && !out.some((c) => c.id === m.id)) out.push(m);
@@ -65,17 +68,23 @@ export function requiredChecksIssues(spec: string | null): string[] {
   let inside = false;
   let sections = 0;
   const stray: string[] = [];
+  const seen = new Set<string>();
+  let level = 0;
   for (const [i, line] of spec.split(/\r?\n/).entries()) {
     const title = titleOf(line.trim());
     if (title !== null) {
+      if (inside && levelOf(line) > level && !isSection(line)) continue;
       inside = isSection(line);
-      if (inside) sections++;
+      if (inside) { sections++; level = levelOf(line); }
       else if (LOOKS_LIKE_TITLE.test(title)) out.push(`line ${i + 1}: the heading "${line.trim()}" looks like the required checks section but is not read: write exactly "## Vérifications exigées"`);
       continue;
     }
     const t = strip(line.trim());
     if (inside) {
-      if (BULLET.test(t) && specLine(line) === null) out.push(`line ${i + 1}: "${line.trim()}" is in the required checks section but is not a check: write "- V<n> [équipe|QA|humain] <check>"`);
+      const c = specLine(line);
+      if (c !== null && seen.has(c.id)) out.push(`line ${i + 1}: ${c.id} is listed twice: only the first is read`);
+      if (c !== null) seen.add(c.id);
+      if (!/^\s/.test(line) && BULLET.test(t) && c === null) out.push(`line ${i + 1}: "${line.trim()}" is in the required checks section but is not a check: write "- V<n> [équipe|QA|humain] <check>"`);
     } else if (specLine(line) !== null) stray.push(`line ${i + 1}`);
   }
   if (sections === 0 && stray.length > 0) out.push(`${stray.join(", ")}: check lines (V<n> [qui]) outside a "## Vérifications exigées" section: nothing is required until the section exists`);

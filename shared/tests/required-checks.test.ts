@@ -97,3 +97,10 @@ test("ce qui ressemble à la liste sans se lire lève un problème", () => {
   assert.match(requiredChecksIssues("## Autre\n- V1 [équipe] a")[0]!, /outside/);
   assert.equal(requiredChecksIssues("## Autre\ntexte libre sur les vérifications").length, 0);
 });
+
+test("sous-titre dans la section, détail indenté, titre sans rapport, doublon", () => {
+  assert.deepEqual(ids("## Vérifications exigées\n- V1 [équipe] a\n### Détail\n- V2 [QA] b"), ["V1:équipe", "V2:QA"]);
+  assert.equal(requiredChecksIssues("## Vérifications exigées\n- V1 [équipe] a\n  - détail\n## Plan de vérification manuelle\ntexte").length, 0);
+  assert.match(requiredChecksIssues("## Vérifications exigées\n- V1 [équipe] a\n- V1 [QA] b")[0]!, /twice/);
+  assert.deepEqual(ids("## Vérifications exigées\n+ V1) [Équipe] a"), ["V1:équipe"]);
+});
