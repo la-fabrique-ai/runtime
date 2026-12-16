@@ -22,7 +22,7 @@ export type ReplyTicket = {
 // d'abord ; un dépôt sans sous-tâche n'en a pas. Lue aussi par l'aperçu (le haut de la pile qu'il lance).
 export function ticketStacks(id: string, p: ProjectConfig, ticket: ReplyTicket["ticket"], subtasks: ReplySubtask[]) {
   return ticket.repositories.map((r) => {
-    if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${r.name} is based on another ticket's stack, which comes with part 4`);
+    if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${printableText(r.name)} is based on another ticket's stack, which comes with part 4`);
     const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled")
       .sort((a, b) => a.position - b.position);
     return {

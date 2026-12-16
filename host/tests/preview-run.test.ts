@@ -10,7 +10,9 @@ import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
 import { cmdTeam } from "../src/commands/team/index.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import { PREVIEW } from "../src/services/project/provision.ts";
-import type { Streamed, Streamer } from "../src/services/project/preview-run.ts";
+import { boundedLines, type Streamed, type Streamer } from "../src/services/project/preview-run.ts";
+import { clonePreview } from "../src/services/project/provision.ts";
+import { PassThrough } from "node:stream";
 import { parseLaunch } from "../../shared/src/workstation-api/launch.ts";
 
 useHome();
@@ -186,4 +188,49 @@ test("the launch list: a service's url has its port, no port twice, at most eigh
   assert.ok("error" in list([svc("a", { url: "http://localhost:3000" }), svc("b", { ports: [3000] })]));
   assert.ok("error" in list([svc("a", { ports: [80] })]));
   assert.ok("error" in list([1, 2, 3].map((n) => svc(`s${n}`, { ports: [4000 + n * 10, 4001 + n * 10, 4002 + n * 10] }))));
+});
+
+// Raison 1 : le contrôle répond ce que sa base dit, que le Pilote peut écrire. Un dépôt que le projet ne déclare
+// pas deviendrait un chemin de l'hôte où son git lirait ; un id de sous-tâche qui n'en est pas une, une réf.
+// Refusés avant tout git de l'hôte.
+test("a ticket naming an undeclared repository, or a sub-task id that is not one, is refused before any host git", async () => {
+  for (const [repo, id] of [["x/../../../workspaces/agent-control/evil", "T-24.2"], ["web", "T-24.2^{tree}"]] as const) {
+    previewProject();
+    const fake = host();
+    const bad = JSON.parse(TICKET);
+    bad.ticket.repositories[0].name = repo;
+    for (const st of bad.subtasks) st.repository = repo;
+    bad.subtasks[1].id = id;
+    const ctx = fakeContext({ incus: fake, rules: [{ match: "forge-team ticket T-24 --json", stdout: JSON.stringify(bad) }, ...rules()] });
+    await assert.rejects(cmdTeam(ctx, ["preview", "run", "T-24"], { run: { onSignal: noSignal } }), /nothing run/, repo);
+    assert.ok(!flat(ctx).some((c) => c.includes("rev-parse")), repo);
+    assert.equal(preview(fake), undefined);
+  }
+});
+
+// Raison 1 : un service qui écrit une ligne sans fin ne fait pas grossir la mémoire de l'hôte : la ligne est
+// coupée dès sa limite, le reste jeté jusqu'au saut suivant.
+test("an endless line is cut at its bound as it comes, and the next line comes whole", async () => {
+  const out = new PassThrough(), err = new PassThrough();
+  const it = boundedLines([out, err])[Symbol.asyncIterator]();
+  out.write("x".repeat(5000));
+  // La tête arrive avant tout saut de ligne : rien n'attend la fin de la ligne.
+  const head = await Promise.race([it.next(), new Promise<never>((_, no) => setTimeout(() => no(new Error("the head waited for a newline")), 1000).unref())]);
+  assert.equal(head.value.length, 2001);
+  out.write("y".repeat(5000));
+  out.end("\nok\n");
+  err.end();
+  const got: string[] = [];
+  for (let r = await it.next(); !r.done; r = await it.next()) got.push(r.value);
+  assert.deepEqual(got, ["ok"]);
+});
+
+// Raison 1 : le commit cloné est un hash, rien d'autre n'atteint l'argv de git dans le container.
+test("clonePreview refuses what is not a commit hash before any incus exec", async () => {
+  previewProject();
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const p = { repositories: { web: { repo: "o/web", lfs: false } } } as unknown as Parameters<typeof clonePreview>[1];
+  await assert.rejects(clonePreview(ctx, p, "web", "team", "--upload-pack=touch /tmp/x"), /not a commit/);
+  assert.deepEqual(ctx.calls, []);
 });

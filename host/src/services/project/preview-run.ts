@@ -5,12 +5,11 @@
 // terminal (SIGHUP, SIGINT, SIGTERM) ou la fin de tous les services arrête le container : ce qu'il a lancé
 // s'arrête avec lui. Jamais un démarrage que la mémoire de l'hôte ne tient pas : un refus, avec les chiffres.
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { freemem, totalmem } from "node:os";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { forwardedPorts, PORT_MAX, PORT_MIN, type Launch } from "../../../../shared/src/workstation-api/launch.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { ForgeConfig } from "../config/config.ts";
@@ -55,7 +54,7 @@ export function parsePorts(raw: string | undefined, launch: Launch): Map<number,
 async function readTicket(ctx: Context, id: string): Promise<ReplyTicket> {
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "ticket", id, "--json"], { timeoutMs: TICKET_MS });
   if (r.timedOut) throw new ForgeError(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
-  if (r.code !== 0) throw new ForgeError(printableText(r.stderr.trim().replace(/^forge-team: /, "") || `forge-team exited with code ${r.code}`));
+  if (r.code !== 0) throw new ForgeError(printableText(r.stderr.trim().replace(/^forge-team: /, "") || `forge-team exited with code ${r.code}`).slice(0, LINE_MAX));
   try {
     return JSON.parse(r.stdout) as ReplyTicket;
   } catch {
@@ -76,14 +75,19 @@ export async function previewTarget(ctx: Context, p: ProjectConfig, what: string
   }
   if (!isTicketId(what)) throw new ForgeError("forge team preview run takes a ticket (T-24) or --main");
   const reply = await readTicket(ctx, what);
+  // Le contrôle répond ce que sa base dit, que le Pilote peut écrire : un dépôt est un dépôt déclaré du projet
+  // (son nom devient un chemin de l'hôte), une sous-tâche un id de sous-tâche (il devient une réf) ; rien
+  // d'autre n'atteint un git de l'hôte ni le terminal.
   const stacks = ticketStacks(what, p, reply.ticket, reply.subtasks);
   const stack = stacks[0];
   if (stack === undefined) throw new ForgeError(`${what} has no sub-task with code yet: nothing to show`);
+  if (!Object.hasOwn(p.repositories, stack.repository)) throw new ForgeError(`${what} names a repository the project does not declare: nothing run`);
   if (stacks.length > 1) ctx.err(`${what} touches ${stacks.length} repositories: the preview runs ${stack.repository}'s`);
   const top = stack.subtasks.at(-1)!;
-  const sha = await mirrorTip(ctx, repoTeamMirror(stack.repository), `refs/heads/${top.branch}`);
-  if (sha === null) throw new ForgeError(`${top.branch} is not in the team mirror yet: nothing to show`);
-  const unfinished = reply.subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id);
+  if (!isSubtaskId(top.id)) throw new ForgeError(`${what}'s top sub-task has an id that is not one: nothing run`);
+  const sha = await mirrorTip(ctx, repoTeamMirror(stack.repository), `refs/heads/agent/${top.id}`);
+  if (sha === null) throw new ForgeError(`agent/${top.id} is not in the team mirror yet: nothing to show`);
+  const unfinished = reply.subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id).filter(isSubtaskId);
   return { label: what, repository: stack.repository, mirror: "team", sha, unfinished };
 }
 
@@ -125,27 +129,56 @@ async function availableBytes(ctx: Context): Promise<number> {
 export type Streamed = { lines: AsyncIterable<string>; done: Promise<number>; kill(): void };
 export type Streamer = (argv: string[]) => Streamed;
 
-// Le vrai : stdin fermé, stdout et stderr lus ligne à ligne ensemble.
-export const spawnStreamed: Streamer = (argv) => {
-  const child = spawn(argv[0]!, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
-  const out = createInterface({ input: child.stdout! }), err = createInterface({ input: child.stderr! });
+// Les lignes d'un flux, chacune coupée à LINE_MAX (une ligne sans fin ne grossit pas la mémoire de l'hôte), et
+// au plus QUEUE_MAX lignes en attente : au-delà, le flux est mis en pause jusqu'à ce que le terminal les lise.
+const QUEUE_MAX = 1000;
+function boundedLines(streams: NodeJS.ReadableStream[]): AsyncIterable<string> {
   const queue: string[] = [];
-  let wake: (() => void) | null = null, open = 2;
-  const push = (l: string) => { queue.push(l); wake?.(); };
-  const close = () => { open--; wake?.(); };
-  out.on("line", push); err.on("line", push); out.on("close", close); err.on("close", close);
-  async function* lines(): AsyncIterable<string> {
+  let wake: (() => void) | null = null, open = streams.length;
+  for (const input of streams) {
+    // `partial` : le début de la ligne en cours ; `skipping` : la ligne en cours a déjà donné sa tête coupée.
+    let partial = "", skipping = false;
+    input.setEncoding("utf8");
+    input.on("data", (chunk: string) => {
+      let rest = chunk, nl: number;
+      while ((nl = rest.indexOf("\n")) !== -1) {
+        if (!skipping) queue.push((partial + rest.slice(0, nl)).slice(0, LINE_MAX + 1));
+        partial = ""; skipping = false;
+        rest = rest.slice(nl + 1);
+      }
+      if (!skipping) {
+        partial += rest;
+        // Une ligne trop longue : sa tête part tout de suite, le reste jusqu'au prochain saut est jeté.
+        if (partial.length > LINE_MAX) { queue.push(partial.slice(0, LINE_MAX + 1)); partial = ""; skipping = true; }
+      }
+      if (queue.length >= QUEUE_MAX) input.pause();
+      wake?.();
+    });
+    // La fin du flux, ou son erreur : jamais une attente sans fin.
+    let ended = false;
+    const finish = () => { if (ended) return; ended = true; if (partial !== "" && !skipping) queue.push(partial); open--; wake?.(); };
+    input.on("end", finish);
+    input.on("error", finish);
+  }
+  return (async function* () {
     while (open > 0 || queue.length > 0) {
       if (queue.length === 0) await new Promise<void>((r) => { wake = r; });
       wake = null;
       while (queue.length > 0) yield queue.shift()!;
+      for (const input of streams) if (input.isPaused()) input.resume();
     }
-  }
+  })();
+}
+
+// Le vrai : stdin fermé, stdout et stderr lus ligne à ligne ensemble.
+export { boundedLines };
+export const spawnStreamed: Streamer = (argv) => {
+  const child = spawn(argv[0]!, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
   const done = new Promise<number>((resolve) => {
     child.on("error", () => resolve(127));
     child.on("close", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
   });
-  return { lines: lines(), done, kill: () => { child.kill("SIGTERM"); } };
+  return { lines: boundedLines([child.stdout!, child.stderr!]), done, kill: () => { child.kill("SIGTERM"); } };
 };
 
 // Une étape ou un service dans le container : aiuser, son dossier, les adresses du Mac, le lanceur.
