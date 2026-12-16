@@ -12,7 +12,7 @@ import type {
 //   {"op":"assign","to":…,"mission":{MissionSpec}}   -> {"ok":true}
 //   {"op":"release","to":…}                          -> {"ok":true}
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
-//   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…}…]}
+//   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…,"top"?:…,"fromTicket"?:<bool>}…]}   (fromTicket : T-23, la base est le sommet d'un autre ticket)
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
