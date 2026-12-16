@@ -1653,3 +1653,21 @@ test("usage: the session launched before the run began is read in the executor; 
   assert.equal((await call(E1, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" })).ok, false);
   assert.equal((await call(CONTROL, { op: "usage", executor: E1, since: "yesterday" })).ok, false);
 });
+
+// T-26 : forge tape une ligne qu'il écrit dans la session de la QA qui s'arrête ; seul le contrôle
+// a ce verbe, et la requête ne porte que des ids (le texte est celui de l'hôte).
+test("tell: only the control has it, and only with ids; the executor's session gets the host's own line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  const reply = await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] });
+  assert.equal(reply.ok, true);
+  const sent = joined().find((c) => c.includes("send --json"));
+  assert.ok(sent !== undefined && sent.includes("[forge] qa: stop.") && sent.includes("T-2"), String(sent));
+  // Un exécuteur n'a pas ce verbe ; un ticket ou une cible hors forme sont refusés, sans rien taper.
+  assert.deepEqual(await call(E1, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: false, error: "tell is not a verb of the executor container" });
+  setup([]);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "qa-stopped", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-created", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
