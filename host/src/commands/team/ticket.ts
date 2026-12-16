@@ -1,14 +1,10 @@
 // forge team ticket <ticket> (hôte) : lu par forge fetch, forge ship et forge comments.
 import type { Context } from "../../../../shared/src/system/context.ts";
-import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import type { Subtask } from "../../../../shared/src/ticket/model.ts";
-import { prOwner, proposalsOf } from "../../../../shared/src/ticket/review.ts";
-import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";
-import { prOwner, proposalsOf } from "../../../../shared/src/ticket/review.ts";
+import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
