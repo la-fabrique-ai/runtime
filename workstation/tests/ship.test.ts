@@ -650,6 +650,7 @@ test("a ticket whose awaited ticket was squash-merged signs only its own commits
   assert.equal(await shipNow(ctx, "T-2"), 0);
   assert.deepEqual(signQuestions(ctx).map(signed), [1]);
   assert.equal(git(layout.github, "rev-list", "--count", "agent/T-2.1", "^main"), "1");
+  assert.ok(ctx.out_lines.some((l) => l.includes("T-2 starts from T-1's agent/T-1.2, merged: only T-2's own commits are signed")), ctx.out_lines.join("\n"));
 });
 
 test("once the ticket it starts from is done, its first pull request aims at the base branch", async () => {
