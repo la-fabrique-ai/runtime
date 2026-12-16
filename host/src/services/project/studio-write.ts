@@ -13,7 +13,7 @@ import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
 import { readRaw, replaceConfig } from "./write.ts";
 
 export type StudioWrite =
-  | { origin: string; backlog: string; epic: string; repository: string; token: string }
+  | { origin: string; backlog: string; epic: string; repository: string; organisation?: string; token: string }
   | { remove: true };
 
 type Raw = Record<string, unknown>;
@@ -23,17 +23,21 @@ const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null &
 export const studioTokenPath = (configPath: string) => join(dirname(configPath), "studio", "api-token");
 
 function parseRequest(text: string): StudioWrite {
-  const bad = new ForgeError("forge team studio-write reads {origin, backlog, epic, repository, token} or {remove: true} as JSON on stdin");
+  const bad = new ForgeError("forge team studio-write reads {origin, backlog, epic, repository, token} (and organisation, optional) or {remove: true} as JSON on stdin");
   let v: unknown;
   try { v = JSON.parse(text); } catch { throw bad; }
   if (!isObject(v)) throw bad;
   if (v.remove === true && Object.keys(v).length === 1) return { remove: true };
   const keys = ["origin", "backlog", "epic", "repository", "token"];
-  if (Object.keys(v).length !== keys.length || !keys.every((k) => typeof v[k] === "string")) throw bad;
+  // L'organisation du jeton, quand le Studio en donne une : un forge d'avant ne l'envoie pas.
+  const given = Object.keys(v).filter((k) => k !== "organisation");
+  if (given.length !== keys.length || !keys.every((k) => typeof v[k] === "string") ||
+      !(v.organisation === undefined || typeof v.organisation === "string")) throw bad;
   const token = v.token as string;
   // Le jeton n'est jamais répété : seul ce qui ne va pas est dit.
   if (!/^[\x21-\x7e]{1,4096}$/.test(token)) throw new ForgeError("the Studio token must be one line of printable characters");
-  return { origin: v.origin as string, backlog: v.backlog as string, epic: v.epic as string, repository: v.repository as string, token };
+  return { origin: v.origin as string, backlog: v.backlog as string, epic: v.epic as string, repository: v.repository as string,
+    ...(v.organisation !== undefined && { organisation: v.organisation as string }), token };
 }
 
 // Le dossier du jeton, à l'utilisateur forge, mode 0700 ; le fichier écrit à

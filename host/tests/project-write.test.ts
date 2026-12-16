@@ -307,6 +307,16 @@ test("studio-write keeps the token in a private file next to the configuration a
   assert.ok(!r.ctx.out_lines.join("\n").includes("api-token"));
 });
 
+test("studio-write keeps the token's organisation when forge connect studio sends one, and project-read gives it back", async () => {
+  writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
+  const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, organisation: "la-fabrique" }));
+  assert.equal(await cmdTeam(ctx, ["studio-write"], opts), 0);
+  assert.equal(JSON.parse(readFileSync(cfgFile, "utf8")).project.tickets.studio.organisation, "la-fabrique");
+  const r = ctxOf();
+  assert.equal(await cmdTeam(r.ctx, ["project-read"]), 0);
+  assert.equal(lastJson(r.ctx).studio.organisation, "la-fabrique");
+});
+
 test("studio-write refused by the validation writes neither the configuration nor the token", async () => {
   const old = JSON.stringify(WITH_PROJECT);
   writeFileSync(cfgFile, old);
