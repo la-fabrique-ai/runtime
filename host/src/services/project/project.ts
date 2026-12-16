@@ -115,6 +115,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
        forge team repositories   (called by forge sync and forge fetch: one JSON line)
+       forge team preview start|stop   (the project's preview container: built if needed, reset to its clean state and started; or stopped)
        forge team apply install|restart…   (called by forge project: applies a change of the VMs' settings now, to the executors that hold no mission)
        forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)

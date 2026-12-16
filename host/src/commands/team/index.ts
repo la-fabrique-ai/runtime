@@ -7,6 +7,7 @@
 //
 // Ce fichier tient l'aiguillage sur les verbes et les vérifications communes à plusieurs d'entre eux ;
 // chaque verbe est dans son fichier.
+import { previewCommand } from "./preview.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../../services/config/config.ts";
@@ -43,7 +44,7 @@ import { briefsListCommand } from "./briefs-list.ts";
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "apply", "repo-check", "studio-write", "studio-sync",
+  "project-read", "project-write", "apply", "repo-check", "studio-write", "studio-sync", "preview",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -72,6 +73,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   switch (sub) {
     case "converge": return converge(ctx, p, cfg, a, opts);
     case "apply": return applyCommand(ctx, p, cfg, args.slice(1));
+    case "preview": return previewCommand(ctx, cfg, a);
     case "status": return status(ctx, p, opts.json === true, opts.quick === true);
     case "sync": return sync(ctx, p, a);
     case "assign": return assignCommand(ctx, p, a, b, opts);

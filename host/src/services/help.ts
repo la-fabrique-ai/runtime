@@ -49,6 +49,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     Called by forge briefs: an archive on stdin or stdout
   team pr-states <ticket>           Called by forge sync: a JSON array of merged sub-tasks on stdin
   team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line
+  team preview start|stop           The project's preview container: built if needed, reset to its clean state
+                                    and started; or stopped
   team apply install|restart | project-read | project-write | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
                                     (validated whole, the old file kept as config.json.before), a repository read
