@@ -4,7 +4,7 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { checkLocalHc } from "../../services/herdr/hc.ts";
 import { missingMachines, syncMachines } from "../../services/herdr/machines.ts";
-import { answered, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { answered, banHint, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 
 export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
@@ -59,7 +59,7 @@ export async function up(ctx: Context, host: LaptopHost): Promise<number> {
   if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (converged !== 0) return converged;
   const status = await remoteExec(ctx, host, STATUS);
-  if (status.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  if (status.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)${banHint(host, status.stderr)}`);
   if (status.code !== 0) {
     throw new ForgeError(`forge team status failed on ${host.name}: ${status.stderr.trim() || `exit code ${status.code}`}`);
   }

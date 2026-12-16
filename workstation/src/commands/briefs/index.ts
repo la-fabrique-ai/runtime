@@ -41,6 +41,11 @@ export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOption
     return sub === "push" ? push(ctx, dir, set, { ...opts, host: host.name }) : pull(ctx, dir, set, { ...opts, host: host.name });
   }
   const dir = resolve(folder);
+  // A first pull has no folder yet: pull creates it (parents too); push needs it.
+  if (sub === "pull" && !existsSync(dir) && lstatSync(dir, { throwIfNoEntry: false }) === undefined) {
+    mkdirSync(dir, { recursive: true });
+    ctx.out(`Created the folder ${printable(folder)}.`);
+  }
   if (!existsSync(dir) || !lstatSync(dir).isDirectory()) throw new ForgeError(`${printable(folder)} is not a folder`);
   const set = setName(dir, opts.name);
   return sub === "push" ? push(ctx, dir, set, opts) : pull(ctx, dir, set, opts);

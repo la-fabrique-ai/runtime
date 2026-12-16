@@ -5375,14 +5375,12 @@ test("Briefs: a folder's main document and its title come from its files, its ti
   assert.equal(briefState("nothing", tickets), "none");
 });
 
-test("Briefs: the lines of `forge briefs` are read one folder each, and an unknown line is never guessed", async () => {
-  const { parseBriefSets } = await import("../workstation/console/engine/forge.ts");
-  assert.deepEqual(parseBriefSets("No brief set on forge-local: forge briefs push <folder>\n"), []);
-  assert.deepEqual(parseBriefSets("console-ticket-v4  5 files  739 KiB  2026-12-14\nnotes  1 file  4.1 MiB  2026-12-02  (2 written by the Pilot, not pulled)\n"), [
-    { set: "console-ticket-v4", files: 5, size: "739 KiB", modified: "2026-12-14", pilot: 0 },
-    { set: "notes", files: 1, size: "4.1 MiB", modified: "2026-12-02", pilot: 2 },
-  ]);
-  assert.throws(() => parseBriefSets("console-ticket-v4 five files\n"));
+test("Briefs: a ticket's briefs come from the list of tickets; a line of an older host, without the field, is counted and never read as no brief", async () => {
+  const { briefTicketsOf } = await import("../workstation/console/engine/forge.ts");
+  const line = (id: string, briefs?: unknown) => ({ id, title: id, status: "dev", ...(briefs === undefined ? {} : { briefs }) });
+  const read = briefTicketsOf([line("T-1", ["shop/a.md", "../escape"]), line("T-2", []), line("T-3"), line("T-4", ["notes/b.md"])]);
+  assert.deepEqual(read.tickets.map((one: any) => [one.key, one.paths]), [["T-1", ["shop/a.md"]], ["T-4", ["notes/b.md"]]]);
+  assert.equal(read.unread, 1);
 });
 
 test("A title's pin makes its page a tab of the strip, a second click takes it away; the tab is lit on its page only", () => {

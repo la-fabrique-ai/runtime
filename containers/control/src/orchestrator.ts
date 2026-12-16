@@ -180,6 +180,10 @@ async function main(): Promise<number> {
     let previous = new Set<string>();
     // Depuis quand chaque mission tenue n'annonce aucun état de session.
     const silent = new Map<string, number>();
+    // T-12 : quand chaque ticket qui en attend d'autres les a vus tous `done`.
+    const satisfied = new Map<string, number>();
+    // Depuis quand chaque mission tenue a une session `working`.
+    const working = new Map<string, number>();
     // Une tâche du Studio : un ticket importé ou exporté sous la config du pont.
     const studioTicket = (ticket: string): boolean => {
       try {
@@ -193,7 +197,7 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);

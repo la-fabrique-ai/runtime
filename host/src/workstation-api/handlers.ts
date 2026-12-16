@@ -4,7 +4,7 @@ import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { VERBS } from "../../../shared/src/workstation-api/verbs.ts";
 import type { Handlers } from "./server.ts";
 import { actionsOf } from "./actions.ts";
-import { readBrief, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
+import { readBriefSets, readBrief, readProjectVerb, readRevision, readStatus, readTicket, readTickets } from "./reads.ts";
 import { gesture } from "./ticket-workflow.ts";
 import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
 import { readAgents, writeAgents } from "./agents.ts";
@@ -25,6 +25,8 @@ export const HANDLERS: Handlers = {
   },
   "ticket.revision": (ctx, _p, params) => readRevision(ctx, params),
   "brief.read": async (_ctx, p, params) => readBrief(p, params),
+  "briefs.list": async (_ctx, p) => readBriefSets(p),
+  "project.read": (ctx) => readProjectVerb(ctx),
   // Chaque geste : son op au canal réservé, ses paramètres comme champs.
   "ticket.new": (ctx, p, params, by, deadline) => gesture(ctx, p, "new", params, by, { deadline }),
   "ticket.prepare": (ctx, p, params, by, deadline) => gesture(ctx, p, "prepare", params, by, { deadline }),
@@ -34,6 +36,9 @@ export const HANDLERS: Handlers = {
   "ticket.request-change": (ctx, p, params, by, deadline) => gesture(ctx, p, "request-change", params, by, { deadline }),
   "ticket.approve": (ctx, p, params, by, deadline) => gesture(ctx, p, "approve", params, by, { deadline }),
   "ticket.cancel": (ctx, p, params, by, deadline) => gesture(ctx, p, "cancel", params, by, { deadline }),
+  "ticket.depends-add": (ctx, p, params, by, deadline) => gesture(ctx, p, "depends-add", params, by, { deadline }),
+  "ticket.depends-remove": (ctx, p, params, by, deadline) => gesture(ctx, p, "depends-remove", params, by, { deadline }),
+  "ticket.priority": (ctx, p, params, by, deadline) => gesture(ctx, p, "priority", params, by, { deadline }),
   "ticket.retry": (ctx, p, params, by, deadline) => gesture(ctx, p, "retry", params, by, { deadline }),
   "request.answer": (ctx, p, params, by, deadline) => gesture(ctx, p, "answer", params, by, { deadline }),
   // Le Pilote : son délai sur l'horloge de l'hôte, 5 s avant la fin du budget, pour

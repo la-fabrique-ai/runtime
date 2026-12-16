@@ -1,0 +1,15 @@
+---
+# An address a host account authenticated from by key ("Accepted publickey" in
+# sshd's journal) within this many days is not banned by fail2ban: the
+# console's dropped connections, counted as failures by the public exposure's
+# aggressive mode, must not ban the maintainer. The host accepts keys only, so
+# the exemption gives nothing to someone without a key.
+fail2ban_authenticated_days: 30
+
+# The program fail2ban's ignorecommand runs (as root) with the address, and
+# where it goes. The unit's settings, copied into the jail's command line.
+fail2ban_ignore_dir: /usr/local/lib/agent-forge
+fail2ban_ignore_program: "{{ fail2ban_ignore_dir }}/fail2ban-ignore-authenticated"
+# How long fail2ban keeps an answer for an address, in seconds: the program
+# reads the whole journal window, and a burst of failures asks it once.
+fail2ban_ignore_cache_seconds: 60

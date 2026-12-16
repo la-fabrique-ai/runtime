@@ -6,12 +6,12 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { answer as answerTicket, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { webRun } from "../../src/services/git/preview.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
-import { readSyncNotes } from "../../src/services/git/sync-notes.ts";
+import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
@@ -217,7 +217,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const whole = await ticket(forge, id(key));
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
@@ -227,6 +227,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const warnings = await restartPilot(forge);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
+      "sync.run": async () => ({ data: await syncNow(forge) }),
       "tickets.retry": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
@@ -234,6 +236,21 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       // Le geste de l'humain, confirmé sur l'écran.
       "tickets.cancel": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
+      "tickets.depend": async ({ issueKey, on }) => {
+        const { warnings } = await gesture(forge, "ticket.depends-add", { id: id(issueKey), on: id(on) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "tickets.undepend": async ({ issueKey, on }) => {
+        const { warnings } = await gesture(forge, "ticket.depends-remove", { id: id(issueKey), on: id(on) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // Le geste de l'humain : la priorité compte à la prochaine distribution ; un adaptateur qui ne la change pas la refuse, avec où la changer.
+      "tickets.priority": async ({ issueKey, priority }) => {
+        if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new CommandError("La priorité va de 0 (aucune) à 4.");
+        const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "missions.list": async () => {

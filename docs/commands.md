@@ -130,6 +130,7 @@ link):
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge-host setup`, then what `forge team up` does (see [Updating](updating.md)) |
 | `forge hosts [--json]` | The forge hosts of this computer and their project, read on this machine without connecting (see [Reading from your machine](reading.md#forge-hosts---json)) |
+| `forge connection open\|close [--host <name>]` | The shared SSH connection to the host(s): open it once, without your agent, before anything else (the console's launcher does), or close it; `open` also brings the SSH alias up to date (`ForwardAgent no`) on a host installed by an earlier forge. Commands that reach a host open it first by themselves |
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
 | `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
@@ -148,8 +149,10 @@ link):
 | `forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]` | Open the ticket with the Pilot. With `--fresh --bypass-permissions`, the new session runs in `bypassPermissions`, like an executor: nothing checks its commands any more, the container stays the boundary. Use it when auto mode's checker gives no verdict; the next restart (`forge pilot --fresh`, `forge team up`) puts it back in `auto`. If a conversation change or conditional send holds the lock, `--fresh` exits 1 with `pilot_busy` before replacing the Pilot. Retry in a moment. After an attempted opening, exit 2 means the session or ticket notice could already have changed. Check the Pilot terminal before retrying, especially with `--fresh`. An SSH disconnect can return 255 |
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files; `--spec` on a ticket prepared on a screen gives the last version of the spec, saying when it is not approved yet |
+| `forge ticket <id> depend <ticket>` / `forge ticket <id> undepend <ticket>` `[--json] [--host <name>]` | Make `<id>` wait for another ticket (it counts as satisfied once that ticket is `done`), or stop waiting. Only while `<id>` is not launched. Refused: an unknown ticket, the ticket itself, a loop, a cancelled ticket, or a ticket base that does not keep the data ([the connector](connector.md#what-a-ticket-waits-for-optional)) |
+| `forge ticket <id> priority <0-4> [--json] [--host <name>]` | Change a ticket's priority (`ticket.priority`): 1 the most urgent, 4 the least, 0 none. It counts at the next hand-out; a mission under way keeps its executor. Refused, saying where to change it, when the ticket manager's adapter does not take it. `forge tickets` shows it and lists the tickets in the order they will go |
 | `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
-| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60 minutes, or 10s to 3600s; the mirrors at most once a minute, the pull requests at every pass); needs `gh auth login` for the pull requests |
+| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors that have no deploy key (through your SSH agent, forwarded in a connection of its own: a hardware key asks for a touch) and tell it which pull requests are merged; needs `gh auth login` for the pull requests. `--watch` repeats only the pull requests, every 5 minutes (1 to 60 minutes, or 10s to 3600s): it never forwards your agent, so it leaves the repositories without a deploy key alone, and says which, why, and that a deploy key (`forge project`) or a `forge sync` by hand refreshes them |
 
 With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
 
@@ -250,6 +253,7 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | Command | What it does |
 |---|---|
 | `forge-host team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
+| `forge-host team apply install\|restart…` | Apply now, to the VM executors already there, only what a change of their settings asks (called by `forge project`): `install` the apt packages, `restart` for memory, CPUs or root disk. A VM that holds a mission is marked instead and done once it is free; no file, clone or token is touched (`team converge` does that) |
 | `forge-host team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
 | `forge-host team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
 | `forge-host rpc` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine |
@@ -267,7 +271,7 @@ A bracketed argument left out is asked for, as a numbered menu.
 ship, machines); `forge-host help`, on the host, the ones a human runs there.
 `forge help host` says where those are (`ssh <host> forge-host help`).
 `forge help internal` and `forge-host help internal` list the commands each
-program calls itself (on your machine `hc-via`, `call`, the screen's gestures;
+program calls itself (on your machine `hc-via`, `call`, `connection`, the screen's gestures;
 on the host `api serve`, `notify`, `upload-pack`, `hc-exec`, the `forge team`
 verbs your machine's commands read). A host command typed on your machine says
 where it runs and what does it for you from here.

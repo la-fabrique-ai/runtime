@@ -5,7 +5,7 @@
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { dependsNote, guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
@@ -57,6 +57,8 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   const w = waitsFor(line);
   ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
+  const dep = dependsNote(reply);
+  if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
   for (const l of stuckLines(reply.problems)) ctx.out(l);
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);

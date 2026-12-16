@@ -5,6 +5,8 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/container-api/reserved-channel.ts";
 import { createHash } from "node:crypto";
+import { cpus } from "node:os";
+import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
@@ -12,7 +14,7 @@ import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/syst
 import { hostPath, realPath, within } from "../config/host-paths.ts";
 import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
-import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_KEY } from "../incus/containers.ts";
+import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
   AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
   type Instance,
@@ -367,7 +369,8 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     "-c", "user.forge.role=executor",
   ];
   if (p.executors.memory !== null) keys.push("-c", `limits.memory=${p.executors.memory}`);
-  if (p.executors.cpu !== null) keys.push("-c", `limits.cpu=${p.executors.cpu}`);
+  const cpu = vm ? vmCpuKey(cfg, p) : p.executors.cpu;
+  if (cpu !== null) keys.push("-c", `limits.cpu=${cpu}`);
   mkdirSync(workspaceDir, { recursive: true });
   if (vm) {
     await launchVm(ctx, p, m.name, keys, workspaceDir);
@@ -404,7 +407,10 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   }
   let repos = p;
   if (vm) {
-    const shared = await convergeVm(ctx, p, m.name, opts.busy === true);
+    const busy = opts.busy === true;
+    // Une VM qui tient une mission n'installe rien chez son agent : elle attend, marquée (comme pour un redémarrage).
+    const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
+    const shared = await convergeVm(ctx, cfg, p, m.name, busy, busy && found !== undefined && packagesPending(p, found) ? ["packages"] : []);
     // Une VM marquée garde ses partages d'avant : les clones des dépôts sans partage attendent son redémarrage.
     if (!shared) repos = { ...p, repositories: Object.fromEntries(Object.entries(p.repositories).filter(([name]) => !(name in added))) };
   } else {
@@ -417,7 +423,7 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   await pushAgentState(ctx, m.name, { converge: true });
   await trustClones(ctx, repos, m.name);
   const r = await installAgentFiles(ctx, member, vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
-  if (vm) await installPackages(ctx, m.name, p.executors.packages);
+  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages);
   return r;
 }
 
@@ -476,29 +482,52 @@ async function startVm(ctx: Context, name: string): Promise<void> {
   await waitReady(ctx, name);
 }
 
+// Les CPU que forge pose sur une VM d'exécuteur, ou null quand le profil VM
+// porte déjà `limits.cpu` : `executors.cpu` d'abord, puis le `limits.cpu` de
+// la config de l'hôte (celui du profil), sinon la plage 1-(N-1) à partir de
+// 4 CPU de l'hôte, sinon le défaut (CPU de l'hôte moins un). Une VM sans clé
+// n'aurait qu'un CPU. La plage va sur l'instance, pas sur le profil VM : Incus
+// refuse un changement de `limits.cpu` du profil sur une VM qui tourne.
+function vmCpuKey(cfg: ForgeConfig, p: ProjectConfig): number | string | null {
+  if (p.executors.cpu !== null) return p.executors.cpu;
+  if (cfg.limits.cpu !== null) return null;
+  return hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length);
+}
+
 // Ce qui ne s'applique à une VM qu'arrêtée : sa mémoire, ses CPU, son disque,
 // un partage qui manque. Rend leurs noms, ceux que dit la marque.
-function vmPending(p: ProjectConfig, i: Instance): string[] {
+function vmPending(p: ProjectConfig, i: Instance, cpu: number | string | null): string[] {
   const pending: string[] = [];
   if ((i.config["limits.memory"] ?? "") !== (p.executors.memory ?? "")) pending.push("memory");
-  if ((i.config["limits.cpu"] ?? "") !== (p.executors.cpu === null ? "" : String(p.executors.cpu))) pending.push("cpu");
+  if ((i.config["limits.cpu"] ?? "") !== (cpu === null ? "" : String(cpu))) pending.push("cpu");
   if (p.executors.disk !== null && i.devices.root?.size !== p.executors.disk) pending.push("disk");
   const shares = ["workspace", ...Object.keys(p.repositories).flatMap((r) => [originDevice(r), teamDevice(r)])];
   if (shares.some((d) => !(d in i.devices))) pending.push("shares");
   return pending;
 }
 
+// Les paquets du projet ne sont pas ceux que la VM dit avoir installés.
+const packagesPending = (p: ProjectConfig, i: Instance): boolean =>
+  p.executors.packages.length > 0 && (i.config[PACKAGES_KEY] ?? "") !== p.executors.packages.join(" ");
+
 // Une VM d'exécuteur au converge. Ce qui demande un redémarrage s'applique à une
 // VM libre, arrêtée puis relancée ; une VM qui tient une mission n'est pas
-// touchée : elle est marquée (RESTART_KEY), assign la refuse, et la converge
-// après sa libération la redémarre. Rend vrai quand tous ses partages sont là.
-async function convergeVm(ctx: Context, p: ProjectConfig, name: string, busy: boolean): Promise<boolean> {
+// touchée : elle est marquée (RESTART_KEY), assign la refuse tant qu'elle tient
+// la marque, et l'hôte la redémarre (restartFreeVm, ce même code) dès qu'elle
+// est libre, au plus tard à l'attribution suivante. La marque ne part qu'une fois
+// la VM revenue, pour qu'aucune mission n'arrive pendant le redémarrage.
+// Rend vrai quand tous ses partages sont là.
+// `extra` : ce que le marquage dit en plus de ce qui demande un redémarrage (les paquets d'une VM occupée,
+// que l'hôte installera au redémarrage de la VM libre) ; une VM libre l'ignore.
+async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = []): Promise<boolean> {
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
   if (found === undefined) throw new ForgeError(`${name} is gone: run forge team converge again`);
-  const pending = vmPending(p, found);
-  if (pending.length > 0 && busy) {
-    await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, pending.join(", ")));
-    ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${pending.join(", ")}), which the converge after its release does.`);
+  const cpu = vmCpuKey(cfg, p);
+  const pending = vmPending(p, found, cpu);
+  if ((pending.length > 0 || extra.length > 0) && busy) {
+    const waits = [...pending, ...extra];
+    await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, waits.join(", ")));
+    ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${waits.join(", ")}); the host restarts it once the mission is released, at the latest when the next one is assigned to it.`);
     await startVm(ctx, name);
     return !pending.includes("shares");
   }
@@ -510,7 +539,7 @@ async function convergeVm(ctx: Context, p: ProjectConfig, name: string, busy: bo
       await mustSucceed(`set ${name}'s memory`, e.memory === null ? configUnset(ctx, name, "limits.memory") : configSet(ctx, name, "limits.memory", e.memory));
     }
     if (pending.includes("cpu")) {
-      await mustSucceed(`set ${name}'s cpu`, e.cpu === null ? configUnset(ctx, name, "limits.cpu") : configSet(ctx, name, "limits.cpu", String(e.cpu)));
+      await mustSucceed(`set ${name}'s cpu`, cpu === null ? configUnset(ctx, name, "limits.cpu") : configSet(ctx, name, "limits.cpu", String(cpu)));
     }
     if (pending.includes("disk") && e.disk !== null) {
       await mustSucceed(`set ${name}'s disk`, "root" in found.devices
@@ -519,8 +548,49 @@ async function convergeVm(ctx: Context, p: ProjectConfig, name: string, busy: bo
     }
     await addShares(ctx, p, name, join(workspacesDir(), name), new Set(Object.keys(found.devices)));
   }
-  if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
   await startVm(ctx, name);
+  // La marque part en dernier : une VM qui n'est pas revenue reste refusée.
+  if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
+  if (found.config[RESTART_FAILED_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart failure`, configUnset(ctx, name, RESTART_FAILED_KEY));
+  return true;
+}
+
+// Le redémarrage d'une VM d'exécuteur libre marquée, fait par l'hôte (le service
+// de l'API) : le converge de cet exécuteur, sans mission, donc le même code que
+// `forge team converge` (réglages, partages, jeton, réglages de l'agent). Le
+// service tourne sous le même utilisateur et lit les mêmes fichiers de l'hôte.
+export async function restartFreeVm(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
+  await convergeExecutor(ctx, cfg, m, { busy: false });
+}
+
+// Ce que `forge project` applique tout de suite après un changement de réglage des VM : seulement ce que ce
+// changement demande, sur une VM d'exécuteur déjà là, avec le code du converge (convergeVm, installPackages)
+// sans le reste (fichiers, clones, jeton). `restart` : mémoire, CPU, disque ; `install` : les paquets.
+// Ce qui dérangerait un agent au travail n'est jamais lancé sur une VM qui tient une mission : elle est
+// marquée (RESTART_KEY), assign la refuse, et l'hôte la redémarre dès qu'elle est libre (restartFreeVm), ce
+// qui installe aussi ses paquets. Rend vrai quand tout est appliqué, faux quand l'exécuteur attend.
+export type ApplyScope = { install: boolean; restart: boolean };
+export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: ProjectMember, scope: ApplyScope, busy: boolean): Promise<boolean> {
+  const p = requireProject(cfg);
+  if (p.executors.kind !== "vm" || (!scope.install && !scope.restart)) return true;
+  const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
+  if (found === undefined) throw new ForgeError(`${m.name} is gone: run forge team converge again`);
+  if (busy) {
+    const wait = (scope.install && p.executors.packages.length > 0) || packagesPending(p, found) ? ["packages"] : [];
+    if (scope.restart) {
+      await convergeVm(ctx, cfg, p, m.name, true, wait);
+      return vmPending(p, found, vmCpuKey(cfg, p)).length === 0 && wait.length === 0;
+    }
+    if (wait.length === 0) return true;
+    // Rien à redémarrer maintenant : seulement l'attente des paquets, avec ce qui attendait déjà.
+    const waits = [...new Set([...(found.config[RESTART_KEY]?.split(", ") ?? []), ...wait])];
+    await mustSucceed(`mark ${m.name}`, configSet(ctx, m.name, RESTART_KEY, waits.join(", ")));
+    ctx.out(`NOTE: ${m.name} holds a mission: it waits (${waits.join(", ")}); the host does it once the mission is released, and it takes no new mission until then.`);
+    return false;
+  }
+  if (scope.restart) await convergeVm(ctx, cfg, p, m.name, false);
+  else await startVm(ctx, m.name);
+  if (scope.install) await installPackages(ctx, m.name, p.executors.packages);
   return true;
 }
 
@@ -540,7 +610,10 @@ async function installPackages(ctx: Context, name: string, packages: string[]): 
   ctx.out(`Installing ${packages.join(" ")} in ${name}...`);
   const r = await instanceCall(ctx, name, ["exec", name, "--env", "DEBIAN_FRONTEND=noninteractive", "--",
     "sh", "-c", 'apt-get update -q && apt-get install -y -q -- "$@"', "sh", ...packages], { timeoutMs: PACKAGES_MS });
-  if (r.code === 0 && !r.timedOut) return;
+  if (r.code === 0 && !r.timedOut) {
+    await mustSucceed(`record ${name}'s packages`, configSet(ctx, name, PACKAGES_KEY, packages.join(" ")));
+    return;
+  }
   // La ligne vient de la VM, où l'agent est root : rendue imprimable et coupée.
   const last = `${r.stderr}\n${r.stdout}`.split("\n").map((l) => l.trim()).filter((l) => l !== "").at(-1);
   const why = r.timedOut ? `no answer after ${PACKAGES_MS / 60_000} min` : last === undefined ? `exit code ${r.code}` : printableText(last.slice(0, 500));

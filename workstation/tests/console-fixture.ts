@@ -83,6 +83,7 @@ import fs from "node:fs";
 const home = ${JSON.stringify(home)};
 const args = process.argv.slice(2);
 fs.appendFileSync(home + "/forge-calls", JSON.stringify(args) + "\\n");
+if (args[0] === "sync") { console.log(JSON.stringify({ version: 1, repositories: [{ name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: null, by: "deploy-key", error: null }] })); process.exit(0); }
 if (fs.existsSync(home + "/push-error.json")) { console.error(JSON.parse(fs.readFileSync(home + "/push-error.json", "utf8")).message); process.exit(1); }
 if (fs.existsSync(home + "/missed-notice.json")) console.error("pilot_notice_unconfirmed: tell the Pilot about the change.");
 console.log("Briefs sent.");

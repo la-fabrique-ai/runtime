@@ -6,7 +6,7 @@ import { answerLine, type RpcDeps } from "../src/workstation-api/server.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
@@ -17,13 +17,18 @@ import { configPath } from "../src/services/config/paths.ts";
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
+    "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
 });
 test("no verb of the reserved channel that belongs to ship, comments, sync or the brief deposit", () => {
   for (const v of Object.keys(VERBS)) assert.doesNotMatch(v, /shipped|merged|peer|pr-states|brief-changed/);
+});
+test("ticket.priority takes an integer from 0 to 4 and nothing else", () => {
+  const ok = (priority: unknown) => VERBS["ticket.priority"].params.safeParse({ id: "T-1", priority }).success;
+  assert.deepEqual([0, 4].map(ok), [true, true]);
+  assert.deepEqual([5, -1, 1.5, "2"].map(ok), [false, false, false, false]);
 });
 test("params are strict: an unknown field is refused", () => {
   assert.equal(VERBS["ticket.approve"].params.safeParse({ id: "T-1", file: "spec", revision: 1, extra: 1 }).success, false);
@@ -171,7 +176,10 @@ test("each write verb sends its op", async () => {
   assert.equal(await sent("ticket.request-change", { id: "T-1", file: "spec", revision: 1, text: "x", gesture: "g" }), "request-change");
   assert.equal(await sent("ticket.approve", { id: "T-1", file: "split", revision: 1 }), "approve");
   assert.equal(await sent("ticket.cancel", { id: "T-1" }), "cancel");
+  assert.equal(await sent("ticket.priority", { id: "T-1", priority: 2 }), "priority");
   assert.equal(await sent("ticket.retry", { id: "T-1" }), "retry");
+  assert.equal(await sent("ticket.depends-add", { id: "T-2", on: "T-1" }), "depends-add");
+  assert.equal(await sent("ticket.depends-remove", { id: "T-2", on: "T-1" }), "depends-remove");
   assert.equal(await sent("request.answer", { id: "T-1", request: 2, text: "x" }), "answer");
 });
 
@@ -341,4 +349,70 @@ test("agents.write: a settings file that cannot be written is internal, not usag
   mkdirSync(join(home, "agent-forge", `agents.json.new-${process.pid}`), { recursive: true });
   const a = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "dev", profile: { agent: "claude", model: null, effort: null } } });
   assert.equal(a.error?.code, "internal", JSON.stringify(a));
+});
+
+// Les lectures de la console : briefs.list et project.read (T-16).
+test("the new reads are reads that forward no agent; project.read answers without a project", () => {
+  for (const v of ["briefs.list", "project.read"] as const) {
+    assert.equal(VERBS[v].kind, "read");
+    assert.equal("forwardAgent" in VERBS[v], false);
+  }
+});
+test("briefs.list: each set as values; a folder with no set is an empty list", async () => {
+  const f = { ctx: fakeContext() };
+  assert.deepEqual((await rpc(f, { v: 1, verb: "briefs.list" })).data, { sets: [] });
+  const store = join(home, "briefs");
+  mkdirSync(join(store, "notes"), { recursive: true });
+  writeFileSync(join(store, "notes", "a.md"), "12345");
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.briefs = { dir: store };
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const a = await rpc(f, { v: 1, verb: "briefs.list" });
+  assert.equal(a.data.sets.length, 1, JSON.stringify(a));
+  assert.deepEqual({ ...a.data.sets[0], modified: typeof a.data.sets[0].modified }, { set: "notes", files: 1, bytes: 5, modified: "string", pilot: 0 });
+  assert.equal(VERBS["briefs.list"].result.safeParse(a.data).success, true);
+  assert.equal((await rpc(f, { v: 1, verb: "briefs.list", params: { x: 1 } })).error.code, "usage");
+});
+test("project.read: the project's size and reading, shaped by its schema; no project is project: null", async () => {
+  const f = { ctx: fakeContext() };
+  const a = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(VERBS["project.read"].result.safeParse(a.data).success, true, JSON.stringify(a));
+  assert.deepEqual(a.data.project.repositories.web, { repo: "o/web", deployKey: false, base: null });
+  assert.equal(a.data.project.executors.count, 2);
+  assert.equal(typeof a.data.host.memoryBytes, "number");
+  assert.equal((await rpc(f, { v: 1, verb: "project.read", params: { x: 1 } })).error.code, "usage");
+  // A host with no project: the verb answers, project is null.
+  writeFileSync(join(home, "agent-forge", "config.json"), "{}");
+  const none = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(none.ok, true, JSON.stringify(none));
+  assert.equal(none.data.project, null);
+  assert.equal(VERBS["project.read"].result.safeParse(none.data).success, true);
+  writeFileSync(join(home, "agent-forge", "config.json"), "{ not json");
+  assert.equal((await rpc(f, { v: 1, verb: "project.read" })).error.code, "internal");
+});
+// Une frontière : un secret de l'hôte n'est pas dans la réponse.
+test("project.read gives no key of the host: not the deploy key, not its public half, not its path, no token", async () => {
+  const keyDir = join(home, "agent-forge", "deploy-keys");
+  mkdirSync(keyDir, { recursive: true });
+  const key = join(keyDir, "web");
+  writeFileSync(key, "PRIVATE-KEY-MATERIAL\n", { mode: 0o600 });
+  writeFileSync(`${key}.pub`, "ssh-ed25519 AAAAPUBLICKEYMATERIAL forge-deploy\n");
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.repositories.web.deployKey = key;
+  cfg.project.tickets = { studio: { origin: "https://studio.example", backlog: "BK", epic: "BK-1", repository: "web", credential: "/secret/token-path" } };
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const f = { ctx: fakeContext() };
+  const text = await answerLine(f.ctx, JSON.stringify({ v: 1, verb: "project.read" }),
+    { handlers: HANDLERS, project: () => loadConfig(configPath()).project, commit: () => null });
+  const a = JSON.parse(text);
+  assert.equal(a.ok, true, text);
+  assert.equal(a.data.project.repositories.web.deployKey, true);
+  for (const secret of ["PRIVATE-KEY-MATERIAL", "AAAAPUBLICKEYMATERIAL", "ssh-ed25519", key, "credential", "token-path"]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+  assert.equal(a.data.studio.origin, "https://studio.example");
+  assert.equal(a.data.publicKeys, undefined);
+  assert.equal(a.data.kept, undefined);
+  // No connection to GitHub, no agent: the host ran nothing that reaches a remote.
+  assert.ok(!f.ctx.calls.some((c) => /ls-remote|SSH_AUTH_SOCK|github/.test(c.join(" "))), JSON.stringify(f.ctx.calls));
 });

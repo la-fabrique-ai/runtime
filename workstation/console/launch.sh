@@ -14,23 +14,32 @@ fi
 NODE_NO_WARNINGS=1 node "$(dirname "$0")/install.ts" >/dev/null
 # While the console is open, `forge sync --watch 10s` runs for each installed
 # host (`forge hosts --json`): a merged pull request moves its ticket within ten
-# seconds, without a manual sync (the mirrors are still fetched once a minute).
-# It inherits this shell's SSH agent and its output goes to sync-<host>.log of
-# the installation. One watch per installation (sync.pid): a console already
+# seconds, without a manual sync. A watch never forwards the SSH agent and never
+# fetches a repository without a deploy key (the console's button does, on
+# demand): nothing runs in the background with the personal key. Its output goes
+# to sync-<host>.log of the installation. One watch per installation (sync.pid): a console already
 # open starts it if none runs. It outlives the app process started here, since
 # Herdr restarts itself after an update, and stops once no Herdr of this
-# installation runs.
+# installation runs, then closes the shared SSH connections.
 forge="$(cd "$(dirname "$0")/../.." && pwd)/cli/forge"
+# The shared SSH connection to each host, opened once and without the agent, before the app, the
+# agents' sessions and the sync watches start: each of them would otherwise open its own (a touch of
+# the hardware key each). It is closed below, by the watch, which outlives the app.
+"$forge" connection open || echo "The connection to a host could not be opened: the console opens each one as it needs it." >&2
 start_watch() {
   pidfile="$install/sync.pid"
   if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then return 0; fi
   (
     pids=""
+    n_host=0
     for host in $("$forge" hosts --json 2>/dev/null | node -e '
       let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
         try { for (const h of JSON.parse(s).hosts) if (/^[A-Za-z0-9._-]+$/.test(h.host)) console.log(h.host); } catch {}
       });' || true); do
-      "$forge" sync --watch 10s --host "$host" >>"$install/sync-$host.log" 2>&1 &
+      # Not all in the same second: each host's watch starts two seconds after the previous one.
+      ( [ "$n_host" -eq 0 ] || sleep $((n_host * 2))
+        exec "$forge" sync --watch 10s --host "$host" >>"$install/sync-$host.log" 2>&1 ) &
+      n_host=$((n_host + 1))
       pids="$pids $!"
     done
     trap '[ -z "$pids" ] || kill $pids 2>/dev/null || true' EXIT
@@ -39,6 +48,8 @@ start_watch() {
     n=0
     while ! pgrep -f "$app" >/dev/null 2>&1 && [ "$n" -lt 60 ]; do sleep 1; n=$((n + 1)); done
     while pgrep -f "$app" >/dev/null 2>&1; do sleep 5; done
+    # No console of this installation runs any more: the shared connections are closed.
+    "$forge" connection close >/dev/null 2>&1 || true
   ) </dev/null >/dev/null 2>&1 &
   echo "$!" >"$pidfile"
 }

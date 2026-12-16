@@ -22,8 +22,9 @@ forge project
   another one, or a `git clone` into a folder you name (next to the current
   clone by default, never inside it), after a yes (see
   [The working clone](#the-working-clone));
-- **how the host refreshes it**: from your machine (`forge sync`, through your
-  SSH agent), or with a deploy key the host uses by itself. A deploy key is
+- **how the host refreshes it**: from your machine (`forge sync` by hand or
+  the console's button, through your SSH agent; nothing refreshes it in the
+  background), or with a deploy key the host uses by itself. A deploy key is
   created on the host; the guide shows its public half and the repository's
   deploy-keys page, `https://github.com/<owner>/<repo>/settings/keys/new`: add
   it **read-only** (leave write access off), then answer `check`, and the host
@@ -39,8 +40,9 @@ forge project
 - **the executors' kind**, only on a host that can start a VM (QEMU and
   `/dev/kvm`): containers, or VMs where the agent is root. The guide says
   what a VM costs (minutes to start, its memory held, a restart for a change
-  of memory, CPU, disk or repositories), then asks each VM's root disk (the
-  profile's size by default) and the apt packages installed in it (see
+  of memory, CPU, disk or repositories). The question opens on the kind in
+  place; keeping it asks nothing more. Going to VMs asks each VM's root disk (the
+  profile's size by default), its CPUs (see below) and the apt packages installed in it (see
   [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
   offered), a folder of its own, or later, and the set's name. It is kept on
@@ -56,7 +58,7 @@ guide before the team, with what to check. The repositories read with your
 agent go through one forwarded connection, whatever their number: one touch
 of a hardware key for that connection, then one for each fetch from GitHub.
 It ends on
-`Next: forge team up --host <host>`.
+`Next: forge team up --host <host>`, with what that creates.
 
 Run again on a host that has a project, `forge project` first checks the
 repositories the host has never read (showing a deploy key's public half
@@ -67,7 +69,22 @@ and offers to add a repository, change the size, change how a repository is
 refreshed, change a clone's path, change the briefs folder or remove a
 repository; on a host that can start a VM, or for a project of VMs, also
 change the executors' kind (the executors already made stay as they are
-until removed: [VM executors](executors.md#vm-executors)). While a repository does not read, it ends on 1, and `forge init`
+until removed: [VM executors](executors.md#vm-executors)). A project of VMs
+has one entry per setting of its own: the CPUs of each VM, the root disk, and
+the apt packages, which are added or removed one at a time (the others stay,
+and nothing else is asked). Every question opens on the value in place.
+Before writing, the guide says what the change does to the team that runs:
+nothing, an install of the apt packages in each VM, a restart of each VM (a
+change of memory, CPUs or root disk), or, for anything else (a repository, the
+number of executors, a size), `forge team up`, which converges the whole team.
+It names each VM executor and whether it holds a mission. After writing it
+offers to apply it now, and applies only that: `forge-host team apply install`
+and/or `restart` on the host, never a whole converge. A VM that holds a mission
+is never restarted or installed into: it is marked, takes no new mission, and
+the host does the work once the mission is released (the restart of a free VM
+the host already does). `forge team up` keeps its role, converging everything
+on request; like `apply`, it no longer installs packages in a VM that holds a
+mission, it marks it. While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. « Change the size »
 asks which: the executors (their number and size, beside the control
 container's size as it is set) or the control container (2 GiB by default and
@@ -84,8 +101,8 @@ it; when the tickets cannot be read (the control container stopped), it asks
 first. A repository removed leaves the project only: its two mirrors stay on
 the host, and each container keeps its clone under `/workspace` and the
 mounts of both mirrors; the next converge neither uses nor removes them.
-`forge project --json` prints the project as the host has it,
-without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
+`forge project --json` prints the protocol's answer for the project (`project.read`),
+without any key or key path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
 
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the
 settings of [Configuration](#configuration), which stays the reference: the
@@ -655,8 +672,10 @@ Both files live on the host and are optional; `forge setup` reads them.
 
   - `network.ipv4Address`: the bridge's address, a /27 or wider inside
     `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`;
-  - `limits`: per container. `cpu` is `null` (no limit), a number or a CPU
-    set; `memory` a size or a percentage of the host's; `rootDisk` is a guard
+  - `limits`: per container. `cpu` is `null` (the default: from 4 host CPUs,
+    forge's containers, the control container included, run on the range
+    `1-(N-1)` and CPU 0 stays with the host; below 4, no limit), a number or a
+    CPU set, which then wins; `memory` a size or a percentage of the host's; `rootDisk` is a guard
     rail, not a hard limit.
 
   - `project` (optional, `null` by default): the project of
@@ -672,6 +691,19 @@ Both files live on the host and are optional; `forge setup` reads them.
       `kind` (`"container"`, the default, or `"vm"`: see
       [VM executors](executors.md#vm-executors)); with `"vm"` only,
       `disk` (a size) and `packages` (at most 64 apt package names);
+    - `executors.cpu` (a whole number, at least 1, or `null`): for a
+      container, its CPU limit (when absent, the range above, or none below 4 host CPUs). For a VM, its number of
+      CPUs: Incus gives a VM one CPU without a limit, so forge always sets
+      one. When `cpu` is absent, a `limits.cpu` of the VM profile
+      is used; otherwise, from 4 host CPUs, forge pins the VM to the range
+      `1-(N-1)` (8 CPUs: `1-7`), so CPU 0 stays with the host; below 4 CPUs it
+      picks the host's CPUs minus one, at least 1. Whatever the number of VMs:
+      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, showing it as
+      automatic when `cpu` is `null` (Enter leaves it unwritten; only a typed number is written,
+      `auto` puts a written one back to `null`), and refuses more CPUs than the host has;
+      choosing containers afterwards keeps `cpu` (it is then a container's
+      CPU limit). A VM made before this keeps one CPU until
+      its next restart, which `forge team up` plans like any other change;
     - `control`: `memory`, the control container's limit (a size; the
       profile's limit otherwise);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its

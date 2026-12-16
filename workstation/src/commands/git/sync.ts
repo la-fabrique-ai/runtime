@@ -2,32 +2,51 @@
 // pass that refreshes what the host cannot refresh by itself, then tells it
 // which pull requests are merged.
 //   1. each repository without a deploy key: `forge team sync <name>` on the
-//      host, the agent forwarded (the one with a key, the host refreshes alone);
+//      host, the agent forwarded in a connection of its own (the one with a
+//      key, the host refreshes alone). Only a pass the human asks for does it
+//      (`forge sync`, the console's button): `--watch` never forwards the
+//      agent, so nothing runs in the background with the personal key. It
+//      says which repositories it leaves, why, and the remedy (a deploy key);
 //   2. the tickets in `pr-review`, and the state of each of their pull
-//      requests, read with gh;
+//      requests, read with gh (no key of the human's reaches the host);
 //   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
-// `--watch [<minutes>|<seconds>s]` repeats it (the mirrors at most once a
-// minute, the pull requests at each pass); `--json` prints one line per pass.
+// `--watch [<minutes>|<seconds>s]` repeats 2 and 3 (and says what 1 leaves)
+// every pass; `--json` prints one line per pass.
 import { homedir } from "node:os";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { VersionMismatch } from "../../ui/diagnostic.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
+import { retryDelayMs } from "../../services/host/backoff.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
+import { writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
 
-export type SyncOptions = { host?: string; json?: boolean; watch?: boolean };
+// `stop`: ends a watch after the pass it is in (a test; the command otherwise runs until killed).
+export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop?: AbortSignal };
 
 // `refreshed` : null for a deploy-key repository, which the host refreshes by
-// itself (this pass neither does nor checks it). `tickets` : null when the pull
+// itself (this pass neither does nor checks it), and for a repository a watch
+// leaves to the human's own `forge sync` (`by` "manual"). `tickets` : null when the pull
 // requests could not be read, `ticketsError` saying why.
-type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key"; error: string | null };
+type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key" | "manual"; error: string | null };
 type TicketPass = { id: string; merged: number; total: number; done: boolean };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
 const p = (s: string) => printableText(s);
+// Why a watch leaves a repository without a deploy key, and what to do (the console says the same).
+export const MANUAL_WHY = "no deploy key, so only your SSH agent can fetch it, and nothing in the background uses that";
+export const MANUAL_REMEDY = "give it a deploy key (forge project) so the host refreshes it itself, or run forge sync";
+
+// The repositories the host declares, kept for the console (which names those a watch leaves).
+function writeMirrors(host: string, declared: { name: string; deployKey: boolean }[], say: (l: string) => void): void {
+  try {
+    writeSyncMirrors(host, declared);
+  } catch (e) {
+    say(`the console will not say which repositories need a manual sync: ${p((e as Error).message)}`);
+  }
+}
 const said = (stderr: string, code: number) => p(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
 
 export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = {}): Promise<number> {
@@ -52,12 +71,13 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   const stamped = (l: string) => say(`${time()} ${l}`);
   const every = seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? "" : "s"}` : `${seconds} seconds`;
   stamped(`watching ${host.name}: a pass every ${every}`);
-  // The mirrors are fetched from GitHub at most once a minute (through the
-  // agent, which a hardware key may make the human touch); the pull requests,
-  // at every pass, so that a merge shows within one interval.
-  // Between two refreshes, a line is written only when it changed: the log
+  // The repositories are listed at most once a minute (none is fetched: the
+  // agent is never forwarded from a watch); the pull requests, at every pass,
+  // so that a merge shows within one interval.
+  // Between two listings, a line is written only when it changed: the log
   // keeps about one line a minute, not one per pass.
   let refreshedAt = -Infinity;
+  let failures = 0;
   const last = new Map<string, string>();
   for (;;) {
     const refresh = Date.now() - refreshedAt >= 60_000;
@@ -67,8 +87,16 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
       if (refresh || last.get(key) !== l) stamped(l);
       last.set(key, l);
     };
-    await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
-    await new Promise((r) => setTimeout(r, seconds * 1000));
+    const code = await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
+    // A failed pass is retried later and later (2 s, 5 s, 15 s, 60 s, then 60 s), never sooner than the interval:
+    // a host that does not answer, or refuses a banned address, is not asked every few seconds.
+    failures = code === 0 ? 0 : failures + 1;
+    if (opts.stop?.aborted) return code;
+    await new Promise<void>((r) => {
+      const timer = setTimeout(r, Math.max(seconds * 1000, retryDelayMs(failures)));
+      opts.stop?.addEventListener("abort", () => { clearTimeout(timer); r(); }, { once: true });
+    });
+    if (opts.stop?.aborted) return code;
   }
 }
 
@@ -77,7 +105,7 @@ async function onePass(
   ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void, warn: (l: string) => void, refresh = true,
 ): Promise<number> {
   try {
-    const pass = await run(ctx, host, say, refresh);
+    const pass = await run(ctx, host, say, refresh, opts.watch === true);
     if (opts.json) ctx.out(JSON.stringify(pass));
     return 0;
   } catch (e) {
@@ -91,15 +119,24 @@ async function onePass(
   }
 }
 
-// `refresh` false: the mirrors are left as they are (a watch between two
-// refreshes), and the pass only reads the pull requests.
-async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, refresh = true): Promise<Pass> {
+// `refresh` false: the repositories are not listed (a watch between two
+// listings), and the pass only reads the pull requests. A watch never refreshes
+// a repository without a deploy key: that takes the agent, so only the human's
+// own `forge sync` does.
+async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, refresh = true, watch = false): Promise<Pass> {
   const at = new Date().toISOString();
   const repositories: RepoLine[] = [];
-  for (const r of refresh ? await readRepositories(ctx, host) : []) {
+  const declared = refresh ? await readRepositories(ctx, host) : [];
+  if (refresh) writeMirrors(host.name, declared, say);
+  for (const r of declared) {
     if (r.deployKey) {
       repositories.push({ name: r.name, refreshed: null, by: "deploy-key", error: null });
       say(`${r.name}: refreshed by the host (deploy key)`);
+      continue;
+    }
+    if (watch) {
+      repositories.push({ name: r.name, refreshed: null, by: "manual", error: MANUAL_WHY });
+      say(`${r.name}: not refreshed by --watch: ${MANUAL_WHY}; ${MANUAL_REMEDY}`);
       continue;
     }
     const error = await refreshWithAgent(ctx, host, r.name);

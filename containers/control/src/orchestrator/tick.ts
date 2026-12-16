@@ -15,11 +15,12 @@ import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } fr
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
-import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
+import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
-import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
+import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { addFix } from "./fixes.ts";
+import { mirrorStale, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -47,7 +48,7 @@ export type TickReport = {
 };
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string> };
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean };
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
 // des virgules (`12 14,15`). Un fichier absent ou illisible vaut 0 : tout est
@@ -199,6 +200,15 @@ const REFUSALS_PER_EXECUTOR = 2;
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
+// Une session `working` sur la même sous-tâche depuis ce délai est signalée
+// (`session-stalled`) : l'état de l'hôte ne donne aucun signe d'avancement
+// (ni écran, ni commit), donc seule la durée compte. Plus long que la
+// vérification la plus longue connue (`vm-test.sh`, ~45 min en VM). L'orchestrateur
+// ne tue ni ne relance rien. `working` garde, d'un tour à l'autre, depuis quand
+// chaque mission travaille ; en mémoire : un redémarrage de l'orchestrateur
+// repart de zéro.
+export const STALLED_SESSION_MS = 90 * 60_000;
+
 // Un agent qui plante (#190, point 12) : une sous-tâche dont la session est
 // perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
 // reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
@@ -212,7 +222,7 @@ export const MAX_RESTARTS = 3;
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>;
+  restarts?: Map<string, number>; working?: Map<string, number>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
   // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
@@ -220,6 +230,9 @@ type TickDeps = {
   paused?: () => boolean;
   // Les tickets vus commencés, d'un tour à l'autre (en mémoire, comme `refusals`).
   begun?: Set<string>;
+  // Pour chaque ticket qui attend d'autres tickets, l'instant où ce tour-ci les a vus tous
+  // `done` (en mémoire : un redémarrage l'oublie, et le miroir doit alors être rafraîchi de nouveau).
+  satisfied?: Map<string, number>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -227,6 +240,60 @@ type TickDeps = {
 async function started(tickets: Connector, c: Candidate, begun: Set<string>): Promise<boolean> {
   if (begun.has(c.ticket.id)) return true;
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
+}
+
+// Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
+// le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
+// retient le ticket et le dit.
+async function retainedByWaits(
+  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[] }[], begun: Set<string>, report: TickReport,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const satisfied = d.satisfied ?? new Map<string, number>();
+  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0 && !begun.has(p.ticket.id));
+  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id)) satisfied.delete(id);
+  if (waiters.length === 0) return out;
+  let byId: Map<string, Ticket>;
+  try {
+    byId = new Map((await d.tickets.listTickets({})).tickets.map((t) => [t.id, t]));
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `tickets waited for: ${message(e)}`);
+    return new Set(waiters.map((p) => p.ticket.id));
+  }
+  const at = (d.now ?? Date.now)();
+  for (const { ticket } of waiters) {
+    try {
+      if ((await d.tickets.listRuns({ ticket: ticket.id })).length > 0) continue;
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+      out.add(ticket.id);
+      continue;
+    }
+    const w = waitsOf(ticket, byId);
+    if (w.kind !== "free") {
+      satisfied.delete(ticket.id);
+      out.add(ticket.id);
+      if (w.kind === "cancelled") {
+        say(report, "ticket-invalid", `${ticket.id}: waits for ${w.on.join(", ")}, cancelled: remove the wait or cancel ${ticket.id}`);
+      }
+      continue;
+    }
+    if (!satisfied.has(ticket.id)) satisfied.set(ticket.id, at);
+    let why: string | null;
+    try {
+      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      why = `host: ${e.message}`;
+    }
+    if (why !== null) {
+      out.add(ticket.id);
+      say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why}`);
+    }
+  }
+  return out;
 }
 
 export async function tick(d: TickDeps): Promise<TickReport> {
@@ -247,6 +314,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
   const restarts = d.restarts ?? new Map<string, number>();
+  const working = d.working ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -337,9 +405,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const ticket of listed.tickets) {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
       picture.push({
         ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
-        merged: mergedOf((await tickets.listComments({ ticket: ticket.id })).comments),
+        merged: mergedOf(comments), reviewed: wasReviewed(comments),
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
@@ -389,7 +458,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // n'a plus de reprises comptées : « de suite » s'arrête avec sa mission.
   const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
   for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
-  watchSessions(executors, silent, now(), report);
+  watchSessions(executors, silent, working, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.
@@ -504,7 +573,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // change rien.
   await watchStacks(tickets, host, report, touched);
 
-  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
+  // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
+  const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
+  const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed));
   say(report, "ticket-invalid", ...qa.problems);
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   for (const q of qa.candidates) {
@@ -537,7 +608,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
 
-  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), held, waiting);
+  // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une
+  // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
+  // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
+  const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
+  const found = candidates(byPriority(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), reviewed), held, waiting);
   say(report, "ticket-invalid", ...found.problems);
   const paused = d.paused?.() ?? false;
   for (const c of found.candidates) {
@@ -583,8 +658,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 // reprend : une session `blocked` (l'agent attend à son écran), signalée à
 // chaque tour ; une session `unknown` depuis SILENT_SESSION_MS. Signaler ne
 // change rien à la mission.
-function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>, t: number, report: TickReport): void {
+function watchSessions(
+  executors: ExecutorStatus[], silent: Map<string, number>, working: Map<string, number>, t: number, report: TickReport,
+): void {
   const seen = new Set<string>();
+  const busy = new Set<string>();
   for (const ex of executors) {
     const m = ex.mission;
     // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
@@ -597,8 +675,19 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     if (ex.session === "blocked") {
       say(report, "session-blocked", `${where}: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
     }
-    if (ex.session !== "unknown") continue;
     const key = `${ex.name} ${m.subtask}`;
+    if (ex.session === "working") {
+      busy.add(key);
+      const from = working.get(key) ?? t;
+      working.set(key, from);
+      // Le texte ne change pas d'un tour à l'autre (l'instant de départ, pas une durée) :
+      // la console ne le journalise qu'une fois.
+      if (t - from >= STALLED_SESSION_MS) {
+        say(report, "session-stalled", `${where}: the agent's session has been working without finishing since ${new Date(from).toISOString()} ` +
+          `(over ${STALLED_SESSION_MS / 60_000} minutes), forge does not stop it: read its screen with hc read ${ex.name}/agent`);
+      }
+    }
+    if (ex.session !== "unknown") continue;
     seen.add(key);
     const since = silent.get(key) ?? t;
     silent.set(key, since);
@@ -608,6 +697,7 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     }
   }
   for (const key of silent.keys()) if (!seen.has(key)) silent.delete(key);
+  for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
 }
 
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur

@@ -62,6 +62,11 @@ function fakeHost(project: unknown, opts: { vm?: boolean; kept?: string[]; publi
       { readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null }])) })}\n` },
 
     rpcAnswers("tickets.list", { tickets: [], problems: [] }),
+    // The executors and what they hold, as forge team status --json --quick says them.
+    { match: "'status'", stdout: `${JSON.stringify({ members: [
+      { name: "agent-executor-1", kind: "executor", present: true, vm: true, mission: null },
+      { name: "agent-executor-2", kind: "executor", present: true, vm: true, mission: { subtask: "T-1.2" } },
+    ] })}\n` },
   ];
   return { rules, host };
 }
@@ -99,12 +104,12 @@ test("a host that can start VMs is asked the kind: VMs write the kind, the disk 
   const { rules, host } = fakeHost(null, { vm: true });
   const ctx = fakeContext({
     rules: [...rules, ...IN_CLONE(), ...GH_READY],
-    // as the first run above, then VMs, a disk of 50GiB, two packages (one refused first), then the briefs and write.
-    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "docker.io Bad_Name", "docker.io git", 1, null, null, 1],
+    // as the first run above, then VMs, a disk of 50GiB, 9 CPUs (more than the host's 4: refused), the proposal, two packages (one refused first), then the briefs and write.
+    answers: [null, null, 1, 1, 2, 1, 1, 2, "50GiB", "9", null, 1, "docker.io Bad_Name", 1, "docker.io git", 3, 1, null, null, 1],
   });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as { executors: unknown }).executors,
-    { count: 1, memory: "4GiB", kind: "vm", disk: "50GiB", packages: ["docker.io", "git"] });
+    { count: 1, memory: "4GiB", kind: "vm", cpu: null, disk: "50GiB", packages: ["docker.io", "git"] });
 });
 
 test("a host that says vm: false is not asked the kind, and nothing of it is written", async () => {
@@ -185,15 +190,16 @@ test("an existing VM project: a change of size keeps the kind, the disk and the 
   // change the size, the executors, the first line, keep it, write, then nothing (the kind's item shifts it to 9).
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [2, 1, 1, 1, 1, 9] });
   assert.equal(await run(ctx), 0);
+  // the count changed (2 to 1): the CPUs are not asked again.
   assert.deepEqual((host.written[0] as typeof VM_PROJECT).executors, { ...VM_PROJECT.executors, count: 1 });
 });
 
 test("an existing project changed to VMs writes the kind, the disk and the packages", async () => {
   const { rules, host } = fakeHost(EXISTING, { vm: true });
-  // the kind, VMs, the profile's disk, no package, write, then nothing.
-  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, null, null, 1, 9] });
+  // the kind, VMs, the profile's disk, the proposed CPUs, no package, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, null, null, null, 1, 9] });
   assert.equal(await run(ctx), 0);
-  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", disk: null, packages: [] });
+  assert.deepEqual((host.written[0] as typeof EXISTING).executors, { ...EXISTING.executors, kind: "vm", cpu: null, disk: null, packages: [] });
 });
 
 // #333: the control container's size is set in « change the size » too; one under 2 GiB is asked again.
@@ -213,12 +219,18 @@ test("an existing project: change the size sets the control container's, the exe
 
 test("--json prints the host's line and asks nothing", async () => {
   const { rules } = fakeHost(EXISTING);
-  const ctx = fakeContext({ rules });
+  const ctx = fakeContext({ rules: [rpcAnswers("project.read", { project: EXISTING, vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: {}, read: {}, studio: null }), ...rules] });
   assert.equal(await run(ctx, { json: true }), 0);
-  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).version, 1);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).ok, true);
   assert.equal(ctx.err_lines.filter((l) => l.endsWith("> ") || l.includes("> [")).length, 0);
   // The project read is remembered for forge hosts (#240, lot 2).
   assert.deepEqual(loadHosts()[0]!.project, { repositories: Object.keys(EXISTING.repositories) });
+});
+
+test("--json of a host without the verb prints the answer line and exits 1", async () => {
+  const ctx = fakeContext({ rules: [rpcRefuses("project.read", "unknown-verb", "this forge does not know the verb project.read")] });
+  await assert.rejects(run(ctx, { json: true }), (e: { code?: number }) => e.code === 1);
+  assert.equal(JSON.parse(ctx.out_lines.at(-1)!).error.code, "host-outdated");
 });
 
 test("without a terminal nothing is asked", async () => {
@@ -365,3 +377,87 @@ test("two repositories refreshed from this machine are checked by one forwarded 
   assert.ok(checks[0].includes("-A") && checks[0].join(" ").includes("'repo-check' 'web' 'app'"), checks[0].join(" "));
 });
 
+
+test("an existing VM project changed to containers keeps its CPUs, drops the disk and the packages", async () => {
+  const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
+  const { rules, host } = fakeHost(vm, { vm: true });
+  // the kind, containers, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 1, 1, 9] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof vm).executors, { ...EXISTING.executors, kind: "container", cpu: 2, disk: null, packages: [] });
+});
+
+// Bugs that happened (rule 6): the packages hid under the kind, the kind's question opened on « containers »,
+// and the packages question replaced the list. A setting is now changed alone, from the value in place.
+test("the kind's question opens on the kind in place, and keeping it asks and writes nothing", async () => {
+  const { rules, host } = fakeHost(VM_PROJECT, { vm: true });
+  // the kind, VMs (the one in place), then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [8, 2, 12] });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.err_lines.some((l) => l.startsWith("The executors are>") && l.endsWith("(opens on 2)")), ctx.err_lines.join("\n"));
+  assert.equal(host.written.length, 0);
+});
+
+test("adding a package keeps the others, and changes neither the kind, the disk nor the CPUs", async () => {
+  const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
+  const { rules, host } = fakeHost(vm, { vm: true });
+  // the packages entry, add, one name, done, write, not now, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 1, "vim", 3, 1, 2, 12] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof vm).executors, { ...vm.executors, packages: ["git", "vim"] });
+  assert.equal(ctx.err_lines.filter((l) => l.startsWith("Root disk") || l.startsWith("CPUs")).length, 0);
+});
+
+test("removing a package takes only the one picked", async () => {
+  const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, packages: ["git", "vim", "curl"] } };
+  const { rules, host } = fakeHost(vm, { vm: true });
+  // the packages entry, remove, the second one, done, write, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 2, 2, 3, 1, 2, 12] });
+  assert.equal(await run(ctx), 0);
+  assert.deepEqual((host.written[0] as typeof vm).executors.packages, ["git", "curl"]);
+});
+
+// Bug that happened (rule 6): accepting the proposed CPUs wrote executors.cpu as a wanted value.
+test("accepting the CPUs proposed leaves them automatic, a typed number writes them, auto puts them back", async () => {
+  const run1 = async (vm: typeof VM_PROJECT, answers: (string | number | null)[]) => {
+    const { rules, host } = fakeHost(vm, { vm: true });
+    assert.equal(await run(fakeContext({ rules: [...rules, ...IN_CLONE()], answers })), 0);
+    return host.written;
+  };
+  const auto = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: null } };
+  // the CPUs entry, Enter: nothing changed, nothing written; then nothing.
+  assert.equal((await run1(auto, [9, null, 12])).length, 0);
+  // the CPUs entry, 2: written.
+  assert.equal(((await run1(auto, [9, "2", 1, 2, 12]))[0] as typeof auto).executors.cpu, 2);
+  // a written value: Enter keeps it, auto puts it back to automatic.
+  const set = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
+  assert.equal((await run1(set, [9, null, 12])).length, 0);
+  assert.equal(((await run1(set, [9, "auto", 1, 2, 12]))[0] as typeof set).executors.cpu, null);
+});
+
+// What the guide applies after writing is what the change asks, and only that (forge team apply on the host, which
+// itself never touches an executor that holds a mission: vm-executor.test.ts).
+test("a package added is applied now as an install only; a memory change as a restart only; a no applies nothing", async () => {
+  const applied = async (vm: typeof VM_PROJECT, answers: (string | number | null)[]) => {
+    const { rules } = fakeHost(vm, { vm: true });
+    const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers });
+    assert.equal(await run(ctx), 0);
+    return ctx.attachCalls.map((c) => c.argv.join(" ")).filter((c) => c.includes("'apply'") || c.includes("'converge'"));
+  };
+  const one = await applied(VM_PROJECT, [11, 1, "vim", 3, 1, 1, 12]);
+  assert.equal(one.length, 1);
+  assert.ok(one[0].endsWith("'apply' 'install'"), one[0]);
+  assert.deepEqual(await applied(VM_PROJECT, [11, 1, "vim", 3, 1, 2, 12]), []);
+  // The root disk: a restart, no install.
+  const disk = await applied(VM_PROJECT, [10, "80GiB", 1, 1, 12]);
+  assert.ok(disk.length === 1 && disk[0].endsWith("'apply' 'restart'"), disk.join("\n"));
+});
+
+// Rule 4: a change that is a whole converge (here the size) offers forge team up at the end; a no runs nothing.
+test("a size change offers forge team up at the end, and a no neither applies nor converges", async () => {
+  const { rules } = fakeHost(VM_PROJECT, { vm: true });
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [2, 1, 1, 1, 1, 12, 2] });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.err_lines.some((l) => l.includes("forge team up")) || ctx.out_lines.some((l) => l.includes("forge team up")), text(ctx));
+  assert.deepEqual(ctx.attachCalls.filter((c) => /'apply'|'converge'/.test(c.argv.join(" "))), []);
+});

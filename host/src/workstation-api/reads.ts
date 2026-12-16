@@ -8,14 +8,18 @@ import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/
 import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { listSets } from "../services/briefs/receive.ts";
+import { readProject } from "../services/project/write.ts";
+import { configPath } from "../services/config/paths.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
-import { RESTART_KEY } from "../services/incus/containers.ts";
+import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
+import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
@@ -74,6 +78,13 @@ export async function memberStatuses(
     if (waits !== undefined) row.restart = waits;
     members.push(row);
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
+    // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
+    const failed = inst?.config[RESTART_FAILED_KEY];
+    if (failed !== undefined) {
+      text = `${text}; its restart failed`;
+      warn?.(`WARNING: ${m.name} waits for a restart and the host could not do it (${printableText(failed)}): it gets no mission until ` +
+        `that is fixed and forge team converge restarts it.`);
+    }
     rows.push([m.name, vm ? `${m.kind} (vm)` : m.kind, inst?.status ?? "Missing", session, text]);
   }
   return { members, rows, controlUp: instances.get(CONTROL)?.status === "Running" };
@@ -144,6 +155,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     problems?: { text: string; retryAt: string | null }[];
     // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
+    // Ce que le ticket attend (T-12) ; absents d'un contrôle d'avant.
+    dependsOn?: WaitLine[]; retained?: boolean;
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
@@ -175,6 +188,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     heldReason: heldReason(tk, comments),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     awaits, waitingSince,
+    // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
+    dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
@@ -234,4 +249,23 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
   if (f === null) throw new RpcError("not-found", `${printableText(raw)} is not a file of the brief store`);
   const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw));
   return { path: raw, bytes: f.bytes, text };
+}
+
+// briefs.list : ce que `forge team briefs-list` sait, en valeurs.
+export const readBriefSets = (p: ProjectConfig): Result<"briefs.list"> => ({ sets: listSets(briefsDir(p)) });
+
+// project.read : ce que `forge team project-read` rend, moins ce que la console n'a pas à voir : `kept`, `publicKeys`
+// (jamais une clé de déploiement, pas même sa moitié publique) et `version`. Par liste blanche, pour qu'un champ
+// ajouté plus tard à project-read ne sorte pas sans qu'on le relise. Aucune connexion à GitHub : readProject ne lit
+// que la config, les miroirs de l'hôte et le système.
+export async function readProjectVerb(ctx: Context): Promise<Result<"project.read">> {
+  const r = await readProject(ctx, configPath());
+  const project = r.project === null ? null : {
+    repositories: Object.fromEntries(Object.entries(r.project.repositories).map(([n, x]) =>
+      [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base }])),
+    executors: { count: r.project.executors.count, memory: r.project.executors.memory, kind: r.project.executors.kind,
+      cpu: r.project.executors.cpu, disk: r.project.executors.disk, packages: r.project.executors.packages },
+    control: { memory: r.project.control.memory },
+  };
+  return { project, vm: r.vm, host: r.host, bases: r.bases, read: r.read, studio: r.studio } as Result<"project.read">;
 }

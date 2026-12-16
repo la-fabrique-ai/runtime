@@ -209,8 +209,8 @@ test("rebuild-relay replaces only the relay and redoes the playbook and the rela
   assert.ok(!called(ctx).some((c) => c.includes("aws_instance.dev")), called(ctx).join("\n"));
   // Only the relay's key is forgotten, then asked about again.
   assert.deepEqual(called(ctx).filter((c) => c.startsWith("ssh-keygen -R")).map((c) => c.split(" ")[2]), ["203.0.113.21"]);
-  assert.ok(attached(ctx).some((a) => a.endsWith("ubuntu@203.0.113.21 true")), attached(ctx).join("\n"));
-  assert.ok(!attached(ctx).some((a) => a.endsWith("ubuntu@203.0.113.20 true")), attached(ctx).join("\n"));
+  const opened = ctx.calls.filter((c) => c[0] === "ssh" && c.includes("-fN")).map((c) => c.at(-1));
+  assert.ok(opened.includes("ubuntu@203.0.113.21"), called(ctx).join("\n"));
   assert.match(readFileSync(knownHostsPath(), "utf8"), /^203\.0\.113\.20 /m);
   // The install starts again without the playbook and the relay step.
   assert.deepEqual(applies[1].done, ["vm", "inventory", "ssh", "claude"]);

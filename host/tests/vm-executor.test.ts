@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { join } from "node:path";
+import { defaultVmCpus, hostCpuRange } from "../../shared/src/config/vm-cpus.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, RULES, useHome } from "../../tests/lib/control-fixture.ts";
@@ -136,6 +138,25 @@ test("a memory change restarts a free VM executor, and marks a busy one without 
   assert.ok(flat(ctx2).some((c) => c.includes(`file push`) && c.includes(`${EXEC}/usr/local/bin/forge-team`)), flat(ctx2).join("\n"));
 });
 
+// Raisons 6 et 3 : une VM sans CPU n'en aurait qu'un (Incus) ; une VM d'avant
+// ce changement, sans la clé, montre `cpu` en attente et la reçoit au redémarrage.
+test("a VM executor without executors.cpu is created with a limits.cpu, and an existing one without the key gets it", async () => {
+  vmProject({});
+  const want = String(hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length));
+  const fresh = vmHost();
+  const ctx = fakeContext({ incus: fresh, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM }), 0);
+  assert.ok(flat(ctx).find((c) => c.includes(`init agent-base-vm ${EXEC}`))!.includes(`-c limits.cpu=${want}`), flat(ctx).join("\n"));
+
+  const old = vmHost();
+  existingVm(old, { "limits.memory": "" });
+  const ctx2 = fakeContext({ incus: old, rules: RULES });
+  await cmdTeam(ctx2, ["converge"], { kvm: KVM });
+  const vm = old.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.config["limits.cpu"], want);
+  assert.ok(flat(ctx2).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
+});
+
 // Raison 3 : la converge suivante, la mission rendue, redémarre et retire la marque.
 test("the converge after the release restarts a marked VM and clears its mark", async () => {
   vmProject({ memory: "4GiB" });
@@ -147,6 +168,52 @@ test("the converge after the release restarts a marked VM and clears its mark", 
   assert.equal(vm.config["limits.memory"], "4GiB");
   assert.equal(vm.config[RESTART_KEY], undefined);
   assert.ok(flat(ctx).some((c) => c.includes(`stop ${EXEC}`)));
+});
+
+// Raison 4, le geste qui dérange : forge team apply n'installe ni ne redémarre chez un agent au travail ; la VM
+// est marquée, et l'hôte fait le reste quand elle est libre (le converge d'une VM libre installe les paquets).
+test("apply installs the packages in a free VM, and only marks a busy one: no apt, no stop", async () => {
+  vmProject({ packages: ["git"], memory: "4GiB" });
+  const free = vmHost();
+  existingVm(free);
+  const ctx = fakeContext({ incus: free, rules: RULES });
+  assert.equal(await cmdTeam(ctx, ["apply", "install"], { kvm: KVM }), 0);
+  assert.ok(flat(ctx).some((c) => c.includes(`exec ${EXEC}`) && c.includes("apt-get install") && c.includes("git")), flat(ctx).join("\n"));
+  // Seulement l'installation : la mémoire demandée attend un restart que personne n'a demandé.
+  assert.ok(!flat(ctx).some((c) => c.includes(`stop ${EXEC}`)), flat(ctx).join("\n"));
+  assert.equal(free.instances.get("agent-forge")!.get(EXEC)!.config["user.forge.packages"], "git");
+
+  const busy = vmHost();
+  existingVm(busy, { "user.forge.mission": JSON.stringify(HELD) });
+  const ctx2 = fakeContext({ incus: busy, rules: RULES });
+  assert.equal(await cmdTeam(ctx2, ["apply", "install", "restart"], { kvm: KVM }), 0);
+  const vm = busy.instances.get("agent-forge")!.get(EXEC)!;
+  assert.ok(!flat(ctx2).some((c) => c.includes("apt-get") || c.includes(`stop ${EXEC}`)), flat(ctx2).join("\n"));
+  assert.equal(vm.config["limits.memory"], "2GiB");
+  const waits = vm.config[RESTART_KEY] ?? "";
+  assert.ok(waits.includes("packages") && waits.includes("memory"), JSON.stringify(vm.config));
+});
+
+// Raison 4 : une clé de mission illisible n'est pas libre ; et apply refuse un mot inconnu.
+test("apply treats an unreadable mission key as busy, and refuses a word it does not know", async () => {
+  vmProject({ packages: ["git"] });
+  const fake = vmHost();
+  existingVm(fake, { "user.forge.mission": "{not json" });
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  await cmdTeam(ctx, ["apply", "install"], { kvm: KVM });
+  assert.ok(!flat(ctx).some((c) => c.includes("apt-get") || c.includes(`stop ${EXEC}`)), flat(ctx).join("\n"));
+  await assert.rejects(() => cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["apply", "converge"], { kvm: KVM }), /install and\/or restart/);
+});
+
+// Raison 4 : un converge qui passe chez une VM occupée ne lui installe pas non plus de paquet ; il la marque.
+test("converge does not install packages in a VM that holds a mission: it marks it", async () => {
+  vmProject({ packages: ["git"] });
+  const busy = vmHost();
+  existingVm(busy, { "user.forge.mission": JSON.stringify(HELD), "limits.memory": "" });
+  const ctx = fakeContext({ incus: busy, rules: RULES });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM });
+  assert.ok(!flat(ctx).some((c) => c.includes("apt-get")), flat(ctx).join("\n"));
+  assert.ok((busy.instances.get("agent-forge")!.get(EXEC)!.config[RESTART_KEY] ?? "").includes("packages"));
 });
 
 // Raison 1 : converge ne convertit jamais un exécuteur d'un genre à l'autre.

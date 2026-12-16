@@ -7,6 +7,8 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { repoRoot } from "../../services/install/paths.ts";
 import { hostImages, imageDecision, imageName, runSetup } from "../../services/install/host-steps.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
+import { closeAdminConnections } from "../../services/host/admin-connection.ts";
+import { ensureConnection } from "../../services/host/connection.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
 import { up } from "../team/up.ts";
@@ -89,6 +91,9 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
     if (!(e instanceof HostUnreachable)) throw e;
     ctx.err(e.message);
     return 2;
+  } finally {
+    // The admin's connection the playbook opened once.
+    await closeAdminConnections(ctx);
   }
 }
 
@@ -145,6 +150,8 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
     for (const l of lines) ctx.out(l);
     return 0;
   }
+  // The shared connection, opened once and without the agent, for what follows.
+  await ensureConnection(ctx, host);
   await runSetup(ctx, host);
   // L'image n'est construite que par forge install (#230).
   for (const kind of hostImages(host)) {

@@ -168,6 +168,30 @@ export async function restartPilot(forge: Forge): Promise<Warning[]> {
   return (await call(forge.host, "pilot.start", { fresh: true }, { pilot: true })).warnings;
 }
 
+const SYNC_TIMEOUT_MS = 170_000;
+
+/**
+ * The human's own `forge sync` (the console's button): the agent is forwarded in a connection of its own, as the
+ * command does when typed. Its `--json` line says what was fetched; the pull requests it reads too are not shown here.
+ */
+export async function syncNow(forge: Forge): Promise<Results["sync.run"]> {
+  const result = await createContext().exec([forge.bin, "sync", "--json", "--host", forge.host], { timeoutMs: SYNC_TIMEOUT_MS });
+  if (result.timedOut) throw new CommandError("La synchronisation n’a pas fini à temps : une carte attend peut-être un appui.");
+  let pass: { repositories?: unknown } | null = null;
+  try { pass = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as { repositories?: unknown }; } catch { /* Not a pass. */ }
+  if (result.code !== 0 || pass === null || !Array.isArray(pass.repositories)) {
+    throw new CommandError(result.code === 2 ? UNREACHABLE : "La synchronisation a échoué : lancez forge sync dans un terminal pour la raison.");
+  }
+  const out: Results["sync.run"] = { manual: [], refreshed: [], failed: [] };
+  for (const r of pass.repositories as { name?: unknown; refreshed?: unknown; by?: unknown; error?: unknown }[]) {
+    if (typeof r?.name !== "string" || r.by !== "agent") continue;
+    out.manual.push(r.name);
+    if (r.refreshed === true) out.refreshed.push(r.name);
+    else out.failed.push({ name: r.name, error: typeof r.error === "string" ? r.error.slice(0, 200) : "" });
+  }
+  return out;
+}
+
 function briefFolder(folder: string): string {
   if (typeof folder === "string" && folder.length > 0) {
     const path = resolve(folder);
@@ -262,26 +286,16 @@ function agentsOf(host: string, value: Record<string, unknown>): AgentsView {
   return view;
 }
 
-/**
- * The lines of `forge briefs`, one folder each: "<set>  <n> file(s)  <size>  <date>" and, when the Pilot wrote files
- * that were not pulled, "  (<n> written by the Pilot, not pulled)". Forge has no JSON for this list. A line of another
- * shape is a forge this console does not read: nothing is guessed from it.
- */
-export function parseBriefSets(out: string): BriefFolder[] {
-  const lines = out.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "");
-  if (lines.length === 1 && lines[0].startsWith("No brief set on ")) return [];
-  return lines.map((line) => {
-    const found = /^(\S+)  (\d+) files?  (\d+(?:\.\d+)? (?:KiB|MiB))  (\d{4}-\d{2}-\d{2})(?:  \((\d+) written by the Pilot, not pulled\))?$/.exec(line);
-    if (!found || !isSetName(found[1])) throw outdated();
-    return { set: found[1], files: Number(found[2]), size: found[3], modified: found[4], pilot: Number(found[5] ?? 0) };
-  });
-}
-
-/** The brief folders of the host (`forge briefs`). */
+/** The brief folders of the host (`briefs.list`): values, each checked; an answer of another shape is an older forge. */
 export async function briefSets(forge: Forge): Promise<Results["briefs.sets"]> {
-  const result = await createContext().exec([forge.bin, "briefs", "--host", forge.host], { timeoutMs: 30_000 });
-  if (result.timedOut || result.code !== 0) throw new CommandError(UNREACHABLE);
-  return { host: forge.host, sets: parseBriefSets(result.stdout) };
+  const { data } = await call(forge.host, "briefs.list", {});
+  const sets = (data as { sets?: unknown }).sets;
+  if (!Array.isArray(sets)) throw outdated();
+  const size = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  return { host: forge.host, sets: sets.map((one: Record<string, unknown>) => {
+    if (!isSetName(one?.set) || !size(one.files) || !size(one.bytes) || !size(one.pilot) || typeof one.modified !== "string" || Number.isNaN(Date.parse(one.modified))) throw outdated();
+    return { set: one.set as string, files: one.files, bytes: one.bytes, modified: one.modified, pilot: one.pilot };
+  }) };
 }
 
 /** One brief file (`forge briefs show <set>/<file> --json`): its text when forge gives it. */
@@ -294,37 +308,30 @@ export async function briefFile(forge: Forge, path: string): Promise<Results["br
 }
 
 /**
- * The tickets that come from brief files. The list of tickets does not say it: each ticket is read (four at a time),
- * and one that does not read is counted, never dropped in silence.
+ * The tickets that come from brief files, from the list of tickets itself (its `briefs`). A line without the field
+ * comes from an older host: it is counted as unread, never read as a ticket without briefs.
  */
-export async function briefTickets(forge: Forge): Promise<Results["briefs.tickets"]> {
-  const lines = (await tickets(forge)).tickets;
+export function briefTicketsOf(lines: (Pick<TicketLine, "id" | "title" | "status"> & { briefs?: unknown })[]): { tickets: BriefTicket[]; unread: number } {
   const found: BriefTicket[] = [];
-  let unread = 0, next = 0;
-  const worker = async () => {
-    while (next < lines.length) {
-      const line = lines[next++];
-      try {
-        const whole = await ticket(forge, line.id);
-        const paths = (Array.isArray(whole.briefs) ? whole.briefs : []).flatMap((one) => (isBriefPath(one?.path) ? [one.path] : []));
-        if (paths.length > 0) found.push({ key: line.id, title: line.title, status: line.status, paths });
-      } catch { unread += 1; }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(4, lines.length) }, worker));
-  const order = new Map(lines.map((line, index) => [line.id, index]));
-  return { host: forge.host, tickets: found.sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0)), unread };
+  let unread = 0;
+  for (const line of lines) {
+    if (!Array.isArray(line.briefs)) { unread += 1; continue; }
+    const paths = line.briefs.filter((path): path is string => isBriefPath(path));
+    if (paths.length > 0) found.push({ key: line.id, title: line.title, status: line.status, paths });
+  }
+  return { tickets: found, unread };
+}
+
+export async function briefTickets(forge: Forge): Promise<Results["briefs.tickets"]> {
+  return { host: forge.host, ...briefTicketsOf((await tickets(forge)).tickets) };
 }
 
 /**
- * The forge's size, read with `forge project --json` (it only prints the project as it is). Each field is kept only
- * when it is of the kind forge documents; anything else is said as not given.
+ * The forge's size (`project.read`). Each field is kept only when it is of the kind forge documents; anything else
+ * is said as not given.
  */
 export async function readSize(forge: Forge): Promise<HostSize> {
-  const result = await createContext().exec([forge.bin, "project", "--json", "--host", forge.host], { timeoutMs: 30_000 });
-  if (result.timedOut || result.code !== 0) throw new CommandError(UNREACHABLE);
-  let raw: Record<string, unknown>;
-  try { raw = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>; } catch { throw new CommandError("Forge n’a pas donné la taille de ce projet."); }
+  const raw = (await call(forge.host, "project.read", {})).data as Record<string, unknown>;
   const object = (v: unknown) => (v && typeof v === "object" ? v as Record<string, unknown> : {});
   const text = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9. _-]{1,24}$/.test(v) ? v : null);
   const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);

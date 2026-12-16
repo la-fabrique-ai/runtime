@@ -21,6 +21,8 @@ export type FakeOptions = {
   rules?: ExecRule[];
   answers?: (number | string | boolean | null)[];
   tty?: boolean;
+  // Vrai : le faux prompt offre un éditeur (`edit`), qui rend la prochaine réponse texte.
+  editor?: boolean;
   // Faux incus à état : reçoit tout appel `incus …` qu'aucune règle n'a pris,
   // par exec comme par attach.
   incus?: FakeIncus;
@@ -54,6 +56,9 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
   const out_lines: string[] = [];
   const err_lines: string[] = [];
 
+  // The shared SSH connections ssh keeps (-fN opens one, -O exit closes it, -O check asks), by destination:
+  // a master is there only once an open asked for it. A rule of the test comes first.
+  const masters = new Set<string>();
   const exec = async (argv: string[], callOpts?: ExecOptions): Promise<ExecResult> => {
     calls.push(argv);
     execOptions.push(callOpts);
@@ -64,6 +69,12 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
     }
+    if (argv[0] === "ssh") {
+      const dest = argv.at(-1)!;
+      if (argv.includes("-fN")) { masters.add(dest); return { code: 0, stdout: "", stderr: "" }; }
+      if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "check") return { code: masters.has(dest) ? 0 : 255, stdout: "", stderr: "" };
+      if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "exit") { masters.delete(dest); return { code: 0, stdout: "", stderr: "" }; }
+    }
     // Après les règles : un test peut toujours forcer la réponse d'un appel
     // précis, le faux à état répond au reste.
     if (opts.incus && argv[0] === "incus") return opts.incus.run(argv.slice(1), callOpts?.input);
@@ -71,8 +82,8 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
   };
 
   const prompt: Prompt = {
-    async pick(label, items) {
-      err_lines.push(`${label}> [${items.join(" | ")}]`);
+    async pick(label, items, initial) {
+      err_lines.push(`${label}> [${items.join(" | ")}]${initial === undefined ? "" : ` (opens on ${initial})`}`);
       if (!tty) return null;
       const a = answers.shift();
       if (typeof a !== "number") return null;
@@ -89,6 +100,12 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       const a = answers.shift();
       return typeof a === "string" ? a : null;
     },
+    ...(opts.editor ? { async edit(label: string) {
+      err_lines.push(`${label} (editor)> `);
+      if (!tty) return null;
+      const a = answers.shift();
+      return typeof a === "string" ? a : null;
+    } } : {}),
     async askSecret(label) {
       err_lines.push(`${label}: `);
       if (!tty) return null;

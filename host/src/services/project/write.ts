@@ -25,7 +25,7 @@ import { hostReserveBytes } from "./team-memory.ts";
 export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null };
 // `kind`, `disk`, `packages` (#347) : à l'écriture, absents ils restent tels
 // quels (un guide plus ancien) ; `kind: "container"` retire les deux autres.
-export type GuideExecutors = { count: number; memory: string | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
+export type GuideExecutors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
 export type GuideProject = {
   repositories: Record<string, GuideRepository>;
   executors: GuideExecutors;
@@ -49,7 +49,7 @@ const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null &
 
 // Les clés que le guide connaît, par niveau.
 const KNOWN_REPO = ["repo", "deployKey", "base"];
-const KNOWN_EXECUTORS = ["count", "memory", "kind", "disk", "packages"];
+const KNOWN_EXECUTORS = ["count", "memory", "cpu", "kind", "disk", "packages"];
 const KNOWN_CONTROL = ["memory"];
 const KNOWN_TOP = ["repositories", "executors", "control"];
 
@@ -91,7 +91,7 @@ export async function readProject(ctx: Context, path: string, opts: { kvm?: stri
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
       [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base }])),
-    executors: { count: p.executors.count, memory: p.executors.memory, kind: p.executors.kind, disk: p.executors.disk, packages: p.executors.packages },
+    executors: { count: p.executors.count, memory: p.executors.memory, cpu: p.executors.cpu, kind: p.executors.kind, disk: p.executors.disk, packages: p.executors.packages },
     control: { memory: p.control.memory },
   };
   const bases = Object.fromEntries(Object.keys(p.repositories).map((name) => [name, repoBase(p, name)]));
@@ -136,6 +136,10 @@ function parseIncoming(text: string): GuideProject {
     if (e.kind !== "container" && e.kind !== "vm") throw bad('executors.kind is "container" or "vm"');
     executors.kind = e.kind;
   }
+  if (e.cpu !== undefined && e.cpu !== null) {
+    if (typeof e.cpu !== "number" || !Number.isInteger(e.cpu) || e.cpu < 1) throw bad("executors.cpu is null or a positive integer");
+  }
+  if (e.cpu !== undefined) executors.cpu = e.cpu as number | null;
   if (e.disk !== undefined) executors.disk = memory(e.disk, "executors.disk");
   if (e.packages !== undefined) {
     if (!Array.isArray(e.packages) || !e.packages.every((n) => typeof n === "string")) throw bad("executors.packages is a list of package names");
@@ -178,9 +182,11 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
   const project: Raw = { ...oldProject, repositories };
   const executors: Raw = { ...(isObject(oldProject.executors) ? oldProject.executors : {}), count: incoming.executors.count };
   if (incoming.executors.memory === null) delete executors.memory; else executors.memory = incoming.executors.memory;
-  const { kind, disk, packages } = incoming.executors;
+  const { kind, cpu, disk, packages } = incoming.executors;
   if (kind === "container") { delete executors.kind; delete executors.disk; delete executors.packages; }
   else if (kind === "vm") executors.kind = "vm";
+  // cpu : null le retire, absent le garde (un container peut en porter un).
+  if (cpu === null) delete executors.cpu; else if (cpu !== undefined) executors.cpu = cpu;
   if (kind !== "container") {
     if (disk === null) delete executors.disk; else if (disk !== undefined) executors.disk = disk;
     if (packages !== undefined) { if (packages.length === 0) delete executors.packages; else executors.packages = packages; }
@@ -193,6 +199,12 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
 
   // La config entière, validée comme forge la lira, avant de rien créer.
   const cfg = parseConfig(path, merged);
+  // Incus refuse de démarrer une VM qui a plus de CPU que son hôte ; le total
+  // (count × cpu) peut le dépasser : les VM se partagent des CPU.
+  const hostCpus = cpus().length;
+  if (cfg.project?.executors.kind === "vm" && (cfg.project.executors.cpu ?? 0) > hostCpus) {
+    throw new ForgeError(`project.executors.cpu is ${cfg.project.executors.cpu}: this host has ${hostCpus} CPUs, a VM cannot have more`);
+  }
 
   // Les clés à créer, puis chaque clé vérifiée : un fichier de l'utilisateur forge, mode 600.
   const publicKeys: Record<string, string> = {};

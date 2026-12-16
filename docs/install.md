@@ -223,12 +223,26 @@ A run that fails stops with the step to fix; run `forge install` again and it
 resumes. `forge install` refuses a `forge-local` Lima VM or a `Host` entry it
 did not create, and says what to remove.
 
-With a touch-to-use hardware key, a first install asks for about a dozen
-touches: one per SSH connection. Once installed, one touch opens a connection
+With a touch-to-use hardware key, a first install asks for a few touches, each
+in front of a message that says so. When the key you choose comes from a card
+(its comment says `cardno:`), forge says so before it starts. The admin
+account's connection is opened once, before the playbook (the touch), and the
+playbook and every call of forge to the admin account reuse it until the
+install ends, where it is closed (for a cloud host, the relay's has its own).
+The setting goes through Ansible's environment (`ANSIBLE_SSH_ARGS`), not the
+inventory, and the agent is never forwarded to the admin account. A Lima VM
+keeps its own connections: its key is a file, with no touch to save. If a
+connection is refused with `agent refused operation`, the PIN was not entered
+or a touch was missed: run the command again. Once installed, one touch opens a connection
 that every later command reuses for 8 hours after its last use
-(`forge install --ssh-persist 2h` changes the duration). `forge team up` and
-`forge team sync`, which forward your agent, open their own connection: one
-touch each.
+(`forge install --ssh-persist 2h` changes the duration). forge opens that
+connection itself, once, before anything else reaches the host (two commands
+started together share it: the second waits for the first), and without your
+agent. `forge team up` and `forge team sync`, which forward your agent, open
+their own connection: one touch each. The console's launcher opens it before
+the app starts and closes it when no console of its installation runs any more.
+A host installed by an earlier forge gets the current alias at the next command
+that reaches it, or with `forge connection open`; no reinstall.
 
 #### What `forge install` changes on your machine
 
@@ -263,7 +277,7 @@ Host forge-local
   UserKnownHostsFile ~/.config/agent-forge/known_hosts
   IdentityFile ~/.config/agent-forge/hosts/forge-local/forge-key.pub
   IdentitiesOnly yes
-  ForwardAgent yes
+  ForwardAgent no
   ControlMaster auto
   ControlPath ~/.ssh/forge-cm/%C
   ControlPersist 8h
@@ -282,11 +296,11 @@ Host forge-local
   time `ControlPersist` says (`forge install --ssh-persist` sets it). While it
   lives, a program running under your account can open sessions on the host
   without a touch. Signatures with your forwarded agent still ask for one each.
-- `ForwardAgent yes`: the host clones and fetches your repositories with your
-  agent. Containers never get it. forge's own commands turn it off, except
-  `forge team up` and `forge team sync`, which keep out of the shared
-  connection: OpenSSH forwards the agent through it only if the command that
-  opened it did.
+- `ForwardAgent no`: the alias never hands your agent to the host, and the
+  shared connection is opened without it (OpenSSH gives a session through a
+  connection only the agent the connection was opened with: none). The commands
+  that need it, `forge team up` and `forge team sync`, ask for it themselves, on
+  a connection of their own. Containers never get it.
 
 The tools write their own files: Lima keeps the VM in `~/.lima/forge-local`
 (and its SSH key, which the inventory uses, in `~/.lima/_config`), and

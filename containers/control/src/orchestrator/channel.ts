@@ -23,6 +23,7 @@ import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
+import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
 import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
@@ -98,6 +99,9 @@ const HUMAN_VERBS: VerbSet = {
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
   cancel: { need: ["id"] },
+  // Ajouter ou retirer un ticket attendu (T-12), tant que `id` n'est pas lancé.
+  "depends-add": { need: ["id", "on"], may: ["by"] },
+  "depends-remove": { need: ["id", "on"], may: ["by"] },
   answer: { need: ["id", "request", "text"] },
   "pr-states": { need: ["id", "merged"] },
   retry: { need: ["id"] },
@@ -117,6 +121,8 @@ const HUMAN_VERBS: VerbSet = {
 // `cancel` et `retry` prennent le nom d'un écran sans le garder (décision 98).
 HUMAN_VERBS.cancel = { need: ["id"], may: ["by"] };
 HUMAN_VERBS.retry = { need: ["id"], may: ["by"] };
+// Changer la priorité d'un ticket (spec T-15) : même verbe pour l'humain et le Pilote.
+HUMAN_VERBS.priority = { need: ["id", "priority"], may: ["by"] };
 // `answer` répond aussi à une question du Pilote : par un texte ou sa proposition
 // (`accept`), sur la révision que l'écran a vue.
 HUMAN_VERBS.answer = { need: ["id", "request"], may: ["text", "accept", "revision", "by"] };
@@ -133,8 +139,11 @@ const VERBS: VerbSet = {
   "answer-request": { need: ["id", "request", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
-  "create-ticket": { need: ["from", "title", "text"] },
+  "create-ticket": { need: ["from", "title", "text"], may: ["priority", "on"] },
+  priority: { need: ["id", "priority"] },
   "create-tickets": { need: ["tickets"] },
+  // Les tickets que `id` attend (T-12) : la liste complète, qui remplace l'ancienne.
+  "set-depends-on": { need: ["id", "on"] },
   "link-briefs": { need: ["id", "briefs"] },
   "write-brief": { need: ["set", "path", "text"] },
   "cancel-subtasks": { need: ["id", "subtasks"] },
@@ -157,6 +166,15 @@ const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
 const FIXES_MAX = 20;
 const TITLE_MAX = 200;
+
+const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
+
+// La priorité d'un ticket : un entier de 0 (aucune) à 4 (1, la plus urgente) ; absente, 0.
+type Priority = 0 | 1 | 2 | 3 | 4;
+function priorityOf(v: unknown, at: string): Priority {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 4) throw new ChannelError(`${at}: priority must be an integer from 0 (none) to 4 (1 the most urgent)`, "refused");
+  return v as Priority;
+}
 
 // Un texte non vide, sous son plafond.
 function text(v: unknown, what: string, max = CHANNEL_TEXT_MAX): string {
@@ -230,6 +248,16 @@ function store(d: ChannelDeps): string {
   return d.briefs;
 }
 
+function linkPaths(store: string | null | undefined, id: string): string[] {
+  if (store === undefined || store === null) return [];
+  try {
+    return readLinks(store, id).map((b) => b.path);
+  } catch (e) {
+    if (e instanceof ConnectorError) return [];
+    throw e;
+  }
+}
+
 // Des chemins du dossier des briefs (`<jeu>/<chemin>`), chacun un fichier, avec
 // leur hash de maintenant.
 function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLink[] {
@@ -247,7 +275,7 @@ function briefLinks(dir: string, v: unknown, what: string, min: number): BriefLi
 }
 
 // `base` null : la branche par défaut du dépôt, que l'hôte dit (première installation, §6.1).
-type NewTicket = { title: string; text: string; repository: string; base: string | null; links: BriefLink[] };
+type NewTicket = { title: string; text: string; repository: string; base: string | null; priority: Priority; links: BriefLink[]; on: string[] };
 
 function newTickets(dir: string, v: unknown): NewTicket[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > TICKETS_MAX) {
@@ -255,8 +283,8 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
   }
   return v.map((x, i) => {
     const at = `create-tickets: ticket ${i + 1}`;
-    const keys = ["title", "text", "repository", "base", "briefs"];
-    if (!isObj(x) || Object.keys(x).some((k) => !keys.includes(k))) throw new ChannelError(`${at} must be {title, text, repository, base?, briefs}`);
+    const keys = ["title", "text", "repository", "base", "briefs", "priority", "on"];
+    if (!isObj(x) || Object.keys(x).some((k) => !keys.includes(k))) throw new ChannelError(`${at} must be {title, text, repository, base?, briefs, priority?, on?}`);
     if (typeof x.title !== "string" || x.title.trim() === "" || /[\r\n]/.test(x.title) || Buffer.byteLength(x.title, "utf8") > TITLE_MAX) {
       throw new ChannelError(`${at}: title must be one line of at most ${TITLE_MAX} bytes`);
     }
@@ -264,7 +292,8 @@ function newTickets(dir: string, v: unknown): NewTicket[] {
     const base = x.base ?? null;
     // Une pile d'un autre ticket (stack:) vient avec la partie 4.
     if (base !== null && (!isBranchBase(base) || base.startsWith("stack:"))) throw new ChannelError(`${at}: base must be a branch name`);
-    return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, links: briefLinks(dir, x.briefs, at, 1) };
+    const priority = x.priority === undefined ? 0 : priorityOf(x.priority, at);
+    return { title: x.title, text: text(x.text, `${at}: text`), repository: x.repository, base, priority, links: briefLinks(dir, x.briefs, at, 1), on: dependsList(x.on, at) };
   });
 }
 
@@ -349,6 +378,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
   // Toutes les bases d'abord : un refus ne laisse aucun ticket à moitié créé.
   const bases: string[] = [];
   for (const it of items) bases.push(await checkedBase(host, it.repository, it.base));
+  for (const it of items) if (it.on.length > 0) await checkNewDepends(d, it.on, "create-tickets");
   const all = (await d.tickets.listTickets({})).tickets;
   const ids: string[] = [];
   let created = 0;
@@ -359,19 +389,92 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
       t.description === it.text && t.repositories.length === 1 && t.repositories[0]!.name === it.repository);
     if (orphan !== undefined) {
       if (linked === undefined) await writeLinksBy(host, orphan.id, it.links);
+      if (it.on.length > 0) await writeDependsOn(d, orphan.id, it.on, "create-tickets");
       ids.push(orphan.id);
       continue;
     }
     const t = await d.tickets.createTicket({
-      title: it.title, description: it.text, priority: 0, repositories: [{ name: it.repository, base: bases[i]! }],
+      title: it.title, description: it.text, priority: it.priority, repositories: [{ name: it.repository, base: bases[i]! }],
     });
     await writeLinksBy(host, t.id, it.links);
+    if (it.on.length > 0) await writeDependsOn(d, t.id, it.on, "create-tickets");
     all.push(t);
     ids.push(t.id);
     created += 1;
   }
   d.log(`create-tickets: ${created} created, ${ids.length - created} already there`);
   return { ok: true, tickets: ids };
+}
+
+// Les tickets attendus (T-12) : une liste d'ids de tickets, sans doublon, 20 au plus.
+const DEPENDS_MAX = 20;
+function dependsList(v: unknown, what: string): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > DEPENDS_MAX || !v.every(isTicketId) || new Set(v).size !== v.length) {
+    throw new ChannelError(`${what}: on must be a list of at most ${DEPENDS_MAX} different ticket ids`);
+  }
+  return v as string[];
+}
+
+// Pose la liste des tickets que `id` attend, après tous les refus : un ticket déjà
+// lancé, un adaptateur qui ne tient pas la donnée, puis ceux de checkDependsOn
+// (inconnu, lui-même, boucle, annulé), pour tout adaptateur : le canal les vérifie
+// avant d'écrire.
+async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: string): Promise<Ticket> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  const same = (t.dependsOn ?? []).length === next.length && next.every((x) => (t.dependsOn ?? []).includes(x));
+  if (same) return t;
+  // Un ticket préparé et retenu (`dev`, rien de confié ni ouvert) n'est pas encore lancé : son attente se change.
+  if (t.status !== "todo" && t.status !== "spec" && !(t.status === "dev" && (await notBegun(tickets, id)))) {
+    throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
+  }
+  if (tickets.setTicketDependsOn === undefined) {
+    throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
+  }
+  // Un refus de la règle est un refus du canal, pas un échec de la base.
+  try {
+    checkDependsOn(id, next, (await tickets.listTickets({})).tickets);
+  } catch (e) {
+    throw new ChannelError(e instanceof Error ? e.message : String(e), "refused");
+  }
+  const r = await tickets.setTicketDependsOn({ id, dependsOn: next });
+  // Un adaptateur qui ne connaît pas l'opération la refuse (execAdapter rend alors undefined).
+  if (r === undefined) {
+    throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
+  }
+  return r;
+}
+
+// Aucune sous-tâche confiée ou finie, aucun passage : le ticket n'a pas encore reçu d'exécuteur.
+async function notBegun(tickets: Connector, id: string): Promise<boolean> {
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  return subtasks.every((s) => s.status === "ready") && (await tickets.listRuns({ ticket: id })).length === 0;
+}
+
+// Avant de créer un ticket qui attend `on` : les mêmes refus, sans ticket encore.
+async function checkNewDepends(d: ChannelDeps, on: string[], what: string): Promise<void> {
+  if (d.tickets.setTicketDependsOn === undefined) {
+    throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn)`, "refused");
+  }
+  try {
+    checkDependsOn("NEW-1", on, (await d.tickets.listTickets({})).tickets);
+  } catch (e) {
+    throw new ChannelError(e instanceof Error ? e.message : String(e), "refused");
+  }
+}
+
+// `depends-add` et `depends-remove` : un ticket attendu de plus ou de moins.
+async function changeDepends(d: ChannelDeps, id: string, on: unknown, add: boolean): Promise<ChannelReply> {
+  const what = add ? "depends-add" : "depends-remove";
+  if (!isTicketId(on)) throw new ChannelError(`${what}: on must be a ticket id`);
+  const t = await d.tickets.getTicket({ id });
+  const had = t.dependsOn ?? [];
+  if (!add && !had.includes(on)) throw new ChannelError(`${id} does not wait for ${on}`, "refused");
+  const next = add ? (had.includes(on) ? had : [...had, on]) : had.filter((x) => x !== on);
+  await writeDependsOn(d, id, next, what);
+  d.log(`${what} ${id}: ${on}`);
+  return { ok: true, dependsOn: next };
 }
 
 function ticketId(v: unknown): string {
@@ -446,6 +549,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les sous-tâches de chaque ticket, lues une fois : `more`, puis `working`.
       const subsOf = new Map<string, Awaited<ReturnType<typeof tickets.listSubtasks>>>();
       const commentsOf = new Map<string, Comment[]>();
+      const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
           held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
@@ -456,6 +560,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           commentsOf.set(t.id, comments);
           const subs = await tickets.listSubtasks({ ticket: t.id });
           subsOf.set(t.id, subs);
+          runsOf.set(t.id, (await tickets.listRuns({ ticket: t.id })).length);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
           // du dépôt, que l'hôte compare à son miroir d'origine ; `rebasing` : une
@@ -493,6 +598,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les problèmes de l'orchestrateur rattachés à leur ticket ; ceux qui n'en
       // nomment aucun restent dans la liste de la réponse seulement.
       const now = d.problems();
+      const byId = new Map(r.tickets.map((t) => [t.id, t]));
+      // Un ticket attendu hors de la sélection (un autre statut) se lit à part : son état dit s'il est satisfait.
+      const unseen = [...new Set(r.tickets.flatMap((t) => t.dependsOn ?? []))].filter((x) => !byId.has(x));
+      if (unseen.length > 0) for (const t of (await tickets.listTickets({})).tickets) byId.set(t.id, t);
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
@@ -510,8 +619,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
             // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
             createdBy: t.createdBy,
+            // Les chemins des briefs dont il vient (`<jeu>/<fichier>`), comme `ticket` les rend, sans leurs empreintes.
+            // Un fichier de liens abîmé ne coûte que ses briefs à ce ticket : la liste des autres reste lisible (`ticket` le dit).
+            briefs: linkPaths(d.briefs, t.id),
             // Son sprint et son rang dans le backlog, tels que son gestionnaire les dit (le pont du Studio) ; null sinon.
             sprint: t.sprint ?? null, rank: t.rank ?? null,
+            // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
+            dependsOn: waitLines(t, byId),
+            retained: isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0),
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -533,8 +648,11 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const revisions = await tickets.listRevisions({ ticket: id });
       const briefs = d.briefs === undefined || d.briefs === null ? [] : readLinks(d.briefs, id);
       const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
+      // Ce qu'il attend (T-12) : l'état de chaque ticket attendu, et s'il est retenu par eux.
+      const waits = waitLines(ticket, new Map((ticket.dependsOn ?? []).length === 0 ? [] : (await tickets.listTickets({})).tickets.map((t) => [t.id, t])));
+      const retained = isRetained(ticket, waits, subtasks.some((s) => s.status === "in-dev" || s.status === "done") || runs.length > 0);
       return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
-        questions: questionsOf(requests), revisions };
+        questions: questionsOf(requests), revisions, dependsOn: waits, retained };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
@@ -589,11 +707,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
         throw new ChannelError(`create-ticket: title must be one line of at most ${TITLE_MAX} bytes`);
       }
+      const on = dependsList(req.on, "create-ticket");
+      // Les attentes se vérifient avant la création : un refus ne laisse pas de ticket.
+      if (on.length > 0) await checkNewDepends(d, on, "create-ticket");
       // Un point non bloquant d'une revue : un ticket neuf, `todo`, que rien ne
       // fait démarrer seul ; son texte est copié tel quel.
       const t = await tickets.createTicket({
-        title, description: text(req.text, "create-ticket: text"), priority: 0, repositories: from.repositories,
+        title, description: text(req.text, "create-ticket: text"), priority: req.priority === undefined ? 0 : priorityOf(req.priority, "create-ticket"),
+        repositories: from.repositories,
       });
+      if (on.length > 0) await writeDependsOn(d, t.id, on, "create-ticket");
       d.log(`create-ticket ${t.id} from ${from.id}`);
       return { ok: true, id: t.id };
     }
@@ -602,6 +725,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       hostOf(d);
       return createTickets(d, newTickets(dir, req.tickets));
     }
+    case "set-depends-on": {
+      const id = ticketId(req.id);
+      const next = dependsList(req.on, "set-depends-on");
+      await writeDependsOn(d, id, next, "set-depends-on");
+      d.log(`set-depends-on ${id}: ${next.join(",") || "none"}`);
+      return { ok: true };
+    }
+    case "depends-add":
+    case "depends-remove":
+      return changeDepends(d, ticketId(req.id), req.on, op === "depends-add");
     case "write-brief":
       return writeBrief(d, req);
     case "cancel-subtasks":
@@ -709,6 +842,25 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
       d.log(`cancel ${id}`);
       return { ok: true, already: t.status === "cancelled", phase, wake: false };
+    }
+    case "priority": {
+      // Le geste de l'humain (ticket.priority) ou du Pilote : de tout statut sauf
+      // `done` et `cancelled`. Une mission en cours n'est jamais retirée : la
+      // priorité compte à la prochaine distribution.
+      const id = ticketId(req.id);
+      label(req.by, "priority");
+      const priority = priorityOf(req.priority, "priority");
+      const t = await tickets.getTicket({ id });
+      if (t.status === "done" || t.status === "cancelled") throw new ChannelError(`${id} is ${t.status}`, "phase");
+      if (tickets.setTicketPriority === undefined) throw new ChannelError(NO_PRIORITY, "refused");
+      const phase = await phaseOf(tickets, id);
+      if (t.priority !== priority) {
+        // Un adaptateur qui répond `unknown op` rend `undefined` (client de adapter-protocol).
+        const after: Ticket | undefined = await tickets.setTicketPriority({ id, priority });
+        if (after === undefined) throw new ChannelError(NO_PRIORITY, "refused");
+      }
+      d.log(`priority ${id}: ${t.priority} -> ${priority}`);
+      return { ok: true, already: t.priority === priority, phase, wake: false };
     }
     case "new":
       return newTicket(d, req);

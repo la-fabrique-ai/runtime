@@ -144,3 +144,13 @@ export function stacksToWatch(
 ): { candidates: QaCandidate[]; problems: string[] } {
   return qaCandidates(tickets);
 }
+
+// L'ordre de distribution : la priorité 1 à 4, puis 0 (aucune) ; à priorité
+// égale, un ticket renvoyé de la revue (`reviewed`) avant un jamais revu ; puis
+// l'ordre d'entrée, celui du numéro. Le tri est stable. La règle « finir avant
+// de commencer » n'est pas ici : la QA est distribuée avant les sous-tâches.
+export function byPriority<T extends { ticket: Ticket }>(items: T[], reviewed: Set<string>): T[] {
+  const key = (t: Ticket): number => (t.priority === 0 ? 5 : t.priority);
+  return [...items].sort((a, b) =>
+    key(a.ticket) - key(b.ticket) || Number(reviewed.has(b.ticket.id)) - Number(reviewed.has(a.ticket.id)));
+}

@@ -23,7 +23,7 @@ test("the names shared with the host and the other sub-projects", () => {
 });
 
 test("the default profile, key by key", () => {
-  assert.deepEqual(desiredProfile(cfg(), IDS, { lowLevel: true }).config, {
+  assert.deepEqual(desiredProfile(cfg(), IDS, { lowLevel: true }, 2).config, {
     "environment.HOME": "/home/aiuser",
     "security.privileged": "false",
     "security.nesting": "true",
@@ -39,6 +39,14 @@ test("the default profile, key by key", () => {
 test("limits.cpu appears only when set, always as a string", () => {
   assert.equal(desiredProfile(cfg({ cpu: 4 }), IDS, { lowLevel: true }).config["limits.cpu"], "4");
   assert.equal(desiredProfile(cfg({ cpu: "0-3" }), IDS, { lowLevel: true }).config["limits.cpu"], "0-3");
+});
+
+// Raison 5 : la plage est la valeur par défaut du profil (contrôle, exécuteurs
+// container, construction d'image) ; un réglage de l'humain l'emporte.
+test("the profile gets the 1-(N-1) range from 4 host CPUs, and a host setting wins", () => {
+  assert.equal(desiredProfile(cfg(), IDS, { lowLevel: true }, 8).config["limits.cpu"], "1-7");
+  assert.equal(desiredProfile(cfg(), IDS, { lowLevel: true }, 3).config["limits.cpu"], undefined);
+  assert.equal(desiredProfile(cfg({ cpu: 2 }), IDS, { lowLevel: true }, 8).config["limits.cpu"], "2");
 });
 
 test("the devices: a NIC on the bridge behind the ACL, a root disk from the config", () => {

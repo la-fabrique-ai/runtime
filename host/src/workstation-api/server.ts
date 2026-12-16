@@ -35,7 +35,7 @@ function firstIssue(issues: readonly { path: readonly PropertyKey[]; message: st
 const TIMED_OUT = Symbol("timeout");
 
 // Une ligne de réponse, sans le saut de ligne. Ne lève jamais.
-const WITHOUT_PROJECT: ReadonlySet<VerbName> = new Set(["agents.read", "agents.write"]);
+const WITHOUT_PROJECT: ReadonlySet<VerbName> = new Set(["agents.read", "agents.write", "project.read"]);
 
 export async function answerLine(ctx: Context, input: string, deps: RpcDeps): Promise<string> {
   return (await answer(ctx, input, deps)).line;
@@ -67,7 +67,8 @@ async function answer(ctx: Context, input: string, deps: RpcDeps): Promise<{ lin
     if (verb === "hello") return { line: okLine(helloData(deps.commit()), id), timedOut: false };
     const project = deps.project();
     // The agents' settings live on the host, project or not (forge agents before forge project); their
-    // handlers never read the project.
+    // handlers never read the project. project.read answers without one too (`project: null`): it reads
+    // the host's config, mirrors and size itself.
     if (project === null && !WITHOUT_PROJECT.has(verb)) throw new RpcError("refused", "no project on this host: forge project");
     const budget = deps.budgetMs?.(verb) ?? spec.budgetMs;
     const deadline = Date.now() + budget;

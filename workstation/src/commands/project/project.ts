@@ -13,6 +13,7 @@ import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { MAX_PACKAGES, PACKAGE_NAME, REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
+import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
@@ -20,7 +21,10 @@ import { openClone } from "../../services/git/clone.ts";
 import { setClone } from "../../services/git/clones.ts";
 import { readTickets } from "../../services/host/reading.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
+import { callHost } from "../../services/host/rpc-client.ts";
+import { Answered, answerLine, exitOf } from "../../services/host/answered.ts";
 import { hostLine } from "../../services/host/host-line.ts";
+import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 
@@ -33,7 +37,7 @@ export type ProjectOptions = {
 type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
 // `kind`, `disk`, `packages` (#347) : seulement quand l'hôte les dit, ou quand le guide les a demandés ;
 // absents, l'hôte garde ce qu'il a.
-type Executors = { count: number; memory: string | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
+type Executors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
 type Project = { repositories: Record<string, Repo>; executors: Executors; control: { memory: string | null } };
 type Read = {
   // `vm` : l'hôte peut lancer une VM ; un hôte plus ancien ne le dit pas (faux).
@@ -78,6 +82,10 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
     if (e.kind !== undefined) {
       if (e.kind !== "container" && e.kind !== "vm") throw bad();
       executors.kind = e.kind;
+    }
+    if (e.cpu !== undefined) {
+      if (e.cpu !== null && (typeof e.cpu !== "number" || !Number.isInteger(e.cpu) || e.cpu < 1)) throw bad();
+      executors.cpu = e.cpu as number | null;
     }
     if (e.disk !== undefined) { if (!size(e.disk)) throw bad(); executors.disk = e.disk as string | null; }
     if (e.packages !== undefined) {
@@ -321,28 +329,79 @@ function bytesOf(size: string | null): number | null {
 const VM_COST = "In a VM the agent is root and can run Incus, Docker or Lima itself. A VM costs more than a container: " +
   "the first one made from a new image waits for the image to be unpacked, once; each takes minutes to start; " +
   "it holds all its memory while it runs; a change of memory, CPU, disk or repositories restarts it.";
-async function askKind(ctx: Context, current: Executors): Promise<Executors | null> {
-  ctx.err(VM_COST);
-  const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"]);
-  if (i === null) return null;
-  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
-  let disk: string | null;
+// The CPUs of each VM. A value forge computes when none is written (the project's CPUs, then the host's default)
+// stays unwritten: the question shows it as automatic, an empty answer keeps what is in place (written or automatic),
+// and only a typed number is written. « auto » puts a written value back to automatic (null).
+// More than the host has is refused (Incus would not start the VM); the VMs share the host's CPUs.
+async function askCpus(ctx: Context, hostCpus: number, had: number | null | undefined): Promise<number | null> {
+  const computed = defaultVmCpus(hostCpus);
+  const inPlace = typeof had === "number" ? `${had}` : "automatic, forge picks it";
   for (;;) {
-    const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${current.disk ?? "the profile's"}]`);
-    disk = a === null ? current.disk ?? null : a;
-    if (disk === null || SIZE.test(disk)) break;
+    const a = await ctx.prompt.ask(`CPUs of each VM (this host has ${hostCpus}) [${inPlace}]${typeof had === "number" ? ", auto for automatic" : ""}`);
+    if (a === null || a.trim() === "") return typeof had === "number" ? had : null;
+    if (a.trim().toLowerCase() === "auto") return null;
+    const n = Number(a);
+    if (!Number.isInteger(n) || n < 1) { ctx.err(`${printable(a)} is not a number of CPUs such as ${computed}.`); continue; }
+    if (n > hostCpus) { ctx.err(`This host has ${hostCpus} CPUs: a VM cannot have ${n}.`); continue; }
+    return n;
+  }
+}
+
+// The root disk of each VM: a typed size, the one in place proposed; an empty answer keeps it.
+async function askDisk(ctx: Context, had: string | null | undefined): Promise<string | null> {
+  for (;;) {
+    const a = await ctx.prompt.ask(`Root disk of each VM, such as 50GiB [${had ?? "the profile's"}]`);
+    const disk = a === null ? had ?? null : a;
+    if (disk === null || SIZE.test(disk)) return disk;
     ctx.err(`${printable(disk)} is not a size such as 50GiB.`);
   }
-  let packages: string[];
+}
+
+// The packages typed in one answer, separated by spaces: null when one is not a package name.
+function parsePackages(ctx: Context, text: string): string[] | null {
+  const names = text.split(/\s+/).filter((n) => n !== "");
+  const bad = names.find((n) => !PACKAGE_NAME.test(n));
+  if (bad === undefined) return names;
+  ctx.err(`${printable(bad)} is not an apt package name such as git or g++.`);
+  return null;
+}
+
+// The apt packages (#347), changed by themselves: added or removed one gesture at a time, the others kept.
+// Returns the list as it stands; nothing else is asked.
+async function askPackages(ctx: Context, had: string[]): Promise<string[]> {
+  let list = [...had];
   for (;;) {
-    const had = current.packages ?? [];
-    const a = await ctx.prompt.ask(`apt packages installed as root in each VM, separated by spaces [${had.length ? had.join(" ") : "none"}]`);
-    packages = a === null ? had : a.split(/\s+/).filter((n) => n !== "");
-    const bad = packages.find((n) => !PACKAGE_NAME.test(n));
-    if (bad === undefined && packages.length <= MAX_PACKAGES) break;
-    ctx.err(bad === undefined ? `At most ${MAX_PACKAGES} packages.` : `${printable(bad)} is not an apt package name such as git or g++.`);
+    const i = await ctx.prompt.pick(`apt packages installed as root in each VM: ${list.length ? list.join(" ") : "none"}`, [
+      "add packages", ...(list.length ? ["remove a package"] : []), "done",
+    ]);
+    if (i === null) return list;
+    if (i === 1) {
+      const a = await ctx.prompt.ask("Packages to add, separated by spaces");
+      const names = a === null ? [] : parsePackages(ctx, a);
+      if (names === null) continue;
+      const next = [...list, ...names.filter((n) => !list.includes(n))];
+      if (next.length > MAX_PACKAGES) { ctx.err(`At most ${MAX_PACKAGES} packages.`); continue; }
+      list = next;
+    } else if (list.length && i === 2) {
+      const j = await ctx.prompt.pick("Package to remove", [...list, "back"]);
+      if (j !== null && j <= list.length) list = list.filter((_, k) => k !== j - 1);
+    } else return list;
   }
-  return { ...current, kind: "vm", disk, packages };
+}
+
+// The kind asked from the one in place. Answering the same kind changes nothing and asks nothing more;
+// going to VMs asks what a VM needs (disk, CPUs, packages), each from its value in place.
+async function askKind(ctx: Context, current: Executors, hostCpus: number): Promise<Executors | null> {
+  ctx.err(VM_COST);
+  const was = current.kind === "vm" ? 2 : 1;
+  const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"], was);
+  if (i === null) return null;
+  if (i === was) return current;
+  if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
+  const disk = await askDisk(ctx, current.disk);
+  const cpu = await askCpus(ctx, hostCpus, current.cpu);
+  const packages = await askPackages(ctx, current.packages ?? []);
+  return { ...current, kind: "vm", cpu, disk, packages };
 }
 
 // Le dossier des briefs : dans un clone, à part, ou plus tard.
@@ -384,7 +443,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   }
   const e = p.executors;
   const vm = e.kind === "vm"
-    ? `, VMs with a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a root disk of ${e.disk ?? "the profile's size"}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}`);
@@ -510,7 +569,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   if (line === null) return 1;
   let executors: Executors = { count: line.executors, memory: memoryOf(line.executorBytes) };
   if (read.vm) {
-    const kind = await askKind(ctx, executors);
+    const kind = await askKind(ctx, executors, read.host.cpus);
     if (kind === null) return 1;
     executors = kind;
   }
@@ -527,7 +586,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
     await connectStudio(ctx, host, null, Object.keys(p.repositories));
   }
-  ctx.out(`Next: forge team up --host ${host.name}`);
+  ctx.out(`Next: forge team up --host ${host.name} (it creates the control container and the ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""}, then adds them to Herdr App)`);
   return 0;
 }
 
@@ -547,23 +606,46 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
   const settled = (q: Project): Project => ({
     ...q, repositories: Object.fromEntries(Object.entries(q.repositories).map(([n, r]) => [n, { ...r, deployKey: r.deployKey !== false }])),
   });
+  // What the guide wrote that the team does not run yet: forge team up, offered at the end.
+  let needsUp = false;
+  // A write that says first what it does to the running team, then applies only that (forge team apply),
+  // or leaves the rest to forge team up. `p` is the project as it stands.
+  const save = async (next: Project, written?: () => void): Promise<boolean> => {
+    const effects = effectsOf(p, next);
+    await say(ctx, host, effects);
+    if (!(await write(ctx, host, next, written))) return false;
+    if (effects.full) needsUp = true;
+    else if (hasEffects(effects) && !(await applyNow(ctx, host, effects, (q) => yes(ctx, q)))) {
+      ctx.out(`Not applied yet: forge team up --host ${host.name} does it, when you want.`);
+    }
+    return true;
+  };
   for (;;) {
     const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
     summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     // The executors' kind (#347): offered on a host that can start a VM, or to go back from VMs.
     const kindItem = read.vm || p.executors.kind === "vm";
+    const e = p.executors;
+    const isVm = e.kind === "vm";
+    // One entry per setting of the executors, named for what it changes: the kind, then (VMs) the CPUs, the disk, the packages.
     const items = [
       "add a repository", "change the size", "change how a repository is refreshed", "change a clone's path", "change the briefs folder",
       "remove a repository", read.studio === null ? "connect Le Studio" : "the Studio connection",
-      ...(kindItem ? [`change the executors' kind (${p.executors.kind === "vm" ? "VMs" : "containers"})`] : []), "nothing",
+      ...(kindItem ? [`change the executors' kind (${isVm ? "VMs" : "containers"})`] : []),
+      ...(isVm ? [
+        `change the CPUs of each VM (${typeof e.cpu === "number" ? e.cpu : "automatic"})`,
+        `change the root disk of each VM (${e.disk ?? "the profile's"})`,
+        `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
+      ] : []),
+      "nothing",
     ];
     const i = await ctx.prompt.pick("What do you want to change?", items);
     if (i === null || i === items.length) break;
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
-      const executors = await askKind(ctx, p.executors);
-      if (executors === null) continue;
+      const executors = await askKind(ctx, p.executors, read.host.cpus);
+      if (executors === null || executors === p.executors) continue;
       const next = { ...p, executors };
       if (await write(ctx, host, next)) {
         p = next;
@@ -573,6 +655,16 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
             `Remove each with forge team remove <executor> (its workspace stays), then run forge team up --host ${host.name}.`);
         }
       }
+      continue;
+    }
+    // A VM setting changed alone: the executors as they are, with this one field.
+    if (isVm && i >= 9 && i <= 11) {
+      const executors: Executors = i === 9 ? { ...e, cpu: await askCpus(ctx, read.host.cpus, e.cpu) }
+        : i === 10 ? { ...e, disk: await askDisk(ctx, e.disk) }
+        : { ...e, packages: await askPackages(ctx, e.packages ?? []) };
+      if (JSON.stringify({ ...executors, cpu: executors.cpu ?? null }) === JSON.stringify({ ...e, cpu: e.cpu ?? null })) continue;
+      const next = { ...p, executors };
+      if (await save(next)) p = next;
       continue;
     }
     const names = Object.keys(p.repositories);
@@ -585,7 +677,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const d = await askRepository(ctx, cwd, new Set(names), null);
       if (d === "stop" || d === null) continue;
       const next = { ...p, repositories: { ...p.repositories, [d.name]: d.repo } };
-      if (await write(ctx, host, next, () => record(host, { [d.name]: d.clone }, undefined))) {
+      if (await save(next, () => record(host, { [d.name]: d.clone }, undefined))) {
         p = settled(next);
         await recheck([d.name]);
       }
@@ -607,13 +699,13 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         const line = await askSize(ctx, machine, read.host.reserveBytes, undefined, grow);
         if (line === null) continue;
         const next = { ...p, executors: { ...p.executors, count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
-        if (await write(ctx, host, next)) p = next;
+        if (await save(next)) p = next;
         continue;
       }
       const bytes = await askControl(ctx, machine, read.host.reserveBytes, p, grow);
       if (bytes === null) continue;
       const next = { ...p, control: { memory: memoryOf(bytes) } };
-      if (await write(ctx, host, next)) p = next;
+      if (await save(next)) p = next;
     } else if (i === 3) {
       const name = await pickRepo();
       if (name === null) continue;
@@ -626,7 +718,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const had = p.repositories[name].deployKey !== false;
       const deployKey = how === 1 ? false : had ? true : "create" as const;
       const next = { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], deployKey } } };
-      if (await write(ctx, host, next)) {
+      if (await save(next)) {
         p = settled(next);
         await recheck([name]);
       }
@@ -644,6 +736,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if ((await connectStudio(ctx, host, read.studio, names)) !== "unchanged") {
         const again = checkRead(host, (await hostLine(ctx, host, ["project-read"])).value);
         read = { ...read, studio: again.studio, kept: again.kept };
+        needsUp = true;
       }
     } else {
       if (names.length === 1) { ctx.err("A project keeps at least one repository."); continue; }
@@ -652,7 +745,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (!(await mayRemove(ctx, host, name))) continue;
       const rest = Object.fromEntries(Object.entries(p.repositories).filter(([n]) => n !== name));
       const next = { ...p, repositories: rest };
-      if (await write(ctx, host, next)) {
+      if (await save(next)) {
         p = next;
         unread.delete(name);
         // Ce qui reste sur l'hôte (#235) : le converge ne s'en sert plus et ne le retire pas.
@@ -666,16 +759,23 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     ctx.err(`${[...unread].join(", ")}: ${host.name} cannot read ${unread.size > 1 ? "them" : "it"} yet. Fix it, then run forge project --host ${host.name} again.`);
     return 1;
   }
-  ctx.out(`Next: forge team up --host ${host.name}`);
+  if (needsUp) await upNow(ctx, host, (q) => yes(ctx, q));
   return 0;
 }
 
 export async function cmdProject(ctx: Context, opts: ProjectOptions = {}): Promise<number> {
   const host = await selectHost(ctx, opts.host);
-  const { raw, value } = await hostLine(ctx, host, ["project-read"]);
+  // --json: the protocol's answer (project.read), as forge call prints it, without the keys' public halves.
+  if (opts.json) {
+    const a = await callHost(ctx, host, "project.read", {});
+    ctx.out(answerLine(a));
+    if (!a.ok) throw new Answered(exitOf(a));
+    if (a.data.project !== null) remember(host, a.data.project as unknown as Project);
+    return 0;
+  }
+  const { value } = await hostLine(ctx, host, ["project-read"]);
   const read = checkRead(host, value);
   if (read.project !== null) remember(host, read.project);
-  if (opts.json) { ctx.out(raw); return 0; }
   const tty = opts.tty ?? process.stdin.isTTY === true;
   if (!tty) {
     ctx.err(`forge project asks its questions at a terminal: run it in one (forge project --json prints the project of ${host.name}).`);
