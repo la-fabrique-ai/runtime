@@ -1043,6 +1043,63 @@ test("a local branch that differs from its published ref, diverged from the team
   assert.ok(!joined().some((c) => c.includes(" switch")));
 });
 
+// Un replacement interrompu (T-19) : la marque que l'hôte pose à l'attribution
+// d'une mission de rebase dit que la branche du clone n'est que sa réécriture.
+const MARK = "refs/forge/replacing/agent/T-1.1";
+const marked = (yes: boolean): ExecRule => ({ match: `rev-parse --verify --quiet ${MARK}`, code: yes ? 0 : 1 });
+const rebaseSpec = () => spec({ kind: "rebase" });
+const switchedFromTeam = () => joined().some((c) => c.endsWith(`${GIT} switch -C agent/T-1.1 ${TEAM}`));
+
+test("a finished replacement that was never handed back: the same rebase mission is assigned again, from the team mirror (the bug)", async () => {
+  setup([onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM), marked(true)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  assert.ok(switchedFromTeam(), joined().join("\n"));
+});
+
+test("a replacement stopped in the middle (rebase in progress, detached, conflicts): aborted, then taken again from the team mirror, on the same executor or another", async () => {
+  // Même exécuteur : la marque est là, HEAD détaché, la branche locale a divergé.
+  setup([{ match: "symbolic-ref --short HEAD", code: 1 }, notAncestor("agent/T-1.1", TEAM), notAncestor(TEAM, "agent/T-1.1"), marked(true)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  const abort = joined().findIndex((c) => c.endsWith(`${GIT} rebase --abort`));
+  assert.ok(abort >= 0 && joined().findIndex((c) => c.endsWith(`${GIT} switch -C agent/T-1.1 ${TEAM}`)) > abort, joined().join("\n"));
+  await call(CONTROL, { op: "release", to: E1 });
+  // Un autre exécuteur : son clone n'a pas la branche, elle part du miroir.
+  setup([absent("refs/heads/agent/T-1.1"), marked(false)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E2, mission: rebaseSpec() }), { ok: true });
+  assert.ok(joined().some((c) => c.includes(" switch -C agent/T-1.1 ") && c.includes(TEAM)), joined().join("\n"));
+});
+
+test("new work that was never handed back is never overwritten: no mark, or not a rebase mission, the refusal stays", async () => {
+  const rules = [onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM)];
+  setup([...rules, marked(false)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: false, error: DIVERGED });
+  assert.ok(!joined().some((c) => c.includes(" switch") || c.endsWith("rebase --abort")), joined().join("\n"));
+  // Une mission dev ne lit jamais la marque.
+  setup([...rules, marked(true)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: false, error: DIVERGED });
+  assert.ok(!joined().some((c) => c.includes(" switch") || c.endsWith("rebase --abort")), joined().join("\n"));
+});
+
+test("the mark follows the branch: set for a rebase that starts on the mirror's tip, cleared by any other assignment", async () => {
+  const tipRules: ExecRule[] = [
+    { match: "rev-parse --verify --quiet HEAD", stdout: "aaa\n" },
+    { match: `rev-parse --verify --quiet refs/remotes/${TEAM}`, stdout: "aaa\n" },
+  ];
+  setup([onBranch, ...tipRules]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith(`${GIT} update-ref ${MARK} HEAD`)), joined().join("\n"));
+  await call(CONTROL, { op: "release", to: E1 });
+  // Des commits non rendus au-delà du miroir : pas de marque.
+  setup([onBranch, { match: "rev-parse --verify --quiet HEAD", stdout: "bbb\n" }, tipRules[1]]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith(`${GIT} update-ref -d ${MARK}`)) && !joined().some((c) => c.includes(`update-ref ${MARK}`)), joined().join("\n"));
+  await call(CONTROL, { op: "release", to: E1 });
+  // Une mission dev l'efface.
+  setup([onBranch, ...tipRules]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith(`${GIT} update-ref -d ${MARK}`)), joined().join("\n"));
+});
+
 // ------------------------------------------------ le rendu selon le genre
 
 test("a QA report is checked field by field, each refusal naming its field", () => {

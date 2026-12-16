@@ -828,6 +828,13 @@ export const STATUS_MS = 8_000;
 const LIST_MS = 20_000;
 // Ce qu'un clone a rendu de chaque branche, au dernier rendu qui l'a copiée.
 const PUBLISHED = "refs/forge/published";
+// La marque d'un replacement : posée à l'attribution d'une mission de rebase
+// dont la branche part, intacte, de la pointe du miroir d'équipe (ou de ce que
+// le clone a rendu) ; effacée à toute autre attribution sur cette branche. Elle
+// dit que ce que le clone porte au-delà, tant qu'elle est là, est la réécriture
+// des commits de l'équipe par cette mission, et rien d'autre : une mission dev
+// ou un correctif l'efface avant d'écrire, un travail neuf ne la porte jamais.
+const REPLACING = "refs/forge/replacing";
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const SAFE_GIT = [
   "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
@@ -873,7 +880,38 @@ export async function cloneStates(
 // ensuite le travail plus récent dans le miroir des agents. Jamais de switch
 // sur un arbre aux changements suivis, jamais de `switch -C` par-dessus des
 // commits que `team/<branche>` n'a pas.
+//
+// Une mission de rebase interrompue (rebase en cours, ou fini et pas rendu)
+// reprend seule : la marque REPLACING dit que la branche du clone est son
+// replacement, donc une réécriture du miroir d'équipe où rien n'est perdu ; elle
+// repart du miroir (un rebase en cours est abandonné d'abord). Sans la marque
+// (du travail d'une mission dev ou d'un correctif), le refus reste.
 async function prepareBranch(ctx: Context, to: string, m: MissionSpec): Promise<void> {
+  const git = gitIn(ctx, to, m.repository);
+  const marker = `${REPLACING}/${m.branch}`;
+  const replacing = m.kind === "rebase" && (await git(GIT_MS, "rev-parse", "--verify", "--quiet", marker)).code === 0;
+  if (replacing) {
+    // Un rebase arrêté au milieu (dossier de rebase, conflits) : abandonné, la
+    // branche revient où elle était. Sans rebase en cours, git refuse, sans suite.
+    await git(GIT_MS, "rebase", "--abort");
+  }
+  await prepareBranchFrom(ctx, to, m, replacing);
+  // La marque suit ce que la branche est devenue : posée seulement quand elle
+  // ne porte rien que le miroir ou un rendu n'ait (un travail non rendu, resté
+  // sur la branche, ne devient jamais « replacement »).
+  const tip = async (ref: string): Promise<string | null> => {
+    const r = await git(GIT_MS, "rev-parse", "--verify", "--quiet", ref);
+    return r.code === 0 && r.stdout.trim() !== "" ? r.stdout.trim() : null;
+  };
+  const head = await tip("HEAD");
+  const mirror = await tip(`refs/remotes/team/${m.branch}`);
+  const sent = await tip(`${PUBLISHED}/${m.branch}`);
+  const clean = m.kind === "rebase" && head !== null && (head === mirror || head === sent);
+  await mustSucceed("mark the branch",
+    clean ? git(GIT_MS, "update-ref", marker, "HEAD") : git(GIT_MS, "update-ref", "-d", marker));
+}
+
+async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, replacing: boolean): Promise<void> {
   const dir = cloneDir(m.repository);
   const git = gitIn(ctx, to, m.repository);
   await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
@@ -890,6 +928,7 @@ async function prepareBranch(ctx: Context, to: string, m: MissionSpec): Promise<
   // a publiée) : une mission de rebase l'a réécrite ailleurs, elle repart du
   // miroir d'équipe. Appelé sur un clone sans changement suivi.
   const handedBack = async (): Promise<boolean> => {
+    if (replacing) return true;
     const r = await git(GIT_MS, "rev-parse", `refs/heads/${m.branch}`, `${PUBLISHED}/${m.branch}`);
     const [mine, sent] = r.stdout.trim().split("\n");
     return r.code === 0 && mine !== undefined && mine !== "" && mine === sent;
