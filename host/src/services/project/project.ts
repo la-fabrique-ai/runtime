@@ -1,6 +1,7 @@
 // Les noms et les miroirs d'un projet (forge à tickets) : un container de
 // contrôle, N exécuteurs, et par dépôt deux miroirs nus sur l'hôte (l'origine,
 // copie de GitHub, et celui des branches des agents).
+import type { RunDeps } from "./preview-run.ts";
 import { hostPath } from "../config/host-paths.ts";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
@@ -116,6 +117,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
        forge team repositories   (called by forge sync and forge fetch: one JSON line)
        forge team preview start|stop   (the project's preview container: built if needed, reset to its clean state and started; or stopped)
+       forge team preview run <ticket>|--main [--ports <c>=<m>,…]   (the launch list run in it, on the commit, until Ctrl-C)
        forge team apply install|restart…   (called by forge project: applies a change of the VMs' settings now, to the executors that hold no mission)
        forge team project-read | project-write | repo-check <repository>…   (called by forge project; project-write reads the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
@@ -125,6 +127,10 @@ export const TEAM_USAGE = `Usage: forge team converge
 // `hostMemory` : la RAM de l'hôte, en octets ; les tests la fixent.
 export type TeamOptions = {
   json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
+  // team preview run : la base du projet plutôt qu'un ticket, et les ports du Mac.
+  main?: boolean; ports?: string;
+  // Les tests remplacent les processus suivis et la fin du terminal.
+  run?: RunDeps;
   // Le chemin de /dev/kvm, que les tests fixent.
   kvm?: string;
   // forge team remove : sans question (le oui est déjà donné, par forge team remove sur la machine de l'humain).

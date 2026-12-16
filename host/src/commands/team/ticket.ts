@@ -10,13 +10,27 @@ import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import { ticketComments } from "../../workstation-api/reads.ts";
 import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
 
-type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; text: string };
+export type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; text: string };
 
-type ReplyTicket = {
+export type ReplyTicket = {
   ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[] };
   subtasks: ReplySubtask[];
   comments: Comment[];
 };
+
+// La pile de chaque dépôt du ticket : ses sous-tâches d'implémentation non annulées, par position, le bas
+// d'abord ; un dépôt sans sous-tâche n'en a pas. Lue aussi par l'aperçu (le haut de la pile qu'il lance).
+export function ticketStacks(id: string, p: ProjectConfig, ticket: ReplyTicket["ticket"], subtasks: ReplySubtask[]) {
+  return ticket.repositories.map((r) => {
+    if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${r.name} is based on another ticket's stack, which comes with part 4`);
+    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled")
+      .sort((a, b) => a.position - b.position);
+    return {
+      repository: r.name, base: `origin/${r.base}`, specDir: p.repositories[r.name]?.specDir ?? null,
+      subtasks: own.map((s) => ({ id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr })),
+    };
+  }).filter((s) => s.subtasks.length > 0);
+}
 
 // `forge team ticket <ticket>` : une ligne JSON, la pile de chaque dépôt du
 // ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
@@ -47,15 +61,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   if (typeof m === "number") return m;
   const { ticket, subtasks } = t as ReplyTicket;
   const mission = m as { spec: string | null; answers: string | null };
-  const stacks = ticket.repositories.map((r) => {
-    if (r.base.startsWith("stack:")) throw new ForgeError(`${id}: ${r.name} is based on another ticket's stack, which comes with part 4`);
-    const own = subtasks.filter((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled")
-      .sort((a, b) => a.position - b.position);
-    return {
-      repository: r.name, base: `origin/${r.base}`, specDir: p.repositories[r.name]?.specDir ?? null,
-      subtasks: own.map((s) => ({ id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr })),
-    };
-  }).filter((s) => s.subtasks.length > 0);
+  const stacks = ticketStacks(id, p, ticket, subtasks);
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,

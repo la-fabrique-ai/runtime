@@ -79,7 +79,7 @@ const executorPrompt = (): string => join(repoRoot(), "containers", "executor", 
 export const controlKit = (): ReferenceKit => referenceKit("control");
 const controlPrompt = (): string => join(repoRoot(), "containers", "control", "pilot-prompt.md");
 
-function requireProject(cfg: ForgeConfig): ProjectConfig {
+export function requireProject(cfg: ForgeConfig): ProjectConfig {
   if (cfg.project === null) throw new ForgeError("no project in the configuration");
   return cfg.project;
 }
@@ -718,9 +718,16 @@ export const DEFAULT_PREVIEW_MEMORY = "2GiB";
 
 export const previewMemory = (p: ProjectConfig): string => p.preview?.memory ?? DEFAULT_PREVIEW_MEMORY;
 
+// Le lanceur des étapes et des services (containers/common/forge-preview-run), posé dans l'état propre.
+export const PREVIEW_RUNNER = "/usr/local/bin/forge-preview-run";
+const previewRunnerSource = () => join(repoRoot(), "containers", "common", "forge-preview-run");
+// Le clone du commit de l'aperçu, dans le home d'aiuser : l'état propre n'en a pas.
+export const PREVIEW_DIR = "/home/aiuser/preview";
+
 function previewSpec(p: ProjectConfig, image: string): string {
   const repos = Object.entries(p.repositories).map(([name, r]) => [name, r.lfs]).sort();
-  return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos });
+  const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).digest("hex").slice(0, 16);
+  return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos, runner });
 }
 
 async function previewInstance(ctx: Context): Promise<Instance | undefined> {
@@ -734,7 +741,7 @@ async function hasCleanSnapshot(ctx: Context): Promise<boolean> {
 }
 
 // Un arrêt propre, borné, puis forcé : rien n'est à garder dans l'aperçu.
-async function stopPreviewInstance(ctx: Context): Promise<void> {
+export async function stopPreviewInstance(ctx: Context): Promise<void> {
   const clean = await instanceCall(ctx, PREVIEW, ["stop", PREVIEW, "--timeout", "30"], { timeoutMs: SERVICE_STOP_MS });
   if (clean.code === 0) return;
   await mustSucceed(`stop ${PREVIEW}`, instanceCall(ctx, PREVIEW, ["stop", PREVIEW, "--force"], { timeoutMs: SERVICE_STOP_MS }));
@@ -780,6 +787,7 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
   }
   // Les filtres LFS du clone que l'aperçu fera depuis le miroir.
   await mustSucceed(`git-lfs filters in ${PREVIEW}`, execAsAgent(ctx, PREVIEW, lfsFilters(p)));
+  await pushFile(ctx, "push forge-preview-run", previewRunnerSource(), PREVIEW, PREVIEW_RUNNER, 0, "755");
   await mustSucceed("stamp image commit", configSet(ctx, PREVIEW, "user.forge.image_commit", image));
   await mustSucceed("record the preview's settings", configSet(ctx, PREVIEW, PREVIEW_SPEC_KEY, spec));
   await mustSucceed("clear provisioning marker", configUnset(ctx, PREVIEW, PROVISIONING_KEY));
@@ -805,6 +813,22 @@ export async function preparePreview(ctx: Context, cfg: ForgeConfig): Promise<vo
   if (env !== null) {
     await mustSucceed("push the .env", pushText(ctx, PREVIEW, CONTAINER_ENV_PATH, env, { uid: 1001, gid: 1001, mode: "600" }));
   }
+}
+
+// Le commit de l'aperçu, cloné en aiuser depuis le miroir monté (celui d'équipe pour un ticket, celui
+// d'origine pour la base) puis posé détaché : le geste du container, jamais un git de l'hôte dans son
+// dossier (principe 7). Un dépôt sans `lfs` saute le smudge, comme le clone d'un exécuteur.
+export async function clonePreview(ctx: Context, p: ProjectConfig, repo: string, mirror: "origin" | "team", sha: string): Promise<void> {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new ForgeError(`not a commit: ${printableText(sha)}`);
+  const source = `${mirror === "origin" ? ORIGINS_MOUNT : TEAMS_MOUNT}/${repo}.git`;
+  const lfs = p.repositories[repo]?.lfs === true;
+  const clone = lfs
+    ? ["git", "clone", "--no-checkout", ...lfsMirrorConfig(source).flatMap(([k, v]) => ["-c", `${k}=${v}`]), "--no-local", source, PREVIEW_DIR]
+    : ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "clone", "--no-checkout", "--no-local", source, PREVIEW_DIR];
+  await mustSucceed(`clone ${repo} in ${PREVIEW}`, execAsAgentArgv(ctx, PREVIEW, clone, { timeoutMs: INSTANCE_LONG_MS }));
+  const checkout = lfs ? ["git", "-C", PREVIEW_DIR, "checkout", "--detach", sha]
+    : ["env", "GIT_LFS_SKIP_SMUDGE=1", "git", "-C", PREVIEW_DIR, "checkout", "--detach", sha];
+  await mustSucceed(`check out ${sha.slice(0, 12)} in ${PREVIEW}`, execAsAgentArgv(ctx, PREVIEW, checkout, { timeoutMs: INSTANCE_LONG_MS }));
 }
 
 // Arrête l'aperçu ; rien s'il n'y en a pas. Jamais une instance d'un autre rôle.

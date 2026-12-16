@@ -8,6 +8,7 @@ import { readBriefSets, readBrief, readProjectVerb, readRevision, readStatus, re
 import { gesture } from "./ticket-workflow.ts";
 import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
 import { readAgents, writeAgents } from "./agents.ts";
+import { readLaunch, writeLaunch } from "./launch.ts";
 
 // Ce que rend hello : ni projet ni état, seulement ce que ce forge sait de lui-même.
 export const helloData = (commit: string | null) => ({ protocol: PROTOCOL as 1, commit, verbs: Object.keys(VERBS) });
@@ -50,4 +51,7 @@ export const HANDLERS: Handlers = {
   // Les réglages des agents.
   "agents.read": (ctx, _p, params) => readAgents(ctx, params),
   "agents.write": (ctx, _p, params) => writeAgents(ctx, params),
+  // La liste de lancement du projet.
+  "launch.read": () => readLaunch(),
+  "launch.write": (_ctx, _p, params) => writeLaunch(params),
 };

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/agent.ts";
 import type { HeldMission, SessionState } from "../container-api/missions.ts";
 import type { ProjectMember } from "../config/project-config.ts";
+import { launchSchema } from "./launch.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -142,3 +143,6 @@ export type StatusTicketLine = {
   dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
 };
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null };
+
+// Ce que rendent launch.read et launch.write : la liste de lancement du projet, null quand il n'en a pas.
+export const launchResult = z.looseObject({ launch: launchSchema.nullable() });
