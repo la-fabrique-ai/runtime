@@ -5,7 +5,7 @@
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { dependsNote, guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { replacementsOf } from "../../../../shared/src/ticket/replacement.ts";
@@ -60,6 +60,11 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
   const dep = dependsNote(reply);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
+  const pending = (reply.pendingFixes ?? []).reduce((n, r) => n + r.fixes.length, 0);
+  if (pending > 0) {
+    ctx.out(pendingNote(pending)!);
+    for (const r of reply.pendingFixes ?? []) for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
+  }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
   // The review report first (spec T-24): what the human must look at, then what was done and verified.
   if (reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review")) {

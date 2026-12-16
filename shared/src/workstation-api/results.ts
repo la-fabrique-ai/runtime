@@ -152,6 +152,8 @@ export type StatusTicketLine = {
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
   // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux. Absents d'un contrôle d'avant.
   dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
+  // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
+  pendingFixes?: number;
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };

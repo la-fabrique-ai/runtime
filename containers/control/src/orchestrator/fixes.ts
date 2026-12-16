@@ -4,6 +4,7 @@
 import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { RuleError } from "./rule.ts";
+import { createdText, REVIEW_AUTHOR, type Review } from "../../../../shared/src/ticket/deposit.ts";
 
 // La sous-tâche d'implémentation à laquelle un défaut appartient : `id`
 // lui-même, ou celle qu'il corrige quand `id` est un correctif (un correctif
@@ -55,4 +56,17 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
 export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
   if (fixed === null) return `Fix of ${ticket.id}`;
   return fixed.title === null ? `Fix of ${fixed.id}` : `Fix of ${fixed.id}: ${fixed.title}`;
+}
+
+// Créer les correctifs d'une revue déposée (T-26) : un addFix par élément, dans
+// l'ordre, le ticket en `dev`, puis la revue marquée créée. Reprise après un
+// arrêt au milieu, elle ne crée que ce qui manque (addFix) et marque à la fin :
+// jamais deux fois. Renvoie les sous-tâches.
+export async function applyReview(tickets: Connector, ticket: Ticket, review: Review): Promise<string[]> {
+  const ids: string[] = [];
+  for (const item of review.fixes) ids.push((await addFix(tickets, ticket, item)).id);
+  // Arrêté en `dev`, il y reste ; en `qa` ou en revue, il repasse `dev`.
+  if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
+  await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: createdText(review.id, ids) });
+  return ids;
 }

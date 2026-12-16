@@ -20,7 +20,8 @@ import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
-import { addFix } from "./fixes.ts";
+import { addFix, applyReview } from "./fixes.ts";
+import { pendingReviews } from "../../../../shared/src/ticket/deposit.ts";
 import { mirrorStale, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
@@ -1140,9 +1141,23 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
     let subtasks: Subtask[];
     let merged: Set<string>;
     try {
+      // Les correctifs d'une revue déposée pendant un replacement ou une QA (T-26) :
+      // le ticket est en revue, premier moment sûr ; créés une seule fois (la
+      // revue est marquée créée), le ticket repasse `dev`.
+      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+      const waiting = pendingReviews(comments);
+      if (waiting.length > 0) {
+        let now = ticket;
+        for (const review of waiting) {
+          await applyReview(tickets, now, review);
+          now = { ...now, status: "dev" };
+        }
+        touched.add(ticket.id);
+        continue;
+      }
       if ((await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
       subtasks = await tickets.listSubtasks({ ticket: ticket.id });
-      merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+      merged = mergedOf(comments);
     } catch (e) {
       if (!local(e)) throw e;
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);

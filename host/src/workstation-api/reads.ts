@@ -16,6 +16,7 @@ import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
+import { pendingReviews } from "../../../shared/src/ticket/deposit.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { proposalsOf, reviewOf } from "../../../shared/src/ticket/review.ts";
@@ -192,6 +193,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
+    // Les correctifs d'une revue déposés, pas encore créés (T-26) : par revue, ce qu'ils sont.
+    pendingFixes: pendingReviews(comments).map((r) => ({ review: r.id, fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     awaits, waitingSince,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).

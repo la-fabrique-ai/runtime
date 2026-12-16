@@ -223,6 +223,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `waiting` | integer | its requests (questions) without an answer |
 | `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
 | `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
+| `pendingFixes` | integer | the fixes of a human review deposited and not yet created (T-26): 0 when none wait; absent from an older host |
 | `lastQa` | `"ok"`, `"ko"` or `null` | the last QA verdict, `null` before any |
 | `prs` | strings | the pull requests of its sub-tasks |
 | `subtasks` | object of integers | its sub-tasks by status |
@@ -339,6 +340,9 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
+- `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
+  review `{review, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment
+  `[forge deposit] received`); an empty list when none wait; absent from an older host's answer.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the

@@ -31,7 +31,8 @@ import type {
 import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
-import { addFix, resolveFixed } from "./fixes.ts";
+import { applyReview, resolveFixed } from "./fixes.ts";
+import { receivedText, reviewsOf, pendingFixCount, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
@@ -559,7 +560,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t) => {
         const none = {
-          held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -575,7 +576,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const repo = t.repositories[0];
           const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
           return {
-            held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments), held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -1170,17 +1171,21 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
   return { ok: true, subtasks: ids };
 }
 
-// Les correctifs d'une revue, sur un ticket en `human-review` ou `pr-review` :
-// toute la liste est vérifiée avant la première création ; puis un addFix par
-// élément, dans l'ordre (un correctif d'une QA et d'une revue sont la même
-// sous-tâche, jamais créée deux fois), puis le ticket en `dev`. Reprise avec la
-// même liste, elle ne crée que ce qui manque.
+// Les correctifs d'une revue (T-26) : toute la liste est vérifiée, puis écrite
+// dans le ticket (`[forge deposit] received`) : la revue n'est jamais perdue.
+// Sur un ticket en `human-review` ou `pr-review` (ou arrêté par un brief changé),
+// elle est créée tout de suite : un addFix par élément, dans l'ordre (un correctif
+// d'une QA et d'une revue sont la même sous-tâche, jamais créée deux fois), puis
+// le ticket en `dev`. Sur un ticket en `dev` ou en `qa` (un replacement, une QA en
+// cours), elle attend : le tour de l'orchestrateur la crée au premier moment sûr.
+// La même liste déposée deux fois est une seule revue.
 async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
   const { tickets } = d;
   const ticket = await tickets.getTicket({ id });
   const stopped = await stoppedByBrief(tickets, ticket);
-  if (ticket.status !== "human-review" && ticket.status !== "pr-review" && !stopped) {
-    throw new ChannelError(`${id} is ${ticket.status}: fixes are created only for a ticket in review, or stopped by a changed brief`);
+  const now = ticket.status === "human-review" || ticket.status === "pr-review" || stopped;
+  if (!now && ticket.status !== "dev" && ticket.status !== "qa") {
+    throw new ChannelError(`${id} is ${ticket.status}: fixes are deposited only for a ticket under way (dev, qa or in review)`);
   }
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > FIXES_MAX) {
     throw new ChannelError(`create-fixes: fixes must be a list of 1 to ${FIXES_MAX} fixes`);
@@ -1200,12 +1205,22 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
       text: text(x.text, `create-fixes: the text of fix ${i + 1}`),
     };
   });
-  const ids: string[] = [];
-  for (const item of items) ids.push((await addFix(tickets, ticket, item)).id);
-  // Arrêté en `dev`, il y reste ; en `qa` ou en revue, il repasse `dev`.
-  if (ticket.status !== "dev") await tickets.setTicketStatus({ id, status: "dev" });
+  // Écrite dans le ticket avant tout le reste ; la même liste déjà déposée est reprise.
+  const body = JSON.stringify(items);
+  const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
+  let review = known.find((r) => JSON.stringify(r.fixes) === body);
+  if (review === undefined) {
+    const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: receivedText(items) });
+    review = { id: c.id, fixes: items, created: null };
+  }
+  if (review.created !== null) return { ok: true, subtasks: review.created, pending: false };
+  if (!now) {
+    d.log(`create-fixes ${id}: ${items.length} fixes deposited, ticket ${ticket.status}: created at the first safe moment`);
+    return { ok: true, subtasks: [], pending: true };
+  }
+  const ids = await applyReview(tickets, ticket, review);
   d.log(`create-fixes ${id}: ${items.length} sub-tasks, ticket to dev`);
-  return { ok: true, subtasks: ids };
+  return { ok: true, subtasks: ids, pending: false };
 }
 
 // ---------------------------------------------------------------- la préparation sur un écran (#240, lot 4)

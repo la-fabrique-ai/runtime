@@ -20,6 +20,8 @@ export type TicketLine = {
   problems?: Stuck[];
   // What the ticket waits for from the human, and who works on it (#240).
   heldReason?: HeldReason | null;
+  // How many fixes of a human review are deposited and not yet created (T-26); absent from an older host.
+  pendingFixes?: number;
   // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
   awaits?: string | null;
   working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
@@ -70,6 +72,8 @@ export type TicketWhole = {
   dependsOn?: WaitLine[]; retained?: boolean;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
+  // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
+  pendingFixes?: { review: string; fixes: { fixes: string | null; title: string }[] }[];
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   briefs: { path: string; hash: string | null; present: boolean }[];
@@ -293,6 +297,11 @@ export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean }): 
   if (on.length === 0) return null;
   const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
+}
+
+// Fixes of a human review deposited and not yet created (T-26); null: none wait.
+export function pendingNote(n: number | undefined): string | null {
+  return n === undefined || n === 0 ? null : `${n} review ${n === 1 ? "fix" : "fixes"} deposited, created at the first safe moment`;
 }
 
 // Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.
