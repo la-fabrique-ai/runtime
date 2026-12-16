@@ -155,3 +155,43 @@ test("a running VM that shrinks always fits, even on a host already over its roo
   assert.equal(fits(entries, "exec-1", 8 * GIB), true);
   assert.equal(fits(entries, "exec-1", 28 * GIB), false);
 });
+
+// ---- Une place libérée autrement que par un redémarrage (T-18, machine à états)
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { createWaitingExecutors } from "../src/services/project/provision.ts";
+import { deleteInstance } from "../src/services/incus/incus.ts";
+import { executorName } from "../src/services/project/project.ts";
+
+test("a VM that waited for memory is created once another instance is removed, and not before", async () => {
+  const vmCfg = parseConfig("/c.json", {
+    limits: { memory: "2GiB" },
+    project: { repositories: { web: { repo: "o/web" } }, executors: { kind: "vm", count: 2, memory: "8GiB" }, control: { memory: "2GiB" } },
+  });
+  const [a, b] = [executorName(1), executorName(2)];
+  const fake = FakeIncus.withRuntime();
+  const project = "agent-forge";
+  const inst = (name: string, mem: string, role: string) =>
+    fake.addInstance(project, name, { status: "Running", vm: true, config: { "limits.memory": mem, "user.forge.role": role } });
+  inst("control", "2GiB", "control");
+  inst(a, "8GiB", "executor");
+  // An executor left after lowering the count: 6 GiB in place, outside the config.
+  inst("old-executor", "6GiB", "executor");
+  const ctx = fakeContext({ incus: fake });
+  const created: string[] = [];
+  const t = { ramBytes: 20 * GIB, create: async (_c: unknown, _f: unknown, m: { name: string }) => { created.push(m.name); } };
+  // 2 + 8 + 6 in place of 20, no reserve: 8 more for the second VM does not fit.
+  await createWaitingExecutors(ctx, vmCfg, t);
+  assert.deepEqual(created, []);
+  await deleteInstance(ctx, "old-executor");
+  await createWaitingExecutors(ctx, vmCfg, t);
+  assert.deepEqual(created, [b]);
+});
+
+test("the retry never creates a container: only a VM waits", async () => {
+  const fake = FakeIncus.withRuntime();
+  const ctx = fakeContext({ incus: fake });
+  const created: string[] = [];
+  await createWaitingExecutors(ctx, cfg({ memory: "2GiB" }), { ramBytes: 1000 * GIB, create: async (_c, _f, m) => { created.push(m.name); } });
+  assert.deepEqual(created, []);
+});

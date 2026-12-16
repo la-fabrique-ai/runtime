@@ -588,18 +588,21 @@ let creating: Promise<void> = Promise.resolve();
 // passer. Au mieux : un échec (l'agent SSH que les miroirs demandent n'est pas
 // là, par exemple) laisse l'exécuteur absent, et le prochain `forge team
 // converge` le crée ; le message d'attente le dit.
-export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig): Promise<void> {
+// `ramBytes` et `create` : pour les tests seulement.
+export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig,
+  t: { ramBytes?: number; create?: typeof provisionExecutor } = {}): Promise<void> {
   const run = creating.then(async () => {
     const p = cfg.project;
-    if (p === null) return;
+    // Seules les VM attendent : un container absent est affaire du converge de l'humain.
+    if (p === null || p.executors.kind !== "vm") return;
     for (const m of projectMembers(p)) {
       if (m.kind !== "executor") continue;
       // L'état relu avant chaque création : un converge de l'humain a pu passer entre-temps.
       const instances = await listInstancesOrFail(ctx);
       if (instances.some((i) => i.name === m.name)) continue;
       // Seule la mémoire en place compte : une réduction qui n'a pas eu lieu ne libère rien.
-      if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.target)).fits) continue;
-      await provisionExecutor(ctx, cfg, m);
+      if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.target, t.ramBytes)).fits) continue;
+      await (t.create ?? provisionExecutor)(ctx, cfg, m);
     }
   });
   creating = run.catch(() => {});
