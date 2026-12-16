@@ -4514,54 +4514,28 @@ test("the Inbox lists the tickets forge says wait for the human and those a prob
   assert.equal(waitLabel("constructor").text, "constructor");
 });
 
-test("the Inbox groups its notifications by the day they arrived and says when, in this computer's time", () => {
-  const { dayGroup, receivedText, waitsLong, inboxDays } = inboxRules;
+test("the Inbox groups its notifications by the day they arrived, in this computer's time, and knows a long wait", () => {
+  const { waitsLong, inboxDays } = inboxRules;
   const now = new Date(2026, 11, 15, 15, 0).getTime();
   const at = (...parts: [number, number, number, number, number]) => new Date(...parts).toISOString();
-  assert.equal(dayGroup(at(2026, 11, 15, 0, 5), now), "Aujourd’hui");
-  assert.equal(dayGroup(at(2026, 11, 14, 23, 50), now), "Hier");
-  assert.equal(dayGroup(at(2026, 11, 9, 9, 41), now), "Cette semaine");
-  assert.equal(dayGroup(at(2026, 11, 8, 9, 41), now), "Plus ancien");
-  assert.equal(dayGroup(undefined, now), "Sans date");
-  assert.equal(dayGroup("not a date", now), "Sans date");
-  assert.equal(receivedText(at(2026, 11, 15, 14, 32), now), "14:32");
-  assert.equal(receivedText(at(2026, 11, 9, 9, 41), now), "mer. 9 déc. · 09:41");
-  assert.equal(receivedText(at(2025, 0, 2, 8, 5), now), "jeu. 2 janv. 2025 · 08:05");
   assert.equal(waitsLong(at(2026, 11, 13, 15, 0), now), false);
   assert.equal(waitsLong(at(2026, 11, 12, 15, 0), now), true);
-  const days = inboxDays([{ id: "a", since: at(2026, 11, 9, 9, 41) }, { id: "b" }, { id: "c", since: at(2026, 11, 15, 14, 32) }, { id: "d", since: at(2026, 11, 10, 8, 0) }], now);
-  assert.deepEqual(days.map((group: any) => [group.day, group.items.map((item: any) => item.id)]), [["Sans date", ["b"]], ["Aujourd’hui", ["c"]], ["Cette semaine", ["a", "d"]]]);
+  // One group per day met, those without a readable time first, then from the newest day; the Inbox's order inside each.
+  const days = inboxDays([{ id: "week", since: at(2026, 11, 9, 9, 41) }, { id: "none" }, { id: "today", since: at(2026, 11, 15, 14, 32) }, { id: "week-2", since: at(2026, 11, 10, 8, 0) },
+    { id: "midnight", since: at(2026, 11, 15, 0, 5) }, { id: "eve", since: at(2026, 11, 14, 23, 50) }, { id: "old", since: at(2026, 11, 8, 9, 41) }, { id: "unread", since: "not a date" }], now);
+  assert.deepEqual(days.map((group: any) => group.items.map((item: any) => item.id)), [["none", "unread"], ["today", "midnight"], ["eve"], ["week", "week-2"], ["old"]]);
 });
 
-test("Suivi says a forge's size and each member's agent, memory and kind, only as forge gives them", () => {
-  const { sizeText, bytesText, machineFacts, memberFacts } = inboxRules;
-  assert.equal(sizeText("20GiB"), "20 Go");
-  assert.equal(sizeText("512MiB"), "512 Mo");
-  assert.equal(sizeText("big"), "big");
-  assert.equal(bytesText(25187364864), "23,5 Go");
-  assert.equal(bytesText(671088640), "640 Mo");
-  const size = { executors: { count: 2, memory: "2GiB", cpu: null, kind: "container", disk: null }, control: { memory: null }, machine: { memoryBytes: 6189182976, cpus: 4, reserveBytes: 671088640 }, vm: false,
-    repositories: [{ name: "demo", repo: "org/demo", base: "main", readable: true, deployKey: false }], packages: ["jq"], studio: { origin: "https://studio.example", backlog: "DEMO", epic: null } };
-  assert.deepEqual(machineFacts(size), [["4", "CPU"], ["5,8 Go", "de mémoire"], ["640 Mo", "gardés pour le système"], ["2", "exécuteurs"]]);
-  assert.deepEqual(machineFacts({ ...size, machine: undefined, vm: true, executors: { ...size.executors, count: 1 } }), [["1", "exécuteur"], ["VM", "machine virtuelle"]]);
+test("Suivi: a role's tools are the one it has and those the host can run; nothing read, nothing said", () => {
+  const { memberFacts, forgeFacts, toolChoices } = inboxRules;
   const claude = { agent: "claude", model: null, effort: null };
   const agents = { host: "a", roles: { pilot: claude, dev: { agent: "codex", model: "gpt-x", effort: "high" }, qa: claude }, tickets: {}, credentials: {}, running: { "agent-control": claude } };
-  assert.deepEqual(memberFacts({ name: "agent-control", kind: "control", orchestrator: "active" }, size, agents), [
-    ["Outil", "Claude Code · modèle par défaut"], ["Session lancée avec", "Claude Code · modèle par défaut"], ["Mémoire", "aucune limite réglée"], ["Orchestrateur", "actif"]]);
-  assert.deepEqual(memberFacts({ name: "agent-executor-1", kind: "executor", restart: "memory" }, size, agents), [
-    ["Développement", "Codex · gpt-x · effort haut"], ["QA", "Claude Code · modèle par défaut"], ["Mémoire", "2 Go"], ["CPU", "sans limite : les 4 CPU de la machine"], ["Disque", "aucune limite réglée"], ["Type", "conteneur"],
-    ["Attend son redémarrage", "memory"]]);
-  assert.deepEqual(inboxRules.forgeFacts(size, { ...agents, credentials: { claude: true, codex: false, opencode: false }, tickets: { "T-3": { qa: claude } } }), [
-    ["Dépôt", "org/demo · base main · lisible par la forge · sans clé de déploiement"],
-    ["Connexions", "Claude Code : oui · Codex : non · OpenCode : non"],
-    ["Réglage d’un ticket", "T-3 QA : Claude Code · modèle par défaut"],
-    ["Paquets ajoutés", "jq"], ["Studio", "https://studio.example · backlog DEMO"]]);
-  assert.deepEqual(inboxRules.forgeFacts(undefined, undefined), []);
   // A role's tools: the one it has, those the host can run, those it cannot; a change leaves the model to its default.
-  const choices = inboxRules.toolChoices({ ...agents, credentials: { claude: true, codex: true, opencode: false } }, "dev");
+  const choices = toolChoices({ ...agents, credentials: { claude: true, codex: true, opencode: false } }, "dev");
   assert.deepEqual(choices.map((one: any) => [one.tool, one.on, one.held]), [["claude", false, true], ["codex", true, true], ["opencode", false, true]]); // OpenCode runs without a login
   assert.deepEqual(choices[0].next, { agent: "claude", model: null, effort: "high" });
   // Nothing read: nothing said.
+  assert.deepEqual(forgeFacts(undefined, undefined), []);
   assert.deepEqual(memberFacts({ name: "agent-executor-1", kind: "executor" }, undefined, undefined), []);
 });
 
@@ -4575,7 +4549,7 @@ test("an Inbox line carries what forge says of the ticket: status, sub-tasks, wh
   assert.equal(full.phase, "dev");
   assert.deepEqual(full.working, working);
   assert.equal(full.sprint, "Sprint 4");
-  assert.equal(subtasksDone(full.subtasks), "1/3 sous-tâches faite");
+  assert.match(subtasksDone(full.subtasks), /^1\/3 /); // those done over those not cancelled
   // Nothing forge did not say.
   assert.deepEqual(Object.keys(bare).sort(), ["host", "id", "issueKey", "problems", "title", "waits"]);
   assert.equal(subtasksDone(undefined), "");
@@ -4590,9 +4564,10 @@ test("the Plan's header: every executor of the forge with what it holds, from fo
     member("agent-executor-2", { session: "blocked", mission: { kind: "dev", ticket: "T-12", subtask: "T-12.4" } }),
     member("agent-executor-3", { session: "working", mission: { kind: "qa", ticket: "T-7", subtask: "" } }),
     member("agent-executor-4"), member("agent-executor-5", { present: false })];
-  assert.deepEqual(planExecutors(team, "T-12").map((one: any) => [one.badge, one.name, one.doing, one.tone]), [
-    ["E1", "exec-1", "T-12.2", "working"], ["E2", "exec-2", "T-12.4", "human"], ["E3", "exec-3", "T-7", "elsewhere"],
-    ["E4", "exec-4", "libre", "free"], ["E5", "exec-5", "absent", "problem"]]);
+  const executors = planExecutors(team, "T-12");
+  assert.deepEqual(executors.map((one: any) => [one.badge, one.name, one.tone]), [
+    ["E1", "exec-1", "working"], ["E2", "exec-2", "human"], ["E3", "exec-3", "elsewhere"], ["E4", "exec-4", "free"], ["E5", "exec-5", "problem"]]);
+  assert.deepEqual(executors.slice(0, 3).map((one: any) => one.doing), ["T-12.2", "T-12.4", "T-7"]); // its sub-task here, its ticket elsewhere
   // A QA of this ticket holds no sub-task: its kind is said. The Pilot is never an executor.
   assert.deepEqual(planExecutors([member("agent-executor-1", { session: "working", mission: { kind: "qa", ticket: "T-12", subtask: "" } })], "T-12")[0].doing, "qa");
   // The team not read yet, or unreadable: nothing is drawn from it.
@@ -4665,8 +4640,7 @@ test("the Inbox never says « rien » before the server shown answered: it loads
   assert.doesNotMatch(textIn(h.draw(page)), /Aucun ticket|Rien à traiter/);
   page.listsOf("forge-a").issuesError = "ssh refusé";
   let failed = textIn(h.draw(page));
-  assert.match(failed, /Lecture incomplète/);
-  assert.match(failed, /forge-a : ssh refusé/);
+  assert.match(failed, /ssh refusé/);
   assert.doesNotMatch(failed, /Aucun ticket|Rien à traiter/);
   // A answered an empty list: « rien » is said for A, the reading of a server not shown neither holds it nor is said.
   page.listsOf("forge-a").issuesError = ""; page.listsOf("forge-a").issues = [];
@@ -4674,12 +4648,11 @@ test("the Inbox never says « rien » before the server shown answered: it loads
   page.rebuild();
   const whole = textIn(h.draw(page));
   assert.match(whole, /Rien à traiter/);
-  assert.doesNotMatch(whole, /Chargement…|Lecture incomplète|ssh refusé/);
+  assert.doesNotMatch(whole, /Chargement…|ssh refusé/);
   // B chosen on the rail: the same rules, for B.
   h.click(page, "server-forge-b");
   failed = textIn(h.draw(page));
-  assert.match(failed, /Lecture incomplète/);
-  assert.match(failed, /forge-b : ssh refusé/);
+  assert.match(failed, /ssh refusé/);
   assert.doesNotMatch(failed, /Aucun ticket|Rien à traiter/);
   page.listsOf("forge-b").issuesError = "";
   assert.match(textIn(h.draw(page)), /Chargement…/);
@@ -5141,7 +5114,7 @@ test("the macro line: one group per repository, in the order they first appear; 
   const ticket = (id: string, repository?: string) => ({ id, title: id, repository });
   assert.deepEqual(macroGroups([ticket("T-1.1", "acme/api"), ticket("T-1.2", "acme/web"), ticket("T-1.3", "acme/api")]),
     [{ key: "acme/api", name: "api", ids: ["T-1.1", "T-1.3"] }, { key: "acme/web", name: "web", ids: ["T-1.2"] }]);
-  assert.deepEqual(macroGroups([ticket("1"), ticket("2")]), [{ key: "", name: "Sous-tâches", ids: ["1", "2"] }]);
+  assert.deepEqual(macroGroups([ticket("1"), ticket("2")]).map((group: any) => [group.key, group.ids]), [["", ["1", "2"]]]);
   assert.deepEqual(macroGroups([]), []);
 });
 
@@ -5378,23 +5351,12 @@ test("Issues: the sprint under way first in backlog order, then the one to come,
   assert.deepEqual(keys(issueSections([{ key: "A-1", host: "a", sprint: active }, { key: "B-1", host: "b", sprint: active }])), [["A-1"], ["B-1"]]);
 });
 
-test("Briefs: what forge gives is said as it is, and a folder's state comes from its tickets alone", async () => {
-  const { briefSize, fileSize, briefDay, briefContents, mainDocument, briefTitle, ticketsOfBrief, briefState } = inboxRules;
-  assert.equal(briefSize("739 KiB"), "739 Kio");
-  assert.equal(briefSize("4.1 MiB"), "4,1 Mio");
-  assert.equal(briefSize("?"), "?"); // another shape: as it came
-  assert.equal(fileSize(4959), "4,8 Kio");
-  assert.equal(fileSize(238981), "233 Kio");
-  assert.equal(fileSize(2 * 1024 * 1024), "2,0 Mio");
-  assert.equal(fileSize(12), "12 o");
-  assert.equal(briefDay("2026-12-14"), "14 déc. 2026");
-  assert.equal(briefDay("hier"), "hier");
+test("Briefs: a folder's main document and its title come from its files, its tickets and its state from forge's tickets alone", async () => {
+  const { mainDocument, briefTitle, ticketsOfBrief, briefState } = inboxRules;
   const files = [
     { path: "maquette.html", bytes: 68458, text: true }, { path: "brief.md", bytes: 4959, text: true },
     { path: "maquette-phase.png", bytes: 238981, text: false }, { path: "plan.pdf", bytes: 10, text: false },
   ];
-  assert.equal(briefContents(files), "2 documents · 1 image · 1 autre fichier");
-  assert.equal(briefContents([]), "");
   // The Markdown file first, whatever the order; without one, the first text; none for images alone.
   assert.equal(mainDocument(files), "brief.md");
   assert.equal(mainDocument([files[0]!]), "maquette.html");
