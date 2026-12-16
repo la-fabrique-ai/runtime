@@ -11,7 +11,7 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
   + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => !globalThis.consoleStarts;"
-  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = {}, ScrollHandle = {}, Scrollbar = { horizontal: (...args) => none('div')(...args) }, Popover = { new: (...args) => none('popover')(...args) };";
+  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = {}, ScrollHandle = { get new() { return H.scrollHandleNew; } }, Scrollbar = { horizontal: (...args) => none('div')(...args) }, Popover = { new: (...args) => none('popover')(...args) };";
 registerHooks({
   resolve(specifier, context, next) {
     if (["gpui-kit", "gpui-base", "herdr"].includes(specifier)) return { url: `data:text/javascript,${encodeURIComponent(STAND_IN)}`, shortCircuit: true };
@@ -949,7 +949,7 @@ function field(value = "") {
 }
 
 /** What the view drew: an element's id, its texts, its children, and the click handler the rendering built. */
-interface Drawn { id?: string; bg?: string; texts: string[]; kids: Drawn[]; click?: (event: unknown, cx: unknown) => unknown }
+interface Drawn { id?: string; bg?: string; scroll?: unknown; texts: string[]; kids: Drawn[]; click?: (event: unknown, cx: unknown) => unknown }
 
 /** A stand-in for gpui's elements: every style call is accepted, ids, texts, children and clicks are kept. */
 function element(text?: string): any {
@@ -968,6 +968,7 @@ function element(text?: string): any {
       if (prop === "children") return (children: unknown[]) => { for (const child of children ?? []) add(child); return proxy; };
       if (prop === "when") return (condition: unknown, then: (el: unknown) => unknown) => (condition ? then(proxy) : proxy);
       if (prop === "on_click") return (handler: Drawn["click"]) => { node.click = handler; return proxy; };
+      if (prop === "track_scroll") return (handle: unknown) => { node.scroll = handle; return proxy; };
       return () => proxy;
     },
   });
@@ -5407,11 +5408,24 @@ test("a ticket done or cancelled is read, never handed to Pilot: no Valider, and
   Object.assign(page, { page: "request", requested: "T-1", requestedHost: "a", opens: 1 });
   page.issue = { key: "T-1", host: "a", title: "Un", status: "À faire", description: "" };
   assert.ok(find(h.draw(page), "validate"), "un ticket à faire se valide");
-  page.issue = { ...page.issue, status: "Annulé" };
-  assert.equal(find(h.draw(page), "validate"), undefined);
-  h.act(page, () => page.validate(h.cx));
-  await flush();
+  assert.ok(find(h.draw(page), "ticket-close"), "et se clôt");
+  // Cancelled with a request left open: forge's own status closes it, whatever its label says; then the label alone (an older engine).
+  for (const closed of [{ status: "Attend votre réponse", phase: "cancelled" }, { status: "Attend votre réponse", phase: "done" }, { status: "Annulé" }]) {
+    page.issue = { key: "T-1", host: "a", title: "Un", description: "", ...closed };
+    const drawn = h.draw(page);
+    assert.equal(find(drawn, "validate"), undefined);
+    assert.equal(find(drawn, "ticket-close"), undefined);
+    h.act(page, () => page.validate(h.cx));
+    await flush();
+  }
   assert.deepEqual(h.calls.filter((call) => call.action === "missions.create"), []);
+  // A précision typed before the ticket was closed stays in sight, to be copied.
+  page.issue = { key: "T-1", host: "a", title: "Un", status: "À faire", description: "" };
+  h.draw(page);
+  h.type(page, "request", "Pour mardi");
+  h.draw(page);
+  page.issue = { ...page.issue, status: "Annulé", phase: "cancelled" };
+  assert.match(textIn(h.draw(page)), /Pour mardi/);
 });
 
 test("a brief folder open on a server gives way to the list once another server is chosen", () => {
@@ -5426,17 +5440,26 @@ test("a brief folder open on a server gives way to the list once another server 
   assert.equal(page.briefOpen, null);
   assert.equal(find(h.draw(page), "brief-doc"), undefined);
   assert.ok(find(h.draw(page), "briefs-list"));
+  // The last server gone from the inventory: no folder of it stays on screen.
+  page.briefOpen = { host: "forge-b", set: "shop" };
+  assert.ok(find(h.draw(page), "brief-doc"));
+  page.projects = [];
+  assert.equal(find(h.draw(page), "brief-doc"), undefined);
 });
 
-test("the Plan's arrows ask the scroll for the column beside the one shown, in the copy that draws the page", async () => {
-  const { drawsPage } = inboxRules as unknown as { drawsPage: (part: string | undefined) => boolean };
-  assert.deepEqual([drawsPage("page"), drawsPage(undefined), drawsPage("nav"), drawsPage("tabs")], [true, true, false, false]);
+test("the Plan's arrows ask the scroll for the column beside the one shown, in the copy that draws the page", async (t) => {
+  const { planScrollFor } = inboxRules as unknown as { planScrollFor: (part: string | undefined) => unknown };
+  const H = (globalThis as unknown as { __herdr: Record<string, unknown> }).__herdr;
   const h = harness();
   h.state.engine = () => ({ data: [] });
-  const page = developing(h, []);
   const asked: number[] = [];
-  page.planScroll = { scroll_to_item: (index: number) => asked.push(index) };
-  h.draw(page); // opened: the column the ticket stands at
+  H.scrollHandleNew = () => ({ scroll_to_item: (index: number) => asked.push(index) });
+  t.after(() => { delete H.scrollHandleNew; });
+  // The handle is made for the copy that draws the page, as `init` asks it; the menu and the strip have none.
+  assert.deepEqual([planScrollFor("nav"), planScrollFor("tabs")], [null, null]);
+  const page = developing(h, []);
+  page.planScroll = planScrollFor("page");
+  assert.equal(find(h.draw(page), "develop-board")?.scroll, page.planScroll, "le tableau du plan suit cette poignée"); // opened: the column the ticket stands at
   await h.click(page, "develop-right");
   await h.click(page, "develop-left");
   assert.deepEqual(asked, [1, 2, 1]);

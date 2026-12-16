@@ -2524,6 +2524,11 @@ export function drawsPage(part: string | undefined): boolean {
   return part === undefined || part === "page";
 }
 
+/** The Plan's scroll position, for the copy that draws the page (null elsewhere, and where Herdr has no such handle). */
+export function planScrollFor(part: string | undefined): ScrollHandle | null {
+  return drawsPage(part) && typeof ScrollHandle.new === "function" ? ScrollHandle.new() : null;
+}
+
 /** A page pinned as a tab of the strip: its label there, and the menu's gesture that shows it. */
 export type Pin = { label: string; go: NavGesture };
 
@@ -2774,6 +2779,14 @@ export function gestureOutcome(reply: Reply<Action>): "done" | "refused" | "unkn
 /** A ticket done or cancelled has nothing left to close (the engine's labels, from-runtime.ts). */
 export function closedStatus(status: string): boolean {
   return status === "Terminé" || status === "Annulé";
+}
+
+/**
+ * A ticket done or cancelled, from forge's own status (`phase`) when the engine gives it: a cancelled ticket that keeps
+ * an open request reads « Attend votre réponse », and is closed all the same. Without it, from the label.
+ */
+export function closedIssue(issue: Pick<IssueSummary, "status" | "phase">): boolean {
+  return issue.phase ? issue.phase === "done" || issue.phase === "cancelled" : closedStatus(issue.status);
 }
 
 /** The discreet line under the projects when `projects.list` served the last aliases it saved. */
@@ -3166,7 +3179,7 @@ export default class Console extends View {
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
-    if (drawsPage(this.part) && typeof ScrollHandle.new === "function") this.planScroll = ScrollHandle.new();
+    this.planScroll = planScrollFor(this.part);
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
       // Several lines: Enter sends, Shift+Enter goes to the next line; the field grows up to eight of them.
@@ -4439,7 +4452,7 @@ export default class Console extends View {
   validate(cx: Context) {
     const issue = this.issue;
     // A ticket done or cancelled is read, never handed to Pilot again.
-    if (!issue || closedStatus(issue.status)) return;
+    if (!issue || closedIssue(issue)) return;
     const host = issue.host ?? this.requestedHost ?? "";
     const target = { host, kind: "opening" as const, object: issue.key };
     const key = writeKey(target);
@@ -6811,7 +6824,8 @@ export default class Console extends View {
 
   /** The Briefs page: every project's brief folders, or the one open, read large. The page never scrolls: its blocks do. */
   briefsPage(): NativeElement[] {
-    if (this.briefOpen && onServer(this.serverNow(), this.briefOpen.host)) return this.briefPage(this.briefOpen);
+    // A folder open is drawn for the server chosen only: never one of a server left, or gone from the inventory.
+    if (this.briefOpen && this.serverNow() !== null && this.serverNow() === this.briefOpen.host) return this.briefPage(this.briefOpen);
     const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
     const shown = forges.filter((project) => this.briefProject === null || this.briefProject === project.host);
     const all = forges.flatMap((project) => (this.hostLists.get(project.host)?.briefSets ?? []).map((set) => ({ project, set })));
@@ -7470,8 +7484,8 @@ export default class Console extends View {
     const handed = created || (key !== null && writes().arrived[key] !== undefined);
     // An opening on its way or unknown comes first, a new conversation on a ticket already handed to Pilot included:
     // never « Demande validée » beside an opening not confirmed.
-    const composer = closedStatus(issue.status) ? this.footer("Ce ticket est clos : il ne peut plus être transmis au Pilote.", null)
-      : phase === "sending" ? this.footer("transmission du ticket au Pilote…", this.offButton("Transmission…"))
+    const closed = closedIssue(issue);
+    const composer = phase === "sending" ? this.footer("transmission du ticket au Pilote…", this.offButton("Transmission…"))
       // Valider not confirmed: Relire and, apart, the operator's own gesture; neither is off because the entry exists.
       : phase === "unsettled" && entry ? this.footer(this.pageNotice() || openingUnknownLine(this.requested), h_flex().gap(12).items_center()
         .child(this.abandonLink(key, entry.attempt, "opening"))
@@ -7479,6 +7493,8 @@ export default class Console extends View {
           .text_size(14.5).font_semibold().text_color(this.inflight.has("opening") ? "#6F7883" : "#B7B8FF")
           .when(!this.inflight.has("opening"), (el) => el.cursor_pointer().on_click((_event, cx) => this.recheckOpening([[key!, entry.attempt]], cx)))
           .child(this.inflight.has("opening") ? "Relecture…" : "Relire le ticket")))
+      // Done or cancelled: read, never handed to Pilot. After an opening on its way or unknown, whose ways out stay.
+      : closed ? this.footer("Ce ticket est clos : il ne peut plus être transmis au Pilote.", null)
       : handed
       ? this.composer("request", "Pilot a votre demande · la suite est à l’étape Questions", "Demande validée", null)
       : (this.bindPrecision(), this.composer("request", "ou validez la demande · Pilot prépare ensuite ses questions", "✓  Valider la demande",
@@ -7496,7 +7512,7 @@ export default class Console extends View {
         }));
     // A précision typed and never added, once its field is no longer drawn (the ticket handed to Pilot meanwhile): in sight,
     // to copy into Pilot's terminal, until the operator erases it.
-    const fieldDrawn = phase === "free" && !handed;
+    const fieldDrawn = phase === "free" && !handed && !closed;
     const typed = fieldDrawn ? "" : typedText(precisionOwner(here)) ?? "";
     return h_flex().flex_1().min_h_0().gap(14).items_stretch()
       .child(this.conversation("request", [
@@ -9040,7 +9056,7 @@ export default class Console extends View {
    * (the human's gesture, never Pilot's). Not drawn before the ticket is read, nor for a ticket already done or cancelled.
    */
   closeControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
-    if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
+    if (!issue || issue.key !== key || closedIssue(issue)) return undefined;
     const mine = this.closing && this.closing.key === key && (host === undefined || this.closing.host === host) ? this.closing : null;
     const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
@@ -9070,7 +9086,7 @@ export default class Console extends View {
    * a cancelled ticket, a ticket already launched) and the screen says it as forge does. Not drawn for a ticket done or cancelled.
    */
   waitsControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
-    if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
+    if (!issue || issue.key !== key || closedIssue(issue)) return undefined;
     const waits = issue.dependsOn ?? [];
     const chip = (id: string, label: string, color: `#${string}`, act: (cx: Context) => void) => h_flex().id(id).flex_none().h(30).px(10).items_center().rounded(8)
       .border_1().border_color("#3A4049").text_size(12.5).text_color(color).cursor_pointer().hover((style) => style.text_color("#ffffff"))
@@ -9079,7 +9095,7 @@ export default class Console extends View {
     if (this.waitsMenu !== null && this.waitsMenu.key !== key) { this.waitsMenu = null; this.waitsError = ""; }
     const open = this.waitsMenu?.key === key;
     // The other tickets still open on this host that it does not wait for yet.
-    const offer = !open ? [] : (this.issues ?? []).filter((one) => one.key !== key && one.host === issue.host && !closedStatus(one.status)
+    const offer = !open ? [] : (this.issues ?? []).filter((one) => one.key !== key && one.host === issue.host && !closedIssue(one)
       && !waits.some((w) => w.key === one.key)).slice(0, 8);
     return h_flex().flex_none().items_center().gap(6)
       .when(this.waitsError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.waitsError)))
@@ -9115,7 +9131,7 @@ export default class Console extends View {
    * (the human's gesture, undone by pressing another); it counts at the next hand-out, a mission under way is kept.
    */
   priorityControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
-    if (!issue || issue.key !== key || closedStatus(issue.status) || issue.priority === undefined) return undefined;
+    if (!issue || issue.key !== key || closedIssue(issue) || issue.priority === undefined) return undefined;
     const busy = this.prioritizing !== null && this.prioritizing.key === key;
     const chip = (value: number) => {
       const on = issue.priority === value;
