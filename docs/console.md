@@ -146,6 +146,8 @@ the next publication. The button is not shown for a ticket already done or
 cancelled. If forge does not confirm, the console says so and reads the
 ticket again.
 
+**The review report.** In Validation, the review report comes first (what needs your attention, then what was done and verified), then the proposed title of each pull request; the comments stay on the ticket.
+
 **Review before shipping.** In Validation, choose **Relire** to open a
 visible terminal running `forge fetch <ticket> --host <host>`. Read the
 diff in the ticket's working clone with the `git log -p` command printed

@@ -339,6 +339,10 @@ forge then refuses the gesture, and says that the priority is changed in the
 ticket manager itself. It never makes the operation mandatory: without it, the
 priority stays whatever `createTicket` was given.
 
+### The review report and the pull request text (no operation)
+
+forge keeps the review report and the proposed title and body of each pull request as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>` and `[forge pr] <sub-task>`. Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
+
 ## The vocabulary of statuses
 
 forge knows a closed set of statuses. Map your manager's own statuses onto
