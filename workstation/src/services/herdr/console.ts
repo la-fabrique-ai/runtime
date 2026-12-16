@@ -1,9 +1,10 @@
 // La console (docs/console.md) sur la machine de l'humain : une installation
 // séparée de Herdr App (`~/.mc1`, ou `$CONSOLE_INSTALL`), qui ne touche jamais
 // celle de l'humain. forge init la prépare après un oui : une copie de
-// Herdr.app, un env.sh qui nomme son home (HERDR_APP_HOME), le repère
-// .mission-control, puis les écrans (workstation/console/install.ts), le layout
-// console présélectionné ; et l'ouvre par workstation/console/launch.sh.
+// Herdr App (le bundle Herdr.app sur macOS, le binaire herdr-app sur Linux),
+// un env.sh qui nomme son home (HERDR_APP_HOME), le repère .mission-control,
+// puis les écrans (workstation/console/install.ts), le layout console
+// présélectionné ; et l'ouvre par workstation/console/launch.sh.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,29 +12,68 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { forgeHome, repoRoot } from "../install/paths.ts";
 import { installScreens, isConsoleHome, MARKER } from "../../../console/install.ts";
 
+// Les systèmes où la console est supportée : Herdr App existe sur macOS et Linux.
+export const CONSOLE_PLATFORMS: readonly NodeJS.Platform[] = ["darwin", "linux"];
+export const consoleSupported = (platform: NodeJS.Platform): boolean => CONSOLE_PLATFORMS.includes(platform);
+
 export const consoleDir = (): string => process.env.CONSOLE_INSTALL ?? join(forgeHome(), ".mc1");
-const appIn = (dir: string) => join(dir, "Herdr.app");
 const homeIn = (dir: string) => join(dir, "home");
 
-// Faite quand elle a son Herdr.app, son env.sh et son home marqué.
-export function consoleReady(dir = consoleDir()): boolean {
-  return existsSync(join(appIn(dir), "Contents", "MacOS", "Herdr")) && existsSync(join(dir, "env.sh")) && isConsoleHome(homeIn(dir));
+// Le binaire de l'installation séparée : le Herdr.app copié sur macOS, le
+// binaire herdr-app copié sur Linux.
+export function appBinaryIn(dir: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "darwin" ? join(dir, "Herdr.app", "Contents", "MacOS", "Herdr") : join(dir, "herdr-app");
 }
 
-// Le Herdr.app de l'humain, d'où la copie part : l'installeur de herdr.dev le
-// met dans ~/Applications, un glisser-déposer dans /Applications.
-export function herdrAppSource(): string | null {
-  return ["/Applications/Herdr.app", join(forgeHome(), "Applications", "Herdr.app")].find((p) => existsSync(join(p, "Contents", "MacOS", "Herdr"))) ?? null;
+// Faite quand elle a son binaire Herdr App, son env.sh et son home marqué.
+export function consoleReady(dir = consoleDir(), platform: NodeJS.Platform = process.platform): boolean {
+  return existsSync(appBinaryIn(dir, platform)) && existsSync(join(dir, "env.sh")) && isConsoleHome(homeIn(dir));
 }
 
-// Ce qui manque seulement : un Herdr.app déjà copié n'est pas recopié (il se
+// Où forge dit de trouver Herdr App quand il n'est pas installé.
+export function herdrAppHint(platform: NodeJS.Platform = process.platform): string {
+  return platform === "darwin"
+    ? "Herdr App in /Applications or ~/Applications"
+    : "the herdr-app command in ~/.local/bin or on your PATH";
+}
+
+// Le Herdr App de l'humain, d'où la copie part : sur macOS l'installeur de
+// herdr.dev met le bundle dans ~/Applications, un glisser-déposer dans
+// /Applications ; sur Linux il met le binaire dans ~/.local/bin, ou ailleurs
+// sur le PATH.
+export function herdrAppSource(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform === "darwin") {
+    return ["/Applications/Herdr.app", join(forgeHome(), "Applications", "Herdr.app")]
+      .find((p) => existsSync(join(p, "Contents", "MacOS", "Herdr"))) ?? null;
+  }
+  if (platform === "linux") {
+    const local = join(forgeHome(), ".local", "bin", "herdr-app");
+    if (existsSync(local)) return local;
+    for (const dir of (process.env.PATH ?? "").split(":")) {
+      if (dir === "") continue;
+      const candidate = join(dir, "herdr-app");
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+// Ce qui manque seulement : un binaire déjà copié n'est pas recopié (il se
 // met à jour seul), un env.sh déjà écrit n'est pas réécrit.
-export async function setUpConsole(ctx: Context, source: string, dir = consoleDir()): Promise<void> {
+export async function setUpConsole(ctx: Context, source: string, dir = consoleDir(), platform: NodeJS.Platform = process.platform): Promise<void> {
   mkdirSync(homeIn(dir), { recursive: true });
-  if (!existsSync(appIn(dir))) {
-    // ditto garde la signature et les liens du bundle, que cp -R peut casser.
-    const r = await ctx.exec(["ditto", source, appIn(dir)]);
-    if (r.code !== 0) throw new Error(`copying ${source} to ${appIn(dir)} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  const dest = appBinaryIn(dir, platform);
+  if (!existsSync(dest)) {
+    if (platform === "darwin") {
+      // ditto garde la signature et les liens du bundle, que cp -R peut casser.
+      const r = await ctx.exec(["ditto", source, join(dir, "Herdr.app")]);
+      if (r.code !== 0) throw new Error(`copying ${source} to ${join(dir, "Herdr.app")} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+    } else {
+      // Linux : un binaire seul, copié avec ses droits.
+      const r = await ctx.exec(["cp", source, dest]);
+      if (r.code !== 0) throw new Error(`copying ${source} to ${dest} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+      await ctx.exec(["chmod", "755", dest]);
+    }
   }
   if (!existsSync(join(dir, "env.sh"))) writeFileSync(join(dir, "env.sh"), `export HERDR_APP_HOME=${JSON.stringify(homeIn(dir))}\n`);
   if (!isConsoleHome(homeIn(dir))) writeFileSync(join(homeIn(dir), MARKER), "");

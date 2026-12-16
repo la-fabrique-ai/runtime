@@ -3,11 +3,11 @@
 // relancer. La VM locale démarrée si elle est arrêtée, l'équipe remise debout
 // si elle ne l'est pas (forge team up), le Studio synchronisé (une passe du
 // pont tout de suite, puis ses briefs rapatriés), le Pilote démarré, puis la
-// console ouverte sur lui (macOS). Rien ne s'installe ici : une forge qui n'est
+// console ouverte sur lui (macOS, Linux). Rien ne s'installe ici : une forge qui n'est
 // pas faite renvoie à forge init.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { limaInstance, LIMA_NAME } from "../../services/install/lima.ts";
-import { consoleReady as realConsoleReady, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
+import { consoleReady as realConsoleReady, consoleSupported, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
 import { machineName } from "../../services/herdr/machines.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { stepsFor } from "./install.ts";
@@ -141,12 +141,12 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
   // 4. Le Pilote, puis la console ouverte sur lui.
   const code = await deps.pilot(ctx, host, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions });
   if (code !== 0) return code;
-  if (platform === "darwin" && deps.consoleReady()) {
+  if (consoleSupported(platform) && deps.consoleReady()) {
     const log = deps.openConsole();
     ctx.out(`Console: opening on the Pilot (the app's output: ${log}).`);
     return 0;
   }
   ctx.out(`Pilot: running. Open Herdr App, machine ${machineName(host.name, "agent-control")}, terminal agent.`);
-  if (platform === "darwin") ctx.out("No console set up yet: forge init sets it up.");
+  if (consoleSupported(platform)) ctx.out("No console set up yet: forge init sets it up.");
   return 0;
 }

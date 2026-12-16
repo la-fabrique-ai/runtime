@@ -63,8 +63,9 @@ later step reads it. In order:
    (`agents.json`, written through the protocol), so the first mission already
    runs it; with `opencode`, the model is asked once (`provider/model`, empty
    for OpenCode's own default).
-8. **Console** (macOS): after a yes, the [console](console.md) is set up in
-   a separate Herdr App (`~/.mc1`, a copy of your `Herdr.app`; yours is not
+8. **Console** (macOS, Linux): after a yes, the [console](console.md) is set
+   up in a separate Herdr App (`~/.mc1`, a copy of your Herdr App — the
+   `Herdr.app` bundle on macOS, the `herdr-app` binary on Linux; yours is not
    touched), then opened on the Pilot: you tell it there what you want to
    build, and step 9 is not asked. Asked again at the next run while it is not
    set up; once set up, `forge init` only opens it.
@@ -90,7 +91,7 @@ forge start
 It starts the local VM if it is stopped, runs `forge team up` only when the
 team is not up, syncs Le Studio when the project has a bridge (see
 [Import tasks from Le Studio](project.md#import-tasks-from-le-studio)), starts
-the Pilot, then opens the console on it (macOS, once
+the Pilot, then opens the console on it (macOS, Linux, once
 `forge init` has set it up; otherwise it says where the Pilot is in Herdr App).
 It installs nothing: a forge that is not fully installed sends you to
 `forge init`. `--host <name>` picks another installed host.

@@ -6,17 +6,18 @@ console reads it through the forge CLI on your machine.
 
 ## Install and open the console
 
-Start with Node.js 24 or newer, an installed forge host and Herdr App on
-your Mac. `forge init` sets the console up at its end, after a yes, and opens
-it: a separate Herdr App installation, `~/.mc1` by default, with a copy of
-your `Herdr.app`, an `env.sh` that sets `HERDR_APP_HOME` to its `home`
-folder, and a regular file named `.mission-control` in that home, which
-identifies the separate installation (the installer writes nowhere else). Your
-own Herdr App is never touched. To come back to it later, after closing
-everything, run `forge start`: it starts the VM, the team and the Pilot when
-they are not running, syncs Le Studio when the project has a bridge, then opens
-the console. To open only the console, from
-the root of this checkout:
+Start with Node.js 24 or newer, an installed forge host and Herdr App on your
+machine (macOS or Linux). `forge init` sets the console up at its end, after a
+yes, and opens it: a separate Herdr App installation, `~/.mc1` by default,
+with a copy of your Herdr App — the `Herdr.app` bundle on macOS, the
+`herdr-app` binary (from `~/.local/bin` or your PATH) on Linux —, an `env.sh`
+that sets `HERDR_APP_HOME` to its `home` folder, and a regular file named
+`.mission-control` in that home, which identifies the separate installation
+(the installer writes nowhere else). Your own Herdr App is never touched. To
+come back to it later, after closing everything, run `forge start`: it
+starts the VM, the team and the Pilot when they are not running, syncs Le
+Studio when the project has a bridge, then opens the console. To open only the
+console, from the root of this checkout:
 
 ```sh
 ./workstation/console/launch.sh

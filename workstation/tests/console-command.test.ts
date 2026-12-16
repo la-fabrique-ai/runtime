@@ -19,3 +19,15 @@ test("forge console without a console set up opens nothing and names forge init"
   assert.equal(opened, 0);
   assert.match(ctx.err_lines.join("\n"), /forge init/);
 });
+
+test("forge console on Linux without a console names the herdr-app command to install", async () => {
+  const ctx = fakeContext();
+  assert.equal(await cmdConsole(ctx, { ready: () => false, open: () => "", platform: "linux" }), 1);
+  assert.match(ctx.err_lines.join("\n"), /herdr-app/);
+});
+
+test("forge console on an unsupported system says the console is macOS or Linux", async () => {
+  const ctx = fakeContext();
+  assert.equal(await cmdConsole(ctx, { ready: () => false, open: () => "", platform: "win32" }), 1);
+  assert.match(ctx.err_lines.join("\n"), /macOS or Linux/);
+});

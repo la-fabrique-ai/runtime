@@ -298,6 +298,19 @@ test("forge init ends by setting up the console after a yes, then opens it on th
   assert.match(again.out_lines.join("\n"), /Console: already done/);
 });
 
+// The console, on Linux: same flow, the herdr-app binary as the source.
+test("forge init on Linux sets up the console from the herdr-app binary after a yes, then opens it on the Pilot", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB, herdrApp: "/home/me/.local/bin/herdr-app" });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  const ctx = fakeContext({ answers: [1] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "linux" }), 0);
+  assert.deepEqual(ran, ["console /home/me/.local/bin/herdr-app", "pilot -", "open console"]);
+  assert.match(ctx.err_lines.join("\n"), /Set up the console/);
+  assert.doesNotMatch(ctx.out_lines.join("\n"), /What do you want to build\?/);
+});
+
 test("without Herdr App, or after a no, forge init sends to Herdr App and opens nothing", async () => {
   for (const [herdrApp, answers] of [[null, []], ["/Applications/Herdr.app", [2]]] as const) {
     const { ran, deps, state } = world({ vmBytes: 8 * GIB, herdrApp });
