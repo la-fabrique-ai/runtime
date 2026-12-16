@@ -636,6 +636,22 @@ test("once the ticket it starts from is shipped, its first pull request aims at 
   assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "agent/T-1.2"));
 });
 
+// The real state (T-23.6): T-1 is done and squash-merged, none of its commits is patch-equivalent on main.
+// The control keeps answering the branch the ticket stands on, so only the ticket's own commit is signed.
+test("a ticket whose awaited ticket was squash-merged signs only its own commits", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(first), 0);
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--squash", "agent/T-1.2");
+  git(layout.container, "commit", "-q", "-m", "squash T-1");
+  git(layout.container, "push", "-q", "origin", "main");
+  const ctx = teamContext({ rules: [...stacked("done"), prs("agent/T-1.2", [url(2), "MERGED"]), creates("main", "agent/T-2.1", url(3))], answers: [1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(signQuestions(ctx).map(signed), [1]);
+  assert.equal(git(layout.github, "rev-list", "--count", "agent/T-2.1", "^main"), "1");
+});
+
 test("once the ticket it starts from is done, its first pull request aims at the base branch", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
   const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });

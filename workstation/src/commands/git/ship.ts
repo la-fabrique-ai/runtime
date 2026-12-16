@@ -239,6 +239,8 @@ async function startingPoint(
   const base: Base = { kind: "task", task: branch.slice("agent/".length) };
   const pr = await prState(ctx, root, ownerRepo, branch);
   const merged = waited.status === "done" || (pr.merged && pr.open === undefined);
+  // Said before anything is signed: the commits of the awaited ticket are never this ship's, however it was merged.
+  ctx.out(`${t.id} starts from ${ticket}'s ${branch}${merged ? ", merged" : ""}: only ${t.id}'s own commits are signed and pushed, not ${ticket}'s.`);
   return merged ? { base, below: { prBase: t.base.slice("origin/".length), merged: true } } : { base };
 }
 
