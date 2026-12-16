@@ -44,8 +44,8 @@ forge project
   place; keeping it asks nothing more. Going to VMs asks each VM's disk (a number of GiB, like the memory; the
   profile's size, 50 GiB unless the host's config says another, by default,
   shown as a number too), its CPUs (see below) and the apt packages installed
-  in it, with an example and the reminder that the agent, root in its VM,
-  installs what is missing itself (see [VM executors](executors.md#vm-executors));
+  in it, with an example and the reminder that the agent installs what is missing
+  itself (see [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
   offered), a folder of its own, or later, and the set's name. It is kept on
   your machine, so that `forge briefs push` and `forge briefs pull` need no

@@ -354,9 +354,9 @@ async function askCpus(ctx: Context, hostCpus: number, had: number | null | unde
 // profile's disk applies: the host's `limits.rootDisk`, 50 GiB unless its config says another.
 const PROFILE_DISK_GIB = 50;
 const GIB_ONLY = /^([0-9]+(\.[0-9]+)?)(GiB)?$/;
-const diskShown = (disk: string): string => GIB_ONLY.exec(disk)?.[1] ?? disk;
+const diskShown = (disk: string): string => { const n = GIB_ONLY.exec(disk)?.[1]; return n === undefined ? disk : `${n} GiB`; };
 async function askDisk(ctx: Context, had: string | null | undefined): Promise<string | null> {
-  const shown = had ? `${diskShown(had)}` : `${PROFILE_DISK_GIB}, the profile's`;
+  const shown = had ? diskShown(had).replace(/ GiB$/, "") : `${PROFILE_DISK_GIB}, the profile's`;
   for (;;) {
     const a = await ctx.prompt.ask(`Disk of each VM, in GiB: the space for its system, packages, images and clones [${shown}]`);
     if (a === null) return had ?? null;
@@ -385,7 +385,7 @@ async function askPackages(ctx: Context, had: string[]): Promise<string[]> {
     ]);
     if (i === null) return list;
     if (i === 1) {
-      const a = await ctx.prompt.ask("Packages to add, separated by spaces, such as docker.io git. The agent is root in its VM and can install what is missing itself");
+      const a = await ctx.prompt.ask("Packages to add, separated by spaces, such as docker.io git. The agent installs what is missing itself, and says so in its report");
       const names = a === null ? [] : parsePackages(ctx, a);
       if (names === null) continue;
       const next = [...list, ...names.filter((n) => !list.includes(n))];
@@ -452,7 +452,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   }
   const e = p.executors;
   const vm = e.kind === "vm"
-    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a disk of ${e.disk ? `${diskShown(e.disk)} GiB` : `${PROFILE_DISK_GIB} GiB (the profile's)`}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a disk of ${e.disk ? `${diskShown(e.disk)}` : `${PROFILE_DISK_GIB} GiB (the profile's)`}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}, a preview ${gib(PREVIEW_MEMORY)} while it runs (unless project.preview.memory says otherwise)`);
@@ -666,7 +666,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       ...(kindItem ? [`change the executors' kind (${isVm ? "VMs" : "containers"})`] : []),
       ...(isVm ? [
         `change the CPUs of each VM (${typeof e.cpu === "number" ? e.cpu : "automatic"})`,
-        `change the disk of each VM (${e.disk ? `${diskShown(e.disk)} GiB` : `${PROFILE_DISK_GIB} GiB, the profile's`})`,
+        `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : `${PROFILE_DISK_GIB} GiB, the profile's`})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
       "nothing",
