@@ -26,7 +26,7 @@ export function cleanPrText(t: PrText): PrText {
 // `@login` or `@org/team`, not preceded by a word character (an e-mail
 // address). Inside a code span it would not notify either, but telling the two
 // apart is GitHub's business: any `@` that could be a mention is refused.
-const MENTION = /(?<![\w`])@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]+)?/;
+const MENTION = /(?<!\w)@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]+)?/;
 
 // owner/repo#N, owner/repo@sha, and github.com URLs to an issue, a pull request,
 // a discussion or a commit, with or without a scheme or `www.`: GitHub turns

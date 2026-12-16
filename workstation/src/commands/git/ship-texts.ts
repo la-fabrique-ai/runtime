@@ -26,7 +26,8 @@ function show(ctx: Context, heading: string, t: PrText, whole: boolean): void {
   ctx.out(`  title: ${printable(t.title).slice(0, 400)}`);
   const lines = printableText(t.body).split("\n");
   const shown = whole ? lines : lines.slice(0, SHOWN_LINES);
-  for (const l of shown) ctx.out(`  | ${l.slice(0, 400)}`);
+  // A line is shown whole when the text can be published: what is published is what was seen.
+  for (const l of shown) ctx.out(`  | ${whole ? l : l.slice(0, 400)}`);
   if (shown.length < lines.length) ctx.out(`  | … ${lines.length - shown.length} more lines`);
 }
 

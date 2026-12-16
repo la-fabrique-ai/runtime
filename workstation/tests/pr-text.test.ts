@@ -13,6 +13,7 @@ test("a mention is refused, in the title or the body, also glued to other text",
   assert.equal(problems("fix: thanks @octocat").length, 1);
   assert.equal(problems("fix", "cc @acme/core-team").length, 1);
   assert.equal(problems("fix", "(@octocat)").length, 1);
+  assert.equal(problems("fix", "`@octocat").length, 1);
 });
 test("a reference to another repository is refused, as an issue, a commit or a URL", () => {
   assert.equal(problems("fix", "see other/repo#4").length, 1);

@@ -129,7 +129,7 @@ export async function cmdShip(
 
   // 5. Bottom first: replay, push, fetch, the pull request.
   const branches = t.subtasks.map((s) => s.branch);
-  for (const [i, { plan, merged, subtask, n }] of steps.entries()) {
+  for (const [i, { plan, merged, subtask, n, open: openPr }] of steps.entries()) {
     const branch = `agent/${plan.task}`;
     const top = i === steps.length - 1;
     const pushed = (await replayAndPush(ctx, root, plan, {
@@ -151,7 +151,8 @@ export async function cmdShip(
       const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, { ticket: t.id, n, total, text: subtask.text, carries: subtask.carries }, texts.get(branch) ?? undefined);
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
-      if (!pr.created && chosen) await replacePrText(ctx, root, ownerRepo, pr.url, chosen);
+      // Only a pull request the human was shown as open: one opened since is not replaced unseen.
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen);
       urls.set(subtask.id, pr.url);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
