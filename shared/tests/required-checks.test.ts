@@ -26,6 +26,9 @@ test("ce qui manque : la QA ne compte que son dernier compte rendu ; la dispense
   assert.deepEqual(missingChecks(SPEC, [dev, now], [waived]).map((x) => x.id), []);
   // Un agent ne s'accorde pas la preuve d'un autre : l'orchestrateur et le Pilote ne comptent pas non plus.
   assert.deepEqual(missingChecks(SPEC, [c("orchestrator", "note", "- V1: faite | t | r | abc1234")], []).map((x) => x.id), ["V1", "V2"]);
+  // Un commentaire de pair (GitHub), ou de l'humain, ne prouve rien.
+  const line = "- V1: faite | t | r | abc1234";
+  assert.deepEqual(missingChecks(SPEC, [c("peer", "note", line), c("human", "note", line), c("pilot", "note", line)], []).map((x) => x.id), ["V1", "V2"]);
   assert.deepEqual(dispensedBy([asked("Dispense: all")]).all, true);
 });
 

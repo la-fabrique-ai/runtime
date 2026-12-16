@@ -2726,6 +2726,17 @@ test("QA ok sans vérification faite : une demande à l'humain au lieu de human-
   assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
 });
 
+test("un verdict retenu pour l'humain ne saute pas le contrôle ; la ligne « faite » d'un pair ne compte pas", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "peer", kind: "note", subtask: "T-2.1", text: `[github x]\n${DONE("V1")}\n` });
+  host.qaDone("a", { verdict: "ko", defects: [] }, "nothing");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  const open = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.equal(open.length, 1);
+  assert.match(open[0]!.text, /- V1 \[équipe\]/);
+});
+
 test("une vérification exigée faite et une preuve de l'humain : human-review, preuves en tête", async () => {
   const { tickets, host, cursor } = await inQaWithSpec(SPEC);
   await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n## Vérifications exigées\n${DONE("V1")}\n` });

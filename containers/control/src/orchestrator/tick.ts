@@ -1262,7 +1262,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   } else {
     // Une vérification exigée de l'équipe ou de la QA que rien ne dit faite (#380) :
     // le ticket reste en `qa` et une demande attend l'humain, au lieu de human-review.
-    const missing = outcome === "to human review" ? await missingOf(tickets, ev.ticket) : [];
+    const missing = await missingOf(tickets, ev.ticket) : [];
     if (missing.length > 0) {
       const request = checksRequestText(missing);
       const open = await tickets.listRequests({ ticket: ev.ticket, open: true });

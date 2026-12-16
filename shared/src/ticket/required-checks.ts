@@ -10,6 +10,7 @@
 // Une ligne sans commande, résultat ou commit ne compte pas. Sans section dans
 // la spec, rien n'est exigé : un ticket d'avant passe comme avant.
 import type { Comment, Request } from "./model.ts";
+import { HUMAN_AUTHOR } from "./preparation.ts";
 import { VERDICT_AUTHOR } from "./verdicts.ts";
 
 export type Who = "équipe" | "QA" | "humain";
@@ -72,6 +73,8 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
   return { all, ids };
 }
 
+const NOT_EXECUTOR = new Set([VERDICT_AUTHOR, "pilot", "peer", HUMAN_AUTHOR]);
+
 // Les vérifications de l'équipe ou de la QA que rien ne dit faites ni dispensées.
 // Celles de l'équipe : une ligne « faite » d'un compte rendu de développeur (une
 // note d'un exécuteur) ou de la QA ; celles de la QA : son dernier compte rendu
@@ -85,7 +88,9 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   if (required.length === 0) return [];
   const team = new Set<string>();
   for (const c of comments) {
-    if ((c.kind === "note" || c.kind === "qa-report") && c.author !== VERDICT_AUTHOR && c.author !== "pilot") for (const id of doneIn(c.text)) team.add(id);
+    // Seul le compte rendu d'un exécuteur compte : pas l'orchestrateur, le Pilote,
+    // l'humain, ni les commentaires GitHub des pairs (auteur `peer`, genre note).
+    if ((c.kind === "note" || c.kind === "qa-report") && !NOT_EXECUTOR.has(c.author)) for (const id of doneIn(c.text)) team.add(id);
   }
   const qa = comments.filter((c) => c.kind === "qa-report").at(-1);
   const qaDone = qa === undefined ? new Set<string>() : doneIn(qa.text);
