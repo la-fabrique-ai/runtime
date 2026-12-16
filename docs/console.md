@@ -171,8 +171,13 @@ pipe <port>`, on an SSH connection apart from the console's. At most eight
 are open at once: one more waits for one to close, 30 seconds at most, and the
 terminal says so once. A connection silent for ten minutes is closed. Once
 every page of the list answers, the terminal prints which port of your Mac
-goes to which port of the container, and the first page opens in the
-console's browser.
+goes to which port of the container, and the first page opens in a browser
+of its own: Chrome (or Chromium, Brave, Edge) with a new, empty profile in a
+private temporary folder, deleted when the preview stops. The page shares no
+cookie, storage, cache, extension or permission with your browsers or the
+console's, and reaches nothing of the console. Without such a browser, the
+terminal gives the address to open in a private window. The terminal's window
+stays over the console: closing it stops the preview.
 
 A page runs in your browser, so an address it calls must be your Mac's port,
 not the container's: each step and service gets

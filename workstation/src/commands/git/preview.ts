@@ -5,20 +5,20 @@
 // port que la liste relaie, un écouteur sur 127.0.0.1 à un port que le système
 // choisit, donne ces ports à l'hôte (FORGE_PREVIEW_URL_<port>), puis relaie
 // chaque connexion du navigateur par ssh (services/preview/tunnel.ts). Quand
-// chaque page répond, la première s'ouvre dans le navigateur de la console.
+// chaque page répond, la première s'ouvre dans un Chrome au profil jetable
+// (services/preview/browser.ts), jamais dans le navigateur de la console.
 // Ctrl-C, ou la fermeture du terminal, arrête l'aperçu des deux côtés.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { request } from "node:http";
-import { join } from "node:path";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
 import { forwardedPorts, urlPort, type Launch } from "../../../../shared/src/workstation-api/launch.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
-import { repoRoot } from "../../services/install/paths.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { openIsolated } from "../../services/preview/browser.ts";
 import { openTunnel, previewControlPath, previewSsh, sshPipe, type PipeSpawner } from "../../services/preview/tunnel.ts";
 import { sshOption } from "../../services/install/ssh-config.ts";
 
@@ -28,7 +28,8 @@ export type PreviewDeps = {
   pipe?: PipeSpawner;
   // Une page répond-elle (n'importe quelle réponse HTTP) ?
   probe?: (url: string) => Promise<boolean>;
-  browse?: (url: string) => void;
+  // Ouvre la page dans un navigateur isolé ; close() le ferme et efface son profil.
+  open?: (url: string) => { close(): Promise<void> } | null;
   // L'attente entre deux essais d'une page.
   pollMs?: number;
 };
@@ -62,20 +63,24 @@ export async function cmdPreview(
   const run = (deps.run ?? attached)(previewSsh(host, argv, { tty: process.stdin.isTTY === true }));
   let over = false;
   const finished = run.done.finally(() => { over = true; });
+  let browser: { close(): Promise<void> } | null = null;
   try {
-    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over);
+    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over).then((b) => { browser = b; });
     const code = await finished;
     await ready;
     return code;
   } finally {
+    await (browser as { close(): Promise<void> } | null)?.close();
     tunnel.close();
     closeConnection(host);
   }
 }
 
 // Chaque page attendue par le relais du Mac ; toutes prêtes, la table des ports, puis la première dans le navigateur
-// de la console. Rien si le run finit avant.
-async function showWhenReady(ctx: Context, launch: Launch, mac: Map<number, number>, deps: PreviewDeps, over: () => boolean): Promise<void> {
+// isolé. Rien si le run finit avant.
+async function showWhenReady(
+  ctx: Context, launch: Launch, mac: Map<number, number>, deps: PreviewDeps, over: () => boolean,
+): Promise<{ close(): Promise<void> } | null> {
   const probe = deps.probe ?? httpAnswers;
   const pages = launch.services.flatMap((s) => {
     if (s.url === undefined) return [];
@@ -86,23 +91,18 @@ async function showWhenReady(ctx: Context, launch: Launch, mac: Map<number, numb
   });
   for (const page of pages) {
     while (!(await probe(page.url))) {
-      if (over()) return;
+      if (over()) return null;
       await new Promise((r) => setTimeout(r, deps.pollMs ?? 1000));
     }
     ctx.err(`[${printable(page.name)}] ready`);
   }
-  if (over()) return;
+  if (over()) return null;
   ctx.err("Forwarded (this Mac → the preview):");
   for (const f of forwardedPorts(launch)) ctx.err(`  ${printable(f.service)}  http://localhost:${mac.get(f.port)} → :${f.port}`);
   const first = pages[0];
-  if (first === undefined) return;
-  ctx.err(`Showing ${printable(first.name)} in the console's browser. Ctrl-C stops the preview.`);
-  (deps.browse ?? browse)(first.url);
-}
-
-function browse(url: string): void {
-  const child = spawn(join(repoRoot(), "workstation", "console", "browse.sh"), [url], { stdio: ["ignore", "ignore", "inherit"] });
-  child.on("error", () => process.stderr.write(`Could not reach the console's browser: open ${url} yourself.\n`));
+  if (first === undefined) return null;
+  ctx.err(`Showing ${printable(first.name)} in a browser of its own, emptied when the preview stops. Ctrl-C stops the preview.`);
+  return (deps.open ?? ((url: string) => openIsolated(url, ctx.err)))(first.url);
 }
 
 // Une réponse HTTP, quelle qu'elle soit, dans les 3 secondes.

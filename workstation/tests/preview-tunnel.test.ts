@@ -118,11 +118,12 @@ test("forge preview runs the host's launch list with the Mac's ports, and opens 
   const runs: string[][] = [];
   let finish!: (code: number) => void;
   const browsed: string[] = [];
+  let closed = 0;
   const done = cmdPreview(ctx, "T-24", { host: "forge-local", yes: true, deps: {
     pipe: pipes().spawn,
     run: (argv) => { runs.push(argv); return { done: new Promise((r) => { finish = r; }), kill: () => {} }; },
     probe: async () => true,
-    browse: (url) => { browsed.push(url); },
+    open: (url) => { browsed.push(url); return { close: async () => { closed++; } }; },
   } });
   await until(() => browsed.length > 0);
   const line = runs[0]!.join(" ");
@@ -132,6 +133,8 @@ test("forge preview runs the host's launch list with the Mac's ports, and opens 
   assert.equal(browsed[0], `http://localhost:${m![1]}/app`);
   finish(0);
   assert.equal(await done, 0);
+  // Raison 1 : le navigateur isolé se ferme (et son profil s'efface) avec l'aperçu.
+  assert.equal(closed, 1);
   await assert.rejects(exchange(Number(m![1]), "x"));
 });
 
