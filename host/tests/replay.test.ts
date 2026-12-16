@@ -221,3 +221,39 @@ test("une branche sans fiche de base va à un agent, rien n'est écrit", async (
   assert.equal(r.kind === "needs-agent" && r.reason, "no-base-record");
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", "refs/heads/agent/norecord"), before);
 });
+
+// Règle 3 : la branche est à l'ancien état ou replacée en entier. Une réf qui
+// avance pendant le rejeu (un `done` qui la copie) l'emporte : rien n'est écrasé.
+test("une branche qui bouge pendant le rejeu n'est pas écrasée", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("race", { file: "r.txt", text: "r\n" }, [{ file: "d2.txt", text: "d\n", msg: "feat: race" }]);
+  setBuilt(s.branch, main1);
+  const team = repoTeamMirror(REPO);
+  let newer = "";
+  const racing: typeof ctx = {
+    ...ctx,
+    exec: async (argv, opts) => {
+      if (argv.includes("update-ref")) {
+        // Le miroir reçoit un nouveau rendu juste avant le déplacement.
+        g(work, "checkout", "-q", "-B", "later", s.oldTip);
+        write("later.txt", "1\n");
+        newer = commit("feat: later");
+        g(work, "push", "-q", "-f", team, `HEAD:refs/heads/${s.branch}`);
+      }
+      return ctx.exec(argv, opts);
+    },
+  };
+  const r = await replayBranch(racing, REPO, s.branch, "origin/main");
+  assert.equal(r.kind === "needs-agent" && r.reason, "branch-moved");
+  assert.equal(bare(team, "rev-parse", `refs/heads/${s.branch}`), newer);
+  assert.equal(branchRecord(REPO, s.branch)?.builtOn, main1);
+});
+
+test("une branche qui ne contient plus la base de sa fiche va à un agent", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("lost", { file: "l.txt", text: "l\n" }, [{ file: "l2.txt", text: "d\n", msg: "feat: lost" }]);
+  setBuilt(s.branch, "0123456789abcdef0123456789abcdef01234567");
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind === "needs-agent" && r.reason, "base-not-ancestor");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});
