@@ -22,6 +22,7 @@ import { readTicketWhole, readTickets, Unreachable } from "../../services/host/r
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 // `stop`: ends a watch after the pass it is in (a test; the command otherwise runs until killed).
 export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop?: AbortSignal };
@@ -105,8 +106,11 @@ async function onePass(
   ctx: Context, host: LaptopHost, opts: SyncOptions, say: (l: string) => void, warn: (l: string) => void, refresh = true,
 ): Promise<number> {
   try {
-    const pass = await run(ctx, host, say, refresh, opts.watch === true);
+    const todo: NextAction[] = [];
+    const pass = await run(ctx, host, say, refresh, opts.watch === true, todo);
     if (opts.json) ctx.out(JSON.stringify(pass));
+    // A watch writes a log, not a screen: the block closes a single pass. With --json, stdout is the pass's alone.
+    if (!opts.watch) printNextSteps(ctx, todo, { json: opts.json, write: opts.json ? warn : undefined });
     return 0;
   } catch (e) {
     if (!(e instanceof Unreachable)) {
@@ -123,7 +127,9 @@ async function onePass(
 // listings), and the pass only reads the pull requests. A watch never refreshes
 // a repository without a deploy key: that takes the agent, so only the human's
 // own `forge sync` does.
-async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, refresh = true, watch = false): Promise<Pass> {
+async function run(
+  ctx: Context, host: LaptopHost, say: (l: string) => void, refresh = true, watch = false, todo: NextAction[] = [],
+): Promise<Pass> {
   const at = new Date().toISOString();
   const repositories: RepoLine[] = [];
   const declared = refresh ? await readRepositories(ctx, host) : [];
@@ -142,6 +148,8 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     const error = await refreshWithAgent(ctx, host, r.name);
     repositories.push({ name: r.name, refreshed: error === null, by: "agent", error });
     say(error === null ? `${r.name}: refreshed` : `${r.name}: not refreshed: ${error}`);
+    // A cloud host never gets the agent: running forge sync again cannot fix it (its line says: a deploy key).
+    if (error !== null && host.kind !== "cloud") todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
   }
   const tickets: TicketPass[] = [];
   const gh = await ghReady(ctx);
@@ -156,6 +164,7 @@ async function run(ctx: Context, host: LaptopHost, say: (l: string) => void, ref
     if (t.status !== "pr-review") continue;
     if (typeof t.repository !== "string") {
       say(`${t.id}: the host does not say its repository: update forge on ${host.name}`);
+      todo.push({ todo: "update forge on the host", command: `forge update --host ${host.name}`, why: [`${t.id}: the host does not say its repository`], canWait: true });
       continue;
     }
     const { reply: whole } = await readTicketWhole(ctx, host, t.id);

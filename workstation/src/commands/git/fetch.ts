@@ -8,6 +8,7 @@ import { loadHosts, selectHost, type LaptopHost } from "../../services/host/stat
 import { readTicket } from "../../services/host/stack.ts";
 import { workingClone, type Repository } from "../../services/git/clones.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { printNextSteps } from "../../ui/next-steps.ts";
 import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
 
 export type Fetched = {
@@ -256,7 +257,10 @@ async function showTicket(
   if (t.unfinished.length > 0) ctx.out(`${t.id} is still moving: ${t.unfinished.join(", ")} not done`);
   const top = t.subtasks.at(-1);
   const topRef = top === undefined ? null : agentRef(remote, top.branch.slice("agent/".length));
-  if (topRef !== null) ctx.out(`Review it: git log -p ${base}..${topRef}`);
+  if (topRef !== null) {
+    printNextSteps(ctx, [{ todo: "review the stack", command: `git log -p ${base}..${topRef}`, canWait: true }],
+      { json: json !== undefined });
+  }
   if (json !== undefined) {
     // The two commits the review reads: the base's, and the top of the stack's;
     // null when the ref is not in this clone.

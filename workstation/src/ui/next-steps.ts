@@ -75,7 +75,11 @@ export function nextStepsBlock(actions: readonly NextAction[], style: Style = { 
 }
 
 // Writes the block as the last thing of the command.
-export function printNextSteps(ctx: Context, actions: readonly NextAction[], opts: { json?: boolean; color?: boolean } = {}): void {
+// `write` replaces ctx.out where standard output belongs to a program (forge sync --json, forge fetch --json).
+export function printNextSteps(
+  ctx: Context, actions: readonly NextAction[], opts: { json?: boolean; color?: boolean; write?: (line: string) => void } = {},
+): void {
   const color = opts.color ?? wantsColor({ json: opts.json });
-  for (const line of nextStepsBlock(actions, { color })) ctx.out(line);
+  const write = opts.write ?? ((l: string) => ctx.out(l));
+  for (const line of nextStepsBlock(actions, { color })) write(line);
 }
