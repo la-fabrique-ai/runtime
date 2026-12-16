@@ -69,7 +69,8 @@ export function proposalsIn(report: string, own: string | null): { subtask: stri
     if (!s.title.startsWith(PR)) continue;
     const named = s.title.slice(PR.length).trim().split(/\s+/)[0] ?? "";
     // Les ids de sous-tâche sont en majuscules : le titre a été mis en minuscules.
-    const subtask = named === "" ? own : (isSubtaskId(named.toUpperCase()) ? named.toUpperCase() : null);
+    // Une section qui nomme une autre sous-tâche n'est lue que d'une QA (`own` null) : un exécuteur n'écrit que sa PR.
+    const subtask = named === "" ? own : own !== null ? null : (isSubtaskId(named.toUpperCase()) ? named.toUpperCase() : null);
     const proposal = parseProposal(s.text);
     if (subtask !== null && proposal !== null) out.push({ subtask, proposal });
   }
@@ -127,7 +128,11 @@ function reportsOf(comments: Comment[]): { id: string; subtask: string; text: st
     if (c.kind !== "note") continue;
     const lines = c.text.split("\n");
     const m = REPORT_MARK.exec(lines[0] ?? "");
-    if (m) out.push({ id: c.id, subtask: m[1], text: lines.slice(1).join("\n").trim() });
+    if (!m) continue;
+    // Le dernier compte rendu d'une sous-tâche : celui d'avant son correctif ou son rebase n'est plus vrai.
+    const old = out.findIndex((r) => r.subtask === m[1]);
+    if (old >= 0) out.splice(old, 1);
+    out.push({ id: c.id, subtask: m[1], text: lines.slice(1).join("\n").trim() });
   }
   return out;
 }

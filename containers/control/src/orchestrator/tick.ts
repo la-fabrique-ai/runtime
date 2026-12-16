@@ -738,7 +738,8 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   // sous-tâche en première ligne (#240, lot 2).
   if (ev.report !== null) {
     await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
-    await writeProposals(tickets, ev.ticket, subtasks, ev.report, s.id);
+    // Un rebase ne change pas ce que fait la PR : sa proposition reste.
+    if (s.reason !== "rebase") await writeProposals(tickets, ev.ticket, subtasks, ev.report, s.id);
   }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });

@@ -30,3 +30,16 @@ test("a report without the sections is kept whole and the attention says so", ()
   assert.ok(r.indexOf("none of the sections") < r.indexOf("## What was done"), r);
   assert.ok(r.includes("plain text"));
 });
+
+test("an executor's report cannot write the proposal of another sub-task's PR; a QA's can", () => {
+  const other = "## Pull request T-1.1\nfeat: z\n\nb";
+  assert.deepEqual(proposalsToWrite(subs, [], other, "T-1.2").map((x) => x.subtask), []);
+  assert.deepEqual(proposalsToWrite(subs, [], other, null).map((x) => x.subtask), ["T-1.1"]);
+});
+
+test("the review report keeps the latest report of each sub-task", () => {
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, qa: null, notes: [], comments: [
+    c("000001", "a", "[forge report] T-1.1\n\n## What was done\nOLDWORK"), c("000002", "a", "[forge report] T-1.1\n\n## What was done\nNEWWORK"),
+  ] });
+  assert.ok(r.includes("NEWWORK") && !r.includes("OLDWORK"), r);
+});
