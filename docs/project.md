@@ -57,7 +57,7 @@ guide before the team, with what to check. The repositories read with your
 agent go through one forwarded connection, whatever their number: one touch
 of a hardware key for that connection, then one for each fetch from GitHub.
 It ends on
-`Next: forge team up --host <host>`.
+`Next: forge team up --host <host>`, with what that creates.
 
 Run again on a host that has a project, `forge project` first checks the
 repositories the host has never read (showing a deploy key's public half
@@ -71,7 +71,19 @@ change the executors' kind (the executors already made stay as they are
 until removed: [VM executors](executors.md#vm-executors)). A project of VMs
 has one entry per setting of its own: the CPUs of each VM, the root disk, and
 the apt packages, which are added or removed one at a time (the others stay,
-and nothing else is asked). Every question opens on the value in place. While a repository does not read, it ends on 1, and `forge init`
+and nothing else is asked). Every question opens on the value in place.
+Before writing, the guide says what the change does to the team that runs:
+nothing, an install of the apt packages in each VM, a restart of each VM (a
+change of memory, CPUs or root disk), or, for anything else (a repository, the
+number of executors, a size), `forge team up`, which converges the whole team.
+It names each VM executor and whether it holds a mission. After writing it
+offers to apply it now, and applies only that: `forge-host team apply install`
+and/or `restart` on the host, never a whole converge. A VM that holds a mission
+is never restarted or installed into: it is marked, takes no new mission, and
+the host does the work once the mission is released (the restart of a free VM
+the host already does). `forge team up` keeps its role, converging everything
+on request; like `apply`, it no longer installs packages in a VM that holds a
+mission, it marks it. While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. « Change the size »
 asks which: the executors (their number and size, beside the control
 container's size as it is set) or the control container (2 GiB by default and

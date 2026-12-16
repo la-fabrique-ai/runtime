@@ -62,6 +62,11 @@ function fakeHost(project: unknown, opts: { vm?: boolean; kept?: string[]; publi
       { readable: opts.readable ?? true, base: "main", error: opts.readable === false ? "Repository not found." : null }])) })}\n` },
 
     rpcAnswers("tickets.list", { tickets: [], problems: [] }),
+    // The executors and what they hold, as forge team status --json --quick says them.
+    { match: "'status'", stdout: `${JSON.stringify({ members: [
+      { name: "agent-executor-1", kind: "executor", present: true, vm: true, mission: null },
+      { name: "agent-executor-2", kind: "executor", present: true, vm: true, mission: { subtask: "T-1.2" } },
+    ] })}\n` },
   ];
   return { rules, host };
 }
@@ -396,8 +401,8 @@ test("the kind's question opens on the kind in place, and keeping it asks and wr
 test("adding a package keeps the others, and changes neither the kind, the disk nor the CPUs", async () => {
   const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
   const { rules, host } = fakeHost(vm, { vm: true });
-  // the packages entry, add, one name, done, write, then nothing.
-  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 1, "vim", 3, 1, 12] });
+  // the packages entry, add, one name, done, write, not now, then nothing.
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 1, "vim", 3, 1, 2, 12] });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as typeof vm).executors, { ...vm.executors, packages: ["git", "vim"] });
   assert.equal(ctx.err_lines.filter((l) => l.startsWith("Root disk") || l.startsWith("CPUs")).length, 0);
@@ -407,7 +412,7 @@ test("removing a package takes only the one picked", async () => {
   const vm = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, packages: ["git", "vim", "curl"] } };
   const { rules, host } = fakeHost(vm, { vm: true });
   // the packages entry, remove, the second one, done, write, then nothing.
-  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 2, 2, 3, 1, 12] });
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [11, 2, 2, 3, 1, 2, 12] });
   assert.equal(await run(ctx), 0);
   assert.deepEqual((host.written[0] as typeof vm).executors.packages, ["git", "curl"]);
 });
@@ -423,9 +428,27 @@ test("accepting the CPUs proposed leaves them automatic, a typed number writes t
   // the CPUs entry, Enter: nothing changed, nothing written; then nothing.
   assert.equal((await run1(auto, [9, null, 12])).length, 0);
   // the CPUs entry, 2: written.
-  assert.equal(((await run1(auto, [9, "2", 1, 12]))[0] as typeof auto).executors.cpu, 2);
+  assert.equal(((await run1(auto, [9, "2", 1, 2, 12]))[0] as typeof auto).executors.cpu, 2);
   // a written value: Enter keeps it, auto puts it back to automatic.
   const set = { ...VM_PROJECT, executors: { ...VM_PROJECT.executors, cpu: 2 } };
   assert.equal((await run1(set, [9, null, 12])).length, 0);
-  assert.equal(((await run1(set, [9, "auto", 1, 12]))[0] as typeof set).executors.cpu, null);
+  assert.equal(((await run1(set, [9, "auto", 1, 2, 12]))[0] as typeof set).executors.cpu, null);
+});
+
+// What the guide applies after writing is what the change asks, and only that (forge team apply on the host, which
+// itself never touches an executor that holds a mission: vm-executor.test.ts).
+test("a package added is applied now as an install only; a memory change as a restart only; a no applies nothing", async () => {
+  const applied = async (vm: typeof VM_PROJECT, answers: (string | number | null)[]) => {
+    const { rules } = fakeHost(vm, { vm: true });
+    const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers });
+    assert.equal(await run(ctx), 0);
+    return ctx.attachCalls.map((c) => c.argv.join(" ")).filter((c) => c.includes("'apply'") || c.includes("'converge'"));
+  };
+  const one = await applied(VM_PROJECT, [11, 1, "vim", 3, 1, 1, 12]);
+  assert.equal(one.length, 1);
+  assert.ok(one[0].endsWith("'apply' 'install'"), one[0]);
+  assert.deepEqual(await applied(VM_PROJECT, [11, 1, "vim", 3, 1, 2, 12]), []);
+  // The root disk: a restart, no install.
+  const disk = await applied(VM_PROJECT, [10, "80GiB", 1, 1, 12]);
+  assert.ok(disk.length === 1 && disk[0].endsWith("'apply' 'restart'"), disk.join("\n"));
 });

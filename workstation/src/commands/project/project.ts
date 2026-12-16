@@ -24,6 +24,7 @@ import { HostUnreachable } from "../../services/host/remote.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import { Answered, answerLine, exitOf } from "../../services/host/answered.ts";
 import { hostLine } from "../../services/host/host-line.ts";
+import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 
@@ -585,7 +586,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
     await connectStudio(ctx, host, null, Object.keys(p.repositories));
   }
-  ctx.out(`Next: forge team up --host ${host.name}`);
+  ctx.out(`Next: forge team up --host ${host.name} (it creates the control container and the ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""}, then adds them to Herdr App)`);
   return 0;
 }
 
@@ -605,6 +606,20 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
   const settled = (q: Project): Project => ({
     ...q, repositories: Object.fromEntries(Object.entries(q.repositories).map(([n, r]) => [n, { ...r, deployKey: r.deployKey !== false }])),
   });
+  // What the guide wrote that the team does not run yet: forge team up, offered at the end.
+  let needsUp = false;
+  // A write that says first what it does to the running team, then applies only that (forge team apply),
+  // or leaves the rest to forge team up. `p` is the project as it stands.
+  const save = async (next: Project, written?: () => void): Promise<boolean> => {
+    const effects = effectsOf(p, next);
+    await say(ctx, host, effects);
+    if (!(await write(ctx, host, next, written))) return false;
+    if (effects.full) needsUp = true;
+    else if (hasEffects(effects) && !(await applyNow(ctx, host, effects, (q) => yes(ctx, q)))) {
+      ctx.out(`Not applied yet: forge team up --host ${host.name} does it, when you want.`);
+    }
+    return true;
+  };
   for (;;) {
     const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
     summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
@@ -649,7 +664,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         : { ...e, packages: await askPackages(ctx, e.packages ?? []) };
       if (JSON.stringify({ ...executors, cpu: executors.cpu ?? null }) === JSON.stringify({ ...e, cpu: e.cpu ?? null })) continue;
       const next = { ...p, executors };
-      if (await write(ctx, host, next)) p = next;
+      if (await save(next)) p = next;
       continue;
     }
     const names = Object.keys(p.repositories);
@@ -662,7 +677,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const d = await askRepository(ctx, cwd, new Set(names), null);
       if (d === "stop" || d === null) continue;
       const next = { ...p, repositories: { ...p.repositories, [d.name]: d.repo } };
-      if (await write(ctx, host, next, () => record(host, { [d.name]: d.clone }, undefined))) {
+      if (await save(next, () => record(host, { [d.name]: d.clone }, undefined))) {
         p = settled(next);
         await recheck([d.name]);
       }
@@ -684,13 +699,13 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         const line = await askSize(ctx, machine, read.host.reserveBytes, undefined, grow);
         if (line === null) continue;
         const next = { ...p, executors: { ...p.executors, count: line.executors, memory: memoryOf(line.executorBytes) }, control: { memory: memoryOf(line.controlBytes) } };
-        if (await write(ctx, host, next)) p = next;
+        if (await save(next)) p = next;
         continue;
       }
       const bytes = await askControl(ctx, machine, read.host.reserveBytes, p, grow);
       if (bytes === null) continue;
       const next = { ...p, control: { memory: memoryOf(bytes) } };
-      if (await write(ctx, host, next)) p = next;
+      if (await save(next)) p = next;
     } else if (i === 3) {
       const name = await pickRepo();
       if (name === null) continue;
@@ -703,7 +718,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       const had = p.repositories[name].deployKey !== false;
       const deployKey = how === 1 ? false : had ? true : "create" as const;
       const next = { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], deployKey } } };
-      if (await write(ctx, host, next)) {
+      if (await save(next)) {
         p = settled(next);
         await recheck([name]);
       }
@@ -721,6 +736,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if ((await connectStudio(ctx, host, read.studio, names)) !== "unchanged") {
         const again = checkRead(host, (await hostLine(ctx, host, ["project-read"])).value);
         read = { ...read, studio: again.studio, kept: again.kept };
+        needsUp = true;
       }
     } else {
       if (names.length === 1) { ctx.err("A project keeps at least one repository."); continue; }
@@ -729,7 +745,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       if (!(await mayRemove(ctx, host, name))) continue;
       const rest = Object.fromEntries(Object.entries(p.repositories).filter(([n]) => n !== name));
       const next = { ...p, repositories: rest };
-      if (await write(ctx, host, next)) {
+      if (await save(next)) {
         p = next;
         unread.delete(name);
         // Ce qui reste sur l'hôte (#235) : le converge ne s'en sert plus et ne le retire pas.
@@ -743,7 +759,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     ctx.err(`${[...unread].join(", ")}: ${host.name} cannot read ${unread.size > 1 ? "them" : "it"} yet. Fix it, then run forge project --host ${host.name} again.`);
     return 1;
   }
-  ctx.out(`Next: forge team up --host ${host.name}`);
+  if (needsUp) await upNow(ctx, host, (q) => yes(ctx, q));
   return 0;
 }
 
