@@ -102,7 +102,7 @@ export const VERBS = {
       [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
-  // Les réglages des agents (la page Agents de la console) : l'outil, le modèle et l'effort
+  // Les réglages des agents (la page Paramètres et le panneau de Suivi de la console) : l'outil, le modèle et l'effort
   // de chaque rôle et ticket. Un réglage s'applique à la session suivante.
   "agents.read": read(30_000, z.strictObject({ models: z.boolean().optional() }), r.agentsResult, [...CONTROL, "agent-settings"]),
   "agents.write": write(30_000, z.strictObject({ target: z.string().min(1).max(40), profile: agentProfile.nullable() }), r.agentsResult,

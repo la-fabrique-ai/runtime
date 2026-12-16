@@ -5612,3 +5612,446 @@ test("Prévisualiser ends the last preview's terminal, kept across a reload of t
   assert.deepEqual(h.store.get("console.mainPreviews"), { "forge-a": "local/t9" });
   H.terminals = () => [];
 });
+
+// ---------------------------------------------------------------- the settings under the rail, and the two places that set the agents
+
+const agentsView = (host: string, roles: Record<string, { agent: string; model: string | null; effort: string | null }>) => ({
+  host, roles, tickets: {}, credentials: { claude: true, codex: true, opencode: false }, running: {},
+});
+const claude = { agent: "claude", model: null, effort: null }, codex = { agent: "codex", model: null, effort: null };
+/** A list of choices drawn open: its trigger and its options are in the drawing, to be found and clicked. */
+const openList = (id: string) => {
+  const box = element().id(id);
+  const list: any = { __node: box.__node, open: () => list, on_open_change: () => list, trigger: (el: unknown) => { box.child(el); return list; }, content: (el: unknown) => { box.child(el); return list; } };
+  return list;
+};
+
+// The bug: Paramètres kept the project chosen on its page after another server was chosen on the rail, and wrote to it.
+test("a server chosen on the rail takes Paramètres with it: nothing is written to the server chosen on the page before", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "launch.read") return { data: { launch: LAUNCH } };
+    if (action === "launch.write") { sent.push(payload); return { data: { launch: null } }; }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.projects.push({ host: "forge-c", name: "C", reachable: true });
+  h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx));
+  await flush();
+  assert.equal(page.settingsOn(), "forge-a");
+  await h.click(page, "settings-project-forge-b");
+  await flush();
+  assert.equal(page.settingsOn(), "forge-b");
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-c" }, h.cx));
+  await flush();
+  assert.equal(page.settingsOn(), "forge-c");
+  await h.click(page, "launch-remove");
+  await h.click(page, "launch-remove-yes");
+  assert.deepEqual(sent, [{ host: "forge-c", launch: null }]);
+  // A project chosen on the page, then gone from the inventory: the page shows the server on screen, never its controls.
+  await h.click(page, "settings-project-forge-b");
+  page.projects = page.projects.filter((project: { host: string }) => project.host !== "forge-b");
+  assert.equal(page.settingsOn(), "forge-c");
+});
+
+// The bug: Suivi kept the tool it had read, and a choice of effort there sent it back over the tool set in Paramètres.
+test("a tool set in Paramètres is the one Suivi builds its next choice on", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles); // what Suivi read
+  page.agentsState("forge-a").view = agentsView("forge-a", roles); // what Paramètres read
+  h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
+  await flush();
+  assert.equal(page.listsOf("forge-a").agents.roles.dev.agent, "codex");
+  const now = page.listsOf("forge-a").agents.roles.dev;
+  h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
+  await flush();
+  assert.deepEqual(sent.at(-1), { host: "forge-a", target: "dev", profile: { agent: "codex", model: null, effort: "low" } });
+  // And the other way: what Suivi set is what Paramètres shows.
+  assert.equal(page.agentsState("forge-a").view.roles.dev.effort, "low");
+});
+
+// The bugs: Pilot restarted from Paramètres was still offered its restart in Suivi, and a click there started it from
+// nothing again; and a place that had said nothing yet did not offer the restart the other had asked for.
+test("Pilot's restart is offered in Suivi and in Paramètres once its setting changed in either, and in neither once restarted", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+    if (action === "agents.restartPilot") return { data: null };
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const restarts = () => h.calls.filter((call) => call.action === "agents.restartPilot").length;
+  const suivi = () => { page.page = "development"; return h.draw(page); };
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+  // Set in Paramètres, on a forge Suivi said nothing about: Suivi offers the restart too.
+  h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
+  await flush();
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  // Another role changed after: the restart is still owed.
+  h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
+  await flush();
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  await h.click(page, "agents-restart-pilot");
+  assert.equal(restarts(), 1);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  // Set in Suivi, restarted from Suivi: Paramètres, which said nothing of it, offered it meanwhile and no longer does.
+  h.act(page, () => page.assign("forge-a", "pilot", claude, h.cx));
+  await flush();
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  suivi();
+  await h.click(page, "suivi-restart-pilot-forge-a");
+  assert.equal(restarts(), 2);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+});
+
+// The bug: while one place wrote, the other still offered its choices, and a click there was dropped without a word.
+test("while a setting is written from one place, the other sends nothing and offers no restart", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = () => new Promise(() => {}); // the write stays unanswered
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  page.pilotToRestart.add("forge-a");
+  const sets = () => h.calls.filter((call) => call.action === "agents.set" || call.action === "agents.restartPilot").length;
+  h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // from Suivi
+  assert.equal(page.agentsWriting("forge-a"), true);
+  const before = sets();
+  page.page = "settings"; page.settingsTab = "models";
+  const locked = h.draw(page);
+  const offer = find(locked, "agents-restart-pilot");
+  assert.ok(offer, "la relance reste annoncée");
+  assert.equal(offer.click, undefined, "mais grisée tant que l’écriture est en cours");
+  // A real choice of Paramètres: Codex, in the tool's list of the role shown, is drawn without its click.
+  const toolOptions = (find(locked, "agents-pilot-tool")?.kids ?? []).flatMap((kid: any) => [kid, ...kid.kids, ...kid.kids.flatMap((k: any) => k.kids)]).filter((node: any) => /-option-/.test(node.id ?? ""));
+  assert.ok(toolOptions.length > 1, "les outils sont listés");
+  assert.deepEqual(toolOptions.map((node: any) => node.click), toolOptions.map(() => undefined));
+  h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
+  assert.equal(sets(), before);
+  // The other way: Paramètres writes, Suivi offers no restart.
+  page.listsOf("forge-a").assigning = undefined;
+  h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
+  page.page = "development";
+  const suivi = h.draw(page);
+  assert.equal(find(suivi, "suivi-restart-pilot-forge-a"), undefined);
+  // A real choice of Suivi: the Codex chip is drawn, without its click.
+  const chip = find(suivi, "suivi-tool-forge-a-dev-codex");
+  assert.ok(chip);
+  assert.equal(chip.click, undefined);
+  h.act(page, () => page.assign("forge-a", "dev", codex, h.cx));
+  assert.equal(sets(), before + 1);
+});
+
+// The bug: a reading sent before a write came back after it and put the former tool back; the next choice wrote it again.
+test("a reading of the agents sent before a write never brings the former profile back, in Paramètres as in Suivi", async () => {
+  for (const place of ["settings", "suivi"] as const) {
+    const h = harness();
+    const sent: any[] = [];
+    let roles = { pilot: claude, dev: claude, qa: claude };
+    const late: (() => void)[] = [];
+    const offered = { claude: [], codex: [{ name: "gpt", efforts: ["low"] }], opencode: [] };
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+      // Each reading answers late, with what the host held when it was sent.
+      if (action === "agents.read" || action === "host.size") { const held = roles; return new Promise((resolve) => late.push(() => resolve({ data: { ...agentsView("forge-a", held), models: offered } }))); }
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    const before = agentsView("forge-a", { pilot: claude, dev: claude, qa: claude });
+    page.listsOf("forge-a").agents = before;
+    page.agentsState("forge-a").view = before;
+    h.act(page, () => place === "settings" ? page.readAgents("forge-a", h.cx) : page.readFacts("forge-a", h.cx, true)); // sent before the write
+    h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
+    await flush();
+    for (let turn = 0; turn < 3 && late.length; turn++) { // every reading answers now, with what it read before the write
+      for (const answer of late.splice(0)) answer();
+      await flush();
+    }
+    for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex", place);
+    const now = page.listsOf("forge-a").agents.roles.dev;
+    h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
+    await flush();
+    assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" }, place);
+  }
+});
+
+// The bugs: found again by the rail, a project's own page came back as the general one, its pin without its host;
+// and a list being edited for the server chosen on the rail was dropped by that very click.
+test("the rail brings a server's page back as it was left, a project's page included, and keeps a list edited for the server chosen", async () => {
+  const h = harness();
+  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  const page = twoServers(h);
+  h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx)); // A: the general entry
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  h.act(page, () => page.carryOut({ kind: "project", host: "forge-b", page: "issues" }, h.cx)); // B: its project's page
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx));
+  assert.deepEqual([page.page, page.scope], ["settings", "all"]);
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  assert.deepEqual([page.page, page.scope], ["issues", "project"]);
+  // The rail on A, B chosen in Paramètres and its list being edited: choosing B on the rail keeps what was typed.
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx));
+  h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx));
+  await flush();
+  page.settingsHost = "forge-b";
+  page.launchEdit = { host: "forge-b", error: "", setup: [], services: [] }; // as Modifier opens it
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  assert.equal(page.launchEdit?.host, "forge-b");
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx)); // another server: the draft is B's, it goes
+  assert.equal(page.launchEdit, null);
+});
+
+// The bug: at start the page was drawn before the inventory, and Prévisualiser stayed greyed, its launch list never read.
+test("the launch list of the page on screen is read once the inventory names its host", async () => {
+  const h = harness();
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-a", name: "A", reachable: true }] }
+    : action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  const page = h.view({ part: "page" }) as any;
+  page.page = "issues";
+  const reads = () => h.calls.filter((call) => call.action === "launch.read").map((call) => call.payload.host);
+  h.act(page, () => page.refresh(h.cx)); // no host yet: nothing to read
+  await flush();
+  await flush();
+  assert.deepEqual(reads(), ["forge-a"]);
+});
+
+// The bug: an acknowledgement lost left the count of writes as it was, and a reading sent before the write, back after
+// the reading that reconciled, put the former tool in both places; the next choice wrote it on the host.
+test("after a write whose answer is lost, an older reading never replaces what was read back from the host", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  const offered = { claude: [], codex: [{ name: "gpt", efforts: ["low"] }], opencode: [] };
+  const late: (() => void)[] = [], quick: (() => void)[] = [];
+  let lose = true, holdQuick = false;
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; if (lose) { lose = false; return unknownOutcome; } return { data: agentsView("forge-a", roles) }; }
+    if (action === "host.size") return { data: {} };
+    if (action === "agents.read") {
+      const held = roles;
+      // The catalogue (no `models: false`) is the slow one: it answers when the test lets it, with what it read then.
+      if (payload.models === false) return holdQuick ? new Promise((resolve) => quick.push(() => resolve({ data: agentsView("forge-a", held) }))) : { data: agentsView("forge-a", held) };
+      return new Promise((resolve) => late.push(() => resolve({ data: { ...agentsView("forge-a", held), models: offered } })));
+    }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  h.act(page, () => page.readAgents("forge-a", h.cx)); // Paramètres: Claude shown, its catalogue still read
+  h.act(page, () => page.readFacts("forge-a", h.cx, true)); // Suivi
+  await flush();
+  assert.equal(page.agentsState("forge-a").view.roles.dev.agent, "claude");
+  h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // applied on the host, its answer lost; Suivi reads again
+  await flush();
+  assert.equal(page.listsOf("forge-a").agents.roles.dev.agent, "codex");
+  // The old catalogue answers while the reading done again after it is still awaited: the former tool is not on
+  // screen at that moment, and a choice made then writes the tool the host holds.
+  holdQuick = true;
+  for (const answer of late.splice(0)) answer();
+  await flush();
+  for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex");
+  assert.ok(page.agentsState("forge-a").view.models, "le catalogue tardif enrichit toujours les choix");
+  const now = page.listsOf("forge-a").agents.roles.dev;
+  h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
+  await flush();
+  assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" });
+  holdQuick = false;
+  for (let turn = 0; turn < 4 && (quick.length || late.length); turn++) { for (const answer of [...quick.splice(0), ...late.splice(0)]) answer(); await flush(); }
+  assert.equal(page.agentsState("forge-a").view.roles.dev.agent, "codex");
+});
+
+// The bugs: the note beside the restart said the contrary of the button in the other place; a refused restart took the offer away.
+test("the note about Pilot's restart follows the restart owed, in both places; a refused restart stays offered", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  let restart: unknown = { data: null };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+    if (action === "agents.restartPilot") return restart;
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const suivi = () => { page.page = "development"; return h.draw(page); };
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  const owed = /garde sa session et son outil/, done = /a redémarré/;
+  h.act(page, () => page.assign("forge-a", "pilot", codex, h.cx)); // set in Suivi
+  await flush();
+  assert.match(textIn(suivi()), owed);
+  assert.match(textIn(settings()), owed);
+  await h.click(page, "agents-restart-pilot"); // restarted from Paramètres
+  assert.doesNotMatch(textIn(suivi()), owed);
+  assert.match(textIn(settings()), done);
+  h.act(page, () => page.assign("forge-a", "pilot", claude, h.cx)); // set again in Suivi: Paramètres no longer says it has restarted
+  await flush();
+  assert.match(textIn(settings()), owed);
+  assert.doesNotMatch(textIn(settings()), done);
+  // Refused: the reason is said and the restart stays offered, here and in Suivi.
+  restart = { error: { code: "refused", message: "Le Pilote est occupé." } };
+  await h.click(page, "agents-restart-pilot");
+  assert.match(textIn(settings()), /Le Pilote est occupé/);
+  assert.ok(find(settings(), "agents-restart-pilot")?.click);
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  assert.match(textIn(suivi()), /Le Pilote est occupé/);
+  // Tried again from Suivi, with success: Paramètres no longer shows the refusal.
+  restart = { data: null };
+  await h.click(page, "suivi-restart-pilot-forge-a");
+  assert.match(textIn(suivi()), done);
+  assert.match(textIn(settings()), done);
+  assert.doesNotMatch(textIn(settings()), /Le Pilote est occupé/);
+  // A new setting, then a restart not confirmed, from Suivi: the offer goes, and both say to look at the terminal.
+  h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
+  await flush();
+  restart = unknownOutcome;
+  suivi();
+  await h.click(page, "suivi-restart-pilot-forge-a");
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  assert.match(textIn(suivi()), /regardez le terminal du Pilote/);
+  assert.match(textIn(settings()), /regardez le terminal du Pilote/);
+  assert.doesNotMatch(textIn(settings()), done);
+});
+
+// The bug: the reading promised after an answer lost was the one already in flight; when that one failed, nothing read
+// the host again, and the next choice wrote the former tool over the one the host had taken.
+test("a reading that fails after a write whose answer is lost is done again, in Paramètres as in Suivi", async () => {
+  for (const place of ["settings", "suivi"] as const) {
+    const h = harness();
+    const sent: any[] = [];
+    let roles = { pilot: claude, dev: claude, qa: claude };
+    const late: ((reply: unknown) => void)[] = [];
+    let hold = true, lose = true;
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; if (lose) { lose = false; return unknownOutcome; } return { data: agentsView("forge-a", roles) }; }
+      if (action === "host.size") return hold ? new Promise((resolve) => late.push(resolve)) : { data: {} };
+      if (action === "agents.read") return hold && (place === "suivi" || payload.models !== false) ? new Promise((resolve) => late.push(resolve)) : { data: agentsView("forge-a", roles) };
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+    page.agentsState("forge-a").view = agentsView("forge-a", roles);
+    h.act(page, () => place === "settings" ? page.readAgents("forge-a", h.cx) : page.readFacts("forge-a", h.cx, true)); // in flight
+    await flush();
+    h.act(page, () => place === "settings" ? page.setAgent("forge-a", "dev", codex, h.cx) : page.assign("forge-a", "dev", codex, h.cx)); // applied, answer lost
+    await flush();
+    hold = false; // the host answers again
+    for (const answer of late.splice(0)) answer(failed); // the reading in flight fails
+    await flush();
+    const held = place === "settings" ? page.agentsState("forge-a").view : page.listsOf("forge-a").agents;
+    assert.equal(held.roles.dev.agent, "codex", place);
+    h.act(page, () => place === "settings" ? page.setAgent("forge-a", "dev", { ...held.roles.dev, effort: "low" }, h.cx) : page.assign("forge-a", "dev", { ...held.roles.dev, effort: "low" }, h.cx));
+    await flush();
+    assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" }, place);
+  }
+});
+
+// The bug: Pilot's setting written with its answer lost, then read back as applied: the other place still said Pilot
+// had restarted with its setting, from the restart done with the former one, and offered no restart.
+test("a setting of Pilot applied with its answer lost is owed its restart once read back; one that changed nothing is not", async (t) => {
+  for (const applied of [true, false]) {
+    const h = harness();
+    H.popover = openList;
+    t.after(() => { delete H.popover; });
+    let roles = { pilot: claude, dev: claude, qa: claude };
+    let session = claude; // what Pilot's session was started with
+    let lose = false;
+    const view = () => ({ ...agentsView("forge-a", roles), running: { "agent-control": session } });
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { if (lose) { if (applied) roles = { ...roles, [payload.target]: payload.profile }; return unknownOutcome; } roles = { ...roles, [payload.target]: payload.profile }; return { data: view() }; }
+      if (action === "agents.restartPilot") { session = roles.pilot; return { data: null }; }
+      if (action === "agents.read") return { data: view() };
+      if (action === "host.size") return { data: {} };
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    page.listsOf("forge-a").team = [];
+    page.listsOf("forge-a").agents = view();
+    page.agentsState("forge-a").view = view();
+    const suivi = () => { page.page = "development"; return h.draw(page); };
+    const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+    h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
+    await flush();
+    settings();
+    await h.click(page, "agents-restart-pilot"); // restarted with Codex
+    await flush();
+    assert.match(textIn(suivi()), /a redémarré/);
+    lose = true;
+    h.act(page, () => page.setAgent("forge-a", "pilot", claude, h.cx)); // back to Claude, its answer lost; read back
+    await flush();
+    assert.equal(page.listsOf("forge-a").agents.roles.pilot.agent, applied ? "claude" : "codex");
+    for (const drawn of [suivi(), settings()]) {
+      if (applied) assert.doesNotMatch(textIn(drawn), /a redémarré/);
+      assert.equal(find(drawn, "suivi-restart-pilot-forge-a") !== undefined || find(drawn, "agents-restart-pilot") !== undefined, applied, `appliqué : ${applied}`);
+    }
+    assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
+  }
+});
+
+// The bug: a reading sent before Pilot's restart, back after it, took the restart's result away and offered the
+// restart again in both places; a second click restarted Pilot twice.
+test("a reading sent before Pilot's restart never takes its result away, from either place", async (t) => {
+  for (const place of ["settings", "suivi"] as const) {
+    const h = harness();
+    H.popover = openList;
+    t.after(() => { delete H.popover; });
+    const opencode = { agent: "opencode", model: null, effort: null };
+    let roles: any = { pilot: claude, dev: claude, qa: claude };
+    let session: any = claude;
+    let lose = false, hold = false;
+    const late: (() => void)[] = [];
+    const view = () => ({ ...agentsView("forge-a", roles), running: { "agent-control": session } });
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return lose ? unknownOutcome : { data: view() }; }
+      if (action === "agents.restartPilot") { session = roles.pilot; return { data: null }; }
+      if (action === "agents.read") { const seen = view(); return hold ? new Promise((resolve) => late.push(() => resolve({ data: seen }))) : { data: seen }; }
+      if (action === "host.size") return failed; // the sizes are not this test's subject
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    page.listsOf("forge-a").team = [];
+    page.listsOf("forge-a").agents = view();
+    page.agentsState("forge-a").view = view();
+    const set = (profile: unknown) => h.act(page, () => place === "settings" ? page.setAgent("forge-a", "pilot", profile, h.cx) : page.assign("forge-a", "pilot", profile, h.cx));
+    const suivi = () => { page.page = "development"; return h.draw(page); };
+    const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+    const button = place === "settings" ? "agents-restart-pilot" : "suivi-restart-pilot-forge-a";
+    set(codex); // confirmed: the restart is offered
+    await flush();
+    lose = true; hold = true;
+    set(opencode); // applied, its answer lost: the reading that follows sees OpenCode set and Claude's session, and is held
+    await flush();
+    lose = false;
+    if (place === "settings") settings(); else suivi();
+    await h.click(page, button); // the restart already offered
+    await flush();
+    hold = false;
+    for (let turn = 0; turn < 4 && late.length; turn++) { for (const answer of late.splice(0)) answer(); await flush(); }
+    for (const drawn of [suivi(), settings()]) {
+      assert.match(textIn(drawn), /a redémarré/, place);
+      assert.equal(find(drawn, "suivi-restart-pilot-forge-a") ?? find(drawn, "agents-restart-pilot"), undefined, place);
+    }
+    assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
+  }
+});

@@ -109,8 +109,8 @@ its red count, **Projets**, Briefs and Suivi. To see another forge's work,
 click its circle. The console keeps the page and the ticket each forge was
 left on.
 
-**The side menu** chooses the page. Four entries sit at its top, in the order
-of a development:
+**The side menu** chooses the page. Five entries sit at its top: four in the
+order of a development, then the project's settings:
 
 | Entry | Page |
 |---|---|
@@ -118,6 +118,7 @@ of a development:
 | **Pilote** | The Pilot's conversation and terminal. A green dot says its terminal is connected; the entry is dimmed until then. |
 | **Inbox** | The tickets of the chosen forge that wait for you. The entry counts them in red. |
 | **Suivi** | The work under way on the chosen forge. It takes the place of the former Issues and Development entries. |
+| **Paramètres** | The settings of the project on screen: the preview's launch list and the agents' models ([Project settings](#project-settings)). |
 
 Under them, **Projets** lists the chosen forge. Click the project to see its
 tickets: what is under way, then what is to do, with what waits for you first

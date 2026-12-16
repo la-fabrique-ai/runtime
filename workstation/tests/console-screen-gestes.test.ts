@@ -294,6 +294,9 @@ async function play(seed: number, length: number, script?: Played[]): Promise<{ 
     return refusal("failed", "?");
   };
   const engine = (action: string, payload: any): Promise<unknown> | unknown => {
+    // A reading this exploration does not model (a project's launch list, read once its host is known) is refused at
+    // once, without a draw: it must not move the chances of the gestures explored.
+    if (action === "launch.read" || action === "agents.read") return refusal("failed", "?");
     const kind = kindOf[action];
     const askedAt = ++events; // a reading counts from the moment it was asked: one asked before a retry's answer proves nothing about it
     // A reading is the photograph of the moment it is ASKED, even when its answer comes later.
