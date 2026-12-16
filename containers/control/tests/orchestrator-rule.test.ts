@@ -197,6 +197,16 @@ test("qaCandidates : la pile de bas en haut, rien pour un ticket pas fini, un pr
   assert.match(r.problems[0]!, /^T-3: several repositories/);
 });
 
+test("qaCandidates : la première branche d'un ticket qui part d'un autre porte le haut de sa pile (l'essai de fusion le prend)", () => {
+  const { list } = stacked();
+  const done = list.map((s) => ({ ...s, status: "done" as const }));
+  const [q] = qaCandidates([{ ticket: ticket("T-1"), subtasks: done, from: "agent/T-9.1" }]).candidates;
+  assert.deepEqual(q.stack, [
+    { repository: "web", branch: "agent/T-1.1", base: "agent/T-9.1", top: "agent/T-1.2", fromTicket: true },
+    { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1", top: null },
+  ]);
+});
+
 test("devInstruction d'un correctif : la branche de la sous-tâche corrigée, et la ligne du correctif", () => {
   const { a, list } = stacked();
   const [c] = candidates([{ ticket: ticket("T-1"), subtasks: list }], new Set()).candidates;

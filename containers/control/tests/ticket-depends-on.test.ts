@@ -174,6 +174,16 @@ test("a started ticket whose awaited ticket is cancelled waits for another ticke
   assert.equal((await tickets.listSubtasks({ ticket: "T-3" }))[0]!.reason, "rebase");
 });
 
+test("a started ticket whose awaited ticket is cancelled cannot wait for a ticket of another repository", async () => {
+  const { d, tickets } = await startedOnCancelled("human-review");
+  const other = await tickets.createTicket({ title: "other", description: "", repositories: [{ name: "api", base: "main" }] });
+  await tickets.setTicketStatus({ id: other.id, status: "human-review" });
+  const r = await human(d, { op: "depends-add", id: "T-3", on: other.id });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.match(String(r.error), /own repository/);
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
+});
+
 test("a started ticket whose awaited ticket is not cancelled keeps what it waits for", async () => {
   const { d, tickets } = await startedOnCancelled("qa");
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });

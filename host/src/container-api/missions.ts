@@ -1430,10 +1430,11 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
       if (b.fromTicket === true && builtOn !== null && baseTip !== null && baseTip !== builtOn) {
         // La base est le sommet d'un autre ticket (T-23) : elle a avancé. Replacer seulement si elle a été
         // réécrite (builtOn n'en est plus un ancêtre) ou si la fusion d'essai entre en conflit.
-        const own = await tip(team, `refs/heads/${b.branch}`);
+        // Le sommet de la pile attendue de ce ticket (pas sa première branche) : c'est lui qui sera livré.
+        const own = await tip(team, `refs/heads/${b.top ?? b.branch}`);
         const a = await ctx.exec(["git", `--git-dir=${team}`, "merge-base", "--is-ancestor", builtOn, baseTip], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS });
         let clean = false;
-        if (a.code === 0 && own !== null) clean = (await trialMerge(ctx, b.repository, baseTip, own, `${b.branch} with ${b.base}`, builtOn)) === "clean";
+        if (a.code === 0 && own !== null) clean = (await trialMerge(ctx, b.repository, baseTip, own, `${b.top ?? b.branch} with ${b.base}`, builtOn)) === "clean";
         out.push({ branch: b.branch, current: clean, builtOn, behind: true });
         continue;
       }

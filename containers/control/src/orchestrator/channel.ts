@@ -451,6 +451,15 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
     if (early !== undefined) {
       throw new ChannelError(`${id} is started: it can wait only for a ticket that passed its QA, and ${early} did not`, "refused");
     }
+    // Le ticket de remplacement part du sommet de sa pile : il doit être du même dépôt que celui-ci.
+    const mine = t.repositories.map((r) => r.name);
+    const other = added.find((x) => {
+      const theirs = byId.get(x)?.repositories.map((r) => r.name) ?? [];
+      return theirs.length !== mine.length || !theirs.every((n) => mine.includes(n));
+    });
+    if (other !== undefined) {
+      throw new ChannelError(`${id} is started: it can wait only for a ticket of its own repository (${mine.join(", ")}), and ${other} is not`, "refused");
+    }
     recovers = !next.some((x) => byId.get(x)?.status === "cancelled");
   }
   if (tickets.setTicketDependsOn === undefined) {

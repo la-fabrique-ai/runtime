@@ -130,7 +130,9 @@ export function qaCandidates(
       const branches = stack.map((s) => {
         const base = missionBase(ticket, subtasks, s, merged, from);
         return {
-          repository: s.repository, branch: `agent/${s.id}`, base, top: base.startsWith("origin/") ? `agent/${top.id}` : null,
+          repository: s.repository, branch: `agent/${s.id}`, base,
+          // Le haut de la pile : pour l'origine, et pour la première branche d'un ticket qui part d'un autre.
+          top: base.startsWith("origin/") || (from !== null && base === from) ? `agent/${top.id}` : null,
           // La première branche d'un ticket qui part d'un autre : replacée seulement sur une base réécrite ou un conflit.
           ...(from !== null && base === from && { fromTicket: true }),
         };

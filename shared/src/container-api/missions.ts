@@ -60,7 +60,7 @@ export type HostEvent = DoneEvent | AskEvent;
 // commit de `base` sur lequel elle était posée à son dernier rendu (null :
 // jamais enregistré) ; `current` dit si ce commit est encore la pointe de `base`.
 // `top` : pour une branche posée sur `origin/<b>`, la branche du haut de sa
-// pile (la fusion d'essai la prend), null sinon. `behind` : la base a bougé
+// pile (la fusion d'essai la prend ; aussi pour `fromTicket`), null sinon. `behind` : la base a bougé
 // depuis que la branche y est posée ; `current` faux : la branche doit être
 // rebasée (dans la pile, sa branche d'en dessous a changé ; sur l'origine,
 // le haut de la pile entre en conflit avec la base). Décision 48.

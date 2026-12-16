@@ -1486,6 +1486,19 @@ test("stack: a branch that starts from another ticket's branch is put back when 
   assert.equal(state!.current, false);
 });
 
+test("stack: a branch that starts from another ticket's branch is put back when the top of its own stack conflicts with the base, not only its first branch", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "d.txt", "d\n");
+  m.branch("agent/T-3.2", "agent/T-3.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  m.branch("agent/T-1.1", "agent/T-1.1", "a.txt", "uno\ntwo\nthree\n");
+  const first = { repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true };
+  assert.equal((await stackStates(createContext(), [first]))[0]!.current, true);
+  assert.equal((await stackStates(createContext(), [{ ...first, top: "agent/T-3.2" }]))[0]!.current, false);
+});
+
 test("stack: a conflict that comes only from the top sub-task marks the bottom branch not current; a base branch gone is an error naming it", async () => {
   const m = realMirrors();
   m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
