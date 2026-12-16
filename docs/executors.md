@@ -157,7 +157,8 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   long as the same rule holds, counting the control container even if it is not
   back yet. What does not fit stays stopped, and the service says which and by
   how much on its log (`journalctl --user -u forge-api`); `forge team up` starts
-  it once there is room. The control container is never the one left stopped. This
+  it once there is room. The control container is never the one left stopped (it now restarts with the
+  host even if you had stopped it). This
   runs only in the first 15 minutes after the host's start: a service restarted
   later (by `forge team up`) does not turn back on an executor you stopped. An
   executor stopped when the host went down also restarts if it fits.

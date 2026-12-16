@@ -273,3 +273,15 @@ test("removing a leftover VM executor removes its secret", async () => {
   assert.equal(await cmdTeam(ctx, ["remove", name], { force: true }), 0);
   assert.equal(existsSync(secretPath(name)), false);
 });
+
+// Raison 1 (T-18.2) : « jamais le contrôle laissé arrêté » tient à ces deux clés.
+test("converge keeps the control container autostarting and the executors out of Incus's autostart", async () => {
+  vmProject({ memory: "4GiB" });
+  const fake = vmHost();
+  existingVm(fake);
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
+  const inst = fake.instances.get("agent-forge")!;
+  assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
+  assert.equal(inst.get(EXEC)!.config["boot.autostart"], "false");
+});

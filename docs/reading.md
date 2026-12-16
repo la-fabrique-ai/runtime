@@ -681,7 +681,7 @@ agent and starts no connection.
 nothing: its line is `{"version": 1, "waits": ["WAITING: …"]}`, one line per
 instance the host would make wait for memory, from the instances in place
 (`[]` when all fits, or when the host has no project yet). `forge project`
-prints them before asking to write; an host that does not know the verb gives
+prints them before asking to write; a host that does not know the verb gives
 no preview.
 
 `forge team project-write` reads the same shape on its standard input, a
