@@ -233,7 +233,7 @@ test("a container never waits and still counts; a VM waits beside it", () => {
 
 // Règle 3 : un état en dépassement n'est un problème que si une VM tourne dedans.
 test("an overbooked host of containers only is no problem; one VM in the sum makes it one", () => {
-  const containers = [e("control", { kind: "control", inPlace: 2 * GIB }), e("exec-1", { inPlace: 30 * GIB, vm: false })];
+  const containers = [e("control", { kind: "control", vm: false, inPlace: 2 * GIB }), e("exec-1", { inPlace: 30 * GIB, vm: false })];
   assert.equal(overbooking(containers, [{ name: "stray", bytes: 4 * GIB, vm: false }], 32 * GIB, 2 * GIB), null);
   assert.ok(overbooking(containers, [{ name: "stray", bytes: 4 * GIB, vm: true }], 32 * GIB, 2 * GIB));
   assert.ok(overbooking([...containers, e("exec-2", { inPlace: 1 * GIB })], [], 32 * GIB, 2 * GIB));
