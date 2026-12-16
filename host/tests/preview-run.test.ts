@@ -467,3 +467,18 @@ test("a signal while the pause question waits for its answer starts nothing and 
   assert.equal(await Promise.race([run, late]), 130);
   assert.deepEqual([r.paused, s.calls], [[], []]);
 });
+
+// Raison 1 : pendant les étapes, avant les services, pipe ne relaie rien : l'état qui l'autorise n'existe pas encore.
+test("while the steps run, before the services, no preview state lets pipe forward", async () => {
+  previewProject();
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  let hangUp!: () => void;
+  const s = streamer({ "pnpm install": { forever: true } });
+  const run = cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; } } });
+  while (s.calls.length < 1) await new Promise((r) => setImmediate(r));
+  assert.equal(readPreviewState(), null);
+  await assert.rejects(cmdTeam(fakeContext({ incus: fake, rules: rules() }), ["preview", "pipe", "3000"]), /no preview runs/);
+  hangUp();
+  assert.equal(await run, 130);
+});
