@@ -41,9 +41,11 @@ forge project
   `/dev/kvm`): containers, or VMs where the agent is root. The guide says
   what a VM costs (minutes to start, its memory held, a restart for a change
   of memory, CPU, disk or repositories). The question opens on the kind in
-  place; keeping it asks nothing more. Going to VMs asks each VM's root disk (the
-  profile's size by default), its CPUs (see below) and the apt packages installed in it (see
-  [VM executors](executors.md#vm-executors));
+  place; keeping it asks nothing more. Going to VMs asks each VM's disk (a number of GiB, like the memory; the
+  profile's size, 50 GiB unless the host's config says another, by default,
+  shown as a number too), its CPUs (see below) and the apt packages installed
+  in it, with an example and the reminder that the agent, root in its VM,
+  installs what is missing itself (see [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
   offered), a folder of its own, or later, and the set's name. It is kept on
   your machine, so that `forge briefs push` and `forge briefs pull` need no
@@ -71,12 +73,12 @@ refreshed, change a clone's path, change the briefs folder or remove a
 repository; on a host that can start a VM, or for a project of VMs, also
 change the executors' kind (the executors already made stay as they are
 until removed: [VM executors](executors.md#vm-executors)). A project of VMs
-has one entry per setting of its own: the CPUs of each VM, the root disk, and
+has one entry per setting of its own: the CPUs of each VM, the disk, and
 the apt packages, which are added or removed one at a time (the others stay,
 and nothing else is asked). Every question opens on the value in place.
 Before writing, the guide says what the change does to the team that runs:
 nothing, an install of the apt packages in each VM, a restart of each VM (a
-change of memory, CPUs or root disk), or, for anything else (a repository, the
+change of memory, CPUs or disk), or, for anything else (a repository, the
 number of executors, a size), `forge team up`, which converges the whole team.
 It names each VM executor and whether it holds a mission. After writing it
 offers to apply it now, and applies only that: `forge-host team apply install`

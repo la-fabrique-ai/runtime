@@ -207,7 +207,7 @@ In between it does, in order:
    these questions, or to linking `~/.local/bin/forge`, is remembered and not
    asked again: the summary lists it, and `forge install --ask-again` asks
    again;
-10. prints a summary, then what comes next: `forge team up`, or
+10. prints a summary (with the VM image, `agent-base-vm`, when the host starts VM executors), then what comes next: `forge team up`, or
    `forge project` first ([Set up a project](project.md#set-up-a-project)).
 
 What step 3 writes and replays, under `~/.config/agent-forge/hosts/<name>/`

@@ -131,6 +131,17 @@ test("a host that can start VMs is asked the kind: VMs write the kind, the disk 
     { count: 1, memory: "4GiB", kind: "vm", cpu: null, disk: "50GiB", packages: ["docker.io", "git"] });
 });
 
+// Cas nominal (règle 5) : le disque d'une VM se tape en chiffre seul, comme la mémoire, et s'écrit en GiB.
+test("a bare number for the disk of a VM is accepted and written in GiB", async () => {
+  const { rules, host } = fakeHost(null, { vm: true });
+  const ctx = fakeContext({
+    rules: [...rules, ...IN_CLONE(), ...GH_READY],
+    answers: [null, null, 1, 1, 2, 1, 1, 2, "80", null, 1, 1, null, null, 1],
+  });
+  assert.equal(await run(ctx), 0);
+  assert.equal((host.written[0] as { executors: { disk: string } }).executors.disk, "80GiB");
+});
+
 test("a host that says vm: false is not asked the kind, and nothing of it is written", async () => {
   const { rules, host } = fakeHost(null, { vm: false });
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_READY], answers: [null, null, 1, 1, 2, 1, 1, 1, null, null, 1] });

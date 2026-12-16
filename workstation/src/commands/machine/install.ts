@@ -84,8 +84,10 @@ const SSH_WAIT_MS = 5000;
 const SSH_TRIES = 36;
 
 // A remote's VM step is its first connection (it has no VM to create).
-const label = (step: InstallStep, kind: LaptopHost["kind"]): string =>
-  step === "vm" && kind === "remote" ? "first SSH connection" : LABELS[step];
+// The image step names the images the host builds: the VM image too on a host that starts VM executors.
+const label = (step: InstallStep, kind: LaptopHost["kind"], vmImage = false): string =>
+  step === "vm" && kind === "remote" ? "first SSH connection"
+    : step === "image" && vmImage ? "agent-base and agent-base-vm images" : LABELS[step];
 
 // The command that resumes a host's install.
 export const resumeCommand = (host: LaptopHost): string =>
@@ -231,7 +233,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   // 12. What was done, what was already there, what was declined; then what
   // comes next. Nothing is opened (decision 59).
   ctx.out(`${host.name}:`);
-  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind)}: ${outcome}`);
+  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind, host.vmSupport === true)}: ${outcome}`);
   ctx.out(`  Herdr App telemetry: ${telemetry}`);
   ctx.out(`  Herdr App forge mod: ${mod}`);
   ctx.out(`  Herdr App forge bar: ${bar}`);
