@@ -66,8 +66,13 @@ export async function memoryWaits(ctx: Context, path: string, wanted: { executor
 // ce qui ne tient pas reste arrêté et se dit. Jamais le contrôle. Une panne n'arrête
 // pas les suivants, et le prochain `forge team converge` démarre ce qui reste.
 // Seulement peu après le démarrage de l'hôte : un service relancé plus tard (un
-// converge) ne rallume pas un exécuteur que l'humain a arrêté.
+// converge) ne rallume pas un exécuteur que l'humain a arrêté. Et seulement ce qui
+// tournait avant l'arrêt de l'hôte : Incus note cet état (`volatile.last_state.power`,
+// RUNNING tant que l'instance tournait à l'arrêt de l'hôte, STOPPED après un arrêt
+// à la main), même si `forge-api` redémarre dans la fenêtre : un exécuteur arrêté à la main reste arrêté.
 export const BOOT_WINDOW_S = 900;
+
+const ranBeforeShutdown = (i: Instance) => i.config["volatile.last_state.power"] === "RUNNING";
 
 // Le service peut partir avant Incus : on attend que sa liste réponde (au plus
 // `waitMs`), faute de quoi rien n'est démarré et le converge s'en charge.
@@ -95,6 +100,8 @@ export async function startAfterBoot(ctx: Context, cfg: ForgeConfig, opts: { upt
       const mine = instances.find((i) => i.name === m.name);
       // Un exécuteur en container garde boot.autostart d'Incus : il repart avec l'hôte comme avant.
       if (mine === undefined || mine.status !== "Stopped" || mine.type !== "virtual-machine") continue;
+      // Arrêté à la main avant l'arrêt de l'hôte : il le reste.
+      if (!ranBeforeShutdown(mine)) continue;
       const ram = opts.ramBytes ?? totalmem();
       const { entries, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), instances, ram, holdsMission);
       const d = bootDecision(entries, outsideBytes, ram, await hostReserveBytes(ctx), m.name);

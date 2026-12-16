@@ -14,6 +14,8 @@ import { currentMemoryProblems } from "../../services/project/memory-state.ts";
 // ou le canal ne répond pas, ce qui n'est pas une erreur.
 const PROBLEMS_MS = 8_000;
 
+const ORCHESTRATOR_UNAVAILABLE = "orchestrator's problems: unavailable";
+
 async function orchestratorProblems(ctx: Context, running: boolean): Promise<string[] | null> {
   if (!running) return null;
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "problems", "--json"], { timeoutMs: PROBLEMS_MS });
@@ -66,7 +68,8 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
   const memory = quick ? [] : await currentMemoryProblems(ctx);
-  const all = problems === null ? (memory.length > 0 ? memory : null) : [...memory, ...problems];
+  // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
+  const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   if (json) {
     ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}) } satisfies ProjectStatus));
     return 0;
@@ -94,7 +97,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
       ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${b}`));
     }
   }
-  if (problems === null) ctx.out("orchestrator's problems: unavailable");
+  if (problems === null && memory.length === 0) ctx.out(ORCHESTRATOR_UNAVAILABLE);
   if (all !== null && all.length > 0) {
     ctx.out("");
     ctx.out("PROBLEMS");

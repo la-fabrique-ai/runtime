@@ -12,12 +12,12 @@ const cfg = parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 3, memory: "8GiB" }, control: { memory: "2GiB" } },
 });
 
-function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean; container?: boolean }>): FakeIncus {
+function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean; container?: boolean; manual?: boolean }>): FakeIncus {
   const fake = FakeIncus.withRuntime();
   fake.addProfile("agent-forge", "agent-forge");
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "limits.memory": "2GiB" } });
   for (const [name, s] of Object.entries(states)) {
-    fake.addInstance("agent-forge", name, { status: s.status, vm: s.container !== true, config: { "limits.memory": "8GiB", ...(s.mission ? { "user.forge.mission": "{}" } : {}) } });
+    fake.addInstance("agent-forge", name, { status: s.status, vm: s.container !== true, config: { "limits.memory": "8GiB", ...(s.status === "Stopped" ? { "volatile.last_state.power": s.manual ? "STOPPED" : "RUNNING" } : {}), ...(s.mission ? { "user.forge.mission": "{}" } : {}) } });
   }
   return fake;
 }
@@ -33,6 +33,13 @@ test("after the host's start the stopped executors restart one by one while the 
   assert.ok(ctx.err_lines.join("\n").includes("agent-executor-2"), ctx.err_lines.join("\n"));
   assert.equal(fake.instances.get("agent-forge")!.get("agent-executor-2")!.status, "Stopped");
   assert.equal(fake.instances.get("agent-forge")!.get("agent-control")!.status, "Running");
+});
+
+// Règle 3 (machine à états) : ne repart que ce qui tournait avant l'arrêt de l'hôte, même dans la fenêtre.
+test("after the host's start an executor the human stopped by hand stays stopped", async () => {
+  const ctx = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped", manual: true }, "agent-executor-2": { status: "Stopped" } }) });
+  await startAfterBoot(ctx, cfg, { uptimeS: 60, ramBytes: 64 * GIB });
+  assert.deepEqual(started(ctx).map((c) => /agent-executor-\d/.exec(c)![0]), ["agent-executor-2"]);
 });
 
 // Règle 3 (la revue de l'humain) : un container repart avec Incus, et le service n'y touche pas.

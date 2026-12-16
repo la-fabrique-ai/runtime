@@ -165,6 +165,18 @@ test("status prints the orchestrator's problems under the table; unreachable, it
   assert.ok(down.out_lines.at(-1)?.includes("unavailable"), down.out_lines.join("\n"));
 });
 
+// Règle 3 : un orchestrateur muet reste dit quand un problème de mémoire est aussi là.
+test("status --json keeps an unavailable orchestrator beside a memory problem", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", vm: true, config: { "limits.memory": "100000GiB" } });
+  const { ctx } = project(fake, [LIVE_IDLE, { match: "forge-team problems --json", code: 2 }]);
+  await cmdTeam(ctx, ["status"], { json: true });
+  const problems = JSON.parse(ctx.out_lines[0]).problems as string[];
+  assert.equal(problems.length, 2, problems.join("\n"));
+  assert.ok(problems.at(-1)!.includes("unavailable"), problems.join("\n"));
+});
+
 test("status shows a blocked session, and warns of a mission whose agent waits on its screen", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
