@@ -124,6 +124,28 @@ test("a changed setting, or an unfinished build, rebuilds the preview container"
   assert.ok(flat(again).some((c) => c.includes(`launch agent-base ${PREVIEW}`)), flat(again).join("\n"));
 });
 
+// Raison 1 : un projet qui passe en mode strict n'a jamais un aperçu resté ouvert (l'état propre gardait la
+// carte réseau ouverte) ; un aperçu de ce rôle qui serait une VM est reconstruit en container.
+test("turning strict on rebuilds an open preview strict, and a VM preview is rebuilt as a container", async () => {
+  previewProject();
+  const fake = host();
+  fake.addProfile("agent-forge", "agent-forge", { devices: { eth0: { type: "nic", network: "forgebr0", "security.acls": "forge-egress" } } });
+  fake.addInstance("agent-forge", "forge-proxy", { status: "Running", config: { "user.forge.proxy_recipe": "1" } });
+  fake.acls.set("forge-egress-strict", { name: "forge-egress-strict", description: "", config: {}, ingress: [], egress: [] });
+  assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
+  assert.notEqual(preview(fake)!.devices.eth0?.["security.acls"], "forge-egress-strict");
+  previewProject({ strict: true });
+  assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
+  assert.equal(preview(fake)!.devices.eth0?.["security.acls"], "forge-egress-strict");
+  assert.equal(preview(fake)!.config["user.forge.egress"], "strict");
+
+  preview(fake)!.vm = true;
+  const ctx = fakeContext({ incus: fake, rules: RULES });
+  assert.equal(await cmdTeam(ctx, ["preview", "start"]), 0);
+  assert.equal(preview(fake)!.vm, undefined);
+  assert.ok(flat(ctx).some((c) => c.includes(`delete ${PREVIEW}`)), flat(ctx).join("\n"));
+});
+
 // Raison 4 : une instance de ce nom qui n'est pas l'aperçu de forge n'est ni supprimée ni arrêtée.
 test("an instance named agent-preview with another role is refused and left untouched", async () => {
   previewProject();
