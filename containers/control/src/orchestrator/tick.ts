@@ -5,7 +5,7 @@ import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
-import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
 import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
@@ -22,7 +22,7 @@ import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outc
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
-import { mirrorStale, waitsOf } from "./waits.ts";
+import { mirrorStale, startsFrom, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -53,7 +53,7 @@ export type TickReport = {
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
 // `pending` : les revues de l'humain déposées dont les correctifs ne sont pas encore créés (T-26).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[] };
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[]; from: string | null };
 
 // Le temps laissé à l'agent de QA, prévenu que sa QA n'a plus d'objet, pour rendre les
 // constats qu'il a : passé ce délai, sa mission est libérée comme elle est.
@@ -272,16 +272,62 @@ async function started(tickets: Connector, c: Candidate, begun: Set<string>): Pr
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
 }
 
+// La branche d'où part le ticket (T-23, `startsFrom`) : le sommet de la pile du seul ticket qu'il
+// attend, ou null. Une base illisible est dite par le tour suivant ; ici, null (la retenue de T-12).
+async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean): Promise<string | null> {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1) return null;
+  try {
+    const waited = await tickets.getTicket({ id: on[0]! });
+    const started = begun || (await tickets.listRuns({ ticket: ticket.id })).length > 0;
+    if (waited.status === "cancelled" && !started) return null;
+    const subtasks = await tickets.listSubtasks({ ticket: waited.id });
+    const merged = mergedOf((await tickets.listComments({ ticket: waited.id })).comments);
+    return startsFrom(ticket, { ticket: waited, subtasks, merged }, started);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return null;
+  }
+}
+
+// Un ticket attendu annulé (T-23) : le ticket qui l'attend s'arrête et la question va à l'humain
+// (repartir de la branche par défaut, annuler aussi, attendre). Une demande de la première
+// sous-tâche, écrite une fois par ticket attendu, répondue ou non : rien n'est jeté sans sa réponse.
+const CANCELLED_WAIT = "[forge wait] cancelled ";
+async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: string[], report: TickReport): Promise<boolean> {
+  let opened = false;
+  try {
+    const subtasks = live(await tickets.listSubtasks({ ticket: ticket.id }));
+    const first = subtasks.sort((a, b) => a.position - b.position)[0];
+    if (first === undefined) return false;
+    const asked = (await tickets.listRequests({ ticket: ticket.id })).map((r) => r.text.split("\n", 1)[0]);
+    for (const id of cancelled) {
+      if (asked.includes(`${CANCELLED_WAIT}${id}`)) continue;
+      await tickets.openRequest({
+        ticket: ticket.id, subtask: first.id, recommended: "Start from the default branch: remove the wait on the cancelled ticket",
+        text: `${CANCELLED_WAIT}${id}\n${id} is cancelled and ${ticket.id} waits for it` +
+          `${(ticket.dependsOn ?? []).length === 1 ? ", starting from its branch" : ""}. Decide: start from the default branch ` +
+          `(remove the wait), cancel ${ticket.id} too, or keep waiting. Nothing is thrown away before your answer.\n`,
+      });
+      opened = true;
+    }
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${ticket.id}: question about ${cancelled.join(", ")}, cancelled: ${message(e)}`);
+  }
+  return opened;
+}
+
 // Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
 // le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
 // retient le ticket et le dit.
 async function retainedByWaits(
-  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[] }[], begun: Set<string>, report: TickReport,
+  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[]; from: string | null }[], begun: Set<string>, report: TickReport,
 ): Promise<Set<string>> {
   const out = new Set<string>();
   const satisfied = d.satisfied ?? new Map<string, number>();
-  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0 && !begun.has(p.ticket.id));
-  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id)) satisfied.delete(id);
+  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0);
+  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id && !begun.has(id))) satisfied.delete(id);
   if (waiters.length === 0) return out;
   let byId: Map<string, Ticket>;
   try {
@@ -289,16 +335,30 @@ async function retainedByWaits(
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `tickets waited for: ${message(e)}`);
-    return new Set(waiters.map((p) => p.ticket.id));
+    return new Set(waiters.filter((p) => !begun.has(p.ticket.id)).map((p) => p.ticket.id));
   }
   const at = (d.now ?? Date.now)();
-  for (const { ticket } of waiters) {
+  for (const { ticket, from } of waiters) {
+    // Un ticket commencé (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu ;
+    // si le ticket dont il part est annulé, il s'arrête sur la question de l'humain (une fois), et
+    // ce tour-ci ne lui confie rien de plus.
+    let started = begun.has(ticket.id);
     try {
-      if ((await d.tickets.listRuns({ ticket: ticket.id })).length > 0) continue;
+      started = started || (await d.tickets.listRuns({ ticket: ticket.id })).length > 0;
     } catch (e) {
       if (!local(e)) throw e;
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
       out.add(ticket.id);
+      continue;
+    }
+    if (started) {
+      const gone = (ticket.dependsOn ?? []).filter((id) => byId.get(id)?.status === "cancelled");
+      if (gone.length > 0 && (await askAboutCancelled(d.tickets, ticket, gone, report))) out.add(ticket.id);
+      continue;
+    }
+    // Il part de la branche du ticket attendu (T-23) : ni la fusion ni le miroir ne le retiennent.
+    if (from !== null) {
+      satisfied.delete(ticket.id);
       continue;
     }
     const w = waitsOf(ticket, byId);
@@ -307,6 +367,7 @@ async function retainedByWaits(
       out.add(ticket.id);
       if (w.kind === "cancelled") {
         say(report, "ticket-invalid", `${ticket.id}: waits for ${w.on.join(", ")}, cancelled: remove the wait or cancel ${ticket.id}`);
+        await askAboutCancelled(d.tickets, ticket, w.on, report);
       }
       continue;
     }
@@ -426,6 +487,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // 2. Photographie.
+  const begun = d.begun ?? new Set<string>();
   const executors = await host.status();
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
@@ -437,9 +499,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
       const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+      const from = await stackedOn(tickets, ticket, begun.has(ticket.id) || subtasks.some((x) => x.status === "in-dev" || x.status === "done"));
       picture.push({
         ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
-        merged: mergedOf(comments), reviewed: wasReviewed(comments), pending: pendingReviews(comments),
+        merged: mergedOf(comments), reviewed: wasReviewed(comments), pending: pendingReviews(comments), from,
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
@@ -449,7 +512,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // Les tickets commencés, vus avant la reprise (la pause de la squad, plus bas).
-  const begun = d.begun ?? new Set<string>();
   for (const p of picture) if (p.subtasks.some((s) => s.status === "in-dev" || s.status === "done")) begun.add(p.ticket.id);
 
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
@@ -1003,7 +1065,7 @@ async function recover(
   let base: string;
   let branch: string;
   try {
-    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged);
+    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged, entry.from);
     branch = branchOf(entry.subtasks, s, entry.merged);
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
@@ -1245,7 +1307,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
       continue;
     }
-    const watched = stacksToWatch([{ ticket, subtasks, merged }]);
+    const watched = stacksToWatch([{ ticket, subtasks, merged, from: await stackedOn(tickets, ticket, true) }]);
     say(report, "ticket-invalid", ...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
     for (const q of watched.candidates) {
       let states;
