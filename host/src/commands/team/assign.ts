@@ -1,4 +1,5 @@
 // forge team assign <exécuteur> <sous-tâche> (hôte) : la main de l'humain, sans l'orchestrateur.
+import type { ForgeConfig } from "../../services/config/config.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
 import { Journal, journalPath } from "../../container-api/journal.ts";
@@ -17,7 +18,7 @@ import { EMPTY_REPO, knownBase } from "../../services/git/repo-base.ts";
 // ne sont consultés ; l'hôte garde ses propres refus (un exécuteur occupé, une
 // sous-tâche tenue ailleurs).
 export async function assignCommand(
-  ctx: Context, p: ProjectConfig, to: string | undefined, subtask: string | undefined, opts: TeamOptions,
+  ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string | undefined, subtask: string | undefined, opts: TeamOptions,
 ): Promise<number> {
   if (to === undefined || subtask === undefined) throw new ForgeError(`an executor and a sub-task are required.\n${TEAM_USAGE}`);
   const record = readBranchRecords().find((r) => r.branch === `agent/${subtask}`);
@@ -41,7 +42,7 @@ export async function assignCommand(
     // La main de l'humain n'envoie aucun fichier de mission.
     files: { spec: null, answers: null, split: null }, briefs: [],
   };
-  await humanAssign(ctx, p, Journal.open(journalPath()), handedOutSecrets(ctx, p), to, mission);
+  await humanAssign(ctx, cfg, p, Journal.open(journalPath()), handedOutSecrets(ctx, p), to, mission);
   ctx.out(`Assigned ${subtask} to ${to} (${repository}, from ${base}).`);
   return 0;
 }

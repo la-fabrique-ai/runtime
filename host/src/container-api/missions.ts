@@ -40,6 +40,7 @@ import { tellPilot } from "../services/sessions/pilot.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
+import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
 import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/model.ts";
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
@@ -580,7 +581,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const { to, mission } = req;
       // Une VM libre qui attend un redémarrage est redémarrée d'abord, hors de la file et du verrou.
       await restartBeforeAssign(restarter(d), member(p, to), d.restartWaitMs ?? RESTART_WAIT_MS);
-      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), p, to, mission, d.vmStartMs), { target: to }));
+      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), d.cfg, p, to, mission, d.vmStartMs), { target: to }));
       return { reply: () => ({ ok: true }) };
     }
     case "release": {
@@ -694,7 +695,7 @@ export function requireHumanTarget(p: ProjectConfig, to: string): void {
 }
 
 export async function humanAssign(
-  ctx: Context, p: ProjectConfig, journal: Journal, secrets: readonly string[], to: string, spec: unknown,
+  ctx: Context, cfg: ForgeConfig, p: ProjectConfig, journal: Journal, secrets: readonly string[], to: string, spec: unknown,
 ): Promise<void> {
   // Complétée une fois la mission lue ; un refus des arguments garde ce qui est connu.
   const entry: HumanEntry = { op: "assign", to, task: null, summary: null, text: null };
@@ -705,7 +706,7 @@ export async function humanAssign(
     if (!Object.hasOwn(p.repositories, mission.repository)) {
       throw new ForgeError(`repository ${mission.repository} is not declared in the project`);
     }
-    await withMissionLock(() => assign(bounded(ctx), p, to, mission), { target: to });
+    await withMissionLock(() => assign(bounded(ctx), cfg, p, to, mission), { target: to });
   });
 }
 
@@ -720,7 +721,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // session repart) ; la sous-tâche n'est tenue par aucun autre exécuteur. Puis,
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
-export async function assign(ctx: Context, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS): Promise<void> {
+export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS): Promise<void> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
@@ -761,6 +762,11 @@ export async function assign(ctx: Context, p: ProjectConfig, to: string, m: Miss
   requireAgentCredential(profile.agent);
   if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
   if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
+  // Une VM arrêtée ne démarre pas si la place manque (T-18) : seule la mémoire en place compte.
+  if (target.type === "virtual-machine" && target.status === "Stopped") {
+    const fit = await vmFit(ctx, cfg, instances, to, (e) => e.inPlace);
+    if (!fit.fits) throw new ForgeError(`${to} is stopped and ${missingMessage(to, "start", fit)}: free memory, then the next tick retries`);
+  }
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   // Une VM démarrée à l'instant n'a pas encore d'agent : l'attente tient dans
   // le délai de l'orchestrateur ; au-delà, un refus, rien d'écrit, et le tick

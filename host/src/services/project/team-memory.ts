@@ -191,3 +191,34 @@ export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instanc
     .reduce((sum, i) => sum + inPlaceBytes(cfg, i.config, ramBytes), 0);
   return { entries, outsideBytes };
 }
+
+// Ce que la VM `name` peut prendre MAINTENANT : seul compte ce qui est en place (limites des instances qui
+// tournent), sans créditer une réduction qui n'a pas eu lieu. `newBytes` est la limite qu'elle aura une fois
+// créée, démarrée ou agrandie ; sa limite en place sort de la somme si elle tourne. Une instance qui n'est pas
+// une VM ne retient rien (elle n'attend jamais). Le même calcul pour l'attribution d'une mission, le chemin de
+// T-17 (applyExecutorChange), le redémarrage d'une VM libre et la création de ce qui attendait.
+export type MemoryFit = { fits: true } | { fits: false; needBytes: number; missingBytes: number };
+export function fitsInPlace(entries: MemoryEntry[], outsideBytes: number, ramBytes: number, reserveBytes: number,
+  name: string, newBytes: number): MemoryFit {
+  const self = entries.find((e) => e.name === name);
+  if (self === undefined || !self.vm) return { fits: true };
+  const room = Math.max(0, ramBytes - reserveBytes);
+  const inPlace = outsideBytes + entries.reduce((s, e) => s + (e.exists && e.running && e.name !== name ? e.inPlace : 0), 0);
+  const missing = inPlace + newBytes - room;
+  return missing <= 0 ? { fits: true } : { fits: false, needBytes: newBytes, missingBytes: missing };
+}
+
+// La même, lue de l'état d'Incus.
+export async function vmFit(ctx: Context, cfg: ForgeConfig, instances: Instance[], name: string, newBytes: (e: MemoryEntry) => number,
+  ramBytes: number = totalmem()): Promise<MemoryFit> {
+  if (cfg.project === null) return { fits: true };
+  const { entries, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), instances, ramBytes,
+    (i) => (i.config["user.forge.mission"] ?? "").trim() !== "");
+  const self = entries.find((e) => e.name === name);
+  if (self === undefined) return { fits: true };
+  return fitsInPlace(entries, outsideBytes, ramBytes, await hostReserveBytes(ctx), name, newBytes(self));
+}
+
+export const missingMessage = (name: string, what: string, f: Extract<MemoryFit, { fits: false }>): string =>
+  `${name}'s ${what} needs ${gib(f.needBytes)} and ${gib(f.missingBytes)} of memory are missing ` +
+  `(the limits in place plus the host's reserve would pass the host's RAM)`;

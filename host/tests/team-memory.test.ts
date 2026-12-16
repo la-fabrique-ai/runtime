@@ -111,3 +111,40 @@ test("the inputs read the limit in place (instance key, else the profile's) and 
   // exec-9 has no key: the profile's 8 GiB.
   assert.equal(outsideBytes, 8 * GIB);
 });
+
+// ---- Les chemins qui démarrent, agrandissent ou créent une VM lisent la mémoire EN PLACE (T-18, correctif).
+import { fitsInPlace } from "../src/services/project/team-memory.ts";
+
+const RESERVE = 2 * GIB;
+const fits = (entries: MemoryEntry[], name: string, newBytes: number) => fitsInPlace(entries, 0, 32 * GIB, RESERVE, name, newBytes).fits;
+
+// (a) L'attribution d'une mission démarre une VM laissée arrêtée : sa limite doit tenir avec ce qui tourne.
+test("a stopped VM does not start for a mission when the limits in place leave no room; it does once there is", () => {
+  const stopped = e("exec-2", { running: false, inPlace: 8 * GIB, target: 8 * GIB });
+  const entries = [e("control", { kind: "control", vm: false, inPlace: 2 * GIB, target: 2 * GIB }), e("exec-1", { inPlace: 24 * GIB, target: 8 * GIB, held: true }), stopped];
+  assert.equal(fits(entries, "exec-2", 8 * GIB), false);
+  assert.equal(fits([entries[0], { ...entries[1], inPlace: 8 * GIB }, stopped], "exec-2", 8 * GIB), true);
+});
+
+// (b) Le chemin de T-17 agrandit une VM libre : son ancienne limite sort de la somme, la nouvelle y entre.
+test("a free VM grows only by what the room allows; a container never waits", () => {
+  const entries = [e("control", { kind: "control", vm: false, inPlace: 2 * GIB, target: 2 * GIB }),
+    e("exec-1", { inPlace: 8 * GIB, target: 24 * GIB }), e("exec-2", { inPlace: 8 * GIB, target: 8 * GIB })];
+  // 2 + 8 + new 24 = 34 > 30.
+  assert.equal(fits(entries, "exec-1", 24 * GIB), false);
+  assert.equal(fits(entries, "exec-1", 20 * GIB), true);
+  assert.equal(fits([e("exec-1", { vm: false, inPlace: 8 * GIB, target: 40 * GIB })], "exec-1", 40 * GIB), true);
+});
+
+// (c) Bug arrivé : la réduction d'une VM libre qui n'a pas eu lieu (elle reste à 24 Go) ne libère rien :
+// ce qui attendait n'est pas créé.
+test("a shrink that did not happen frees nothing: the VM to create still waits", () => {
+  const entries = [
+    e("control", { kind: "control", vm: false, inPlace: 2 * GIB, target: 2 * GIB }),
+    e("exec-1", { inPlace: 24 * GIB, target: 8 * GIB, held: false }),
+    e("exec-2", { exists: false, running: false, target: 8 * GIB }),
+  ];
+  assert.equal(waits(planMemory(entries, 0, 32 * GIB, RESERVE), "exec-2"), false); // the plan credits the shrink to come...
+  assert.equal(fits(entries, "exec-2", 8 * GIB), false); // ...the state in place does not.
+  assert.equal(fits([entries[0], { ...entries[1], inPlace: 8 * GIB }, entries[2]], "exec-2", 8 * GIB), true);
+});

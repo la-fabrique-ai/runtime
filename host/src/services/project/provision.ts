@@ -5,7 +5,7 @@
 // son workspace et un clone de chaque dépôt, pour le Pilote, qui les lit.
 import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/container-api/reserved-channel.ts";
 import { createHash } from "node:crypto";
-import { cpus, totalmem } from "node:os";
+import { cpus } from "node:os";
 import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
@@ -28,7 +28,7 @@ import {
 import { egressNames, PROFILE, VM_PROFILE } from "../incus/objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "../config/paths.ts";
 import { ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
-import { hostReserveBytes, memoryInputs, planMemory } from "./team-memory.ts";
+import { missingMessage, vmFit } from "./team-memory.ts";
 import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import type { StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
@@ -572,13 +572,10 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
 // `forge team converge` (réglages, partages, jeton, réglages de l'agent). Le
 // service tourne sous le même utilisateur et lit les mêmes fichiers de l'hôte.
 export async function restartFreeVm(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<void> {
-  // Une VM marquée pour autre chose ne s'agrandit pas si la place manque (T-18).
-  const p = requireProject(cfg);
-  const members = projectMembers(p);
-  const ram = totalmem();
-  const { entries, outsideBytes } = memoryInputs(cfg, members, await listInstancesOrFail(ctx), ram, (i) => (i.config["user.forge.mission"] ?? "").trim() !== "");
-  const d = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx)).decisions.get(m.name);
-  await convergeExecutor(ctx, cfg, m, { busy: false, holdMemory: d !== undefined && d.wait });
+  // Une VM marquée pour autre chose ne s'agrandit pas si la place manque (T-18) : seule la mémoire en place compte.
+  requireProject(cfg);
+  const fit = await vmFit(ctx, cfg, await listInstancesOrFail(ctx), m.name, (e) => e.target);
+  await convergeExecutor(ctx, cfg, m, { busy: false, holdMemory: !fit.fits });
   // La VM a rétréci : ce qui attendait de la place (T-18) est créé, sans geste de l'humain.
   await createWaitingExecutors(ctx, cfg).catch((e) => ctx.err(`WARNING: creating the executors that waited for memory failed (${printableText(e instanceof Error ? e.message : "internal error").slice(0, 300)}): run forge team converge`));
 }
@@ -600,10 +597,8 @@ export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig): Promise<
       // L'état relu avant chaque création : un converge de l'humain a pu passer entre-temps.
       const instances = await listInstancesOrFail(ctx);
       if (instances.some((i) => i.name === m.name)) continue;
-      const ram = totalmem();
-      const { entries, outsideBytes } = memoryInputs(cfg, projectMembers(p), instances, ram, (i) => (i.config["user.forge.mission"] ?? "").trim() !== "");
-      const d = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx)).decisions.get(m.name);
-      if (d === undefined || d.wait) continue;
+      // Seule la mémoire en place compte : une réduction qui n'a pas eu lieu ne libère rien.
+      if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.target)).fits) continue;
       await provisionExecutor(ctx, cfg, m);
     }
   });
@@ -634,6 +629,18 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
     const waits = [...new Set([...(found.config[RESTART_KEY]?.split(", ") ?? []), ...wait])];
     await mustSucceed(`mark ${m.name}`, configSet(ctx, m.name, RESTART_KEY, waits.join(", ")));
     ctx.out(`NOTE: ${m.name} holds a mission: it waits (${waits.join(", ")}); the host does it once the mission is released, and it takes no new mission until then.`);
+    return false;
+  }
+  // Une VM libre ne grandit ni ne démarre si la place manque (T-18) : seule la mémoire en place compte.
+  const running = found.status !== "Stopped";
+  const grows = scope.restart && vmPending(p, found, vmCpuKey(cfg, p)).includes("memory");
+  // Ce qu'elle prendra : la nouvelle limite si elle change, sinon celle en place (un démarrage).
+  const fit = running && !grows ? { fits: true as const }
+    : await vmFit(ctx, cfg, await listInstancesOrFail(ctx), m.name, (e) => (grows ? e.target : e.inPlace));
+  if (!fit.fits) {
+    ctx.out(`WAITING: ${missingMessage(m.name, running ? "growth" : "start", fit)}: run forge team converge again once memory is free.`);
+    // Une VM qui tourne s'applique sans sa mémoire ; une VM arrêtée ne démarre pas.
+    if (running) await convergeVm(ctx, cfg, p, m.name, false, [], true);
     return false;
   }
   if (scope.restart) await convergeVm(ctx, cfg, p, m.name, false);
