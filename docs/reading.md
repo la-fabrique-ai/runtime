@@ -223,6 +223,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
 | `waiting` | integer | its requests (questions) without an answer |
 | `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
+| `proofsLeft` | integer | the proofs only the human can make that the ticket still leaves to them (a `[humain]` line of the spec's required checks, listed by the orchestrator when the ticket enters `human-review`), until the human says them done or abandoned; `0` when none. Absent from an older host: read it as `0` |
 | `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
 | `pendingFixes` | integer | the fixes of a human review deposited and not yet created (T-26): 0 when none wait, and 0 on a cancelled or done ticket (the review is closed); absent from an older host |
 | `pendingWait` | string or `null` | what those fixes wait for: `replacement` (a rebase not finished), `development` (the current development), `qa` (the QA delay), `answer` (the human's answer to a request), `creation` (the ticket is in review: the next orchestrator turn creates them) or `closed` (the ticket is cancelled or done); `null` when no review is deposited; absent from an older host |
@@ -252,7 +253,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained` and `startsFrom` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom` and `proofsLeft` are absent from an older host's answer.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -345,6 +346,10 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   never works the ticket's state machine out again.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- The proofs that stay for the human (`proofsLeft` in the list) are read from
+  `comments`: the orchestrator's note `[forge proofs] <n> left for the human`,
+  one `- V<n>: <text>` line each, and the Pilot's later `[forge proofs] done V3`
+  or `[forge proofs] abandoned all` lines. `forge ticket` prints what remains at the head.
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
   review `{review, wait, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment

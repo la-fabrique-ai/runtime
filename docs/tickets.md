@@ -471,6 +471,20 @@ before. A check that is not required stays a free line of the report and blocks
 nothing. The connector does not change: the spec and the reports are text the
 base already keeps.
 
+The orchestrator holds this, not a model's judgement. When a QA says ok but a
+`équipe` or `QA` line has no valid "faite" line in the reports (a developer's
+report for `équipe`, the QA's last report for `QA`), the ticket **stays in `qa`**
+and a request opens for you, `[forge checks] Required checks not done:` with the
+missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`) to go on without
+them, this once: the answer is written in the ticket, and the ticket goes to
+`human-review` without another QA. Any other answer runs the QA again with it.
+A `humain` line never blocks the move: when the ticket enters `human-review`
+the orchestrator writes a note `[forge proofs] <n> left for the human`, one line
+per proof with what to try, and `forge ticket` prints them at the head, under
+`Proofs left for you`. `forge tickets` says `waits for your review, 2 proofs
+left for you` until you tell the Pilot you did them or gave them up (it writes
+`[forge proofs] done V3` or `[forge proofs] abandoned all`).
+
 ## Your review
 
 `forge tickets` lists the tickets under way and says which wait for you
