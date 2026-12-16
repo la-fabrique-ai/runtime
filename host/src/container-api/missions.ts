@@ -923,7 +923,8 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
   const team = `team/${m.branch}`;
   const inTeam = await has(`refs/remotes/${team}`);
   const diverged = () => new ForgeError(
-    `${m.branch} in ${to} has commits that ${team} does not have, and the reverse: resolve by hand (release, inspect the clone)`);
+    `${m.branch} in ${to} has commits that ${team} does not have, and the reverse: ` +
+    `forge team abandon ${to} ${m.branch} --repository ${m.repository} drops the clone's branch (it says what, and asks first), then assign again`);
   // Divergé, mais le clone a rendu tout ce qu'il a (sa branche est la réf qu'il
   // a publiée) : une mission de rebase l'a réécrite ailleurs, elle repart du
   // miroir d'équipe. Appelé sur un clone sans changement suivi.
@@ -991,6 +992,112 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
   // `agent/<sous-tâche>` : la branche d'une sous-tâche rendue, dans le miroir d'équipe.
   if (!(await has(`refs/remotes/team/${m.base}`))) throw new ForgeError(`base ${m.base} is not in the team mirror`);
   await mustSucceed(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, `team/${m.base}`));
+}
+
+// ------------------------------------------------ abandonner la branche d'un clone (T-19.2)
+
+// Le geste qui sort du refus de prepareBranch (« has commits that … does not
+// have, and the reverse ») sans SSH : la branche du clone est ramenée sur le
+// miroir d'équipe, ses commits non rendus sont abandonnés. Irréversible (le
+// reflog du clone les garde un temps, rien ne les rend). Deux temps, pour que
+// l'humain voie avant d'agir : `inspectBranch` dit ce que le clone porte, et
+// `abandonBranch` n'agit que sur la pointe que l'humain a vue (`tip`), jamais
+// sur une branche qui a bougé depuis.
+export class AbandonError extends ForgeError {
+  readonly kind: "stale" | "not-found" | "refused";
+  constructor(kind: "stale" | "not-found" | "refused", message: string) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+export type CloneBranch = {
+  executor: string; repository: string; branch: string;
+  tip: string; // la pointe de la branche du clone
+  commits: number; // ses commits que le miroir d'équipe n'a pas : ce que le geste abandonne
+  behind: number; // ceux du miroir qu'elle n'a pas
+  onBranch: boolean; dirty: number;
+  marked: boolean; // la marque REPLACING : c'est le replacement d'une mission de rebase
+  held: string | null; // la sous-tâche que l'exécuteur tient
+};
+
+async function readCloneBranch(ctx: Context, p: ProjectConfig, to: string, repository: string, branch: string): Promise<{ info: CloneBranch; teamTip: string }> {
+  if (!EXECUTOR.test(to) || !executors(p).some((m) => m.name === to)) throw new AbandonError("not-found", `${to} is not an executor of this project`);
+  if (!Object.hasOwn(p.repositories, repository)) throw new AbandonError("not-found", `repository ${repository} is not declared in the project`);
+  const target = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === to);
+  if (target === undefined) throw new AbandonError("not-found", `${to} does not exist: converge the project first`);
+  const held = readHeld(target.config[MISSION_KEY]);
+  if (held === "unreadable") throw new AbandonError("refused", `${to} has an unreadable mission key: release it first`);
+  await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
+  const git = gitIn(ctx, to, repository);
+  await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
+  const rev = async (ref: string): Promise<string | null> => {
+    const r = await git(GIT_MS, "rev-parse", "--verify", "--quiet", ref);
+    return r.code === 0 && SHA.test(r.stdout.trim()) ? r.stdout.trim() : null;
+  };
+  const tip = await rev(`refs/heads/${branch}`);
+  if (tip === null) throw new AbandonError("not-found", `${to} has no ${branch} in ${cloneDir(repository)}: nothing to abandon`);
+  const teamTip = await rev(`refs/remotes/team/${branch}`);
+  if (teamTip === null) {
+    throw new AbandonError("refused", `team/${branch} does not exist: ${branch} was never handed back, an assign resumes it as it is`);
+  }
+  const count = async (range: string) => {
+    const r = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", range));
+    return Number.parseInt(r.stdout.trim(), 10);
+  };
+  const head = await git(GIT_MS, "symbolic-ref", "--short", "HEAD");
+  const info: CloneBranch = {
+    executor: to, repository, branch, tip,
+    commits: await count(`${teamTip}..${tip}`), behind: await count(`${tip}..${teamTip}`),
+    onBranch: head.code === 0 && head.stdout.trim() === branch,
+    dirty: changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout),
+    marked: (await rev(`${REPLACING}/${branch}`)) !== null,
+    held: held === null ? null : held.subtask,
+  };
+  return { info, teamTip };
+}
+
+// Ce que le clone porte : rien n'est changé (un fetch du miroir d'équipe mis à part).
+export async function inspectBranch(ctx: Context, p: ProjectConfig, to: string, repository: string, branch: string): Promise<CloneBranch> {
+  return (await readCloneBranch(bounded(ctx), p, to, repository, branch)).info;
+}
+
+// `forge team abandon`, après le oui de l'humain : journalisé, accepté ou refusé,
+// sous l'appelant `human`, et sous le verrou des changements de mission.
+export async function humanAbandon(
+  ctx: Context, p: ProjectConfig, journal: Journal, to: string, repository: string, branch: string, tip: string,
+): Promise<CloneBranch> {
+  let done: CloneBranch | undefined;
+  await asHuman(journal, { op: "abandon", to, task: null, summary: null, text: `${repository} ${branch} ${tip}` }, async () => {
+    done = await withMissionLock(() => abandonBranch(bounded(ctx), p, to, repository, branch, tip), { target: to });
+  });
+  return done as CloneBranch;
+}
+
+async function abandonBranch(ctx: Context, p: ProjectConfig, to: string, repository: string, branch: string, tip: string): Promise<CloneBranch> {
+  const { info, teamTip } = await readCloneBranch(ctx, p, to, repository, branch);
+  // Une mission tenue travaille sur cette branche : la libérer d'abord, jamais l'abandonner dessous.
+  if (info.held !== null) throw new AbandonError("refused", `${to} holds ${info.held}: release it first, then abandon`);
+  if (info.tip !== tip) throw new AbandonError("stale", `${branch} in ${to} moved since you looked (now ${info.tip}): look again`);
+  if (info.commits === 0) throw new AbandonError("refused", `${branch} in ${to} has no commit beyond team/${branch}: nothing to abandon`);
+  const git = gitIn(ctx, to, repository);
+  // Un rebase arrêté au milieu : abandonné d'abord (sans rebase en cours, git refuse, sans suite).
+  await git(GIT_MS, "rebase", "--abort");
+  const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+  if (dirty > 0) {
+    throw new AbandonError("refused", `${to}: ${cloneDir(repository)} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}: commit or discard them first`);
+  }
+  const head = await git(GIT_MS, "symbolic-ref", "--short", "HEAD");
+  // Le clone quitte la branche (sur la pointe du miroir) avant qu'elle ne bouge ; la prochaine
+  // attribution la recrée sur le miroir. Le déplacement vérifie la pointe vue : un `update-ref`
+  // avec l'ancienne valeur, jamais un `-f` aveugle.
+  if (head.code === 0 && head.stdout.trim() === branch) {
+    await mustSucceed(`leave ${branch}`, git(SWITCH_MS, "switch", "--detach", teamTip));
+  }
+  await mustSucceed(`move ${branch}`, git(GIT_MS, "update-ref", `refs/heads/${branch}`, teamTip, tip));
+  await mustSucceed("clear the marks", git(GIT_MS, "update-ref", "-d", `${REPLACING}/${branch}`));
+  await mustSucceed("clear the marks", git(GIT_MS, "update-ref", "-d", `${PUBLISHED}/${branch}`));
+  return info;
 }
 
 // Une QA : le clone, propre, détaché sur la branche du haut de la pile telle

@@ -9,6 +9,7 @@ import { gesture } from "./ticket-workflow.ts";
 import { pilotMessages, pilotOpen, pilotSend, pilotStart } from "./pilot.ts";
 import { readAgents, writeAgents } from "./agents.ts";
 import { readLaunch, writeLaunch } from "./launch.ts";
+import { abandonExecutorBranch, readExecutorBranch } from "./executors.ts";
 
 // Ce que rend hello : ni projet ni état, seulement ce que ce forge sait de lui-même.
 export const helloData = (commit: string | null) => ({ protocol: PROTOCOL as 1, commit, verbs: Object.keys(VERBS) });
@@ -28,6 +29,9 @@ export const HANDLERS: Handlers = {
   "brief.read": async (_ctx, p, params) => readBrief(p, params),
   "briefs.list": async (_ctx, p) => readBriefSets(p),
   "project.read": (ctx) => readProjectVerb(ctx),
+  // Le clone d'un exécuteur : ce qu'il porte, et l'abandon de sa branche (irréversible, sur la pointe lue).
+  "executor.branch": (ctx, p, params) => readExecutorBranch(ctx, p, params),
+  "executor.abandon": (ctx, p, params) => abandonExecutorBranch(ctx, p, params),
   // Chaque geste : son op au canal réservé, ses paramètres comme champs.
   "ticket.new": (ctx, p, params, by, deadline) => gesture(ctx, p, "new", params, by, { deadline }),
   "ticket.prepare": (ctx, p, params, by, deadline) => gesture(ctx, p, "prepare", params, by, { deadline }),

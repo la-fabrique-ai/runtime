@@ -105,6 +105,22 @@ forge team resume agent-executor-2
   for a cancelled ticket) frees its mission; it stays stopped until
   `resume`.
 
+When an assignment is refused with « has commits that `team/<branch>` does not
+have, and the reverse » (new work of a development or fix mission, never handed
+back), the refusal names the way out, with no SSH into the executor:
+
+```bash
+forge team abandon agent-executor-1 agent/T-1.1 --repository web
+```
+
+It reads what the clone carries, says the branch and how many commits it
+drops, and asks first; a no, or no terminal, does nothing. A yes drops them
+(they are not recoverable) and the next assign starts the branch again from
+the team mirror. It refuses an executor that holds a mission (`release` it
+first: `release` alone never abandons a branch), a clone with uncommitted
+changes, and a branch with nothing to drop. It is the protocol's
+`executor.branch` and `executor.abandon` ([reading](reading.md#forge-team-abandon-executorbranch-executorabandon)).
+
 After the number of executors goes down (`forge project`, « change the
 size »), `forge team up` leaves the executors beyond it as they are, and names
 the command that removes each: `forge team remove agent-executor-2`. It asks
@@ -162,6 +178,7 @@ link):
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
 | `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
 | `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `pause <executor>`, `resume <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
+| `forge team abandon <executor> <branch> [--repository <name>]` | Drop a branch of an executor's clone that the team mirror does not have, after a question that says how many commits go (irreversible; a no does nothing); by the protocol, no host command |
 | `forge team summary --json` | Every installed host's executors, one line of JSON (what the Herdr App bar reads) |
 | `forge fetch [<ticket>] [--json] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`); with a ticket, `--json` prints one line after a fetch that succeeded: the clone and the two commits of the stack (see [Reading from your machine](reading.md#forge-fetch-ticket---json)) |
 | `forge preview <ticket>\|--main [--yes] [--host <name>]` | After a yes, run the ticket's stack (or the project's base branch) on the host, in the project's preview container, by its launch list; forward each port the list names to a port of this Mac on `127.0.0.1` and show the first page in a Chrome with a throwaway profile, deleted when it stops (the console's **Voir**). Ctrl-C stops it. A second `forge preview` of the same host from this Mac is refused while the first lives. Nothing of the project runs on this machine |

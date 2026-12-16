@@ -157,6 +157,7 @@ export const TEAM_USAGE = `Usage: forge team up [--host <name>]
        forge team release <executor> [--host <name>]
        forge team pause <executor> [--host <name>]   (waits until it rests, then stops it; nothing is lost)
        forge team resume <executor> [--host <name>]   (starts it again, its agent back in its conversation)
+       forge team abandon <executor> <branch> [--repository <name>] [--host <name>]   (drop a clone's branch the team mirror does not have; says what, asks first)
        forge team remove <executor> [--host <name>]   (an executor left after their number went down; asks first)
        forge team status [--json] [--host <name>]
        forge team sync <repository> [--host <name>]

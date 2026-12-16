@@ -98,6 +98,14 @@ export const agentsResult = z.looseObject({
   models: loose.optional(),
 });
 
+// Ce que le clone d'un exécuteur porte d'une branche : `commits`, ceux que le miroir d'équipe n'a pas, sont ce que
+// executor.abandon abandonnerait ; `tip` est la pointe à renvoyer pour agir.
+export const executorBranchResult = z.looseObject({
+  executor: str, repository: str, branch: str, tip: str, commits: z.number(), behind: z.number(),
+  onBranch: z.boolean(), dirty: z.number(), marked: z.boolean(), held: strOrNull,
+});
+export const executorAbandonResult = z.looseObject({ executor: str, repository: str, branch: str, abandoned: z.number(), tip: str });
+
 export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
 export const pilotOpenResult = z.looseObject({ warnings });
