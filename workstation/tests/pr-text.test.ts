@@ -24,7 +24,7 @@ test("a reference after an underscore is refused", () => {
 });
 test("an escaped or entity-encoded @ or # is refused", () => {
   assert.equal(problems("fix", "see other/repo\\#4").length, 1);
-  assert.ok(problems("fix", "cc \\@octocat").length > 0);
+  assert.ok(problems("fix", "cc \\@octocat").some((p) => p.includes("escape")));
   assert.equal(problems("fix", "cc &#64;octocat").length, 1);
   assert.equal(problems("fix", "cc &#x40;octocat").length, 1);
   assert.equal(problems("fix", "see other/repo&#35;4").length, 1);
