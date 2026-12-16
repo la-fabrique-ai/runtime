@@ -464,7 +464,7 @@ test("a proposal that mentions an account cannot be published as it is; the mech
 test("a text that closes an issue says so before publishing; a no publishes nothing", async () => {
   chain(["T-1.1", "a.txt"]);
   const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "Fixes #12")] }), creates("main", "agent/T-1.1", url(1))];
-  const no = teamContext({ rules, answers: [3] });
+  const no = teamContext({ rules, answers: [4] });
   await assert.rejects(ship(no), ForgeError);
   assert.ok(no.out_lines.some((l) => l.includes("this text closes #12")), JSON.stringify(no.out_lines));
   assert.ok(!ran(no, "create") && onGithub("agent/T-1.1") === null);
