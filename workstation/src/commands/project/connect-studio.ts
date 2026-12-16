@@ -9,12 +9,13 @@ import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { StudioError, studioRequest, object, type Obj } from "../../../../shared/src/studio-http.ts";
-import { studioKey, studioOrigin } from "../../../../shared/src/ticket/studio-source.ts";
+import { studioKey, studioOrganisation, studioOrganisationSlug, studioOrigin } from "../../../../shared/src/ticket/studio-source.ts";
 import { hostLine } from "../../services/host/host-line.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { cmdTeamLaptop } from "../team/index.ts";
 
-export type StudioLink = { origin: string; backlog: string; epic: string; repository: string };
+// `organisation` : le slug de l'organisation du jeton, quand le Studio en a.
+export type StudioLink = { origin: string; backlog: string; epic: string; repository: string; organisation?: string };
 export type ConnectOptions = {
   host?: string; tty?: boolean;
   // Les tests fixent le Studio et l'équipe.
@@ -82,7 +83,8 @@ const yes = async (ctx: Context, q: string) => (await ctx.prompt.pick(q, ["yes",
 export async function connectStudio(ctx: Context, host: LaptopHost, current: StudioLink | null, repositories: string[],
   send: typeof fetch = fetch): Promise<"connected" | "disconnected" | "unchanged"> {
   if (current !== null) {
-    ctx.out(`${host.name} imports the tasks of every epic of ${current.backlog} from ${current.origin} into ${current.repository}; its own tickets go to ${current.epic}.`);
+    const of = current.organisation === undefined ? "" : ` (organisation ${current.organisation})`;
+    ctx.out(`${host.name} imports the tasks of every epic of ${current.backlog} from ${current.origin}${of} into ${current.repository}; its own tickets go to ${current.epic}.`);
     const i = await ctx.prompt.pick("Studio", ["change it (another URL, token or epic)", "disconnect", "keep it"]);
     if (i === null || i === 3) return "unchanged";
     if (i === 2) {
@@ -106,6 +108,22 @@ export async function connectStudio(ctx: Context, host: LaptopHost, current: Stu
   const me = await read(origin, "me", token, send);
   const owner = object(me.user).name;
   ctx.out(`Token accepted${typeof owner === "string" ? `, for ${printableText(owner)}` : ""}.`);
+  // Un Studio d'avant les organisations n'en dit rien : le jeton est pris comme avant.
+  let organisation: { slug: string; name: string } | null;
+  try {
+    organisation = studioOrganisation(me);
+  } catch (e) {
+    throw new ForgeError(`${origin}: ${(e as Error).message}`);
+  }
+  if (organisation !== null) {
+    ctx.out(`Organisation: ${printableText(organisation.name)}`);
+    // Les tâches déjà importées sont celles de l'organisation du pont : un jeton
+    // d'une autre ne les atteint plus.
+    if (current?.organisation !== undefined && current.origin === origin && organisation.slug !== current.organisation) {
+      throw new ForgeError(`this token belongs to the organisation ${organisation.slug}, not ${current.organisation}: ` +
+        `use a token of ${current.organisation}, or disconnect first to connect another organisation.`);
+    }
+  }
   if (object(me.token).scope === "read") {
     ctx.err("This token only reads: tasks are imported, but Runtime cannot comment on them nor move their status.");
     if (!(await yes(ctx, "Keep this read-only token?"))) return "unchanged";
@@ -127,7 +145,8 @@ export async function connectStudio(ctx: Context, host: LaptopHost, current: Stu
   const repository = await choose(ctx, "Repository of its tickets", repositories, (r) => r);
   if (repository === null) return "unchanged";
 
-  await hostLine(ctx, host, ["studio-write"], JSON.stringify({ origin, backlog: backlog.key, epic: epic.key, repository, token }));
+  await hostLine(ctx, host, ["studio-write"], JSON.stringify({ origin, backlog: backlog.key, epic: epic.key, repository,
+    ...(organisation !== null && { organisation: organisation.slug }), token }));
   ctx.out(`Connected: the tasks of ${epic.key} become tickets of ${repository}.`);
   return "connected";
 }
@@ -144,7 +163,8 @@ export function linkOf(host: LaptopHost, v: Record<string, unknown>): { reposito
   const origin = studioOrigin(s.origin);
   if (origin === null || typeof s.backlog !== "string" || !BACKLOG.test(s.backlog) || !studioKey(s.epic, s.backlog) ||
       typeof s.repository !== "string" || !REPO_NAME.test(s.repository)) throw bad();
-  return { repositories, studio: { origin, backlog: s.backlog, epic: s.epic as string, repository: s.repository } };
+  return { repositories, studio: { origin, backlog: s.backlog, epic: s.epic as string, repository: s.repository,
+    ...(studioOrganisationSlug(s.organisation) && { organisation: s.organisation }) } };
 }
 
 export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOptions = {}): Promise<number> {

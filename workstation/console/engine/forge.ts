@@ -352,7 +352,9 @@ export async function readSize(forge: Forge): Promise<HostSize> {
     }),
     packages: Array.isArray(executors.packages) ? executors.packages.flatMap((one) => text(one) ?? []) : [],
     ...(typeof object(raw.studio).origin === "string" && /^https?:\/\/[A-Za-z0-9.:-]{1,120}$/.test(object(raw.studio).origin as string)
-      ? { studio: { origin: object(raw.studio).origin as string, backlog: text(object(raw.studio).backlog), epic: text(object(raw.studio).epic) } } : {}),
+      ? { studio: { origin: object(raw.studio).origin as string, backlog: text(object(raw.studio).backlog), epic: text(object(raw.studio).epic),
+        ...(typeof object(raw.studio).organisation === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(object(raw.studio).organisation as string)
+          ? { organisation: object(raw.studio).organisation as string } : {}) } } : {}),
   };
 }
 

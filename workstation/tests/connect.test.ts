@@ -102,6 +102,33 @@ test("connected already, disconnect sends the removal and converges", async () =
   assert.deepEqual(ups, ["forge-test"]);
 });
 
+// GET /me of a Studio with organisations.
+const ORG_ME = (slug: string) => ({ "/api/v1/me": { user: { name: "Alice" }, token: { scope: "write" }, organisation: { id: "o", slug, name: "La Fabrique" } } });
+
+test("the token's organisation is said and written with the bridge", async () => {
+  const h = fakeHost();
+  const ctx = fakeContext({ rules: h.rules, answers: ["https://studio.example", TOKEN, 1] });
+  assert.equal(await run(ctx, studio(ORG_ME("la-fabrique")).send), 0);
+  assert.ok(ctx.out_lines.some((l) => l.includes("La Fabrique")));
+  assert.deepEqual(h.written, [{ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", organisation: "la-fabrique", token: TOKEN }]);
+});
+
+test("a Studio from before organisations connects as before, with no organisation written", async () => {
+  const h = fakeHost();
+  const ctx = fakeContext({ rules: h.rules, answers: ["https://studio.example", TOKEN, 1] });
+  assert.equal(await run(ctx, studio().send), 0);
+  assert.equal("organisation" in (h.written[0] as object), false);
+});
+
+test("changing the token of a bridge to one of another organisation of the same Studio is refused, nothing written", async () => {
+  const h = fakeHost({ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", organisation: "la-fabrique" });
+  const ups: string[] = [];
+  const ctx = fakeContext({ rules: h.rules, answers: [1, "https://studio.example", TOKEN] });
+  await assert.rejects(run(ctx, studio(ORG_ME("autre")).send, ups), /organisation autre, not la-fabrique/);
+  assert.deepEqual(h.written, []);
+  assert.deepEqual(ups, []);
+});
+
 test("only an HTTPS origin is kept from what is pasted", () => {
   assert.equal(originOf(" https://Studio.example/backlogs/PLAN?x=1 "), "https://studio.example");
   assert.equal(originOf("http://studio.example"), null);
