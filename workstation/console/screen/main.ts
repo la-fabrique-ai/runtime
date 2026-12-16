@@ -2519,6 +2519,11 @@ export interface ConsoleState {
 export type NavGesture = { kind: "server"; host: string } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" | "briefs" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
+/** The copy that draws the console's page, and so holds the Plan's scroll: the whole view, or the layout's "page" block. */
+export function drawsPage(part: string | undefined): boolean {
+  return part === undefined || part === "page";
+}
+
 /** A page pinned as a tab of the strip: its label there, and the menu's gesture that shows it. */
 export type Pin = { label: string; go: NavGesture };
 
@@ -3161,8 +3166,7 @@ export default class Console extends View {
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
-    // The copy that draws the page: the whole view, or the layout's "page" block.
-    if ((this.part === undefined || this.part === "page") && typeof ScrollHandle.new === "function") this.planScroll = ScrollHandle.new();
+    if (drawsPage(this.part) && typeof ScrollHandle.new === "function") this.planScroll = ScrollHandle.new();
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
       // Several lines: Enter sends, Shift+Enter goes to the next line; the field grows up to eight of them.
@@ -4434,7 +4438,8 @@ export default class Console extends View {
 
   validate(cx: Context) {
     const issue = this.issue;
-    if (!issue) return;
+    // A ticket done or cancelled is read, never handed to Pilot again.
+    if (!issue || closedStatus(issue.status)) return;
     const host = issue.host ?? this.requestedHost ?? "";
     const target = { host, kind: "opening" as const, object: issue.key };
     const key = writeKey(target);
@@ -4685,6 +4690,8 @@ export default class Console extends View {
       if (from !== null && from !== command.host) {
         this.left.set(from, this.page === "request" && (this.requestedHost ?? "") === from ? { page: "request", ticket: this.requested } : { page: this.page === "request" ? "issues" : this.page });
       }
+      // A brief folder open belongs to the server left: the list of the one chosen.
+      if (this.briefOpen && this.briefOpen.host !== command.host) this.briefOpen = null;
       // A server chosen is also the project on screen.
       this.server = command.host;
       this.project = this.server;
@@ -6804,7 +6811,7 @@ export default class Console extends View {
 
   /** The Briefs page: every project's brief folders, or the one open, read large. The page never scrolls: its blocks do. */
   briefsPage(): NativeElement[] {
-    if (this.briefOpen) return this.briefPage(this.briefOpen);
+    if (this.briefOpen && onServer(this.serverNow(), this.briefOpen.host)) return this.briefPage(this.briefOpen);
     const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
     const shown = forges.filter((project) => this.briefProject === null || this.briefProject === project.host);
     const all = forges.flatMap((project) => (this.hostLists.get(project.host)?.briefSets ?? []).map((set) => ({ project, set })));
@@ -7463,7 +7470,8 @@ export default class Console extends View {
     const handed = created || (key !== null && writes().arrived[key] !== undefined);
     // An opening on its way or unknown comes first, a new conversation on a ticket already handed to Pilot included:
     // never « Demande validée » beside an opening not confirmed.
-    const composer = phase === "sending" ? this.footer("transmission du ticket au Pilote…", this.offButton("Transmission…"))
+    const composer = closedStatus(issue.status) ? this.footer("Ce ticket est clos : il ne peut plus être transmis au Pilote.", null)
+      : phase === "sending" ? this.footer("transmission du ticket au Pilote…", this.offButton("Transmission…"))
       // Valider not confirmed: Relire and, apart, the operator's own gesture; neither is off because the entry exists.
       : phase === "unsettled" && entry ? this.footer(this.pageNotice() || openingUnknownLine(this.requested), h_flex().gap(12).items_center()
         .child(this.abandonLink(key, entry.attempt, "opening"))

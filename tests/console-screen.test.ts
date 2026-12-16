@@ -5399,3 +5399,45 @@ test("A title's pin makes its page a tab of the strip, a second click takes it a
   assert.equal(pinShown(inbox, { ...state, page: "inbox" }), true);
   assert.equal(pinShown(inbox, undefined), false);
 });
+
+test("a ticket done or cancelled is read, never handed to Pilot: no Valider, and nothing is sent", async () => {
+  const h = harness();
+  h.state.engine = () => ({ data: [] });
+  const page = h.view({ part: "page" });
+  Object.assign(page, { page: "request", requested: "T-1", requestedHost: "a", opens: 1 });
+  page.issue = { key: "T-1", host: "a", title: "Un", status: "À faire", description: "" };
+  assert.ok(find(h.draw(page), "validate"), "un ticket à faire se valide");
+  page.issue = { ...page.issue, status: "Annulé" };
+  assert.equal(find(h.draw(page), "validate"), undefined);
+  h.act(page, () => page.validate(h.cx));
+  await flush();
+  assert.deepEqual(h.calls.filter((call) => call.action === "missions.create"), []);
+});
+
+test("a brief folder open on a server gives way to the list once another server is chosen", () => {
+  const h = harness();
+  h.state.engine = () => new Promise(() => {});
+  const page = twoServers(h);
+  page.page = "briefs";
+  page.server = "forge-a"; page.project = "forge-a";
+  page.briefOpen = { host: "forge-a", set: "shop" };
+  assert.ok(find(h.draw(page), "brief-doc"));
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
+  assert.equal(page.briefOpen, null);
+  assert.equal(find(h.draw(page), "brief-doc"), undefined);
+  assert.ok(find(h.draw(page), "briefs-list"));
+});
+
+test("the Plan's arrows ask the scroll for the column beside the one shown, in the copy that draws the page", async () => {
+  const { drawsPage } = inboxRules as unknown as { drawsPage: (part: string | undefined) => boolean };
+  assert.deepEqual([drawsPage("page"), drawsPage(undefined), drawsPage("nav"), drawsPage("tabs")], [true, true, false, false]);
+  const h = harness();
+  h.state.engine = () => ({ data: [] });
+  const page = developing(h, []);
+  const asked: number[] = [];
+  page.planScroll = { scroll_to_item: (index: number) => asked.push(index) };
+  h.draw(page); // opened: the column the ticket stands at
+  await h.click(page, "develop-right");
+  await h.click(page, "develop-left");
+  assert.deepEqual(asked, [1, 2, 1]);
+});
