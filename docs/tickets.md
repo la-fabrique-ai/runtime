@@ -189,13 +189,17 @@ work is in the refreshed mirror starts from the default branch, as before.
 - **The ticket it starts from is merged after you shipped yours.** If you merge
   it by squash or by rebase, GitHub writes new commits that are not the ones
   your ticket is built on, so the pull request of your ticket keeps the commits
-  of the other ticket in its list. forge does not move a pull request, so this
-  is a gesture of yours, not an automatic one: refresh the mirror (`forge sync`),
-  run `forge ship <ticket>` again (it signs and pushes only the commits of your
-  ticket, says what it leaves out, and keeps the pull requests), then check on
-  GitHub that the first pull request aims at the default branch (GitHub does it
-  itself when the other branch is deleted at the merge; change it by hand if not).
-  A plain merge commit keeps the commits as they were and needs none of this.
+  of the other ticket in its list. forge does not repair this: `forge ship
+  <ticket>` run again pushes nothing new (it only says that it signs the
+  commits of your ticket alone), and it never changes a pull request. What to do
+  is yours, on GitHub: make sure the first pull request aims at the default
+  branch (GitHub does it itself when the other branch is deleted at the merge;
+  change it by hand if not). Its diff then shows only the changes of your
+  ticket, because the rest is already on the base, so you can review and merge
+  it as it is; its commit list stays longer than the ticket. To get a clean
+  list, rebase the branch yourself, in your clone, onto the default branch and
+  push it under your own credentials; forge does not do it. A plain merge
+  commit keeps the commits as they were and needs none of this.
 - **Several tickets waited for**: a ticket starts from one branch only, with no
   merge commit, so it stays held back until all of them are merged, as above.
   The Pilot offers to put them in line (T-3 waits for T-1 and T-2: T-2 waits
