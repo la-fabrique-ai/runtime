@@ -29,13 +29,19 @@ export async function callHost<V extends VerbName>(
   const input = JSON.stringify({ v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) });
   const timeoutMs = spec.budgetMs + SSH_MARGIN_MS;
   let r;
+  // The late repositories this machine could not push, said in the answer's warnings.
+  const late: { code: string; message: string }[] = [];
   if ("forwardAgent" in spec && spec.forwardAgent) {
-    try {
-      r = await remoteExecForwarding(ctx, host, RPC, input, timeoutMs);
-    } catch (e) {
-      if (!(e instanceof ForgeError)) throw e;
-      return { ok: false, error: { code: "refused", message: e.message } };
-    }
+    // A verb that reads the mirrors: this machine pushes the ones it can first (level 2, no agent); the agent
+    // is forwarded only when a repository has no other way, and never to a cloud host (its level 3
+    // repositories are said late by the host).
+    // Loaded here: the mirror levels read the host through reading.ts, which imports this client.
+    const { prepareMirrors, staleMessage } = await import("../git/mirror-levels.ts");
+    const prepared = await prepareMirrors(ctx, host);
+    for (const l of prepared.late) late.push({ code: "pilot-mirror-stale", message: staleMessage(l) });
+    r = prepared.needAgent && host.kind !== "cloud"
+      ? await remoteExecForwarding(ctx, host, RPC, input, timeoutMs)
+      : await remoteExec(ctx, host, RPC, input, timeoutMs);
   } else {
     r = await remoteExec(ctx, host, RPC, input, timeoutMs);
   }
@@ -51,7 +57,10 @@ export async function callHost<V extends VerbName>(
     if (!data.success) {
       return { ok: false, error: { code: "host-outdated", message: await shapeMessage(ctx, host, spec.kind, verb) } };
     }
-    return { ok: true, data: (verb === "pilot.messages" ? checkedActions(data.data) : data.data) as Result<V> };
+    const ok = (verb === "pilot.messages" ? checkedActions(data.data) : data.data) as Result<V>;
+    if (late.length === 0) return { ok: true, data: ok };
+    const warned = (ok as { warnings?: unknown[] }).warnings ?? [];
+    return { ok: true, data: { ...ok, warnings: [...late, ...warned] } as Result<V> };
   }
   // 127: the shell found no forge-host, a host from before it (plan des sous-projets, étape B).
   if (r.code === 127) {

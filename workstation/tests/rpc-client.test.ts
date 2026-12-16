@@ -74,12 +74,14 @@ test("a host without forge rpc is host-outdated", async () => {
   const a = await callHost(old, host, "hello", {});
   assert.equal(a.ok === false && a.error.code, "host-outdated");
 });
-test("pilot.open forwards the agent and is refused for a cloud host", async () => {
+test("pilot.open forwards the agent when the host cannot say its repositories; a cloud host never gets it", async () => {
   const ctx = answering('{"v":1,"ok":true,"data":{}}');
   await callHost(ctx, host, "pilot.open", { id: "T-1" });
-  assert.ok(ctx.calls[0]!.includes("-A") && ctx.calls[0]!.includes("ControlPath=none"), ctx.calls[0]!.join(" "));
-  const cloud = await callHost(fakeContext(), { ...host, kind: "cloud" }, "pilot.open", { id: "T-1" });
-  assert.equal(cloud.ok === false && cloud.error.code, "refused");
+  const call = ctx.calls.find((c) => c.join(" ").includes(RPC))!;
+  assert.ok(call.includes("-A") && call.includes("ControlPath=none"), call.join(" "));
+  const cloud = answering('{"v":1,"ok":true,"data":{}}');
+  await callHost(cloud, { ...host, kind: "cloud" }, "pilot.open", { id: "T-1" });
+  assert.ok(!cloud.calls.some((c) => c.includes("-A")));
 });
 
 let home: string;

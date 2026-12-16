@@ -15,14 +15,14 @@
 // every pass; `--json` prints one line per pass.
 import { homedir } from "node:os";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
-import { VersionMismatch } from "../../ui/diagnostic.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
 import { retryDelayMs } from "../../services/host/backoff.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { chooseLevel, endPushed, knownClone, pushRepository, type DeclaredRepository } from "../../services/git/mirror-push.ts";
+import { endPushed, pushRepository } from "../../services/git/mirror-push.ts";
+import { ghReady, planLevels, readDeclared } from "../../services/git/mirror-levels.ts";
 import { writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
@@ -37,6 +37,7 @@ type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy
 type TicketPass = { id: string; merged: number; total: number; done: boolean };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
+export { ghReady };
 const p = (s: string) => printableText(s);
 // Why a watch leaves a repository without a deploy key, and what to do (the console says the same).
 export const MANUAL_WHY = "no deploy key, and no gh login with a known clone to refresh it from your machine, so only your SSH agent can fetch it, and nothing in the background uses that";
@@ -134,15 +135,9 @@ async function run(
 ): Promise<Pass> {
   const at = new Date().toISOString();
   const repositories: RepoLine[] = [];
-  const clones = new Map<string, string | null>();
-  const declared = refresh ? await readRepositories(ctx, host) : [];
+  const declared = refresh ? await readDeclared(ctx, host) : [];
   const gh = await ghReady(ctx);
-  const levels = new Map<string, number>();
-  for (const r of declared) {
-    const clone = r.deployKey || gh !== null ? null : await knownClone(ctx, host, r);
-    levels.set(r.name, chooseLevel(r, { ghReady: gh === null, clone: clone !== null, cloud: host.kind === "cloud" }));
-    clones.set(r.name, clone);
-  }
+  const { levels, clones } = await planLevels(ctx, host, declared, gh);
   if (refresh) writeMirrors(host.name, declared.map((r) => ({ name: r.name, deployKey: r.deployKey, pushed: levels.get(r.name) === 2 })), say);
   for (const r of declared) {
     const level = levels.get(r.name);
@@ -233,44 +228,11 @@ async function run(
   return { version: 1, at, repositories, tickets, ticketsError: null };
 }
 
-// What the host declares (`forge team repositories`); a host that does not
-// answer is Unreachable.
-async function readRepositories(ctx: Context, host: LaptopHost): Promise<DeclaredRepository[]> {
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"]);
-  if (r.code === 1) throw new ForgeError(said(r.stderr, r.code));
-  if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code) || `${host.name} does not answer`);
-  let v: unknown;
-  try {
-    v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "");
-  } catch {
-    v = null;
-  }
-  const list = (v as { version?: unknown; repositories?: unknown } | null)?.repositories;
-  const version = (v as { version?: unknown } | null)?.version;
-  if (typeof version === "number" && version !== 1) {
-    throw new VersionMismatch(`${host.name} answers version ${version} of a list of repositories, not 1: update forge on this machine or on ${host.name}`, 1, version);
-  }
-  if (version !== 1 || !Array.isArray(list) ||
-    !list.every((x) => typeof x === "object" && x !== null && typeof x.name === "string" && typeof x.repo === "string" && typeof x.deployKey === "boolean")) {
-    throw new ForgeError(`${host.name} answered something that is not a list of repositories: update forge on this machine or on ${host.name}`);
-  }
-  return list as DeclaredRepository[];
-}
-
 // null when refreshed; the reason otherwise. A cloud host never gets the agent.
 async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
   if (host.kind === "cloud") return "a cloud host never gets your SSH agent: give the repository a deploy key";
   const r = await remoteExecForwarding(ctx, host, ["forge-host", "team", "sync", name]);
   return r.code === 0 ? null : said(r.stderr, r.code);
-}
-
-// null when gh can read the pull requests; the reason otherwise.
-export async function ghReady(ctx: Context): Promise<string | null> {
-  if ((await ctx.exec(["gh", "--version"], { cwd: homedir() })).code !== 0) return "gh is not installed (https://cli.github.com)";
-  const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() });
-  // Logged out, or GitHub out of reach: gh says which.
-  if (auth.code !== 0) return `gh auth status failed: ${said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
-  return null;
 }
 
 // The merged sub-tasks, through the reserved channel; whether the ticket is done.
