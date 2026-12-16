@@ -635,3 +635,13 @@ test("once the ticket it starts from is shipped, its first pull request aims at 
   assert.deepEqual(signQuestions(ctx).map(signed), [1]);
   assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "agent/T-1.2"));
 });
+
+test("once the ticket it starts from is done, its first pull request aims at the base branch", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(first), 0);
+  const ctx = teamContext({ rules: [...stacked("done"), prs("agent/T-1.2", [url(2), "MERGED"]), creates("main", "agent/T-2.1", url(3))], answers: [1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "main"));
+});
