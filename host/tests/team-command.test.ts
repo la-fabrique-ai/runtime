@@ -75,6 +75,17 @@ test("converge leaves a paused executor stopped and untouched, and updates the o
   assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the other executor converges");
 });
 
+// Revue de sécurité : une marque d'attente seule (un Ctrl-C pendant forge team pause) ne retire pas de converge
+// un exécuteur qui tourne encore.
+test("converge updates an executor that runs and only waits for its pause", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.drain": "2026-12-14T10:00:00.000Z" } });
+  const { ctx } = project(fake);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the draining executor converges");
+});
+
 const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' };
 // systemctl is-active sort en 3 pour un service en échec, et en écrit l'état.
 const ORCH_FAILED: ExecRule = { match: "systemctl is-active forge-orchestrator", code: 3, stdout: "failed\n" };
