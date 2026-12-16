@@ -7,20 +7,88 @@
         cmd: fail2ban-client status sshd
       changed_when: false
 
-    # Review focus 3: the jail must see real failures, not only accept a
-    # manual ban. verify/ssh_client.yml read the count, then made one (root
-    # login): the count must have grown.
-    - name: Check the jail counted the deliberate failed login
+    # The controller logged in by key (Ansible did), so its address is spared:
+    # verify/ssh_client.yml read the count, then made one failure from it (root
+    # login), and the count must not have grown.
+    - name: Wait for fail2ban to see the controller's deliberate failure
+      ansible.builtin.pause:
+        seconds: 10
+      when: verify_negative_auth | default(false) | bool
+
+    - name: Read the jail after the controller's failure
       ansible.builtin.command:
         cmd: fail2ban-client status sshd
-      register: verify_jail
+      register: verify_jail_spared
       changed_when: false
-      until: >-
-        (verify_jail.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
-        > (verify_jail_before.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
-      retries: 10
-      delay: 2
       when: verify_negative_auth | default(false) | bool
+
+    - name: Check the controller's failure was not counted
+      ansible.builtin.assert:
+        that:
+          - >-
+            (verify_jail_spared.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
+            == (verify_jail_before.stdout | regex_search('Total failed:\\s+(\\d+)', '\\1') | first | int)
+      when: verify_negative_auth | default(false) | bool
+
+    # Review focus 3: the filter must still see real failures. A login from
+    # the host's own address would not do (fail2ban's ignoreself), nor one
+    # from the controller (spared above): the filter reads a failure line.
+    - name: Run the sshd filter on a failed login
+      ansible.builtin.command:
+        cmd: >-
+          fail2ban-regex
+          "Dec 15 12:00:00 host sshd-session[1]: Invalid user nobody from 192.0.2.5 port 40000"
+          sshd
+      register: verify_f2b_regex
+      changed_when: false
+
+    - name: Check the filter matched it
+      ansible.builtin.assert:
+        that:
+          - "'1 matched' in verify_f2b_regex.stdout"
+
+    # The jail runs the program that spares authenticated addresses: root's, and
+    # it answers "not ignored" (exit 1) for an address that never logged in.
+    - name: Read the jail's ignorecommand
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd ignorecommand
+      register: verify_f2b_ignorecommand
+      changed_when: false
+
+    - name: Look at the program
+      ansible.builtin.stat:
+        path: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated
+      register: verify_f2b_program
+
+    - name: Ask the program about an address that never logged in
+      ansible.builtin.command:
+        cmd: /usr/local/lib/agent-forge/fail2ban-ignore-authenticated --days 30 -- 192.0.2.1
+      register: verify_f2b_never
+      changed_when: false
+      failed_when: false
+
+    # The cache that spares the program a log read for each failure: the jail
+    # must have started with the ignorecache option, so a real fail2ban parsed it.
+    - name: Read the jail's ignorecache
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd ignorecache
+      register: verify_f2b_ignorecache
+      changed_when: false
+
+    - name: Show the jail's ignorecache
+      ansible.builtin.debug:
+        var: verify_f2b_ignorecache.stdout
+
+    - name: Check the jail spares only authenticated addresses
+      ansible.builtin.assert:
+        that:
+          - "'fail2ban-ignore-authenticated' in verify_f2b_ignorecommand.stdout"
+          - verify_f2b_program.stat.pw_name == 'root'
+          - verify_f2b_program.stat.mode == '0755'
+          - verify_f2b_never.rc == 1
+          # fail2ban prints the key and the delay in its own form: look for both.
+          - "'<ip>' in verify_f2b_ignorecache.stdout"
+          - "'60' in verify_f2b_ignorecache.stdout"
 
     - name: Ban a test address
       ansible.builtin.command:

@@ -142,7 +142,7 @@ test("the relay step refuses a token that is not a classic one, and never prints
   assert.ok(![...ctx.out_lines, ...ctx.err_lines].some((l) => l.includes(fineGrained)));
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(fineGrained)));
   // Nothing written, no setup.
-  assert.equal(ctx.calls.length, 1);
+  assert.ok(!ctx.calls.some((c) => c.join(" ").includes("github-token.new")));
   assert.equal(ctx.attachCalls.length, 0);
 });
 

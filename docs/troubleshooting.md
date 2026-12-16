@@ -69,6 +69,30 @@ within 600 s`. `forge team status` still answers meanwhile. On the host:
 What the agent installed in its VM outside `/workspace` goes with it; the
 project's `packages` are installed again.
 
+### The agent refused to sign (`agent refused operation`)
+
+The host is there; your SSH agent said no: the PIN of a hardware key was not
+entered, or its touch was missed. forge says so instead of "does not answer".
+Run the command again, enter the PIN if one is asked and touch the key when it
+blinks (`ssh-add -L` shows whether the agent still holds the key).
+
+### The host refuses the connection
+
+A host exposed publicly (`public`) that answers `Connection refused` on the SSH
+port while the machine is up has probably banned this machine's address:
+fail2ban counts SSH connections cut before authentication as failures. forge
+adds this to its message when it meets that refusal. From another address (a
+phone's hotspot, another network), as the admin account, check and lift the
+ban:
+
+```
+fail2ban-client status sshd
+fail2ban-client unban <address>
+```
+
+`status sshd` lists the banned addresses; `unban` takes this machine's. Both
+need root on the host (the admin account's `sudo`).
+
 ### Other cases
 
 - **A container was half provisioned** (provisioning stopped midway):
@@ -85,9 +109,10 @@ project's `packages` are installed again.
   nothing else records the key. Then `forge install --host forge-acme`. For
   the local VM, `forge install` handles it when it recreates the VM.
 - **The host cannot clone** (`Permission denied (publickey)` or
-  `Error connecting to agent`): the agent is not forwarded. Check
-  `ForwardAgent yes` and `IdentityAgent` in your SSH config, and that you are
-  attached: with no client attached, the host has no agent.
+  `Error connecting to agent`): the agent is not forwarded. The alias says
+  `ForwardAgent no` on purpose; `forge team up` and `forge team sync` forward it
+  on a connection of their own. Check `IdentityAgent` in your SSH config, and that
+  your agent runs and holds the key.
 - **`forge team up` refuses your hc:** your `hc` is missing, older than
   forge's minimum, of a line after 0.x, or prints a version forge cannot
   read. Do what the message says (update herdr-core from https://herdr.dev,

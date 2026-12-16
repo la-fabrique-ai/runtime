@@ -40,7 +40,7 @@ test("FORGE_INCUS_PROJECT points every call at another project", async () => {
   assert.equal(forgeProject(), "forge-selftest");
   const ctx = fakeContext();
   await configSet(ctx, "c", "k", "v");
-  assert.deepEqual(ctx.calls[0], ["incus", "--project", "forge-selftest", "config", "set", "c", "k", "v"]);
+  assert.deepEqual(ctx.calls[0], ["incus", "--project", "forge-selftest", "config", "set", "c", "k=v"]);
 });
 
 test("listInstances parses incus list -f json without jq", async () => {
@@ -81,7 +81,7 @@ test("configGet trims and returns empty for an unset key", async () => {
 test("configSet issues the expected argv", async () => {
   const ctx = fakeContext();
   await configSet(ctx, "agent-x", "user.forge.mode", "supervised");
-  assert.deepEqual(ctx.calls[0], [...P, "config", "set", "agent-x", "user.forge.mode", "supervised"]);
+  assert.deepEqual(ctx.calls[0], [...P, "config", "set", "agent-x", "user.forge.mode=supervised"]);
 });
 
 test("imageProperty returns empty when the image is unstamped", async () => {
@@ -234,11 +234,15 @@ test("vmSupport is ok only with the qemu driver and /dev/kvm", async () => {
     if (withKvm) writeFileSync(kvm, ""); else rmSync(kvm, { force: true });
     return vmSupport(fakeContext({ incus: fake }), { kvm });
   };
-  for (const [drivers, withKvm] of [["lxc", true], ["lxc", false], ["lxc | qemu", false]] as const) {
-    const r = await check(drivers, withKvm);
-    assert.equal(r.ok, false, `${drivers} ${withKvm}`);
-    if (!r.ok) assert.match(r.reason, /incus_vm_support/);
+  // /dev/kvm is checked first: without it the real cause is named, whatever the driver says.
+  for (const drivers of ["lxc", "lxc | qemu"]) {
+    const r = await check(drivers, false);
+    assert.equal(r.ok, false, drivers);
+    if (!r.ok) { assert.match(r.reason, /kvm/); assert.doesNotMatch(r.reason, /incus_vm_support/); }
   }
+  const noDriver = await check("lxc", true);
+  assert.equal(noDriver.ok, false);
+  if (!noDriver.ok) assert.match(noDriver.reason, /qemu driver.*incus_vm_support/);
   assert.deepEqual(await check("lxc | qemu", true), { ok: true });
   assert.deepEqual(await check("qemu|lxc", true), { ok: true });
   // A server that cannot be read is not a server that can start VMs.

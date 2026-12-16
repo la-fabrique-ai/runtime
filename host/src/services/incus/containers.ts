@@ -32,6 +32,12 @@ export const PROVISIONING_WORKSPACE_KEY = "user.forge.provisioning_workspace";
 // (la mémoire, un partage...). Posé par converge quand elle tient une mission ;
 // assign la refuse tant qu'il est là, la converge suivante la redémarre.
 export const RESTART_KEY = "user.forge.restart";
+// Le redémarrage que l'hôte a tenté d'une VM libre marquée, et qui a échoué : la raison. Tant qu'elle est là,
+// l'hôte ne le retente pas (pas de boucle) ; `forge team converge` le relance et la retire.
+export const RESTART_FAILED_KEY = "user.forge.restart-failed";
+// Les paquets apt qu'une VM d'exécuteur a installés (la liste, séparée par des espaces) : ce qui dit à converge
+// qu'une VM qui tient une mission attend une installation, sans la lancer chez un agent au travail.
+export const PACKAGES_KEY = "user.forge.packages";
 
 // null hors provisioning. Une valeur de workspace inconnue se lit "kept" : dans
 // le doute, on ne supprime jamais un workspace.

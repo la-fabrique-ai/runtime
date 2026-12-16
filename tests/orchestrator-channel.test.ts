@@ -486,6 +486,17 @@ test("create-tickets: todo tickets from brief files, their links hashed; the sam
   assert.deepEqual(readLinks(store, ids[1]!).map((l) => l.path), ["shop/stories/s2.md"]);
 });
 
+test("create-tickets takes an optional priority per ticket (0 when absent); one out of range refuses the whole list", async () => {
+  const { d, tickets } = await setup();
+  useStore(d, briefStore());
+  const r = await ask(d, { op: "create-tickets", tickets: [{ ...TWO[0], priority: 1 }, TWO[1]] });
+  const ids = (r as unknown as { tickets: string[] }).tickets;
+  assert.deepEqual((await Promise.all(ids.map((id) => tickets.getTicket({ id })))).map((t) => t.priority), [1, 0]);
+  const before = (await tickets.listTickets({})).tickets.length;
+  refusal(await ask(d, { op: "create-tickets", tickets: [{ ...TWO[0], title: "Other", priority: 7 }] }), "refused", /ticket 1: priority must be an integer/);
+  assert.equal((await tickets.listTickets({})).tickets.length, before);
+});
+
 // Relecture de #265 : une importation ne reprend jamais un ticket créé par un écran.
 test("create-tickets does not take over a todo ticket a screen created with the same title, text and repository", async () => {
   const { d, tickets } = await setup();
@@ -526,6 +537,27 @@ test("link-briefs replaces a ticket's links; ticket returns them", async () => {
   assert.deepEqual(t.briefs.map((l) => l.path), ["shop/stories/s2.md"]);
   assert.deepEqual(await ask(d, { op: "link-briefs", id, briefs: [] }), { ok: true });
   assert.equal((await ask(d, { op: "link-briefs", id, briefs: ["shop/none.md"] })).ok, false);
+});
+
+test("tickets lists each ticket's brief paths, as ticket returns them; none without links or without a store", async () => {
+  const { d } = await setup();
+  useStore(d, briefStore());
+  const { tickets: [id] } = await ask(d, { op: "create-tickets", tickets: [TWO[0]] }) as unknown as { tickets: string[] };
+  await ask(d, { op: "link-briefs", id, briefs: ["shop/stories/s2.md"] });
+  const lines = async () => Object.fromEntries(((await ask(d, { op: "tickets" })) as unknown as { tickets: { id: string; briefs: string[] }[] })
+    .tickets.map((t) => [t.id, t.briefs]));
+  const linked = await lines();
+  assert.deepEqual(linked[id!], ["shop/stories/s2.md"]);
+  assert.deepEqual(linked["T-1"], []);
+  d.briefs = null;
+  assert.deepEqual((await lines())[id!], []);
+  // A damaged links file costs its ticket its briefs, not the whole list.
+  const store = briefStore();
+  useStore(d, store);
+  mkdirSync(join(store, ".forge", "links"), { recursive: true });
+  writeFileSync(linksPath(store, id!), "{ not json");
+  const damaged = await lines();
+  assert.deepEqual([damaged[id!], damaged["T-1"]], [[], []]);
 });
 
 // Plan b des briefs, tâche 3 : le Pilote écrit un brief.
@@ -678,6 +710,45 @@ test("cancel sets a ticket in dev cancelled, accepts one already cancelled, refu
   await tickets.setTicketStatus({ id: "T-1", status: "done" });
   assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: false, error: "T-1 is done", code: "phase" });
   assert.equal((await ask(d, { op: "cancel", id: "T-1" })).ok, false);
+});
+
+// T-15 : la priorité se pose à la création (Pilote) et se change ensuite (humain ou Pilote).
+test("create-ticket takes an optional priority 0 to 4; anything else is refused and creates nothing", async () => {
+  const { d, tickets } = await setup();
+  assert.equal((await ask(d, { op: "create-ticket", from: "T-1", title: "Urgent", text: "x", priority: 1 })).ok, true);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).priority, 1);
+  for (const priority of [5, -1, 1.5, "1"]) {
+    refusal(await ask(d, { op: "create-ticket", from: "T-1", title: "Bad", text: "x", priority }), "refused", /priority must be an integer/);
+  }
+  assert.equal((await tickets.listTickets({})).tickets.length, 2);
+});
+
+test("priority changes a live ticket's priority for the human and the Pilot; done, cancelled and out-of-range values are refused", async () => {
+  const { d, tickets, logs } = await setup();
+  assert.deepEqual(await human(d, { op: "priority", id: "T-1", priority: 2 }), { ok: true, already: false, phase: null, wake: false });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).priority, 2);
+  assert.ok(logs.includes("priority T-1: 0 -> 2"));
+  assert.deepEqual((await human(d, { op: "priority", id: "T-1", priority: 2 })), { ok: true, already: true, phase: null, wake: false });
+  assert.equal((await ask(d, { op: "priority", id: "T-1", priority: 0 })).ok, true);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).priority, 0);
+  refusal(await human(d, { op: "priority", id: "T-1", priority: 5 }), "refused", /priority must be an integer/);
+  assert.equal((await human(d, { op: "priority", id: "T-404", priority: 1 })).code, "not-found");
+  // A running mission is not touched: the status and the sub-tasks stay.
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  refusal(await human(d, { op: "priority", id: "T-1", priority: 1 }), "phase", /is done/);
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  refusal(await human(d, { op: "priority", id: "T-1", priority: 1 }), "phase", /is cancelled/);
+});
+
+test("priority is refused, saying where to change it, when the adapter does not have the operation", async () => {
+  const { d, tickets } = await setup();
+  // A connector without the optional operation, and an adapter client that answered `unknown op` (undefined).
+  const without = { ...d, tickets: Object.assign(Object.create(tickets), { setTicketPriority: undefined }) as Connector };
+  refusal(await human(without, { op: "priority", id: "T-1", priority: 1 }), "refused", /change the priority in the ticket manager/);
+  const unknown = { ...d, tickets: Object.assign(Object.create(tickets), { setTicketPriority: async () => undefined }) as Connector };
+  refusal(await human(unknown, { op: "priority", id: "T-1", priority: 1 }), "refused", /change the priority in the ticket manager/);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).priority, 0);
 });
 
 // Relecture finale de la PR 215 : un correctif rendu avec une question a du travail sur sa branche.

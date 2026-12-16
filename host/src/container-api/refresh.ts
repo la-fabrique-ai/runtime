@@ -24,7 +24,7 @@ export const LFS_FETCH_MS = 75_000;
 const tried = new Map<string, number>();
 
 // Le dernier fetch du miroir : la date de son FETCH_HEAD, 0 s'il n'y en a pas.
-function lastFetched(mirror: string): number {
+export function lastFetched(mirror: string): number {
   try {
     return statSync(join(mirror, "FETCH_HEAD")).mtimeMs;
   } catch {

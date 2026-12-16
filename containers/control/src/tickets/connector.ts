@@ -47,6 +47,11 @@ export interface Connector {
     by?: string | null;
   }): Promise<Ticket>;
   setTicketStatus(a: { id: string; status: TicketStatus }): Promise<Ticket>;
+  // Facultative (spec T-15) : la priorité d'un ticket change après sa création, de
+  // 0 (aucune) à 4 ; le ticket rendu porte la nouvelle. Un adaptateur qui ne la
+  // connaît pas répond `unknown op` : l'appelant refuse le geste, et dit où
+  // changer la priorité. `undefined` rendu par le client = l'adaptateur ne l'a pas.
+  setTicketPriority?(a: { id: string; priority: 0 | 1 | 2 | 3 | 4 }): Promise<Ticket>;
   createSubtask(a: {
     ticket: string;
     repository: string;
@@ -91,4 +96,8 @@ export interface Connector {
   // est donné au connecteur, qui en fait ce qu'il veut. La base Markdown ne la
   // définit pas : le dossier des briefs tient déjà le fichier.
   briefWritten?(a: { set: string; path: string; text: string }): Promise<void>;
+  // Facultative (T-12) : la liste complète des tickets que `id` attend (`dependsOn` du
+  // Ticket), qui remplace l'ancienne. Un adaptateur qui ne la connaît pas ne donne
+  // pas `dependsOn` : aucun ticket n'y attend rien, et poser une attente y est refusé.
+  setTicketDependsOn?(a: { id: string; dependsOn: string[] }): Promise<Ticket>;
 }

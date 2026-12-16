@@ -1,0 +1,103 @@
+// Le redémarrage d'une VM d'exécuteur libre qui attend (RESTART_KEY), fait par
+// l'hôte : à la libération de sa mission (au mieux, en arrière-plan), et au plus
+// tard à l'attribution suivante. Jamais pendant une mission : une VM qui tient
+// une mission n'est pas touchée. L'orchestrateur ne reçoit rien de nouveau : il
+// demande une attribution, et l'hôte décide et agit.
+//
+// - Un seul redémarrage par VM à la fois dans ce processus (`inFlight`), et la
+//   marque ne part qu'une fois la VM revenue : assign la refuse jusque-là, aussi
+//   depuis le processus de l'humain (`forge team assign`).
+// - Le redémarrage dure plus que le délai de l'orchestrateur (120 s) : il tourne
+//   hors de la file `exclusive()` et du verrou des missions (qu'il ne prend que le
+//   temps de constater que la VM est libre), et l'attribution l'attend `waitMs` ;
+//   au-delà, elle refuse, le redémarrage continue, et l'offre suivante passe.
+// - Un échec laisse la marque et pose RESTART_FAILED_KEY : plus aucun essai
+//   (pas de boucle), chaque attribution refuse en disant l'exécuteur et quoi
+//   faire ; `forge team converge` le relance et retire la raison.
+import type { Context } from "../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../shared/src/system/context.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { configSet, listInstancesOrFail } from "../services/incus/incus.ts";
+import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
+import type { ProjectMember } from "../services/project/project.ts";
+import type { ForgeConfig } from "../services/config/config.ts";
+import { withMissionLock } from "./mission-lock.ts";
+import { pauseMarked } from "./pause-marks.ts";
+// Lu à l'appel seulement : missions.ts importe ce fichier.
+import { MISSION_KEY } from "./missions.ts";
+
+// Dans les 120 s de l'orchestrateur, avec de la marge pour le reste de l'assign.
+export const RESTART_WAIT_MS = 90_000;
+const INCUS_MS = 30_000;
+const REASON_MAX = 300;
+
+export type VmRestarter = (ctx: Context, cfg: ForgeConfig, m: ProjectMember) => Promise<void>;
+type Deps = { ctx: Context; cfg: ForgeConfig; restartVm: VmRestarter };
+
+// Le redémarrage en cours de chaque VM : sa raison d'échec, ou null une fois fait.
+const inFlight = new Map<string, Promise<string | null>>();
+
+const failure = (name: string, reason: string) =>
+  new ForgeError(`${name} is a free VM waiting for a restart, and the host could not restart it (${reason}): ` +
+    `fix that, then run forge team converge on the host to restart it`);
+
+function start(d: Deps, member: ProjectMember): Promise<string | null> {
+  const have = inFlight.get(member.name);
+  if (have !== undefined) return have;
+  const run = restartIfFree(d, member).finally(() => inFlight.delete(member.name));
+  inFlight.set(member.name, run);
+  return run;
+}
+
+// Rend la raison d'un échec (celui-ci, ou celui d'avant, qui n'est pas retenté), ou null.
+async function restartIfFree(d: Deps, member: ProjectMember): Promise<string | null> {
+  const { ctx, cfg } = d;
+  try {
+    // Libre et marquée, constatées sous le verrou : une mission écrite entre-temps l'emporte.
+    const reason = await withMissionLock(async () => {
+      const t = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === member.name);
+      if (t === undefined || t.type !== "virtual-machine" || t.config[RESTART_KEY] === undefined) return "skip";
+      if ((t.config[MISSION_KEY] ?? "") !== "") return "skip";
+      // En pause (forge team pause) : l'humain lui a repris sa mémoire ; forge team resume la rend.
+      if (pauseMarked(t.config)) return "skip";
+      return t.config[RESTART_FAILED_KEY] ?? null;
+    }, { target: member.name });
+    if (reason === "skip") return null;
+    if (reason !== null) return reason;
+  } catch (e) {
+    return e instanceof ForgeError ? e.message : "internal error";
+  }
+  try {
+    await d.restartVm(ctx, cfg, member);
+    return null;
+  } catch (e) {
+    const why = printableText((e instanceof ForgeError ? e.message : "internal error")).slice(0, REASON_MAX);
+    // Écrite pour que le prochain tour ne le retente pas ; si elle ne s'écrit pas, la raison reste dite.
+    await configSet(ctx, member.name, RESTART_FAILED_KEY, why, { timeoutMs: INCUS_MS }).catch(() => {});
+    return why;
+  }
+}
+
+// À la libération d'un exécuteur : un redémarrage au mieux, sans attendre. Un
+// échec se voit à l'attribution suivante et dans `forge team status`.
+export function restartAfterRelease(d: Deps, member: ProjectMember): void {
+  void start(d, member);
+}
+
+// Avant l'attribution : une VM libre et marquée est redémarrée, l'attribution
+// l'attend `waitMs`. Rend quand il n'y a rien (ou plus) à redémarrer ; refuse
+// quand le redémarrage a échoué ou dure encore.
+export async function restartBeforeAssign(d: Deps, member: ProjectMember, waitMs = RESTART_WAIT_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<"slow">((resolve) => { timer = setTimeout(() => resolve("slow"), waitMs); });
+  try {
+    const r = await Promise.race([start(d, member), slow]);
+    if (r === "slow") {
+      throw new ForgeError(`${member.name} is restarting (it waited for a restart): it takes a mission once it is back, ` +
+        `the next offer passes`);
+    }
+    if (r !== null) throw failure(member.name, r);
+  } finally {
+    clearTimeout(timer);
+  }
+}

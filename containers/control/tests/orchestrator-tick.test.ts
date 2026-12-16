@@ -9,7 +9,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, fileCursor, SILENT_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
+import { clearWaits, fileCursor, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -122,8 +122,10 @@ class FakeHost implements HostApi {
     return this.refreshReply;
   }
   // Chaque dépôt a `main`, présente.
-  async base(): Promise<{ base: string | null; present: boolean }> {
-    return { base: "main", present: true };
+  // L'instant du dernier fetch du miroir ; `undefined` : un hôte qui ne le dit pas.
+  fetchedAt: number | null | undefined = 0;
+  async base(): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null }> {
+    return { base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }) };
   }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
@@ -354,6 +356,41 @@ test("une mission dont la session n'annonce aucun état est signalée passé le 
   host.executors[0].session = "unknown";
   t += 60_000;
   assert.deepEqual(texts(await turn({ tickets, host, cursor, silent, now })), []);
+});
+
+test("une session working qui ne change pas de sous-tâche est signalée passé le délai, une fois, puis oubliée quand elle change d'état ou rend sa mission", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const working = new Map<string, number>();
+  let t = 0;
+  const now = () => t;
+  const stalled = async () => (await turn({ tickets, host, cursor, working, now })).problems.filter((p) => p.code === "session-stalled");
+  await turn({ tickets, host, cursor, working, now });
+  host.executors[0].session = "working";
+  t = 1_000;
+  assert.deepEqual(await stalled(), []);
+  t = 1_000 + STALLED_SESSION_MS - 1;
+  assert.deepEqual(await stalled(), []);
+  t = 1_000 + STALLED_SESSION_MS;
+  const first = await stalled();
+  assert.deepEqual(first.map((p) => [p.code, p.ticket]), [["session-stalled", "T-2"]]);
+  // Une fois : le texte ne change pas d'un tour à l'autre.
+  t += 10 * 60_000;
+  assert.deepEqual((await stalled()).map((p) => p.text), first.map((p) => p.text));
+  assert.ok(!host.calls.some((c) => c.startsWith("release")));
+  // Elle avance (un autre état) : le signal disparaît et le compte repart de zéro.
+  host.executors[0].session = "idle";
+  assert.deepEqual(await stalled(), []);
+  host.executors[0].session = "working";
+  t += 60_000;
+  assert.deepEqual(await stalled(), []);
+  t += STALLED_SESSION_MS;
+  assert.equal((await stalled()).length, 1);
+  // Elle rend sa mission : plus de signal.
+  host.executors[0].mission = null;
+  assert.deepEqual(await stalled(), []);
+  assert.equal(working.size, 0);
 });
 
 test("une session none ne déclenche pas de reprise ; un exécuteur unknown n'est ni libre ni libéré", async () => {
@@ -1612,4 +1649,149 @@ test("squad paused in Le Studio: a new ticket waits, a started one goes on; resu
   paused = false;
   const r2 = await turn({ tickets, host, cursor, paused: () => paused });
   assert.deepEqual(r2.assigned, [{ subtask: "T-1.1", executor: "b" }]);
+});
+
+// T-12 : le lancement qui attend (règle 3, les transitions).
+async function waiter(tickets: Connector, on: string[]): Promise<void> {
+  // setup() : T-1 et T-2 sont `dev`; T-3 attend `on`, prêt, une sous-tâche.
+  const t = await tickets.createTicket({ title: "w", description: "d", priority: 4, repositories: [{ name: "web", base: "main" }] });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  await tickets.setTicketDependsOn!({ id: t.id, dependsOn: on });
+}
+const assignedTo = (r: { assigned: { subtask: string }[] }) => r.assigned.map((a) => a.subtask);
+
+test("a ticket that waits is not launched until the last ticket it waits for is done, and its mirror fetched since", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1", "T-2"]);
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  const satisfied = new Map<string, number>();
+  let clock = 1000;
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied, now: () => clock });
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  // Une seule attente satisfaite : toujours retenu.
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  // Les deux le sont, mais le miroir n'a pas été rafraîchi depuis : il ne part pas et le dit.
+  await tickets.setTicketStatus({ id: "T-2", status: "done" });
+  host.fetchedAt = 500;
+  clock = 2000;
+  const held = await run();
+  assert.equal(assignedTo(held).includes("T-3.1"), false);
+  assert.ok(held.problems.some((p) => p.ticket === "T-3" && p.code === "notice"));
+  // Le miroir est rafraîchi après : il part.
+  host.fetchedAt = 3000;
+  clock = 3500;
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+test("a ticket whose awaited ticket is cancelled does not start, and the problem names it", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = Date.now() + 1e9;
+  const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+  assert.equal(assignedTo(r).includes("T-3.1"), false);
+  assert.ok(r.problems.some((p) => p.ticket === "T-3" && p.code === "ticket-invalid" && p.text.includes("T-1")));
+});
+
+test("removing the last unsatisfied wait launches the ticket", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 1e15;
+  const satisfied = new Map<string, number>();
+  assert.equal(assignedTo(await turn({ tickets, host, cursor: memCursor(), satisfied })).includes("T-3.1"), false);
+  await tickets.setTicketDependsOn!({ id: "T-3", dependsOn: [] });
+  assert.ok(assignedTo(await turn({ tickets, host, cursor: memCursor(), satisfied })).includes("T-3.1"));
+});
+
+test("a ticket already started is not held by a wait added later", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor }); // T-2.1 to a
+  host.finish("a");
+  await tickets.setTicketDependsOn!({ id: "T-2", dependsOn: ["T-1"] });
+  const r = await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.deepEqual(assignedTo(r), ["T-2.2"]);
+});
+
+// L'ordre de distribution (T-15) : priorité 1 à 4, puis 0, puis le numéro ;
+// à égalité, un ticket déjà revu avant un jamais revu ; la QA avant une
+// sous-tâche neuve ; une mission tenue n'est jamais retirée.
+async function ticketIn(tickets: Connector, priority: 0 | 1 | 2 | 3 | 4, status: "dev" | "qa" = "dev"): Promise<string> {
+  const t = await tickets.createTicket({ title: `p${priority}`, description: "d", priority, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  const s = await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  if (status === "qa") {
+    await tickets.setSubtaskStatus({ id: s.id, status: "done" });
+    await tickets.setTicketStatus({ id: t.id, status: "qa" });
+  }
+  return s.id;
+}
+const reviewedBefore = (tickets: Connector, ticket: string) =>
+  tickets.addComment({ ticket, author: "orchestrator", kind: "note", subtask: null, text: "[forge qa] ok event 1: to human review\nSub-tasks done when decided: 1.\n" });
+const firstAssigned = async (tickets: Connector, host: FakeHost) => (await turn({ tickets, host, cursor: memCursor() })).assigned;
+
+test("ordre : 1 à 4 d'abord, puis 0, puis le numéro", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const zero = await ticketIn(tickets, 0);
+  const four = await ticketIn(tickets, 4);
+  const two = await ticketIn(tickets, 2);
+  const two2 = await ticketIn(tickets, 2);
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [two, two2, four, zero]);
+});
+
+test("ordre : à priorité égale, un ticket renvoyé de la revue passe avant un jamais revu, même de numéro plus grand", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const never = await ticketIn(tickets, 2);
+  const back = await ticketIn(tickets, 2);
+  await reviewedBefore(tickets, back.split(".")[0]);
+  const host = new FakeHost(["a", "b"]);
+  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [back, never]);
+});
+
+test("ordre : un ticket revu ne passe pas devant une priorité plus haute", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const back = await ticketIn(tickets, 3);
+  await reviewedBefore(tickets, back.split(".")[0]);
+  const urgent = await ticketIn(tickets, 1);
+  const host = new FakeHost(["a"]);
+  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [urgent]);
+});
+
+test("ordre : la QA d'un ticket peu prioritaire passe avant la sous-tâche neuve d'un ticket prioritaire", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  await ticketIn(tickets, 1);
+  await ticketIn(tickets, 4, "qa");
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "started" }]);
+  assert.deepEqual(r.assigned, []);
+});
+
+test("ordre : une mission en cours n'est jamais retirée quand une autre priorité monte", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
+  const tickets = openMarkdownBase(dir);
+  const low = await ticketIn(tickets, 4);
+  await ticketIn(tickets, 0);
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: low, executor: "a" }]);
+  await tickets.setTicketPriority!({ id: "T-2", priority: 1 });
+  host.executors[0].session = "working";
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.assigned, []);
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("release")), []);
+  assert.equal(host.executors[0].mission?.subtask, low);
+  // L'exécuteur libéré, la nouvelle priorité décide.
+  host.executors[0].mission = null;
+  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: "T-2.1", executor: "a" }]);
 });

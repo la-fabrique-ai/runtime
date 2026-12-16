@@ -19,6 +19,8 @@ sends any of them by hand.
 | `forge tickets [<status>…] [--json] [--host <name>]` | the tickets, with what waits for the human | `tickets.list` |
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole | `ticket.read` |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file | `brief.read` |
+| `forge briefs [--host <name>]` | the brief sets on the host, as values | `briefs.list` |
+| `forge project --json [--host <name>]` | the project and the size of the forge, without any key | `project.read` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
 | `forge` (the loop, at a terminal) | what waits for the human, a ticket and the gestures it accepts now, the Pilot's conversation, the briefs | `tickets.list`, `ticket.read`, `ticket.revision`, `pilot.messages`, `brief.read`; then the verb of each gesture ([below](#the-gestures-of-a-screen)) |
 | `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
@@ -203,6 +205,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
               "awaits": "answer", "waitingSince": "2026-11-30T09:12:00.000Z",
               "updatedAt": "2026-11-30T09:40:00.000Z", "createdBy": null,
               "sprint": {"name": "Sprint 12", "state": "active"}, "rank": "0|hzzzzz:",
+              "briefs": ["shop/stories/1.2.md"],
               "working": [{"subtask": "T-3.3", "executor": "agent-executor-1", "kind": "dev"}],
               "preparing": null, "pilot": null,
               "problems": [{"code": "branch-missing",
@@ -233,13 +236,16 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `createdBy` | string or `null` | the name a screen gave when it created the ticket (`ticket.new`'s `by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
 | `sprint` | `{name, state}` or `null` | the sprint its ticket manager put it in (the Studio bridge): `state` `active`, `planned`, or a newer word to show as it is; `null` outside any sprint, or when the manager says nothing of sprints; absent from an older host |
 | `rank` | string or `null` | its rank in its manager's backlog order: sort by it byte by byte (`<` in JavaScript), and only between tickets of one host; `null` when the manager gives none; absent from an older host |
+| `dependsOn` | list of `{id, status, satisfied}` | the tickets it waits for ([a ticket waits for other tickets](tickets.md#a-ticket-waits-for-other-tickets)): each ticket's status, and `satisfied`, true when it is `done` (its pull requests merged), nothing else; `[]` when it waits for nothing, and when its ticket base does not keep the data; absent from an older host |
+| `retained` | boolean | `true` for a ticket ready to launch but held back: `dev`, nothing handed to an executor yet, and a ticket it waits for not satisfied. It has no executor and awaits none: forge launches it when the last one is `done` and the mirror is refreshed (a waited ticket that is `cancelled` is a problem of the ticket instead, and the human removes the wait or cancels). Tell it from a `dev` ticket that waits for an executor by this field; absent from an older host |
+| `briefs` | strings | the brief files the ticket comes from, as `<folder>/<file>` paths, as `forge ticket --json` gives them (without their hashes); `[]` for a ticket without any, or whose links file is damaged (`forge ticket` says so); absent from an older host: a client keeps it absent, never reading it as no brief |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | tickets the base could not read, one line each |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing` and `pilot` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn` and `retained` are absent from an older host's answer.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -256,6 +262,7 @@ the rest. A problem's `code` is absent from an older host's answer.
 | `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
 | `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |
 | `session-silent` | a session announces nothing for minutes: read its screen |
+| `session-stalled` | a session has been `working` on the same sub-task for over 90 minutes (the host reports no sign of progress, so only the duration counts): read its screen (`hc read <machine>/agent`); forge stops and restarts nothing, and the problem goes away when the session stops working. The timer is in the orchestrator's memory: a restart of the orchestrator starts it again |
 | `agent-crashing` | an agent's session ended three times in a row on the same sub-task: forge no longer restarts it, the executor keeps the mission; read its screen (`hc read <machine>/agent`), then **Retry what is stuck** (`ticket.retry`, in the ticket's menu of `forge`) restarts it, three more times at most |
 | `ticket-invalid` | the ticket breaks a rule of its stack (a fix of a merged sub-task, every sub-task cancelled, several repositories, a sub-task whose rank comes before the one below it in the stack): fix it with the Pilot |
 | `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then **Retry what is stuck** (`ticket.retry`) |
@@ -283,7 +290,9 @@ standard error):
 `by`: `agent` when the pass refreshed the repository through your SSH agent
 (`error` says why it could not), `deploy-key` when the host refreshes it by
 itself, at most every five minutes: `refreshed` is then `null`, since the pass
-neither does nor checks it. `tickets`: those in `pr-review`, with how many of
+neither does nor checks it. `manual` appears with `--watch` only, for a
+repository without a deploy key: a watch never forwards your agent, so
+`refreshed` is `null` and `error` says why; `forge sync` by hand refreshes it. `tickets`: those in `pr-review`, with how many of
 their sub-tasks' pull requests are merged (a sub-task whose branch has a newer
 pull request open does not count); `done` when every one is, and the ticket
 became `done`. `tickets` is `null` when `gh` could not read the pull requests,
@@ -324,6 +333,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   never works the ticket's state machine out again.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
@@ -521,6 +531,8 @@ and never checked; the loop sends none).
 | `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
 | `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
 | `ticket.cancel` `{id}` | any status but `done` | cancels the ticket; whoever sends it asked the human first. A `done` ticket is refused with `phase` |
+| `ticket.depends-add` `{id, on}`, `ticket.depends-remove` `{id, on}` | `todo` or `spec` (not launched) | makes the ticket wait for the ticket `on`, or stop; refused with `refused`: an unknown ticket, the ticket itself, a loop, a cancelled ticket, a ticket base that does not keep the data, or removing what it does not wait for |
+| `ticket.priority` `{id, priority}` | any status but `done` and `cancelled` | sets the priority, an integer from 0 (none) to 4 (1 the most urgent); it counts at the next distribution, a mission under way is never taken back. Refused with `phase` on a `done` or `cancelled` ticket, with `refused` for a value outside 0 to 4 or when the connector's adapter does not take priority changes |
 | `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 
 `ticket.read` lists, in `actions`, the gestures a ticket accepts now, their
@@ -573,44 +585,57 @@ A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most
 1 MiB, and `null` otherwise (a PDF, an image, a large file): `forge briefs
 pull` brings it to the machine.
 
-### `forge project --json`
+### `forge briefs` (`briefs.list`)
 
-The project as the host has it, from `forge team project-read`:
+`data`: the brief sets of the host, by name, as values. The size is in bytes
+and the date is ISO 8601, the screen formats them; `pilot` is the number of
+files the Pilot wrote in the set that have not been pulled.
 
 ```json
-{"version": 1,
- "project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
+{"sets": [{"set": "shop", "files": 12, "bytes": 482130, "modified": "2026-12-01T10:00:00.000Z", "pilot": 1}]}
+```
+
+`forge briefs --host` prints these values. A host older than this verb answers
+`unknown-verb`; the client says it as `host-outdated` (`forge update --host <name>`).
+Nothing is written and no agent is forwarded.
+
+### `forge project --json` (`project.read`)
+
+`data`: the project as the host has it, from the same reading as
+`forge team project-read`, without what a screen has no use for.
+
+```json
+{"project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
              "executors": {"count": 1, "memory": "4GiB", "kind": "container", "disk": null, "packages": []},
              "control": {"memory": "2GiB"}},
- "kept": ["tickets.adapter", "repositories.web.specDir"],
  "vm": false,
  "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
  "bases": {"web": "main"},
  "read": {"web": true},
- "publicKeys": {}}
+ "studio": null}
 ```
 
-- `project`: `null` when the host has none. Only the keys `forge project`
-  changes: a repository's `repo`, `deployKey` (a boolean, never the key's
-  path) and `base` (the configured one, `null` for the default branch);
-  `executors.count`, `memory`, `kind`, `disk` and `packages`; `control.memory`.
-  A size is `null` when the profile's limit applies. A host older than VM
-  executors gives no `kind`, `disk` or `packages`: a project of containers.
-- `kept`: the other keys of the host's project, by their dotted path, never
-  their value (an adapter's command or credential is a path of the host).
+- `project`: `null` when the host has none (the verb answers without a
+  project). A repository's `repo`, `deployKey` (a boolean: a key is declared,
+  never the key, its public half or its path) and `base` (the configured one,
+  `null` for the default branch); `executors.count`, `memory`, `kind`, `disk`
+  and `packages`; `control.memory`. A size is `null` when the profile's limit
+  applies. A host older than VM executors gives no `kind`, `disk` or `packages`: a project of containers.
 - `vm`: whether the host can start a VM executor (Incus's QEMU driver and
-  `/dev/kvm`), probed at each read; `forge project` asks the executors' kind
-  only when it is `true`. A host that does not give it cannot.
+  `/dev/kvm`), probed at each read.
 - `host`: the host's memory and CPUs, and what it keeps for itself
-  (`reserveBytes`, the sum of its reserved slices), from which the size lines
-  are built.
+  (`reserveBytes`, the sum of its reserved slices).
 - `bases`: each repository's base branch, the configured or the recorded one,
   `null` when none is known yet.
 - `read`: whether the host has read each repository once (its origin mirror
-  exists). `forge init` counts the project as done only when every one is
-  `true`; `forge project` checks the others again first.
-- `publicKeys`: the public half of each deploy key the host created, so that
-  the guide can show it again while the repository does not read.
+  exists). The host does not connect to GitHub to say it.
+- `studio`: the Studio bridge (`origin`, `backlog`, `epic`, `repository`), `null`
+  without one; never the token file's path.
+
+Left out of the verb, which `forge team project-read` still gives the guide:
+`version`, `kept` (the other keys of the project) and `publicKeys` (the public
+half of the deploy keys the host created). The verb is a read, forwards no
+agent and starts no connection.
 
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it

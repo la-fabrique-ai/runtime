@@ -33,7 +33,7 @@ test("serveLine refuse les lignes et les opérations invalides, sans pile", asyn
     assert.equal(r.ok, false);
     assert.doesNotMatch(r.error, /\n\s+at /);
   }
-  assert.ok(OPS.includes("getTicket") && OPS.length === 24);
+  assert.ok(OPS.includes("getTicket") && OPS.length === 26);
 });
 
 test("une erreur inattendue ne donne que internal error", async () => {
@@ -77,6 +77,20 @@ test("une liste dont un ticket est invalide est refusée", async () => {
 test("an adapter killed for an output past the cap says so", async () => {
   await assert.rejects(client(async () => ({ code: 137, stdout: "", stderr: "", tooLarge: true })).getTicket({ id: "T-1" }),
     /larger than 16 MiB/);
+});
+
+// T-15 : la priorité change par une opération facultative.
+test("setTicketPriority: sent as such; an adapter that does not know it gives undefined, any other failure throws", async () => {
+  let sent = "";
+  const ticket = await openMarkdownBase(mkdtempSync(join(tmpdir(), "proto-"))).createTicket({
+    title: "t", description: "", priority: 2, repositories: [{ name: "api", base: "main" }],
+  });
+  const ok = await client(async (_a, o) => { sent = o?.input ?? ""; return { code: 0, stdout: JSON.stringify({ ok: true, result: ticket }) + "\n", stderr: "" }; })
+    .setTicketPriority!({ id: "T-1", priority: 2 });
+  assert.deepEqual(JSON.parse(sent), { op: "setTicketPriority", args: { id: "T-1", priority: 2 } });
+  assert.equal(ok.priority, 2);
+  assert.equal(await client(fixed('{"ok":false,"error":"unknown op \\"setTicketPriority\\""}')).setTicketPriority!({ id: "T-1", priority: 2 }), undefined);
+  await assert.rejects(client(fixed('{"ok":false,"error":"the tool is down"}')).setTicketPriority!({ id: "T-1", priority: 2 }), /the tool is down/);
 });
 
 // Plan b des briefs, tâche 3 : l'opération facultative briefWritten.

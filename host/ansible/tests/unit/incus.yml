@@ -165,3 +165,70 @@
         fail_msg: >-
           The incus role must install Incus with state latest and update_cache
           (got {{ unit_incus_install }}).
+
+# VM support needs /dev/kvm, which the package cannot add: the role stops
+# before installing, naming the real cause and not incus_vm_support. Each
+# `when` condition of the stopping task is evaluated as an assert, which
+# fails exactly when the task would fire.
+- name: Incus stops early without /dev/kvm
+  hosts: render
+  gather_facts: false
+  vars:
+    unit_incus_tasks: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../roles/incus/tasks/main.yml') | from_yaml }}"
+    unit_stop: "{{ unit_incus_tasks | selectattr('name', 'match', 'Stop when VM support') | first }}"
+    unit_stop_names: "{{ unit_incus_tasks | map(attribute='name') | list }}"
+    unit_install_name: "{{ unit_stop_names | select('match', 'Install Incus') | first }}"
+  tasks:
+    - name: Check the stop comes before the package install and names the cause
+      ansible.builtin.assert:
+        that:
+          - unit_stop_names.index(unit_stop.name) < unit_stop_names.index(unit_install_name)
+          - "'/dev/kvm' in unit_stop['ansible.builtin.fail'].msg"
+          - "'nested virtualisation' in unit_stop['ansible.builtin.fail'].msg"
+          - "'incus_vm_support' not in unit_stop['ansible.builtin.fail'].msg"
+
+    # Ansible will not template a condition read back from a file, so the
+    # condition is pinned as written and its logic is checked on a copy.
+    - name: Check the stopping condition is the one checked below
+      ansible.builtin.assert:
+        that:
+          - unit_stop.when == ['incus_vm_support | default(false, true) | bool', 'not incus_kvm.stat.exists']
+          - unit_kvm_stat.when == 'incus_vm_support | default(false, true) | bool'
+      vars:
+        unit_kvm_stat: "{{ unit_incus_tasks | selectattr('name', 'match', 'Look for /dev/kvm') | first }}"
+
+    - name: Check it stops with VM support and no /dev/kvm
+      ansible.builtin.assert:
+        that:
+          - incus_vm_support | default(false, true) | bool
+          - not incus_kvm.stat.exists
+      vars:
+        incus_vm_support: true
+        incus_kvm: {stat: {exists: false}}
+
+    - name: Check it does not stop with /dev/kvm
+      ansible.builtin.assert:
+        that:
+          - incus_vm_support | default(false, true) | bool
+          - not incus_kvm.stat.exists
+      register: unit_with_kvm
+      failed_when: not unit_with_kvm.failed
+      ignore_errors: true
+      vars:
+        incus_vm_support: true
+        incus_kvm: {stat: {exists: true}}
+
+    # Without VM support the stat is skipped: incus_kvm has no stat, and the
+    # first condition is false before the second is read.
+    - name: Check it does not stop without VM support
+      ansible.builtin.assert:
+        that:
+          - incus_vm_support | default(false, true) | bool
+          - not incus_kvm.stat.exists
+      register: unit_no_vm
+      failed_when: not unit_no_vm.failed
+      ignore_errors: true
+      loop: [false, "false", null]
+      vars:
+        incus_vm_support: "{{ item }}"
+        incus_kvm: {skipped: true}

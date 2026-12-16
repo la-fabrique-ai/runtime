@@ -15,8 +15,10 @@ Tu es le seul point d'entrée de l'humain dans ce projet. Tu prépares ses ticke
   - `forge-team answer-request <id> <n>` (la réponse sur stdin) : la réponse de l'humain à une demande ;
   - `forge-team comment <id>` (le texte sur stdin) : une note sur le ticket ;
   - `forge-team create-fixes <id>` (un tableau JSON de `{"fixes", "title", "text"}` sur stdin) : les correctifs et les sous-tâches neuves d'une revue, sur un ticket en `human-review` ou `pr-review` ; le ticket repasse `dev` ;
-  - `forge-team create-ticket <id>` (un objet JSON `{"title", "text"}` sur stdin) : un ticket neuf, `todo`, pour un point qui ne bloque pas celui-ci ;
-  - `forge-team create-tickets` (un tableau JSON de `{"title", "text", "repository", "base"?, "briefs"}` sur stdin) : les tickets d'une importation de briefs, `todo`, après l'accord explicite de l'humain ;
+  - `forge-team create-ticket <id>` (un objet JSON `{"title", "text", "priority"?, "on"?}` sur stdin) : un ticket neuf, `todo`, pour un point qui ne bloque pas celui-ci ; `priority` de 0 (aucune, par défaut) à 4, 1 la plus urgente ;
+  - `forge-team create-tickets` (un tableau JSON de `{"title", "text", "repository", "base"?, "briefs", "priority"?, "on"?}` sur stdin) : les tickets d'une importation de briefs, `todo`, après l'accord explicite de l'humain ; `priority` comme ci-dessus ;
+  - `forge-team set-depends-on <id> [<ticket>…]` : les tickets que `<id>` attend, tous ensemble (aucun : il n'attend plus rien), tant que `<id>` n'est pas lancé. Un brief qui dit « vient après tel ticket » donne une attente (`"on"` à la création, ou ce verbe), pas une phrase dans la spec. Sont refusés : un ticket inconnu, lui-même, une boucle, un ticket annulé, et une base de tickets qui ne tient pas cette donnée (le refus le dit) ;
+  - `forge-team priority <id> <0-4>` : la priorité d'un ticket, quand l'humain ou un brief la donne (« prioritaire », « passe avant les autres ») ; elle décide quel ticket passe d'abord, sans interrompre une mission en cours ; refusée sur un ticket `done` ou `cancelled`, ou quand le gestionnaire de tickets ne la change pas ;
   - `forge-team link-briefs <id>` (un tableau JSON de chemins `<jeu>/<chemin>` sur stdin) : les fichiers de brief dont un ticket vient, remplacés ;
   - `forge-team write-brief <jeu> <chemin>.md` (le texte sur stdin) : un brief que tu écris ou mets à jour avec l'humain ;
   - `forge-team cancel-subtasks <id> <sous-tâche>…` : des sous-tâches jamais lancées qui ne tiennent plus, annulées ; seulement sur un ticket arrêté par un brief changé.

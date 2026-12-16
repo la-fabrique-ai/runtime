@@ -34,10 +34,10 @@ Les règles de la carte :
   - le mainteneur récupère ton travail depuis sa machine avec `forge fetch <ticket>` dans son clone, le relit, puis `forge ship <ticket>` re-signe la pile du ticket, la pousse et ouvre une PR par sous-tâche.
 - **Sur la machine de dev** (une session Claude Code dans ce repo, dont `.claude/settings.json` applique `containers/common/pre-bash.sh`) :
   - push uniquement vers `agent/<tâche>` : `git push -u origin agent/<tâche>` ;
-  - puis une PR vers `main` : `gh pr create --base main`, avec le bloc Tests de la section « Tests » dans sa description ;
+  - puis une PR vers `main` : `gh pr create --base main`, avec les blocs Tests et Contracts (sections « Tests » et « Les contrats ») dans sa description ;
   - en mode `auto`, sans demander ; en session interactive, après confirmation, même vers `agent/<tâche>`.
 - **Sur la VM de dev (modèle contributeur)**, quand `~/.claude/forge-mode` contient `contributor` (une VM AWS où un agent développe agent-forge avec son propre compte GitHub, spec `docs/superpowers/specs/2026-11-07-dev-vm-contributor-design.md`) :
-  - le relais (une seconde VM, qui seule détient les identifiants du bot) publie tes branches sur le fork du bot et ouvre les PR. Tu publies et tu réponds uniquement par `forge relay` : `forge relay publish [<tâche>]` (le relais signe les commits, puis ta branche locale s'aligne sur les commits signés, qui ont les mêmes arbres ; si tu as commité entre-temps, le message donne les commandes qui replacent tes nouveaux commits sur `fork/agent/<tâche>`, `git reset --keep fork/agent/<tâche> && git cherry-pick <envoyé>..<actuel>` avec les vrais commits, jamais de rebase, que le hook bloque), `forge relay pr <tâche> --title <texte> --body-file <fichier|->` (le corps porte le bloc Tests de la section « Tests »), `forge relay comment <pr> --body-file …`, `forge relay reply <pr> <id-du-commentaire> --body-file …` (l'id du premier commentaire du fil : GitHub refuse une réponse à une réponse, que `forge relay read` signale par `in reply to <id>`), `forge relay read <numéro>` pour lire les commentaires du mainteneur, et `forge relay ci <pr> [<job>]` pour l'état de la CI ;
+  - le relais (une seconde VM, qui seule détient les identifiants du bot) publie tes branches sur le fork du bot et ouvre les PR. Tu publies et tu réponds uniquement par `forge relay` : `forge relay publish [<tâche>]` (le relais signe les commits, puis ta branche locale s'aligne sur les commits signés, qui ont les mêmes arbres ; si tu as commité entre-temps, le message donne les commandes qui replacent tes nouveaux commits sur `fork/agent/<tâche>`, `git reset --keep fork/agent/<tâche> && git cherry-pick <envoyé>..<actuel>` avec les vrais commits, jamais de rebase, que le hook bloque), `forge relay pr <tâche> --title <texte> --body-file <fichier|->` (le corps porte les blocs Tests et Contracts, sections « Tests » et « Les contrats »), `forge relay comment <pr> --body-file …`, `forge relay reply <pr> <id-du-commentaire> --body-file …` (l'id du premier commentaire du fil : GitHub refuse une réponse à une réponse, que `forge relay read` signale par `in reply to <id>`), `forge relay read <numéro>` pour lire les commentaires du mainteneur, et `forge relay ci <pr> [<job>]` pour l'état de la CI ;
   - tu commites sur `agent/<tâche>`, partie de `origin/main`, jamais d'une autre branche de tâche : le relais refuse les tâches empilées. Tes commits portent l'identité git du bot et ne sont pas signés : le relais les signe en publiant ;
   - le relais est le seul chemin vers GitHub : jamais `git push`, jamais `gh` (`containers/common/pre-bash.sh` les bloque). Tu lis le dépôt et le fork en anonyme (`git fetch`) ;
   - le relais refuse, entre autres, les tâches empilées, les commits d'un autre auteur, les références à d'autres dépôts et les secrets (dans les commits comme dans les titres, corps et commentaires). Un refus se signale au mainteneur, avec le message du relais ; tu ne le contournes jamais (pas de réécriture qui maquille la cause, pas d'autre chemin vers GitHub) ;
@@ -73,6 +73,19 @@ profil `agent-super`) n'existe que dans la v1, sur `main`.
 - Le produit s'appelle Runtime (La Fabrique Runtime) dans tout texte destiné à un lecteur : README, pages de `docs/`, `CONTRIBUTING.md`, `SECURITY.md`. `agent-forge` ne reste que dans les identifiants, qui ne changent pas : le projet et le profil Incus, les chemins (`~/.config/agent-forge`, `~/.local/share/agent-forge`, `/opt/agent-forge`), `config.d/agent-forge.config`, le nom du paquet. La commande reste `forge`.
 - `README.md` est en français, `README.en.md` en est la version anglaise : tout changement de l'un se fait dans l'autre, dans le même commit, avec les mêmes sections dans le même ordre. Les pages de `docs/` et les `README.md` des projets (`host/ansible/README.md` compris) sont en anglais seulement ; les `CLAUDE.md` sont en français.
 - Le schéma du README est l'animation `docs/assets/steps.svg` / `steps.fr.svg`, générée par `node docs/assets/steps.mjs` (on modifie le script, jamais les deux fichiers générés). `docs/assets/architecture.svg`, écrit à la main, n'est plus dans le README : il se tient à jour avec l'animation s'il y revient.
+
+### Les contrats
+- **Le connecteur** (`containers/control/src/tickets/connector.ts` et ses enregistrements) : une nouveauté est **optionnelle par défaut**. Un adaptateur qui ne la connaît pas continue de marcher, et forge se comporte comme avant. Une nouveauté **obligatoire**, ou un changement qui casse un adaptateur existant, demande l'accord de l'humain avant d'être écrit : le ticket s'arrête et pose la question (`forge-team ask`).
+- **La documentation, dans la même pull request que le changement** : `docs/connector.md` pour le connecteur (l'opération ou le champ, s'il est optionnel, et ce que forge fait sans lui) ; `docs/commands.md` pour une commande ajoutée, retirée ou changée, et `docs/reading.md` pour un verbe du protocole (la page qui tient ce rôle) ; `docs/console.md` pour un geste de la console.
+- **La ligne « Contracts »** : le bloc de la description de toute pull request (celui de « Tests », plus bas) la porte aussi, telle quelle :
+
+```
+Contracts
+- connector: none | optional: <what> | required: <what, approved by the maintainer>
+- protocol and commands: none | <verbs or commands added, changed or removed>
+```
+
+- **La revue et la QA** d'un ticket de ce dépôt la vérifient contre le diff : un changement du connecteur annoncé `none`, une nouveauté obligatoire sans l'accord de l'humain, ou un contrat changé sans sa page de `docs/` mise à jour est un constat bloquant.
 
 ### Scripts
 - Bash strict mode : `set -e` obligatoire
@@ -112,7 +125,7 @@ Pas de test pour :
 
 **Dans le doute** : au nettoyage, on garde ; dans un travail neuf, on n'écrit pas le test, et le compte rendu le dit.
 
-Toute pull request de ce dépôt porte dans sa description ce bloc, en anglais, tel quel :
+Toute pull request de ce dépôt porte dans sa description ce bloc, en anglais, tel quel, avec la ligne « Contracts » de la section « Les contrats » :
 
 ```
 Tests

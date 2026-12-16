@@ -2413,6 +2413,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   const pick = withAlias || action === "projects.list" ? 0 : DISCOVERY;
   if (action === "missions.create") return pick + PILOT_OPEN + MISSION_READ + MARGIN; // 285 s with an alias
   if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
+  if (action === "sync.run") return pick + 170_000 + MARGIN; // forge sync's own 170 s, then 15 s
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
@@ -2420,7 +2421,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -2452,7 +2453,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2473,7 +2474,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -2653,6 +2654,12 @@ export default class Console extends View {
   closing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   /** Why the last Close failed, or that its result is not known; shown beside the button. */
   closeError = "";
+  /** What a ticket waits for (T-12): the ticket whose list of tickets to wait for is open, and why the last change failed. */
+  waitsMenu: { key: string; host: string | undefined } | null = null;
+  waitsError = "";
+  /** The priority being sent for a ticket (the buttons wait meanwhile), and why the last change failed. */
+  prioritizing: { key: string; host: string | undefined } | null = null;
+  priorityError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -2893,6 +2900,7 @@ export default class Console extends View {
       if (this.ticks % 10 === 0 || this.projectsError) this.loadProjects(cx);
       this.relist(cx);
       for (const host of this.hosts()) if (this.ticks % 5 === 0 || this.hostLists.get(host ?? "")?.up === false) this.readIssues(host, cx);
+      if (this.ticks % 5 === 0) for (const host of this.hosts()) this.readMirrors(host, cx);
     });
     this.refresh(cx);
   }
@@ -3138,8 +3146,63 @@ export default class Console extends View {
   refresh(cx: Spawner) {
     if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
     this.loadProjects(cx);
-    for (const host of this.hosts()) this.readIssues(host, cx);
+    for (const host of this.hosts()) { this.readIssues(host, cx); this.readMirrors(host, cx); }
     this.relist(cx);
+  }
+
+  // ---- the repositories no watch refreshes (forge sync) ---------------------
+  /** Per host: the repositories without a deploy key, `busy` while the human's own sync runs, `note` what it said. */
+  mirrorsBy = new Map<string, { manual: string[]; busy: boolean; note: string; warn: boolean }>();
+
+  mirrorsState(host: string) {
+    let state = this.mirrorsBy.get(host);
+    if (!state) { state = { manual: [], busy: false, note: "", warn: false }; this.mirrorsBy.set(host, state); }
+    return state;
+  }
+
+  readMirrors(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    cx.spawn(async (cx) => {
+      const reply = await call("sync.mirrors", { host });
+      if ("data" in reply && Array.isArray(reply.data.manual)) {
+        const state = this.mirrorsState(host);
+        state.manual = reply.data.manual.filter((n) => typeof n === "string");
+        if (state.manual.length === 0 && !state.busy) state.note = ""; // nothing left to refresh by hand: the last sync's note goes
+        cx.notify();
+      }
+    });
+  }
+
+  /** The button: a `forge sync` of the human's, the agent forwarded in a connection of its own (a hardware key asks for a touch). */
+  syncNow(host: string, cx: Context) {
+    const state = this.mirrorsState(host);
+    if (state.busy) return;
+    state.busy = true; state.warn = false; state.note = "Synchronisation en cours : une carte peut demander un appui…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("sync.run", { host });
+      state.busy = false;
+      if ("data" in reply) {
+        const { manual, refreshed, failed } = reply.data;
+        state.manual = manual;
+        state.warn = failed.length > 0;
+        state.note = failed.length > 0 ? `Non rafraîchis : ${failed.map((f) => `${f.name} (${f.error})`).join(", ")}.` : `Rafraîchis : ${refreshed.join(", ") || "aucun dépôt à rafraîchir"}.`;
+      } else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  /** What the Issues page says of the repositories a watch leaves: which, why, the remedy, and the button. */
+  mirrorsNotice(host: string | undefined): NativeElement[] {
+    const state = host ? this.mirrorsBy.get(host) : undefined;
+    if (!host || !state || (state.manual.length === 0 && !state.note)) return [];
+    const row = h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A");
+    const text = state.note || `${state.manual.join(", ")} : pas de clé de déploiement, donc rien ne les rafraîchit en arrière-plan (cela demanderait votre agent SSH). Donnez-leur une clé de déploiement (forge project), ou rafraîchissez-les ici.`;
+    const act = state.busy ? undefined : (cx: Context) => this.syncNow(host, cx);
+    const el = h_flex().id("sync-now").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+      .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child("Rafraîchir maintenant");
+    return [row.id("sync-notice").child(div().flex_1().min_w_0().text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(text))
+      .child(act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6))];
   }
 
   hosts(): (string | undefined)[] {
@@ -3372,6 +3435,8 @@ export default class Console extends View {
     this.requestError = "";
     this.closing = null;
     this.closeError = "";
+    this.prioritizing = null;
+    this.priorityError = "";
     this.detail = null;
     this.detailError = "";
     this.tab = "";
@@ -6010,6 +6075,7 @@ export default class Console extends View {
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
       this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      ...this.mirrorsNotice(this.project ?? this.servers()[0]?.host),
       this.list("issues", "", issues ? issueSections(issues).flatMap((section, index) => [
         ...(section.title === null ? [] : [this.sectionTitle(`issues-section-${index}`, section.title, section.issues.length, index === 0)]),
         ...section.issues.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
@@ -7967,7 +8033,9 @@ export default class Console extends View {
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
     const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
-      h_flex().flex_none().items_center().gap(10).when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
+      h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, issue)!))
+      .when(this.priorityControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, issue)!))
+      .when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
       : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
     if (created && tab !== "request") {
@@ -8014,6 +8082,93 @@ export default class Console extends View {
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
       }));
+  }
+
+  /**
+   * What the ticket waits for (T-12), beside Close: each ticket it waits for, with a way to stop (ticket.depends-remove), and
+   * a way to wait for another open ticket of the same host (ticket.depends-add). forge refuses what the rule refuses (a loop,
+   * a cancelled ticket, a ticket already launched) and the screen says it as forge does. Not drawn for a ticket done or cancelled.
+   */
+  waitsControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
+    const waits = issue.dependsOn ?? [];
+    const chip = (id: string, label: string, color: `#${string}`, act: (cx: Context) => void) => h_flex().id(id).flex_none().h(30).px(10).items_center().rounded(8)
+      .border_1().border_color("#3A4049").text_size(12.5).text_color(color).cursor_pointer().hover((style) => style.text_color("#ffffff"))
+      .on_click((_event, cx) => act(cx)).child(label);
+    // A menu or an error left by another ticket is not this one's.
+    if (this.waitsMenu !== null && this.waitsMenu.key !== key) { this.waitsMenu = null; this.waitsError = ""; }
+    const open = this.waitsMenu?.key === key;
+    // The other tickets still open on this host that it does not wait for yet.
+    const offer = !open ? [] : (this.issues ?? []).filter((one) => one.key !== key && one.host === issue.host && !closedStatus(one.status)
+      && !waits.some((w) => w.key === one.key)).slice(0, 8);
+    return h_flex().flex_none().items_center().gap(6)
+      .when(this.waitsError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.waitsError)))
+      .children(waits.map((w) => chip(`ticket-undepend-${w.key}`, `Attend ${w.key} · ${w.satisfied ? "fusionné" : w.status} ✕`, w.satisfied ? "#7FD3A0" : "#F1C25B",
+        (cx) => this.changeWaits(key, host, w.key, false, cx))))
+      .children(offer.map((one) => chip(`ticket-depend-${one.key}`, `+ ${one.key}`, "#C0C6CF", (cx) => this.changeWaits(key, host, one.key, true, cx))))
+      .child(chip("ticket-depend-menu", open ? "Fermer" : "Attendre un ticket", "#C0C6CF", (cx) => {
+        this.waitsMenu = open ? null : { key, host }; this.waitsError = ""; cx.notify();
+      }));
+  }
+
+  /** One change of what the ticket waits for, then the ticket read again, whatever the answer. */
+  changeWaits(key: string, host: string | undefined, on: string, add: boolean, cx: Context) {
+    if (this.page !== "request" || this.requested !== key) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify();
+    this.waitsError = "";
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call(add ? "tickets.depend" : "tickets.undepend", { issueKey: key, on, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return;
+      this.waitsMenu = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.waitsError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
+      else if ("error" in reply) this.waitsError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
+  }
+
+  /**
+   * Priority, beside Close: 0 (none) and 1 to 4 (1 the most urgent), the current one lit. A press sends ticket.priority
+   * (the human's gesture, undone by pressing another); it counts at the next hand-out, a mission under way is kept.
+   */
+  priorityControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedStatus(issue.status) || issue.priority === undefined) return undefined;
+    const busy = this.prioritizing !== null && this.prioritizing.key === key;
+    const chip = (value: number) => {
+      const on = issue.priority === value;
+      const el = h_flex().id(`ticket-priority-${value}`).flex_none().h(36).w(36).items_center().justify_center().rounded(9).border_1()
+        .border_color(on ? "#3B6EA8" : "#262A33").bg(on ? "#243A55" : "#20242D").text_size(13.5).font_semibold()
+        .text_color(on ? "#9CC4F2" : "#C0C6CF").child(value === 0 ? "–" : `P${value}`);
+      return busy ? el.opacity(0.6) : el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => this.setPriority(key, host, value, cx));
+    };
+    return h_flex().flex_none().items_center().gap(6)
+      .when(this.priorityError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.priorityError)))
+      .child(div().text_size(13).text_color("#9AA2AD").child("Priorité"))
+      .children([0, 1, 2, 3, 4].map(chip));
+  }
+
+  /** ticket.priority, then the ticket read again, whatever the answer. */
+  setPriority(key: string, host: string | undefined, priority: number, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.prioritizing !== null || this.issue?.priority === priority) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify(); // its readings disagree, or no project is sure
+    this.prioritizing = { key, host: target };
+    this.priorityError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.priority", { issueKey: key, priority, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.prioritizing = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.priorityError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
+      else if ("error" in reply) this.priorityError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
   }
 
   /** The confirmed Close: ticket.cancel, then the ticket read again, whatever the answer. */

@@ -37,7 +37,7 @@ export function createPrompt(
   }
 
   return {
-    async pick(label, items) {
+    async pick(label, items, initial) {
       // Rien à choisir, ou personne pour répondre : on ne touche pas à stdin.
       // Le lire ici consommerait une entrée destinée à quelqu'un d'autre.
       if (items.length === 0) return null;
@@ -45,11 +45,11 @@ export function createPrompt(
 
       return withReadLine(async (next) => {
         for (;;) {
-          items.forEach((item, i) => err(`${String(i + 1).padStart(2)}) ${item}\n`));
-          err(`${label}> `);
+          items.forEach((item, i) => err(`${String(i + 1).padStart(2)}) ${item}${i + 1 === initial ? "  (current)" : ""}\n`));
+          err(`${label}${initial === undefined ? "" : ` [${initial}]`}> `);
           const answer = await next();
           if (answer === null) return null;
-          const n = Number(answer.trim());
+          const n = answer.trim() === "" && initial !== undefined ? initial : Number(answer.trim());
           if (Number.isInteger(n) && n >= 1 && n <= items.length) return n;
           err("Invalid choice.\n");
         }

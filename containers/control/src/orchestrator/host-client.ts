@@ -54,7 +54,9 @@ export interface HostApi {
   refresh(): Promise<Refreshed>;
   // La base d'un dépôt (null : aucun commit) et si le miroir d'origine a cette
   // branche, ou `branch` quand il est donné.
-  base(repository: string, branch?: string): Promise<{ base: string | null; present: boolean }>;
+  // `fetchedAt` : l'instant (ms) du dernier fetch du miroir, null s'il n'y en a pas ; absent d'un
+  // hôte plus ancien.
+  base(repository: string, branch?: string): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null }>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -310,7 +312,8 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: (repository, branch) => run({ op: "base", repository, ...(branch === undefined ? {} : { branch }) }, (r) => {
       if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");
-      return { base: r.base as string | null, present: r.present };
+      if (r.fetchedAt !== undefined && r.fetchedAt !== null && typeof r.fetchedAt !== "number") throw new Error("base invalide");
+      return { base: r.base as string | null, present: r.present, ...(r.fetchedAt !== undefined && { fetchedAt: r.fetchedAt as number | null }) };
     }),
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),

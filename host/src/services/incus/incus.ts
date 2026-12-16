@@ -195,7 +195,8 @@ export function configSet(ctx: Context, name: string, key: string, value: string
   // `clé=-`) : stdin vide, valeur vide, clé retirée.
   if (value === "-") throw new Error(`incus config set ${key}: a value of "-" is read from stdin`);
   const o = withTimeout(opts);
-  return o ? ctx.exec(incus("config", "set", name, key, value), o) : ctx.exec(incus("config", "set", name, key, value));
+  const argv = incus("config", "set", name, `${key}=${value}`);
+  return o ? ctx.exec(argv, o) : ctx.exec(argv);
 }
 
 export async function imageProperty(ctx: Context, alias: string, key: string): Promise<string> {
@@ -240,17 +241,18 @@ export async function serverInfo(ctx: Context): Promise<{ ok: true; info: Server
 // Ce qu'il faut à l'hôte pour lancer une VM (#347) : le pilote qemu d'Incus (le paquet incus complet, pas
 // incus-base) et /dev/kvm. `reason` dit ce qui manque et comment l'ajouter. `kvm` : le chemin, que les tests fixent.
 const VM_FIX = "set incus_vm_support: true in the host's inventory, then run forge install --host <host> again";
+// Same wording as the incus role's check (host/ansible/roles/incus/tasks/main.yml).
+const KVM_FIX = "this host has no hardware virtualisation; on a cloud VM, use an instance type with nested virtualisation, enabled when the instance is created";
 export async function vmSupport(ctx: Context, opts: { kvm?: string } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
   const server = await serverInfo(ctx);
   if (!server.ok) return { ok: false, reason: `cannot read Incus's drivers (${server.error})` };
+  // /dev/kvm first: without it Incus does not load the qemu driver, even with the full package, so the
+  // missing driver would only hide the real cause (and point at a fix that is already applied).
+  const kvm = opts.kvm ?? "/dev/kvm";
+  if (!existsSync(kvm)) return { ok: false, reason: `${kvm} does not exist: ${KVM_FIX}` };
   const drivers = (server.info.environment?.driver ?? "").split("|").map((d) => d.trim());
   if (!drivers.includes("qemu")) {
     return { ok: false, reason: `this host's Incus has no qemu driver (incus-base, without QEMU): ${VM_FIX}` };
-  }
-  const kvm = opts.kvm ?? "/dev/kvm";
-  if (!existsSync(kvm)) {
-    return { ok: false, reason: `${kvm} does not exist: this host has no hardware virtualisation, which incus_vm_support ` +
-      "does not add (on a cloud VM, an instance type with nested virtualisation)" };
   }
   return { ok: true };
 }

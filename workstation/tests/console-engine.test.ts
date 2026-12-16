@@ -414,6 +414,13 @@ test("retry and cancel send their gesture once for the selected ticket and host"
   assert.deepEqual(r.calls().map((c) => [c.host, c.verb, c.params]), [["forge-dev", "ticket.retry", { id: "T-7" }], ["forge-local", "ticket.cancel", { id: "T-7" }]]);
 });
 
+test("adding and removing a wait send their gesture once, with the ticket waited for", async (t) => {
+  const r = runtime(t, ["forge-local"]);
+  assert.deepEqual(await r.action("tickets.depend", { issueKey: "T-7", on: "T-2", host: "forge-local" }), { data: null });
+  assert.deepEqual(await r.action("tickets.undepend", { issueKey: "T-7", on: "T-2", host: "forge-local" }), { data: null });
+  assert.deepEqual(r.calls().map((c) => [c.verb, c.params]), [["ticket.depends-add", { id: "T-7", on: "T-2" }], ["ticket.depends-remove", { id: "T-7", on: "T-2" }]]);
+});
+
 test("a message to the Pilot goes with its conversation, and a refusal keeps its code", async (t) => {
   const r = runtime(t);
   const conversation = "00000000-0000-4000-8000-000000000001";
@@ -483,6 +490,16 @@ test("briefs.push still runs the console's forge, and reads the set back after a
   r.put("push-error", { message: "brief_receipt_failed: the host could not confirm" });
   r.put("brief.read", { set, files: [] });
   assert.equal((await r.action("briefs.push", { folder })).data.set, set);
+});
+
+// The button runs the human's own `forge sync` (its agent forwarding is the command's, tested with it); the engine reads
+// which repositories no background pass refreshes from what the last pass wrote.
+test("sync.run runs forge sync for the host and names the repositories fetched with the agent; sync.mirrors reads the list a pass wrote", async (t) => {
+  const r = runtime(t);
+  assert.deepEqual((await r.action("sync.mirrors", {})).data, { manual: [] });
+  const reply = await r.action("sync.run", {});
+  assert.deepEqual(reply.data, { manual: ["web"], refreshed: ["web"], failed: [] });
+  assert.deepEqual(r.forgeCalls()[0], ["sync", "--json", "--host", "forge-dev"]);
 });
 
 // ---------------------------------------------------------------- the mapping, moved from the old fixture unchanged
@@ -685,4 +702,13 @@ test("a refusal of an agents setting keeps the host's reason", async (t) => {
   r.put("agents.write", refusal("usage", "profile: effort must be null or, for codex, one of low, medium, high, xhigh"));
   const reply = await r.action("agents.set", { target: "T-3/qa", profile: { agent: "codex", model: null, effort: "max" } });
   assert.match(reply.error.message, /effort must be null or, for codex/);
+});
+
+// Règle 5 : le geste de la console envoie ticket.priority pour le ticket et l'hôte choisis ; une valeur hors bornes n'envoie rien.
+test("priority sends ticket.priority once for the selected ticket and host; a value outside 0 to 4 sends nothing", async (t) => {
+  const r = runtime(t, ["forge-local", "forge-dev"]);
+  assert.deepEqual(await r.action("tickets.priority", { issueKey: "T-7", host: "forge-dev", priority: 2 }), { data: null });
+  assert.deepEqual(r.calls().map((c) => [c.host, c.verb, c.params]), [["forge-dev", "ticket.priority", { id: "T-7", priority: 2 }]]);
+  assert.ok((await r.action("tickets.priority", { issueKey: "T-7", host: "forge-dev", priority: 5 })).error);
+  assert.equal(r.calls().length, 1);
 });

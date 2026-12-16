@@ -40,8 +40,14 @@ export interface IssueSummary extends OnHost {
   waitingSince?: string;
   /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
   sprint?: { name: string; state: string };
+  /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
+  priority?: number;
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
   rank?: string;
+  /** The tickets it waits for, each with its status as the list words it, and whether it is satisfied (`done`, merged). */
+  dependsOn?: { key: string; status: string; satisfied: boolean }[];
+  /** Ready but held back by a ticket it waits for: no executor, and none awaited; forge launches it at the last one. */
+  retained?: boolean;
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -290,9 +296,19 @@ export interface Payloads {
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };
   /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
   "agents.restartPilot": OnHost;
+  /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
+  "sync.mirrors": OnHost;
+  /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
+  "sync.run": OnHost;
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
+  /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
+  "tickets.depend": OfMission & { on: string };
+  /** Stop waiting for the ticket `on` (ticket.depends-remove); removing the last wait not satisfied launches the ticket. */
+  "tickets.undepend": OfMission & { on: string };
+  /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
+  "tickets.priority": OfMission & { priority: number };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -347,10 +363,17 @@ export interface Results {
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": null;
+  "sync.mirrors": { manual: string[] };
+  /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
+  "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
+  /** forge changed what the ticket waits for. It is read again. */
+  "tickets.depend": null;
+  "tickets.undepend": null;
+  "tickets.priority": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;
