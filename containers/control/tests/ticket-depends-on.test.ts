@@ -25,8 +25,8 @@ const pilot = async (d: ChannelDeps, req: object) => (await handleChannel(d, JSO
 
 test("a ticket keeps the tickets it waits for, and reads them back through the adapter protocol", async () => {
   const { d, tickets } = await setup();
-  assert.deepEqual(await human(d, { op: "depends-add", id: "T-3", on: "T-1" }), { ok: true, dependsOn: ["T-1"] });
-  assert.deepEqual(await human(d, { op: "depends-add", id: "T-3", on: "T-2" }), { ok: true, dependsOn: ["T-1", "T-2"] });
+  assert.deepEqual(await human(d, { op: "depends-add", id: "T-3", on: "T-1" }), { ok: true, already: false, phase: null, wake: false, dependsOn: ["T-1"] });
+  assert.deepEqual(await human(d, { op: "depends-add", id: "T-3", on: "T-2" }), { ok: true, already: false, phase: null, wake: false, dependsOn: ["T-1", "T-2"] });
   assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1", "T-2"]);
   // Un ticket qui n'attend rien ne porte pas la donnée.
   assert.equal("dependsOn" in (await tickets.getTicket({ id: "T-1" })), false);
@@ -40,12 +40,12 @@ test("a ticket keeps the tickets it waits for, and reads them back through the a
   assert.equal((await tickets.getTicket({ id: "T-3" })).status, "todo");
 });
 
-test("removing a ticket it does not wait for is refused; removing one keeps the others", async () => {
+test("removing a ticket it does not wait for answers already; removing one keeps the others", async () => {
   const { d, tickets } = await setup();
   await pilot(d, { op: "set-depends-on", id: "T-3", on: ["T-1", "T-2"] });
-  assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, dependsOn: ["T-2"] });
+  assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, already: false, phase: null, wake: false, dependsOn: ["T-2"] });
   const r = await human(d, { op: "depends-remove", id: "T-3", on: "T-1" });
-  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.deepEqual([r.ok, r.already, r.dependsOn], [true, true, ["T-2"]]);
   assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-2"]);
 });
 

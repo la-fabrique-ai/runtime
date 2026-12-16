@@ -470,11 +470,15 @@ async function changeDepends(d: ChannelDeps, id: string, on: unknown, add: boole
   if (!isTicketId(on)) throw new ChannelError(`${what}: on must be a ticket id`);
   const t = await d.tickets.getTicket({ id });
   const had = t.dependsOn ?? [];
-  if (!add && !had.includes(on)) throw new ChannelError(`${id} does not wait for ${on}`, "refused");
-  const next = add ? (had.includes(on) ? had : [...had, on]) : had.filter((x) => x !== on);
-  await writeDependsOn(d, id, next, what);
-  d.log(`${what} ${id}: ${on}`);
-  return { ok: true, dependsOn: next };
+  // `already` : l'attente y était déjà (ou n'y était plus) ; rien n'est écrit alors.
+  const already = add ? had.includes(on) : !had.includes(on);
+  const next = add ? (already ? had : [...had, on]) : had.filter((x) => x !== on);
+  if (!already) {
+    await writeDependsOn(d, id, next, what);
+    d.log(`${what} ${id}: ${on}`);
+  }
+  // La réponse d'un geste (décision 98), avec la liste qui en résulte.
+  return gestureReply(d.tickets, id, { already, dependsOn: next });
 }
 
 function ticketId(v: unknown): string {
