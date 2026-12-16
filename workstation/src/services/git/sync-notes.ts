@@ -65,7 +65,8 @@ export function readSyncNotes(host: string, now = Date.now()): Record<string, Pr
 // refreshes (no deploy key) and to offer the human's own sync. Unlike the pull
 // requests, it is a fact about the project, not a reading that goes stale: it
 // is kept until the next pass.
-export type MirrorLine = { name: string; deployKey: boolean };
+// `pushed` : this machine refreshes it in the background (level 2), so no manual sync is needed.
+export type MirrorLine = { name: string; deployKey: boolean; pushed?: boolean };
 
 const mirrorsPath = (host: string): string => {
   if (!NAME.test(host)) throw new Error(`not a host name: ${host}`);
@@ -86,7 +87,7 @@ export function readManualMirrors(host: string): string[] {
     const v = JSON.parse(readFileSync(mirrorsPath(host), "utf8")) as { version?: unknown; repositories?: unknown };
     if (v.version !== 1 || !Array.isArray(v.repositories)) return [];
     return v.repositories.flatMap((r: Partial<MirrorLine> | null) =>
-      typeof r?.name === "string" && NAME.test(r.name) && r.deployKey === false ? [r.name] : []);
+      typeof r?.name === "string" && NAME.test(r.name) && r.deployKey === false && r.pushed !== true ? [r.name] : []);
   } catch {
     return [];
   }

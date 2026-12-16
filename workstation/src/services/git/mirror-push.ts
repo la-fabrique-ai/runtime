@@ -1,0 +1,113 @@
+// Niveau 2 d'un dépôt (clé matérielle, partie 2) : la machine de l'humain lit GitHub avec l'identifiant de
+// `gh`, puis pousse le résultat au miroir d'origine de l'hôte (`forge-host team receive`, par la connexion
+// partagée de l'alias). L'hôte ne reçoit que des objets git ; aucun identifiant ne part d'ici.
+//   - la lecture : HTTPS, `gh` comme assistant d'identifiants, quel que soit le protocole du clone ; elle ne
+//     range ses références que sous refs/forge/mirror/ du clone connu : ni l'arbre de travail, ni une
+//     branche ou une étiquette locale, ni la configuration du clone ne bougent ;
+//   - la poussée : branches et étiquettes (retraits compris), jamais une branche `agent/*` (l'hôte les
+//     refuse), puis la branche par défaut du dépôt distant.
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { openClone } from "./clone.ts";
+import { remoteCommand, remoteExec } from "../host/remote.ts";
+import type { LaptopHost } from "../host/state.ts";
+
+export type Level = 1 | 2 | 3;
+
+// Ce que l'hôte dit d'un dépôt (`forge team repositories`) ; `lfs` et `pushed` sont facultatifs : un hôte qui
+// ne les connaît pas est un hôte d'avant le niveau 2.
+export type DeclaredRepository = { name: string; repo: string; deployKey: boolean; lfs?: boolean; pushed?: boolean };
+
+// Le choix, par dépôt : une clé de déploiement, niveau 1 ; sinon `gh` connecté et un clone de travail connu
+// (jamais pour un hôte cloud, ni pour un dépôt avec LFS, que la poussée de git ne porte pas), niveau 2 ;
+// sinon niveau 3, à la demande.
+export function chooseLevel(
+  r: Pick<DeclaredRepository, "deployKey" | "lfs">, env: { ghReady: boolean; clone: boolean; cloud: boolean },
+): Level {
+  if (r.deployKey) return 1;
+  return env.ghReady && env.clone && !env.cloud && r.lfs !== true ? 2 : 3;
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// Le clone de travail que le projet connaît déjà (`hosts.json`) pour ce dépôt, ou null : un chemin qui n'est
+// plus un clone de ce dépôt GitHub ne sert pas. Le dépôt que l'hôte nomme doit être celui du clone : un hôte
+// ne fait pas lire, avec l'identifiant de l'humain, un autre dépôt que ceux que l'humain a clonés.
+export async function knownClone(ctx: Context, host: LaptopHost, r: DeclaredRepository): Promise<string | null> {
+  const path = host.clones?.[r.name];
+  if (path === undefined) return null;
+  try {
+    const at = await openClone(ctx, path);
+    return at.root === path && same(at.ownerRepo, r.repo) ? path : null;
+  } catch (e) {
+    if (e instanceof ForgeError) return null;
+    throw e;
+  }
+}
+
+const NS = "refs/forge/mirror";
+const said = (stderr: string, code: number) => printableText(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
+
+// `gh` sert l'identifiant à git ; la liste est remise à zéro avant (un assistant du clone ne reçoit rien) ;
+// HTTPS seulement ; aucune question au terminal ; aucun hook d'entretien en fond.
+const readOptions = (): string[] => [
+  "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+  "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0",
+];
+const READ_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" };
+
+// Le dépôt vient de l'hôte : le texte qui devient une adresse ne sort pas de la forme owner/repo.
+const urlOf = (ownerRepo: string): string => {
+  validateRepo(ownerRepo);
+  return `https://github.com/${ownerRepo}.git`;
+};
+
+// La branche par défaut du dépôt distant ; "" pour un dépôt sans commit.
+async function defaultBranch(ctx: Context, clone: string, url: string): Promise<{ branch: string } | { error: string }> {
+  const r = await ctx.exec(["git", ...readOptions(), "ls-remote", "--symref", url, "HEAD"], { cwd: clone, env: READ_ENV });
+  if (r.code !== 0) return { error: said(r.stderr, r.code) };
+  const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout);
+  return { branch: m?.[1] ?? "" };
+}
+
+// Rafraîchit le miroir de l'hôte d'un dépôt de niveau 2 ; null quand c'est fait, sinon pourquoi pas.
+export async function pushRepository(ctx: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
+  const url = urlOf(r.repo);
+  // Le miroir vide et la note de l'hôte (une fois : « kept » ensuite).
+  const init = await remoteExec(ctx, host, ["forge-host", "team", "receive", "init", r.name]);
+  if (init.code !== 0) return said(init.stderr, init.code);
+
+  const fetched = await ctx.exec(["git", ...readOptions(), "fetch", "--quiet", "--no-tags", "--prune", "--no-write-fetch-head", url,
+    `+refs/heads/*:${NS}/heads/*`, `+refs/tags/*:${NS}/tags/*`], { cwd: clone, env: READ_ENV });
+  if (fetched.code !== 0) return `reading ${r.repo} with gh failed: ${said(fetched.stderr, fetched.code)}`;
+
+  // Les branches des agents sont à l'hôte (son miroir d'équipe) : elles ne sont jamais poussées.
+  const agent = await ctx.exec(["git", "for-each-ref", "--format=%(refname)", `${NS}/heads/agent/`], { cwd: clone });
+  if (agent.code !== 0) return said(agent.stderr, agent.code);
+  for (const ref of agent.stdout.split("\n").filter((l) => l.startsWith(`${NS}/heads/agent/`))) {
+    await ctx.exec(["git", "update-ref", "-d", ref], { cwd: clone });
+  }
+
+  const head = await defaultBranch(ctx, clone, url);
+  if ("error" in head) return `reading ${r.repo} with gh failed: ${head.error}`;
+
+  // La poussée : par l'alias de l'hôte, donc sa connexion partagée, sans agent ; `--receive-pack` lance la
+  // commande de l'hôte (git y ajoute un chemin, qu'elle ignore). Forcée : le miroir suit GitHub.
+  const pushed = await ctx.exec(["git", "-c", "core.hooksPath=/dev/null", "push", "--quiet", "--prune", "--force", "--no-verify",
+    `--receive-pack=${remoteCommand(["forge-host", "team", "receive", "pack", r.name])}`, `ssh://${host.name}/${r.name}`,
+    `${NS}/heads/*:refs/heads/*`, `${NS}/tags/*:refs/tags/*`],
+  { cwd: clone, env: { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ForwardAgent=no", GIT_TERMINAL_PROMPT: "0" } });
+  if (pushed.code !== 0) return `pushing to ${host.name} failed: ${said(pushed.stderr, pushed.code)}`;
+
+  const def = await remoteExec(ctx, host, ["forge-host", "team", "receive", "default", r.name], head.branch);
+  if (def.code !== 0) return said(def.stderr, def.code);
+  return null;
+}
+
+// Un dépôt que l'hôte note poussé par cette machine, et qui n'a plus de voie 2 (`gh` déconnecté, clone perdu) :
+// la note tombe, l'hôte le relit lui-même (clé de déploiement) ou à la demande.
+export async function endPushed(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "receive", "end", name]);
+  return r.code === 0 ? null : said(r.stderr, r.code);
+}
