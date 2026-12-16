@@ -672,7 +672,7 @@ Nothing is written and no agent is forwarded.
   `null` when none is known yet.
 - `read`: whether the host has read each repository once (its origin mirror
   exists). The host does not connect to GitHub to say it.
-- `studio`: the Studio bridge (`origin`, `backlog`, `epic`, `repository`), `null`
+- `studio`: the Studio bridge (`origin`, `backlog`, `epic`, `repository`, and `organisation`, the slug of its token's organisation, when it names one), `null`
   without one; never the token file's path.
 
 Left out of the verb, which `forge team project-read` still gives the guide:

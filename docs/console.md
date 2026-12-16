@@ -146,7 +146,8 @@ not counted there. Depositing and pulling stay `forge briefs push` and
 `forge briefs pull` ([Working with briefs](briefs.md)).
 
 **Suivi.** The forge has a panel and a row of columns. The panel gives the
-machine's figures, the project's repositories and Studio, which tools the host
+machine's figures, the project's repositories and Studio (with the organisation
+of its token, when the bridge names one), which tools the host
 holds a login for, and the tool, model and effort of each role (Pilote,
 Développement, QA). Choosing another one sends the engine's `agents.set`,
 which is `agents.write` on the host. Claude and Codex cannot be chosen
