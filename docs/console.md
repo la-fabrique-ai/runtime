@@ -153,7 +153,7 @@ visible terminal running `forge fetch <ticket> --host <host>`. Read the
 diff in the ticket's working clone with the `git log -p` command printed
 by fetch. Return to the console and choose **Livrer** when you are ready
 to sign, push and open the pull requests. This opens a terminal running
-`forge ship <ticket> --host <host>`. Both actions use the engine's forge
+`forge ship <ticket> --host <host>`, where you see and may edit the text of each pull request before it is published. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
 
 **See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running

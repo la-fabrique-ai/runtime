@@ -9,7 +9,9 @@ import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { ensurePr, linkStack, prState, requireGh } from "../../services/git/pr.ts";
+import { ensurePr, linkStack, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
+import { cleanPrText } from "../../services/git/pr-text.ts";
+import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
@@ -22,7 +24,7 @@ const SPEC_MAX = 1_048_576;
 
 const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 
-type Step = { plan: TaskPlan; merged: boolean; subtask: TicketStack["subtasks"][number]; n: number };
+type Step = { plan: TaskPlan; merged: boolean; open?: string; subtask: TicketStack["subtasks"][number]; n: number };
 
 // What is shipped is what the human saw (spec of the host preview, §6.3): the top of the stack, as the agents
 // pushed it, against the last commit previewed. Another one, or none while the project can preview, asks; a no
@@ -113,7 +115,7 @@ export async function cmdShip(
     const plan = await planTask(ctx, root, remote, task, base, below, top && spec ? { spec: { ticket: t.id, path: spec.path } } : {});
     if (merged && plan.commits.length > 0) await confirmNewPr(ctx, task, pr.mergedUrl!, plan.commits.length);
     if (merged && pr.mergedUrl) urls.set(s.id, pr.mergedUrl);
-    steps.push({ plan, merged, subtask: s, n: i + 1 });
+    steps.push({ plan, merged, subtask: s, n: i + 1, ...(pr.open ? { open: pr.open } : {}) });
     below = { prBase: plan.prBase, merged: false, changes: plan.commits.length > 0 || plan.rewrite };
     base = { kind: "task", task };
   }
@@ -121,6 +123,8 @@ export async function cmdShip(
   // 4. What will be signed and replaced, then the one question.
   const specCommit = spec !== null && !(await specThere(ctx, root, steps.at(-1)?.plan, spec));
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
+  // The proposed texts of the pull requests, shown before anything is signed.
+  const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
   await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null);
 
   // 5. Bottom first: replay, push, fetch, the pull request.
@@ -144,7 +148,10 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, { ticket: t.id, n, total, text: subtask.text });
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, { ticket: t.id, n, total, text: subtask.text, carries: subtask.carries }, texts.get(branch) ?? undefined);
+      // An open pull request whose text the human chose to replace.
+      const chosen = texts.get(branch);
+      if (!pr.created && chosen) await replacePrText(ctx, root, ownerRepo, pr.url, chosen);
       urls.set(subtask.id, pr.url);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
@@ -173,6 +180,30 @@ export async function cmdShip(
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// The pull requests that have a proposal to show: a new one, or an open one whose
+// text on GitHub is not the proposal. A pull request without a proposal is not
+// here: it gets the mechanical text, or keeps what GitHub has, as before.
+async function textItems(
+  ctx: Context, root: string, ownerRepo: string, t: TicketStack, steps: Step[], specCommit: boolean,
+): Promise<TextItem[]> {
+  const items: TextItem[] = [];
+  for (const [i, step] of steps.entries()) {
+    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
+    if (!proposal) continue;
+    const { plan } = step;
+    const branch = `agent/${plan.task}`;
+    const base = { branch, n: step.n, total: t.subtasks.length, proposal };
+    if (step.open) {
+      const text = await openPrText(ctx, root, ownerRepo, step.open);
+      const a = cleanPrText(text), b = cleanPrText(proposal);
+      if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
+    } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
+      items.push(base);
+    }
+  }
+  return items;
 }
 
 // The spec file of a ticket whose repository has a specDir: the spec, then its

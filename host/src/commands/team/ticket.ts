@@ -5,6 +5,10 @@ import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import type { Subtask } from "../../../../shared/src/ticket/model.ts";
+import { prOwner, proposalsOf } from "../../../../shared/src/ticket/review.ts";
+import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";
+import { prOwner, proposalsOf } from "../../../../shared/src/ticket/review.ts";
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
@@ -63,6 +67,8 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     lastQa: lastVerdict(comments)?.verdict ?? null,
     // Si le projet a de quoi faire un aperçu : forge ship compare alors le haut de chaque pile au commit vu.
     launch: hasLaunch(),
+    // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
+    prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));
   return 0;
 }

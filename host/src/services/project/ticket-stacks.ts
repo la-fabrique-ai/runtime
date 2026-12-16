@@ -3,7 +3,7 @@
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import type { Comment } from "../../../../shared/src/ticket/model.ts";
+import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";import { prOwner } from "../../../../shared/src/ticket/review.ts";
 
 export type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; text: string };
 
@@ -22,7 +22,11 @@ export function ticketStacks(id: string, p: ProjectConfig, ticket: ReplyTicket["
       .sort((a, b) => a.position - b.position);
     return {
       repository: r.name, base: `origin/${r.base}`, specDir: p.repositories[r.name]?.specDir ?? null,
-      subtasks: own.map((s) => ({ id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr })),
+      // `carries` : les sous-tâches que sa PR porte, elle-même et ses correctifs (spec T-24).
+      subtasks: own.map((s) => ({
+        id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr,
+        carries: 1 + subtasks.filter((f) => f.kind === "fix" && f.status !== "cancelled" && prOwner(subtasks as unknown as Subtask[], f.id) === s.id).length,
+      })),
     };
   }).filter((s) => s.subtasks.length > 0);
 }

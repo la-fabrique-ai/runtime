@@ -1,0 +1,37 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cleanPrText, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
+
+const OR = "acme/widgets";
+const problems = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR);
+
+// The boundary (rule 1): a text from a container, published under the human's name. One case per way in.
+test("a plain text passes, and a reference to the repository itself", () => {
+  assert.deepEqual(problems("feat: paginate", "Fixes acme/widgets#12 and #13.\nmail me at a@b.example"), []);
+});
+test("a mention is refused, in the title or the body, also glued to other text", () => {
+  assert.equal(problems("fix: thanks @octocat").length, 1);
+  assert.equal(problems("fix", "cc @acme/core-team").length, 1);
+  assert.equal(problems("fix", "(@octocat)").length, 1);
+});
+test("a reference to another repository is refused, as an issue, a commit or a URL", () => {
+  assert.equal(problems("fix", "see other/repo#4").length, 1);
+  assert.equal(problems("fix", "see other/repo@0123456789abcdef").length, 1);
+  assert.equal(problems("fix", "see https://github.com/other/repo/pull/9").length, 1);
+  assert.equal(problems("fix", "see GitHub.com/Other/Repo/issues/9").length, 1);
+});
+test("a secret is refused", () => {
+  assert.equal(problems("fix", `token ghp_${"a".repeat(36)}`).length, 1);
+  assert.equal(problems("fix", "-----BEGIN OPENSSH PRIVATE KEY-----").length, 1);
+  assert.equal(problems("fix", "password: hunter2hunter2").length, 1);
+});
+test("a title or body out of bounds is refused, empty title too", () => {
+  assert.equal(problems("x".repeat(PR_TITLE_MAX + 1)).length, 1);
+  assert.equal(problems("fix", "x".repeat(PR_BODY_MAX + 1)).length, 1);
+  assert.equal(problems("").length, 1);
+});
+test("control and invisible characters do not hide a mention from the checks", () => {
+  const t = cleanPrText({ title: "fix", body: "hi @​octocat \x1b[2J and other/‮repo#1" });
+  assert.doesNotMatch(t.body, /[\x00-\x08\x1b​‮]/);
+  assert.equal(prTextProblems(t, OR).length, 2);
+});
