@@ -86,3 +86,32 @@ test("settings: the settings.json pushed into a container wires no hook", async 
   await installAgentFiles(ctx, files(), AIUSER_SOCKET);
   assert.equal("hooks" in settingsOf(fake), false);
 });
+
+// La frontière : ce qui n'est permis qu'en VM n'arrive qu'à une VM ; chaque genre reçoit son texte
+// (le contrat de ce que l'hôte pousse) et le Pilote apprend le genre des exécuteurs.
+const claudeMd = (fake: FakeIncus) => fake.files.get(`agent-forge/${NAME}/home/aiuser/.claude/CLAUDE.md`)!.content;
+
+test("the instructions follow the kind: a container never gets the VM's text or packages, a VM gets its own and its package list", async () => {
+  const container = setup([]);
+  await installAgentFiles(container.ctx, files({ place: { role: "executor", kind: "container" } }), AIUSER_SOCKET);
+  const cText = claudeMd(container.fake);
+  assert.ok(cText.includes("## Où tu es"));
+  assert.ok(!cText.includes("sudo` sans mot de passe") && !cText.includes("Paquets installés"));
+
+  const vm = setup([]);
+  await installAgentFiles(vm.ctx, files({ place: { role: "executor", kind: "vm", installed: ["g++"], pending: ["cmake"] } }), AIUSER_SOCKET);
+  const vText = claudeMd(vm.fake);
+  assert.ok(vText.includes("sudo` sans mot de passe") && vText.includes("`g++`") && vText.includes("`cmake`"));
+  assert.ok(!vText.includes("pas de sudo, pas de root"));
+  assert.ok(!cText.includes("`g++`"));
+});
+
+test("the control learns the executors' kind, and promises neither kind's powers to itself", async () => {
+  for (const executors of ["container", "vm"] as const) {
+    const { ctx, fake } = setup([]);
+    await installAgentFiles(ctx, files({ place: { role: "control", executors } }), AIUSER_SOCKET);
+    const text = claudeMd(fake);
+    assert.ok(text.includes("## Les exécuteurs du projet") && !text.includes("## Où tu es"));
+    assert.ok(text.includes(executors === "vm" ? "**VM**" : "**containers**"));
+  }
+});

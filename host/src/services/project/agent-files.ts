@@ -44,7 +44,39 @@ const MARKETPLACES: Record<string, string> = {
 export type AgentFiles = {
   name: string; strict: boolean; plugins: string[];
   prompt: string | null; env: string | null; reference: ReferenceKit | null;
+  place?: Place;
 };
+
+// Où l'agent tourne, dit à lui (« Où tu es ») : un exécuteur en container ou en VM
+// (avec les paquets du projet : installés dans cette VM, et en attente), ou le
+// contrôle, qui est toujours un container et apprend le genre des exécuteurs.
+// Sans `place`, un container d'exécuteur : le texte d'avant.
+export type Place =
+  | { role: "executor"; kind: "container" }
+  | { role: "executor"; kind: "vm"; installed: string[]; pending: string[] }
+  | { role: "control"; executors: "container" | "vm" };
+
+const readCommon = (file: string): string => readFileSync(join(repoRoot(), "containers", "common", file), "utf8");
+const packageList = (names: string[]): string => names.map((n) => `\`${n}\``).join(", ");
+
+// La section « Où tu es » : le texte du genre, jamais celui de l'autre. Seule la VM
+// reçoit ce qui n'est permis qu'en VM (agent-place-vm.md) et la liste de ses paquets.
+export function placeSection(place: Place = { role: "executor", kind: "container" }): string {
+  if (place.role === "control") {
+    const vm = place.executors === "vm";
+    return `\n## Les exécuteurs du projet\n\nTu es dans un container. Les exécuteurs de ce projet sont des ${vm ? "**VM**" : "**containers**"} Incus.` +
+      (vm
+        ? " Une VM permet ce qu'un container ne permet pas : un Incus imbriqué, des machines virtuelles, Docker en root, un test qui demande KVM ; l'agent d'une VM y installe lui-même ce qui lui manque. Tu peux donc prévoir une sous-tâche dont la vérification ne tourne que dans une VM (la dire dans sa description) ; les paquets que le projet a fait installer sont dans les consignes de chaque exécuteur."
+        : " Une vérification qui exige ce que seule une VM permet (un Incus imbriqué, des machines virtuelles, un test qui demande KVM) n'y tourne pas : ne la mets pas dans une sous-tâche d'exécuteur, dis-la à l'humain.") + "\n";
+  }
+  if (place.kind === "container") return readCommon("agent-place-container.md");
+  const lines = [readCommon("agent-place-vm.md").trimEnd(),
+    `- **Paquets installés par le projet dans cette VM** (\`executors.packages\`) : ${place.installed.length === 0 ? "aucun" : packageList(place.installed)}.`];
+  if (place.pending.length > 0) {
+    lines.push(`- **Pas encore installés** (en attente : l'hôte les installe quand la VM est libre) : ${packageList(place.pending)}.`);
+  }
+  return `${lines.join("\n")}\n`;
+}
 
 // Rend vrai quand les instructions, le .env ou le kit ont changé : une session
 // déjà lancée ne les relit pas. `owner` : le propriétaire de la socket de l'API
@@ -58,9 +90,10 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   ctx.out("Installing the agents' instructions...");
   const rolePrompt = m.prompt === null ? "" : readPrompt(m);
   const instructions = readFileSync(join(repoRoot(), "containers", "common", "agent-instructions.md"), "utf8");
-  const text = [instructions, rolePrompt].filter((p) => p !== "").join("\n");
-  const codexText = [instructions, CODEX_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
-  const opencodeText = [instructions, OPENCODE_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
+  const where = placeSection(m.place);
+  const text = [instructions, where, rolePrompt].filter((p) => p !== "").join("\n");
+  const codexText = [instructions, where, CODEX_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
+  const opencodeText = [instructions, where, OPENCODE_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
   // Le .env, lu et vérifié avant que quoi que ce soit soit poussé.
   const env = m.env === null ? null : readEnvFile(m.env);
   const before = await pullText(ctx, m.name, CLAUDE_MD);

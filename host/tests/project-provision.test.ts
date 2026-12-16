@@ -1,3 +1,4 @@
+import { placeSection } from "../src/services/project/agent-files.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdtempSync, realpathSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -427,12 +428,12 @@ test("the instructions of project members are the mission text, with the executo
   const prompt = readFileSync(join(REPO, "containers", "executor", "executor-prompt.md"), "utf8");
   const claudeMd = (name: string) => fake.files.get(`agent-forge/${name}/home/aiuser/.claude/CLAUDE.md`)?.content;
   await provisionExecutor(ctx, cfg, member(cfg, executorName(1)));
-  assert.equal(claudeMd(executorName(1)), `${mission}\n${prompt}`);
+  assert.equal(claudeMd(executorName(1)), `${mission}\n${placeSection({ role: "executor", kind: "container" })}\n${prompt}`);
   assert.ok(fake.files.get(`agent-forge/${executorName(1)}/home/aiuser/.claude/agents/scout.md`));
   assert.ok(fake.files.get(`agent-forge/${executorName(1)}/home/aiuser/.claude/skills/verify-before-report/SKILL.md`));
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
   const control = readFileSync(join(REPO, "containers", "control", "pilot-prompt.md"), "utf8");
-  assert.equal(claudeMd(CONTROL), `${mission}\n${control}`);
+  assert.equal(claudeMd(CONTROL), `${mission}\n${placeSection({ role: "control", executors: "container" })}\n${control}`);
 });
 
 test("Review Focus 3: converging a control of part 1 adds its workspace, its clones and its kit; once there, nothing is added", async () => {
