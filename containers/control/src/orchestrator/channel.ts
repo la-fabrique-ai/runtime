@@ -1172,7 +1172,7 @@ async function createStack(d: ChannelDeps, id: string, items: StackItem[]): Prom
 }
 
 // Les correctifs d'une revue (T-26) : toute la liste est vérifiée, puis écrite
-// dans le ticket (`[forge deposit] received`) : la revue n'est jamais perdue.
+// dans le ticket (`[forge fixes] received`) : la revue n'est jamais perdue.
 // Sur un ticket en `human-review` ou `pr-review` (ou arrêté par un brief changé),
 // elle est créée tout de suite : un addFix par élément, dans l'ordre (un correctif
 // d'une QA et d'une revue sont la même sous-tâche, jamais créée deux fois), puis

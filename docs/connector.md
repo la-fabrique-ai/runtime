@@ -398,8 +398,8 @@ The conformance suite checks each of them:
   writes as (`orchestrator`, `pilot`, `peer`, `human`, an executor's name).
   A comment's `gesture` and `by` come back as they were given. The same goes
   for the human's review, deposited by the Pilot (T-26): an orchestrator note whose
-  first line is `[forge deposit] received` and whose rest is the JSON list of fixes, then
-  `[forge deposit] created <comment id>: <sub-tasks>` once they are created. This needs no
+  first line is `[forge fixes] received` and whose rest is the JSON list of fixes, then
+  `[forge fixes] created <comment id>: <sub-tasks>` once they are created. This needs no
   new operation: a connector that keeps comments verbatim keeps the review too.
 - A sub-task's `title`, a comment's `subtask` and a request's `at` come back
   as they were given or set; a ticket's `updatedAt` never goes back after a

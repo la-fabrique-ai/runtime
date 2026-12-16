@@ -342,7 +342,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
   review `{review, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment
-  `[forge deposit] received`); an empty list when none wait; absent from an older host's answer.
+  `[forge fixes] received`); an empty list when none wait; absent from an older host's answer.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
