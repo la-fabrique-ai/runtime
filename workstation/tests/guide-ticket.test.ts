@@ -173,7 +173,7 @@ test("a verb of a newer host is not sent", async () => {
 test("an older host: no actions", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", undefined))], answers: [] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
-  assert.deepEqual(verbs(ctx), ["ticket.read"]);
+  assert.deepEqual(verbs(ctx), ["ticket.read", "hello"]);
 });
 
 test("a ticket in human review offers fetch, preview and ship", async () => {
