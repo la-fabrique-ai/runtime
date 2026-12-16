@@ -131,8 +131,9 @@ class FakeHost implements HostApi {
   // Chaque dépôt a `main`, présente.
   // L'instant du dernier fetch du miroir ; `undefined` : un hôte qui ne le dit pas.
   fetchedAt: number | null | undefined = 0;
-  async base(): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null }> {
-    return { base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }) };
+  pushedAt: number | null | undefined = undefined;
+  async base(): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null }> {
+    return { base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }), ...(this.pushedAt !== undefined && { pushedAt: this.pushedAt }) };
   }
   // Ce que rend `replace`, par branche (T-42) ; par défaut un conflit : un agent.
   // `replacedBranches` : les branches que le programme a replacées.
@@ -1891,6 +1892,25 @@ test("a ticket that waits is not launched until the last ticket it waits for is 
   assert.ok(held.problems.some((p) => p.ticket === "T-3" && p.code === "notice"));
   // Le miroir est rafraîchi après : il part.
   host.fetchedAt = 3000;
+  clock = 3500;
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+test("a pushed mirror is held until a push is received after the waits, never for good, whatever its fetchedAt says", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1", "T-2"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status: "done" });
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  host.fetchedAt = null; // un miroir né d'un envoi : aucun fetch
+  host.pushedAt = null; // aucun envoi encore
+  let clock = 2000;
+  const satisfied = new Map<string, number>();
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied, now: () => clock });
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  host.pushedAt = 500; // un envoi, mais d'avant les attentes
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  host.pushedAt = 3000; // un envoi après : il part
   clock = 3500;
   assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
 });
