@@ -434,6 +434,14 @@ test("status prints the tickets under way, by priority, and says when one waits 
   assert.equal(await cmdTeam(held, ["status"]), 0);
   const heldOut = held.out_lines.map((l) => l.split(/\s+/).join(" ").trim());
   assert.ok(heldOut.includes("T-2 human-review Spinner[31m (waits for you after two failed QAs)"), heldOut.join("\n"));
+  // T-23: a ticket that starts from another ticket's branch says so, and says it when that ticket was cancelled.
+  const stacked = (status: string) => project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify([{ ...list[1], dependsOn: [{ id: "T-0", status, satisfied: false }], retained: false, startsFrom: { ticket: "T-0", branch: "agent/T-0.1" } }]) }, problems]).ctx;
+  const live = stacked("human-review");
+  await cmdTeam(live, ["status"]);
+  assert.ok(live.out_lines.some((l) => l.includes("starts from T-0's branch")), live.out_lines.join("\n"));
+  const gone = stacked("cancelled");
+  await cmdTeam(gone, ["status"]);
+  assert.ok(gone.out_lines.some((l) => l.includes("T-0 was cancelled")) && !gone.out_lines.some((l) => l.includes("starts from")), gone.out_lines.join("\n"));
   const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("forge-team tickets"))!;
   assert.ok(call.includes("exec agent-control --user 1001") && call.endsWith("tickets --json spec dev qa human-review pr-review"), call);
   const json = project(fake, [LIVE_IDLE, tickets, problems]).ctx;

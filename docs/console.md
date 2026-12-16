@@ -237,7 +237,7 @@ its page offers neither **Valider la demande** nor **Close**. On a completed
 ticket, you can still answer an executor's open request shown in the
 Validation tab.
 
-On the page of a ticket that waits for another, the chip says `Part de T-3` (it starts from that ticket's branch, once that ticket has passed its QA) or `Attend T-3` (held back until the merge); its status is no longer `Retenu` when it starts from a branch.
+On the page of a ticket that waits for another, the chip says `Part de T-3` (it starts from that ticket's branch, once that ticket has passed its QA) or `Attend T-3` (held back until the merge); its status is no longer `Retenu` when it starts from a branch. When the ticket it waits for is cancelled, the chip says `T-3 annulé : en attente de votre réponse`: the ticket stopped and asks you.
 
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation

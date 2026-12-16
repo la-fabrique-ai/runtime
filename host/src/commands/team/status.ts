@@ -92,7 +92,8 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
       const waits = t.held === true ? "  (waits for you after two failed QAs)"
         : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
       const on = t.dependsOn ?? [];
-      const dep = on.length === 0 ? "" : on.some((x) => x.status === "cancelled") ? `  (${on.find((x) => x.status === "cancelled")!.id} was cancelled: waits for the human's answer)` : t.startsFrom ? `  (starts from ${t.startsFrom.ticket}'s branch)` : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
+      const gone = on.find((x) => x.status === "cancelled");
+      const dep = on.length === 0 ? "" : gone ? `  (${gone.id} was cancelled: waits for the human's answer)` : t.startsFrom ? `  (starts from ${t.startsFrom.ticket}'s branch)` : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
       const pend = (t.pendingFixes ?? 0) > 0 ? `  (${t.pendingFixes} review fix${t.pendingFixes === 1 ? "" : "es"} deposited, waits for ${t.pendingWait ?? "the first safe moment"})` : "";
       const b = t.base === "behind" ? `  (behind ${t.baseBranch})` : t.base === "rebasing" ? `  (rebasing on ${t.baseBranch})` : "";
       ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${pend}${b}`));
