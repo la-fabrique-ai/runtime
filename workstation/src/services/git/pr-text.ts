@@ -40,10 +40,15 @@ const REFERENCE = new RegExp(
   "gi",
 );
 
-// An `@` or a `#` written so that the checks above do not see it while GitHub
-// renders it: a backslash escape (`\#4`, `\@login`) or a character reference
-// to `@` or `#` (`&#64;`, `&#x40;`, `&#35;`, `&#x23;`, `&commat;`, `&num;`).
-const DISGUISED = /\\[@#]|&#(?:0*(?:64|35)|x0*(?:40|23));|&(?:commat|num);/i;
+// Any character GitHub would decode before reading the text: a character
+// reference (numeric `&#64;`, hexadecimal `&#x40;`, named `&commat;`, `&sol;`,
+// `&period;`; the semicolon-less numeric forms too, an HTML parser reads them)
+// or a backslash before an ASCII punctuation character (`\#4`, `\@login`,
+// `\.`, `\/`). They would hide a mention, a reference or a github.com address
+// (in the text, in a markdown link destination, in an href) from the checks
+// above. They are refused rather than decoded: the checks cannot read what
+// GitHub shows if GitHub decodes more than they do, and no proposal needs them.
+const DISGUISED = /&#(?:\d+|x[0-9a-f]+)|&[a-z][a-z0-9]*;|\\[!-/:-@[-`{-~]/i;
 
 // The shapes of the secrets that most often end up in a text: refusing the
 // likely ones is the point, a scanner of the whole text is not.
@@ -76,7 +81,7 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   const text = `${t.title}\n${t.body}`;
   const mention = MENTION.exec(text);
   if (mention) out.push(`it mentions an account (${mention[0]}): the person would be notified`);
-  if (DISGUISED.test(text)) out.push("it writes an @ or a # as an escape or an entity: a mention or a reference could hide in it");
+  if (DISGUISED.test(text)) out.push("it writes a character as an HTML entity or behind a backslash escape: a mention or a reference could hide in it");
   const own = ownerRepo.toLowerCase();
   const refs = [...text.matchAll(REFERENCE)]
     .filter((m) => `${m[1] ?? m[3]}/${m[2] ?? m[4]}`.toLowerCase() !== own).map((m) => m[0]);
