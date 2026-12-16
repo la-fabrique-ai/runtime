@@ -1658,8 +1658,11 @@ test("usage: the session launched before the run began is read in the executor; 
 // a ce verbe, et la requête ne porte que des ids (le texte est celui de l'hôte).
 test("tell: only the control has it, and only with ids; the executor's session gets the host's own line", async () => {
   setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  // Une session qui ne tient pas la QA de ce ticket n'est pas prévenue.
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
   const reply = await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] });
-  assert.equal(reply.ok, true);
+  assert.deepEqual(reply, { ok: true, told: true });
   const sent = joined().find((c) => c.includes("send --json"));
   assert.ok(sent !== undefined && sent.includes("[forge] qa: stop.") && sent.includes("T-2"), String(sent));
   // Un exécuteur n'a pas ce verbe ; un ticket ou une cible hors forme sont refusés, sans rien taper.

@@ -356,7 +356,7 @@ runs is created when it ends, before the QA, which then runs once on the correct
 stack. A QA already under way is useless: its agent is told to stop and report the
 findings it has (the QA's verdict and defects are kept), has five minutes to do so,
 then its mission is released, the fixes are created and the ticket goes back to `dev`.
-If a question of yours is still open on the ticket, the fixes wait for your answer.
+On a ticket in development, a question of yours still open holds the fixes until you answer.
 When forge creates the fixes on its own, it wakes the Pilot with a line that names them,
 so that you are told; you never have to call the Pilot back. Until then `forge tickets`,
 `forge ticket`, `forge team status` and the console say how many fixes are deposited and

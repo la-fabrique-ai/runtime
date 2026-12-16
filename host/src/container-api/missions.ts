@@ -651,6 +651,9 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           told = true;
         } else {
           requireExecutor(req.to);
+          // Seule la session qui tient la QA de ce ticket est prévenue.
+          const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
+          if (held === "unreadable" || held === null || held.kind !== "qa" || held.ticket !== req.ticket) throw new ForgeError(`${req.to} does not hold the QA of ${req.ticket}`);
           await typeNotice(bounded(d.ctx), req.to, qaStoppedNotice(req.ticket));
           told = true;
         }

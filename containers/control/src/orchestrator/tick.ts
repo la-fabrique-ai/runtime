@@ -69,6 +69,7 @@ async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, 
     ids.push(...(await applyReview(tickets, now, review)));
     now = { ...now, status: "dev" };
   }
+  if (ids.length === 0) return;
   try {
     await host.notify("pilot", "fixes-created", ticket.id, [...new Set(ids)]);
   } catch (e) {
