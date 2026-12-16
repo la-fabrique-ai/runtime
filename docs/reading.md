@@ -728,7 +728,13 @@ Once noted, the host tries nothing for that repository: `forge team sync`, the c
 `forge project`'s check neither read GitHub nor ask for the agent. `forge team repositories` says it, per
 repository, with `"pushed": true|false` and `"pushedAt"` (the date of the last push the host received, or
 `null`); both are optional for a reader that does not know them. A note stops counting when the
-repository gets a deploy key or `lfs`.
+repository gets a deploy key or `lfs`: the host then deletes it, so removing the key later does not bring
+back the old dates (run `init` again). The note file (`pushed.json`) is updated under a lock, so
+concurrent pushes lose no date.
+
+`pack` puts **no size limit** on a push it receives: the host does not bound the pack, nor the time it takes
+beyond the verb's own delay. The bound is the disk of the host and the mirror's `fsckObjects` check; a push
+that is too large is stopped by the machine that sends it (or fills the host's disk), not by the host.
 
 ### `forge init --json`
 

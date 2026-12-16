@@ -2,7 +2,7 @@
 // (`pushed.json`, à côté de bases.json) et dit à qui le demande (`forge team repositories`). Un tel dépôt
 // n'est jamais lu par l'hôte : ses rafraîchissements ne tentent ni GitHub, ni l'agent transmis.
 // La note ne contient aucun secret : la date d'entrée au niveau 2 et celle de la dernière poussée reçue.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mirrorsDir } from "../config/paths.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
@@ -33,6 +33,36 @@ function writeNotes(repositories: Record<string, PushedNote>): void {
   renameSync(tmp, notePath());
 }
 
+// Lire puis réécrire la note se fait sous un verrou (un dossier, que mkdir crée ou refuse d'un coup) : deux
+// commandes de l'hôte en même temps (deux `pack`, un `end`) ne perdent ainsi aucune date. Un verrou plus vieux
+// que STALE_MS est celui d'un processus mort : il est repris.
+const LOCK_STALE_MS = 10_000;
+const LOCK_WAIT_MS = 15_000;
+
+function withLock<T>(fn: () => T): T {
+  mkdirSync(mirrorsDir(), { recursive: true });
+  const lock = `${notePath()}.lock`;
+  const start = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
+      } catch { /* le verrou vient d'être levé */ }
+      if (Date.now() - start > LOCK_WAIT_MS) throw new Error(`pushed.json is locked: ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try { rmdirSync(lock); } catch { /* déjà repris */ }
+  }
+}
+
 // Un dépôt n'est de niveau 2 que sans clé de déploiement (le niveau 1 l'emporte) et sans LFS (les objets
 // LFS ne passent pas par une poussée de git : il reste aux niveaux 1 et 3). Une note devenue fausse
 // (une clé ajoutée, `lfs` allumé) ne compte plus : l'hôte relit alors le dépôt lui-même.
@@ -41,23 +71,33 @@ export function eligibleForPush(p: ProjectConfig, name: string): boolean {
   return r !== undefined && r.deployKey === null && !r.lfs;
 }
 
+// Une note devenue fausse est effacée, pas seulement ignorée : sans cela, une clé de déploiement retirée
+// ferait revenir la note avec son ancienne date.
 export function pushedNote(p: ProjectConfig, name: string): PushedNote | null {
-  return eligibleForPush(p, name) ? readNotes()[name] ?? null : null;
+  if (eligibleForPush(p, name)) return readNotes()[name] ?? null;
+  if (readNotes()[name] !== undefined) unmarkPushed(name);
+  return null;
 }
 
 export const isPushed = (p: ProjectConfig, name: string): boolean => pushedNote(p, name) !== null;
 
 export function markPushed(name: string, now: Date): void {
-  const notes = readNotes();
-  writeNotes({ ...notes, [name]: { since: notes[name]?.since ?? now.toISOString(), pushedAt: notes[name]?.pushedAt ?? null } });
+  withLock(() => {
+    const notes = readNotes();
+    writeNotes({ ...notes, [name]: { since: notes[name]?.since ?? now.toISOString(), pushedAt: notes[name]?.pushedAt ?? null } });
+  });
 }
 
 export function markPushReceived(name: string, now: Date): void {
-  const notes = readNotes();
-  writeNotes({ ...notes, [name]: { since: notes[name]?.since ?? now.toISOString(), pushedAt: now.toISOString() } });
+  withLock(() => {
+    const notes = readNotes();
+    writeNotes({ ...notes, [name]: { since: notes[name]?.since ?? now.toISOString(), pushedAt: now.toISOString() } });
+  });
 }
 
 export function unmarkPushed(name: string): void {
-  const { [name]: _gone, ...rest } = readNotes();
-  writeNotes(rest);
+  withLock(() => {
+    const { [name]: _gone, ...rest } = readNotes();
+    writeNotes(rest);
+  });
 }

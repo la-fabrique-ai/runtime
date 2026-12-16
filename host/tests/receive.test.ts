@@ -3,7 +3,8 @@
 // accepte) est dans contract/receive.test.ts, avec le vrai git.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
@@ -118,4 +119,26 @@ test("end puts the repository back to the other levels", async () => {
   await receiveCommand(fakeContext(), p, ["init", "web"], { now: NOW });
   await receiveCommand(fakeContext(), p, ["end", "web"]);
   assert.equal(isPushed(p, "web"), false);
+});
+
+test("a note left by a removed deploy key does not come back with its old date", async () => {
+  await receiveCommand(fakeContext(), project(), ["init", "web"], { now: NOW });
+  assert.equal(isPushed(project({ deployKey: "/k" }), "web"), false);
+  // The key is removed again: the repository is a fresh level 2 one, not the old note.
+  assert.equal(isPushed(project(), "web"), false);
+});
+
+test("several processes noting pushes at once lose no date", () => {
+  const names = Array.from({ length: 8 }, (_, i) => `r${i}`);
+  const script = join(dir, "note.ts");
+  writeFileSync(script, `import { markPushReceived } from ${JSON.stringify(new URL("../src/services/project/pushed.ts", import.meta.url).pathname)};
+while (Date.now() < Number(process.argv[3])) { /* start together */ }
+for (let i = 0; i < 60; i++) markPushReceived(process.argv[2] + "-" + i, new Date("2026-12-16T10:00:00.000Z"));`);
+  const go = Date.now() + 1500;
+  const kids = names.map((n) => spawn(process.execPath, [script, n, String(go)], { env: process.env, stdio: "ignore" }));
+  return Promise.all(kids.map((k) => new Promise<number | null>((res) => k.on("exit", res)))).then((codes) => {
+    assert.deepEqual(codes, names.map(() => 0));
+    const saved = JSON.parse(readFileSync(join(dir, "mirrors", "pushed.json"), "utf8")) as { repositories: Record<string, unknown> };
+    assert.equal(Object.keys(saved.repositories).length, names.length * 60);
+  });
 });
