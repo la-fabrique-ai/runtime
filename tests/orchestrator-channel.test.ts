@@ -1272,4 +1272,9 @@ test("tickets says how many proofs a ticket in human-review still leaves to the 
   assert.equal(await count(), 2);
   await tickets.addComment({ ticket: "T-1", author: "pilot", kind: "note", text: "[forge proofs] done V3" });
   assert.equal(await count(), 1);
+  // Look-alikes count for nothing: a list by another author, a "done" line by anyone but the Pilot.
+  await tickets.addComment({ ticket: "T-1", author: "pilot", kind: "note", text: "[forge proofs] 9 left for the human\n- V1: x\n" });
+  await tickets.addComment({ ticket: "T-1", author: "a", kind: "note", text: "[forge proofs] done all" });
+  await tickets.addComment({ ticket: "T-1", author: "peer", kind: "note", text: "[forge proofs] abandoned all" });
+  assert.equal(await count(), 1);
 });
