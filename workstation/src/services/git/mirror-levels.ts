@@ -63,7 +63,7 @@ export async function planLevels(
 // A repository the host cannot bring up to date, and when it last was (an ISO date, null when never).
 export type Late = { name: string; why: string; at: string | null };
 export const staleMessage = (l: Late): string =>
-  `${l.name} is not up to date: ${l.why}; last refreshed ${l.at ?? "never"}`;
+  printableText(`${l.name} is not up to date: ${l.why}; last refreshed ${typeof l.at === "string" ? l.at : "never"}`);
 
 export type Prepared = {
   // The level of each repository the host declared (empty when it could not be read).
