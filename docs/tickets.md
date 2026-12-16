@@ -477,7 +477,11 @@ report for `équipe`, the QA's last report for `QA`), the ticket **stays in `qa`
 and a request opens for you, `[forge checks] Required checks not done:` with the
 missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`) to go on without
 them, this once: the answer is written in the ticket, and the ticket goes to
-`human-review` without another QA. Any other answer runs the QA again with it.
+`human-review` without another QA. Any other answer runs the QA again with it,
+and a partial `Dispense:` stays for that run. Only your answer to this request
+counts, given on your own channel: the Pilot's `answer-request` refuses it, and
+an answer to another request never waives anything. A dispense ends when the
+ticket enters `human-review`.
 A `humain` line never blocks the move: when the ticket enters `human-review`
 the orchestrator writes a note `[forge proofs] <n> left for the human`, one line
 per proof with what to try, and `forge ticket` prints them at the head, under

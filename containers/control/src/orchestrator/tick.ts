@@ -24,7 +24,7 @@ import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, 
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
-import { CHECKS_LINE, checksRequestText, missingChecks, humanProofs, proofsNote, requiredChecks, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CLOSED_LINE, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsNote, requiredChecks, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -857,7 +857,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (ticket.status !== "qa" || waiting.has(ticket.id) || !finished(subtasks)) continue;
     try {
       // Seul un ticket que cette règle a retenu : une demande `[forge checks]` répondue.
-      if (!(await tickets.listRequests({ ticket: ticket.id })).some((r) => r.answer !== null && r.text.startsWith(CHECKS_LINE))) continue;
+      if (!(await tickets.listRequests({ ticket: ticket.id })).some((r) => r.answer !== null && isChecksRequest(r))) continue;
       const last = verdictsOf((await tickets.listComments({ ticket: ticket.id })).comments).at(-1);
       if (last?.verdict !== "ok" || last.outcome !== "to human review" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
       if ((await missingOf(tickets, ticket.id)).length > 0) continue;
@@ -1266,7 +1266,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     if (missing.length > 0) {
       const request = checksRequestText(missing);
       const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
-      if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request });
+      if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
     } else {
       const notes = outcome === "held for the human"
         ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
@@ -1305,6 +1305,13 @@ async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCh
 async function enterHumanReview(
   tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
 ): Promise<void> {
+  // Le cycle des vérifications exigées finit ici : une dispense ne passe pas au suivant.
+  {
+    const { comments } = await tickets.listComments({ ticket });
+    const since = closedAt(comments);
+    const asked = (await tickets.listRequests({ ticket })).some((r) => isChecksRequest(r) && (Number.isNaN(since) || Date.parse(r.at) > since));
+    if (asked) await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: `${CLOSED_LINE}\n` });
+  }
   const spec = (await tickets.readMission({ ticket })).spec;
   const note = proofsNote(spec);
   if (note !== null) {

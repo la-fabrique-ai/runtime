@@ -10,7 +10,7 @@
 // Une ligne sans commande, résultat ou commit ne compte pas. Sans section dans
 // la spec, rien n'est exigé : un ticket d'avant passe comme avant.
 import type { Comment, Request } from "./model.ts";
-import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
+import { VERDICT_AUTHOR } from "./verdicts.ts";
 
 export type Who = "équipe" | "QA" | "humain";
 export type RequiredCheck = { id: string; who: Who; text: string };
@@ -45,13 +45,21 @@ export function doneIn(report: string): Set<string> {
   return out;
 }
 
-// Ce que l'humain dispense, dans la réponse à une demande : une ligne
-// `Dispense: V1, V2` (ou `Dispense: all`). Seule la réponse de l'humain compte.
+// La demande des vérifications est celle que l'orchestrateur ouvre : première
+// ligne fixe ET `context` fixe, que ni un exécuteur (`forge-team ask` n'en
+// donne pas) ni le Pilote n'écrivent. Le canal du Pilote refuse de la répondre.
+export const CHECKS_CONTEXT = "required checks";
+export const CHECKS_LINE = "[forge checks] Required checks not done:";
+export const isChecksRequest = (r: Pick<Request, "text" | "context">): boolean => r.context === CHECKS_CONTEXT && r.text.startsWith(CHECKS_LINE);
+
+// Ce que l'humain dispense, dans la réponse à la demande des vérifications : une
+// ligne `Dispense: V1, V2` (ou `Dispense: all`). Seule compte la réponse à cette
+// demande, venue du canal de l'humain : toute autre demande est ignorée.
 export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<string> } {
   const ids = new Set<string>();
   let all = false;
   for (const r of requests) {
-    if (r.answer === null) continue;
+    if (r.answer === null || !isChecksRequest(r)) continue;
     for (const line of r.answer.split(/\r?\n/)) {
       const m = /^Dispense:\s*(.+?)\s*$/i.exec(line.trim());
       if (!m) continue;
@@ -69,8 +77,9 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
 // note d'un exécuteur) ou de la QA ; celles de la QA : son dernier compte rendu
 // seul (un compte rendu d'avant les correctifs ne prouve plus rien).
 //
-// La dispense vaut « pour cette fois » : seules comptent les réponses données
-// depuis le dernier verdict de QA (`since`), jamais celles d'un cycle d'avant.
+// La dispense vaut « pour cette fois » : un cycle finit à l'entrée en human-review
+// (la note CLOSED_LINE), et seules comptent les demandes ouvertes depuis. Une
+// dispense partielle survit donc à la QA que relance une autre réponse.
 export function missingChecks(spec: string | null, comments: Comment[], requests: Request[]): RequiredCheck[] {
   const required = requiredChecks(spec).filter((c) => c.who !== "humain");
   if (required.length === 0) return [];
@@ -80,14 +89,19 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   }
   const qa = comments.filter((c) => c.kind === "qa-report").at(-1);
   const qaDone = qa === undefined ? new Set<string>() : doneIn(qa.text);
-  const mark = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "")).at(-1);
-  const since = mark === undefined ? NaN : Date.parse(mark.at);
-  const waived = dispensedBy(Number.isNaN(since) ? requests : requests.filter((r) => Date.parse(r.at) >= since));
+  const since = closedAt(comments);
+  const waived = dispensedBy(Number.isNaN(since) ? requests : requests.filter((r) => Date.parse(r.at) > since));
   return required.filter((c) => !(c.who === "QA" ? qaDone : team).has(c.id) && !waived.all && !waived.ids.has(c.id));
 }
 
+// La note de l'orchestrateur qui ferme le cycle des vérifications, à l'entrée en human-review.
+export const CLOSED_LINE = "[forge checks] closed";
+export function closedAt(comments: Comment[]): number {
+  const c = comments.filter((x) => x.author === VERDICT_AUTHOR && x.kind === "note" && x.text.split("\n", 1)[0] === CLOSED_LINE).at(-1);
+  return c === undefined ? NaN : Date.parse(c.at);
+}
+
 // La demande que l'orchestrateur ouvre : première ligne fixe, puis une ligne par manque.
-export const CHECKS_LINE = "[forge checks] Required checks not done:";
 export function checksRequestText(missing: RequiredCheck[]): string {
   return `${CHECKS_LINE}\n${missing.map((c) => `- ${c.id} [${c.who}] ${c.text}`).join("\n")}\n\n` +
     "Answer `Dispense: V1` (the ids, or `Dispense: all`) to go on without them, this once; any other answer runs the QA again with it.";

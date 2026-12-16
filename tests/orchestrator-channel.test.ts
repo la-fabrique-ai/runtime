@@ -190,6 +190,18 @@ test("answer-request writes the answer, ending with a newline (#197)", async () 
   assert.equal((await ask(d, { op: "answer-request", id: "T-1", request: "1", text: "60" })).ok, false);
 });
 
+// Règle 1 : le Pilote ne dispense pas, la demande des vérifications est celle de l'humain.
+test("answer-request refuses the required-checks request, which only the human answers", async () => {
+  const { d, tickets } = await setup();
+  const q = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge checks] Required checks not done:\n- V1 [équipe] t\n", context: "required checks" });
+  const r = await ask(d, { op: "answer-request", id: "T-1", request: q.id, text: "Dispense: all" });
+  assert.equal(r.ok, false);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
+  // Une demande de développeur qui en copie la première ligne reste une demande ordinaire.
+  const other = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge checks] Required checks not done:\nx" });
+  assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: other.id, text: "ok" }), { ok: true });
+});
+
 // T-1 en revue : A (T-1.1) et B (T-1.2) finies, dans web.
 async function inReview(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[] }> {
   const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-channel-review-")));

@@ -33,7 +33,7 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
-import { proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
+import { isChecksRequest, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
@@ -826,6 +826,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Une question du Pilote se répond sur un écran, jamais par le Pilote.
       if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && r.subtask === null)) {
         throw new ChannelError(`answer-request: request ${req.request} is a question of the Pilot: the human answers it on a screen`);
+      }
+      // La demande des vérifications exigées se dispense : l'humain seul y répond.
+      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isChecksRequest(r))) {
+        throw new ChannelError(`answer-request: request ${req.request} asks for required checks: only the human answers it (Dispense)`);
       }
       await tickets.answerRequest({ ticket: id, id: req.request, text: endLine(text(req.text, "answer-request: text")) });
       d.log(`answer-request ${id}: request ${req.request}`);

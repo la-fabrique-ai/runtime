@@ -3005,3 +3005,20 @@ test("les preuves de l'humain ne sont écrites qu'une fois par verdict, même si
   const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge proofs]"));
   assert.equal(notes.length, 1);
 });
+
+test("une dispense partielle n'est pas perdue quand une autre réponse relance la QA (le bug arrivé)", async () => {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(c.host.assigned.map((a) => a.mission.kind), ["qa"]);
+  // La QA relancée prouve V2 : V1 reste dispensée, le ticket passe en human-review sans nouvelle demande.
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n## Vérifications exigées\n${DONE("V2")}\n`);
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+});
