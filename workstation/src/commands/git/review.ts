@@ -31,10 +31,14 @@ export async function cmdReview(ctx: Context, id: string | undefined, opts: { ho
   const top = t.subtasks.at(-1);
   if (top === undefined) throw new ForgeError(`${id} has no stack yet: nothing to review`);
   // The base fetched by name: the clone's own refspecs miss it when the clone follows a single other branch.
+  // T-23: a ticket that starts from another ticket's branch is reviewed from that branch's top (the team mirror,
+  // fetched above), so the awaited ticket is not read twice.
   const branch = t.base.slice("origin/".length);
-  await mustSucceed(`git fetch origin ${printable(branch)}`,
-    ctx.exec(["git", "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
-  const base = githubRef(branch);
+  if (t.startsFrom === null) {
+    await mustSucceed(`git fetch origin ${printable(branch)}`,
+      ctx.exec(["git", "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
+  }
+  const base = t.startsFrom === null ? githubRef(branch) : agentRef(remote, t.startsFrom.branch.slice("agent/".length));
   const head = agentRef(remote, top.branch.slice("agent/".length));
   for (const ref of [base, head]) {
     if (!(await refExists(ctx, root, ref))) throw new ForgeError(`${printable(ref)} is not in your clone ${root}: nothing to review`);
@@ -47,7 +51,7 @@ export async function cmdReview(ctx: Context, id: string | undefined, opts: { ho
     await placeWorktree(ctx, root, tree, sha);
   }
   const argv = reviewArgv(command, { clone: root, base, head, tree });
-  ctx.out(`Reviewing ${id}: ${t.base}..${top.branch}, in ${tree ? `${tree} (its top, apart from ${root})` : root}`);
+  ctx.out(`Reviewing ${id}: ${t.startsFrom?.branch ?? t.base}..${top.branch}, in ${tree ? `${tree} (its top, apart from ${root})` : root}`);
   // With {tree}, the command runs in that folder, for a tool that compares the folder it runs in.
   return ctx.attach(argv, { cwd: tree || root });
 }

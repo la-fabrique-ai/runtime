@@ -13,7 +13,6 @@ import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
-import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
@@ -22,7 +21,7 @@ import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outc
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
-import { PASSED_QA, mirrorStale, startsFrom, waitsOf } from "./waits.ts";
+import { PASSED_QA, mirrorStale, stackedOn, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -270,24 +269,6 @@ type TickDeps = {
 async function started(tickets: Connector, c: Candidate, begun: Set<string>): Promise<boolean> {
   if (begun.has(c.ticket.id)) return true;
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
-}
-
-// La branche d'où part le ticket (T-23, `startsFrom`) : le sommet de la pile du seul ticket qu'il
-// attend, ou null. Une base illisible est dite par le tour suivant ; ici, null (la retenue de T-12).
-async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean): Promise<string | null> {
-  const on = ticket.dependsOn ?? [];
-  if (on.length !== 1) return null;
-  try {
-    const waited = await tickets.getTicket({ id: on[0]! });
-    const started = begun || (await tickets.listRuns({ ticket: ticket.id })).length > 0;
-    if (waited.status === "cancelled" && !started) return null;
-    const subtasks = await tickets.listSubtasks({ ticket: waited.id });
-    const merged = mergedOf((await tickets.listComments({ ticket: waited.id })).comments);
-    return startsFrom(ticket, { ticket: waited, subtasks, merged }, started);
-  } catch (e) {
-    if (!(e instanceof ConnectorError)) throw e;
-    return null;
-  }
 }
 
 // Le ticket attendu a-t-il (re)passé sa QA ? Tant qu'il est en `dev` ou `qa`, ses branches sont encore

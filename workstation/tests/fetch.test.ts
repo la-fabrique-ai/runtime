@@ -380,3 +380,21 @@ test("forge review with {tree} runs the tool in the top of the stack checked out
   assert.equal(realpathSync(cwd!), realpathSync(tree!));
   assert.deepEqual([git(layout.clone, "rev-parse", "HEAD"), git(layout.clone, "status", "--porcelain")], before);
 });
+
+// T-23 : un ticket qui part de la branche d'un autre se relit de son sommet, pas de la base.
+test("forge fetch T-3 --json: a ticket that starts from another ticket's branch has that branch's top as its base", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-2.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.1", "agent/T-2.1");
+  writeFileSync(join(layout.container, "c.txt"), "c\n");
+  git(layout.container, "add", "c.txt");
+  git(layout.container, "commit", "-q", "-m", "c");
+  git(layout.container, "checkout", "-q", "main");
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
+    startsFrom: { ticket: "T-2", branch: "agent/T-2.1" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
+  assert.equal(await cmdFetch(ctx, { cwd: layout.clone, ticket: "T-3", json: true }), 0);
+  const sha = (ref: string) => git(layout.clone, "rev-parse", ref).trim();
+  const read = JSON.parse(ctx.out_lines[0]!);
+  assert.equal(read.baseSha, sha(`refs/remotes/${C}/agent/T-2.1`));
+  assert.equal(read.headSha, sha(`refs/remotes/${C}/agent/T-3.1`));
+});

@@ -600,3 +600,38 @@ test("a mechanical text without proposal that mentions an account is refused, ne
   assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account")), JSON.stringify(ctx.out_lines));
   assert.ok(!ran(ctx, "create") && onGithub("agent/T-1.1") === null && signQuestions(ctx).length === 0);
 });
+
+// T-23: T-2 starts from the top of T-1's stack (agent/T-1.2). The host's answers for both tickets.
+const stacked = (waited: string): ExecRule[] => [
+  { match: "'forge-host' 'team' 'ticket' 'T-1'", stdout: JSON.stringify({
+    id: "T-1", title: "Paginate", status: waited, stacks: [{ repository: T, base: "origin/main", specDir: null, subtasks: [sub(1, "The API"), sub(2, "The list")] }],
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null }) },
+  { match: "'forge-host' 'team' 'ticket' 'T-2'", stdout: JSON.stringify({
+    id: "T-2", title: "Sort", status: "human-review",
+    stacks: [{ repository: T, base: "origin/main", startsFrom: { ticket: "T-1", branch: "agent/T-1.2" }, specDir: null,
+      subtasks: [{ id: "T-2.1", branch: "agent/T-2.1", text: "The sort", pr: null }] }],
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null }) },
+];
+
+test("a ticket that starts from another ticket's branch is not shipped before it: nothing is signed or pushed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  for (const waited of ["human-review", "qa"]) {
+    const ctx = teamContext({ rules: stacked(waited), answers: [1] });
+    await assert.rejects(ship(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /T-1\b.*ship T-1 first, nothing shipped$/.test(e.message));
+    assert.ok(!ran(ctx, "cherry-pick") && !ran(ctx, "create") && pushes(ctx).length === 0, JSON.stringify(ctx.calls));
+  }
+  assert.equal(onGithub("agent/T-2.1"), null);
+  assert.equal(onGithub("agent/T-1.2"), null);
+});
+
+test("once the ticket it starts from is shipped, its first pull request aims at that ticket's branch", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(first), 0);
+  const ctx = teamContext({ rules: [...stacked("pr-review"), creates("agent/T-1.2", "agent/T-2.1", url(3))], answers: [1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
+  // Only the ticket's own commit is signed: T-1's are on GitHub already.
+  assert.deepEqual(signQuestions(ctx).map(signed), [1]);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "agent/T-1.2"));
+});
