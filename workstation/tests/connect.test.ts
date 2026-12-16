@@ -120,6 +120,16 @@ test("a Studio from before organisations connects as before, with no organisatio
   assert.equal("organisation" in (h.written[0] as object), false);
 });
 
+test("an older host that refuses the organisation gets the bridge without it, and the human is told", async () => {
+  const h = fakeHost();
+  const older = { match: "'studio-write'", input: '"organisation"', code: 1,
+    stderr: "forge team studio-write reads {origin, backlog, epic, repository, token} or {remove: true} as JSON on stdin\n" };
+  const ctx = fakeContext({ rules: [older, ...h.rules], answers: ["https://studio.example", TOKEN, 1] });
+  assert.equal(await run(ctx, studio(ORG_ME("la-fabrique")).send), 0);
+  assert.deepEqual(h.written, [{ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", token: TOKEN }]);
+  assert.ok(ctx.err_lines.some((l) => l.includes("forge update")));
+});
+
 test("changing the token of a bridge to one of another organisation of the same Studio is refused, nothing written", async () => {
   const h = fakeHost({ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", organisation: "la-fabrique" });
   const ups: string[] = [];

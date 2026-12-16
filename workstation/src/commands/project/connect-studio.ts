@@ -145,8 +145,16 @@ export async function connectStudio(ctx: Context, host: LaptopHost, current: Stu
   const repository = await choose(ctx, "Repository of its tickets", repositories, (r) => r);
   if (repository === null) return "unchanged";
 
-  await hostLine(ctx, host, ["studio-write"], JSON.stringify({ origin, backlog: backlog.key, epic: epic.key, repository,
-    ...(organisation !== null && { organisation: organisation.slug }), token }));
+  const link = { origin, backlog: backlog.key, epic: epic.key, repository };
+  try {
+    await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, ...(organisation !== null && { organisation: organisation.slug }), token }));
+  } catch (e) {
+    // Un hôte d'avant les organisations refuse ce champ (son usage le dit) :
+    // le pont se branche sans lui, et l'hôte mis à jour le gardera.
+    if (organisation === null || !(e instanceof ForgeError) || !e.message.includes("studio-write reads {origin")) throw e;
+    await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, token }));
+    ctx.err(`${host.name} runs an older forge: the bridge does not check the token's organisation. Run forge update, then forge connect studio again.`);
+  }
   ctx.out(`Connected: the tasks of ${epic.key} become tickets of ${repository}.`);
   return "connected";
 }
