@@ -452,3 +452,12 @@ test("a package added is applied now as an install only; a memory change as a re
   const disk = await applied(VM_PROJECT, [10, "80GiB", 1, 1, 12]);
   assert.ok(disk.length === 1 && disk[0].endsWith("'apply' 'restart'"), disk.join("\n"));
 });
+
+// Rule 4: a change that is a whole converge (here the size) offers forge team up at the end; a no runs nothing.
+test("a size change offers forge team up at the end, and a no neither applies nor converges", async () => {
+  const { rules } = fakeHost(VM_PROJECT, { vm: true });
+  const ctx = fakeContext({ rules: [...rules, ...IN_CLONE()], answers: [2, 1, 1, 1, 1, 12, 2] });
+  assert.equal(await run(ctx), 0);
+  assert.ok(ctx.err_lines.some((l) => l.includes("forge team up")) || ctx.out_lines.some((l) => l.includes("forge team up")), text(ctx));
+  assert.deepEqual(ctx.attachCalls.filter((c) => /'apply'|'converge'/.test(c.argv.join(" "))), []);
+});
