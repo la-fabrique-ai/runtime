@@ -7,6 +7,7 @@
 //   - la poussée : branches et étiquettes (retraits compris), jamais une branche `agent/*` (l'hôte les
 //     refuse), puis la branche par défaut du dépôt distant.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { REPO_NAME } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { openClone } from "./clone.ts";
@@ -35,8 +36,10 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // plus un clone de ce dépôt GitHub ne sert pas. Le dépôt que l'hôte nomme doit être celui du clone : un hôte
 // ne fait pas lire, avec l'identifiant de l'humain, un autre dépôt que ceux que l'humain a clonés.
 export async function knownClone(ctx: Context, host: LaptopHost, r: DeclaredRepository): Promise<string | null> {
-  const path = host.clones?.[r.name];
-  if (path === undefined) return null;
+  // Le nom vient de l'hôte : une forme de nom de dépôt, et une clé propre de la table (jamais « constructor »).
+  if (!REPO_NAME.test(r.name) || host.clones === undefined || !Object.hasOwn(host.clones, r.name)) return null;
+  const path = host.clones[r.name];
+  if (typeof path !== "string") return null;
   try {
     const at = await openClone(ctx, path);
     return at.root === path && same(at.ownerRepo, r.repo) ? path : null;
@@ -53,7 +56,7 @@ const said = (stderr: string, code: number) => printableText(stderr.trim().split
 // HTTPS seulement ; aucune question au terminal ; aucun hook d'entretien en fond.
 const readOptions = (): string[] => [
   "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-  "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0",
+  "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null",
 ];
 const READ_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" };
 
@@ -78,7 +81,7 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
   const init = await remoteExec(ctx, host, ["forge-host", "team", "receive", "init", r.name]);
   if (init.code !== 0) return said(init.stderr, init.code);
 
-  const fetched = await ctx.exec(["git", ...readOptions(), "fetch", "--quiet", "--no-tags", "--prune", "--no-write-fetch-head", url,
+  const fetched = await ctx.exec(["git", ...readOptions(), "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--prune", "--no-write-fetch-head", url,
     `+refs/heads/*:${NS}/heads/*`, `+refs/tags/*:${NS}/tags/*`], { cwd: clone, env: READ_ENV });
   if (fetched.code !== 0) return `reading ${r.repo} with gh failed: ${said(fetched.stderr, fetched.code)}`;
 

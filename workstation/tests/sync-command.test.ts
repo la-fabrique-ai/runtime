@@ -224,7 +224,8 @@ test("the level of a repository: a deploy key wins, then gh and a known clone, e
 // sollicité pour GitHub ; la lecture est en HTTPS par gh et ne range que sous refs/forge/mirror.
 test("--watch refreshes a level-2 repository from this machine: gh over HTTPS, a push, no agent", async () => {
   withClone();
-  const ctx = fakeContext({ rules: [...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent/T-1.1\n" },
+    ...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
   const stop = new AbortController();
   stop.abort();
   await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
@@ -234,10 +235,12 @@ test("--watch refreshes a level-2 repository from this machine: gh over HTTPS, a
   assert.ok(fetch.includes("https://github.com/o/web.git") && fetch.includes("credential.helper=!gh auth git-credential"), fetch);
   assert.ok(fetch.includes("+refs/heads/*:refs/forge/mirror/heads/*") && !/refs\/heads\/\*:refs\/heads/.test(fetch), fetch);
   const push = ctx.calls.findIndex((c) => c.includes("push"));
+  assert.ok(ctx.calls.some((c) => c.includes("for-each-ref") && c.includes("refs/forge/mirror/heads/agent/")), "agent branches are dropped before the push");
   assert.ok(push >= 0 && ctx.execOptions[push]!.env!.GIT_SSH_COMMAND!.includes("ForwardAgent=no"));
   assert.ok(calls[push]!.includes("ssh://forge-local/web") && calls[push]!.includes("refs/forge/mirror/heads/*:refs/heads/*"));
   const dflt = ctx.calls.findIndex((c) => c.join(" ").includes("'receive' 'default' 'web'"));
   assert.equal(ctx.execOptions[dflt]!.input, "main");
+  assert.ok(calls.some((c) => c.includes("update-ref -d refs/forge/mirror/heads/agent/T-1.1")), calls.join("\n"));
   const pass = JSON.parse(ctx.out_lines[0]!);
   assert.deepEqual(pass.repositories[0], { name: "web", refreshed: true, by: "machine", error: null });
   assert.deepEqual(readManualMirrors("forge-local"), []);
