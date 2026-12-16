@@ -57,7 +57,9 @@ import { knownModels, parseSessionUsage, type SessionUsage } from "../services/s
 // `vmStartMs` : l'attente de l'agent d'une VM dans `assign` (VM_START_MS), que les tests raccourcissent.
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date; vmStartMs?: number;
   // Le redémarrage d'une VM libre marquée (restarts.ts), et l'attente de l'assign : les tests les remplacent.
-  restartVm?: VmRestarter; restartWaitMs?: number };
+  restartVm?: VmRestarter; restartWaitMs?: number;
+  // La RAM de l'hôte contre laquelle une VM arrêtée est vérifiée avant de démarrer ; les tests la fixent.
+  hostMemory?: number };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
 // `assign`, `release` et `done` du service passent un à la fois, tous
@@ -581,7 +583,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const { to, mission } = req;
       // Une VM libre qui attend un redémarrage est redémarrée d'abord, hors de la file et du verrou.
       await restartBeforeAssign(restarter(d), member(p, to), d.restartWaitMs ?? RESTART_WAIT_MS);
-      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), d.cfg, p, to, mission, d.vmStartMs), { target: to }));
+      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), d.cfg, p, to, mission, d.vmStartMs, d.hostMemory), { target: to }));
       return { reply: () => ({ ok: true }) };
     }
     case "release": {
@@ -721,7 +723,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // session repart) ; la sous-tâche n'est tenue par aucun autre exécuteur. Puis,
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
-export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS): Promise<void> {
+export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS, hostMemory?: number): Promise<void> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
@@ -764,7 +766,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
   // Une VM arrêtée ne démarre pas si la place manque (T-18) : seule la mémoire en place compte.
   if (target.type === "virtual-machine" && target.status === "Stopped") {
-    const fit = await vmFit(ctx, cfg, instances, to, (e) => e.inPlace);
+    const fit = await vmFit(ctx, cfg, instances, to, (e) => e.inPlace, hostMemory);
     if (!fit.fits) throw new ForgeError(`${to} is stopped and ${missingMessage(to, "start", fit)}: free memory, then the next tick retries`);
   }
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });

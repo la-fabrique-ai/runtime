@@ -30,6 +30,8 @@ import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 const NEEDS_PROC = process.platform === "linux" ? false : "readStoreFile reads /proc/self/fd, which only Linux has";
 
 const cfg = parseConfig("/c.json", {
+  // Des limites petites : la règle de la mémoire (T-18) lit celles des instances en place.
+  limits: { memory: "64MiB" },
   project: {
     repositories: { web: { repo: "o/web" }, api: { repo: "o/api" } },
     executors: { count: 2 },
@@ -94,7 +96,7 @@ function setup(rules: ExecRule[] = []): void {
     }
     return inner(argv, opts);
   };
-  d = { ctx, cfg, journal: Journal.open(join(home, "api", "journal.jsonl")), secrets: ["tok-123"], now: () => new Date("2026-11-25T10:00:00Z") };
+  d = { ctx, cfg, journal: Journal.open(join(home, "api", "journal.jsonl")), secrets: ["tok-123"], now: () => new Date("2026-11-25T10:00:00Z"), hostMemory: 2 ** 40 };
 }
 
 beforeEach(() => {
@@ -417,7 +419,7 @@ test("a restart longer than the assign waits is refused once; the restart goes o
 // donne un refus « starting », sans mission ; une fois qu'il répond, l'assign
 // suivant passe.
 test("a stopped VM whose agent does not answer in time is refused as starting with no mission; the next assign succeeds", async () => {
-  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true });
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: { "limits.memory": "64MiB" } });
   const rules = [absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")];
   setup(rules);
   d = { ...d, vmStartMs: 300 };
@@ -429,6 +431,16 @@ test("a stopped VM whose agent does not answer in time is refused as starting wi
   hangs = [];
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+});
+
+// T-18 : une VM laissée arrêtée ne démarre pas pour une mission si la mémoire en place ne le permet pas.
+test("a stopped VM whose limit does not fit the host is not started by an assign, and nothing is recorded", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: { "limits.memory": "2GiB" } });
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  d = { ...d, hostMemory: 1 * 2 ** 30 };
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /memory/);
+  assert.ok(!joined().some((c) => c.endsWith(`start ${E1}`)), joined().join("\n"));
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
 });
 
 test("assign of a branch that is in the team mirror: git switch -C from team/<branch>", async () => {
