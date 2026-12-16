@@ -8,6 +8,7 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { listeners, serveApi, vmCallers } from "../../container-api/server.ts";
 import { configPath } from "../../services/config/paths.ts";
 import { projectMembers } from "../../services/project/project.ts";
+import { startAfterBoot } from "../../services/project/memory-state.ts";
 import { readSecret } from "../../container-api/secrets.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { requireClaudeToken, requireCodexAuth, requireOpencodeAuth } from "../../services/project/provision-parts.ts";
@@ -88,6 +89,8 @@ export async function cmdApi(ctx: Context, sub: string | undefined): Promise<num
   const deps = { ctx, cfg, journal, secrets, now: () => new Date() };
   ctx.out(`forge api: serving ${listeners(deps).length} socket(s)` +
     (cfg.project?.executors.kind === "vm" ? ` and the VM channel (${vmCallers(deps).length} executor(s) with a secret)` : ""));
+  // Après le démarrage de l'hôte, les exécuteurs arrêtés repartent tant que la mémoire tient (T-18.2).
+  void startAfterBoot(ctx, cfg).catch((e) => ctx.err(`forge api: starting the executors after the host's start failed: ${e instanceof Error ? e.message : "internal error"}`));
   await serveApi(deps, stop.signal);
   return 0;
 }

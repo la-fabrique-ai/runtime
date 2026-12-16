@@ -55,9 +55,10 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     and started; or stopped
   team preview run <ticket>|--main  The launch list run in it on the commit, streamed until Ctrl-C
   team preview pipe <port>          One connection to a port the running preview forwards, on stdin/stdout
-  team apply install|restart | project-read | project-write | repo-check <repository>
+  team apply install|restart | project-read | project-write | project-waits | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
-                                    (validated whole, the old file kept as config.json.before), a repository read
+                                    (validated whole, the old file kept as config.json.before), what a project
+                                    would make wait for memory (stdin, nothing written), a repository read
   team studio-write                 Called by forge connect studio: the Studio bridge and its token from stdin,
                                     the token kept in a private file next to the configuration
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay

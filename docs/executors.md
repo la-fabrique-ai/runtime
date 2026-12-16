@@ -149,6 +149,24 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   run `forge team up` again. Incus counts a VM's whole `limits.memory` (it ends up
   touching all of it) and a container's limit (the profile's when it has none);
   a stopped instance counts for nothing.
+- **At the host's start, not everything restarts at once.** Incus restarts only
+  the control container (`boot.autostart` is `true` on it and `false` on the
+  executors; `forge team up` sets both, live). The forge service, which starts
+  with the host, then starts the stopped executors one by one, the ones that
+  hold a mission first and the others in the order of the configuration, as
+  long as the same rule holds, counting the control container even if it is not
+  back yet. What does not fit stays stopped, and the service says which and by
+  how much on its log (`journalctl --user -u forge-api`); `forge team up` starts
+  it once there is room. The control container is never the one left stopped. This
+  runs only in the first 15 minutes after the host's start: a service restarted
+  later (by `forge team up`) does not turn back on an executor you stopped. An
+  executor stopped when the host went down also restarts if it fits.
+- **A state already over the limit is a problem.** When the running instances'
+  limits in place add up to more than the host has for them (a project written
+  by hand, a host with less RAM than before), `forge team status` lists it
+  under `PROBLEMS` and `forge tickets` at its end: the sum, how much is over,
+  the biggest instance, and what to do. The host stops nothing by itself: a VM
+  on a mission is not cut under you.
 
 ### The VM image
 

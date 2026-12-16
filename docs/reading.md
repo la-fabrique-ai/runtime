@@ -677,6 +677,13 @@ Left out of the verb, which `forge team project-read` still gives the guide:
 half of the deploy keys the host created). The verb is a read, forwards no
 agent and starts no connection.
 
+`forge team project-waits` reads the same shape on its standard input and writes
+nothing: its line is `{"version": 1, "waits": ["WAITING: …"]}`, one line per
+instance the host would make wait for memory, from the instances in place
+(`[]` when all fits, or when the host has no project yet). `forge project`
+prints them before asking to write; an host that does not know the verb gives
+no preview.
+
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it
 on the host); `kind`, `disk` and `packages` left out stay as they are on the

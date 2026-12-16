@@ -85,6 +85,16 @@ It is not an error. Free the memory the line names (end the mission of the VM
 that shrinks, or remove an instance); the host then restarts the VM and creates
 what waited. If it did not, run `forge team up` again.
 
+### `PROBLEMS` says `memory: the running instances' limits add up to…`
+
+The limits in place of the instances that run, plus the host's reserve, pass
+the host's RAM: the host can stop answering. Nothing stops by itself. End the
+mission of the biggest instance named, stop it (`incus stop <name>`) or lower
+`project.executors.memory` / `executors.count`, then run `forge team up`, which
+starts only what fits. After a host restart, an executor that stayed stopped
+for the same reason is named in the forge service's log
+(`journalctl --user -u forge-api`).
+
 ### The host refuses the connection
 
 A host exposed publicly (`public`) that answers `Connection refused` on the SSH

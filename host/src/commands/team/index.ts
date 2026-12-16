@@ -37,6 +37,7 @@ import { briefsRemoveCommand } from "./briefs-remove.ts";
 import { applyCommand } from "./apply.ts";
 import { projectReadCommand } from "./project-read.ts";
 import { projectWriteCommand } from "./project-write.ts";
+import { projectWaitsCommand } from "./project-waits.ts";
 import { studioWriteCommand } from "./studio-write.ts";
 import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
@@ -46,7 +47,7 @@ import { briefsListCommand } from "./briefs-list.ts";
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "apply", "repo-check", "studio-write", "studio-sync", "preview",
+  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -64,6 +65,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   // forge project : avec ou sans projet, une ligne JSON.
   if (sub === "project-read") return projectReadCommand(ctx, opts);
   if (sub === "project-write") return projectWriteCommand(ctx, opts);
+  if (sub === "project-waits") return projectWaitsCommand(ctx, opts);
   // forge connect studio : le jeton arrive sur stdin, jamais en argument.
   if (sub === "studio-write") return studioWriteCommand(ctx, opts);
   // Plusieurs dépôts en un appel : une seule connexion transmise (relecture de la #234).

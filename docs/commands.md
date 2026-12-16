@@ -51,7 +51,9 @@ Under the table, `TICKETS` lists the tickets under way (from `spec` to
 (`tickets: unavailable` when the orchestrator does not answer). Then
 `PROBLEMS` lists what the orchestrator could not do at its
 last turn (an assign the host refused, an unreadable ticket, a free executor
-whose state is unknown), read from the orchestrator itself;
+whose state is unknown), read from the orchestrator itself, and the host's own
+`memory:` problem when the running instances' limits pass its RAM
+([troubleshooting](troubleshooting.md));
 `orchestrator's problems: unavailable` when it does not answer.
 
 The orchestrator decides alone. When you need to step in, `forge team assign`

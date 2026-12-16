@@ -195,3 +195,36 @@ test("the retry never creates a container: only a VM waits", async () => {
   await createWaitingExecutors(ctx, cfg({ memory: "2GiB" }), { ramBytes: 1000 * GIB, create: async (_c, _f, m) => { created.push(m.name); } });
   assert.deepEqual(created, []);
 });
+
+// ---- L'état en dépassement et le démarrage de l'hôte (T-18.2).
+import { bootDecision, overbooking } from "../src/services/project/team-memory.ts";
+
+// Règle 7 : la somme que le problème affiché lit ; la même arithmétique que le converge.
+test("an overbooked state is seen by its figures; a stopped instance and a state that fits are not", () => {
+  const entries = [
+    e("control", { kind: "control", inPlace: 2 * GIB }),
+    e("exec-1", { inPlace: 24 * GIB }),
+    e("exec-2", { inPlace: 8 * GIB }),
+    e("exec-3", { inPlace: 8 * GIB, running: false }),
+  ];
+  const o = overbooking(entries, [{ name: "stray", bytes: 2 * GIB }], 32 * GIB, 2 * GIB)!;
+  // 2 + 24 + 8 + 2 (outside) = 36 against 30.
+  assert.equal(o.promisedBytes, 36 * GIB);
+  assert.equal(o.overBytes, 6 * GIB);
+  assert.equal(o.running[0].name, "exec-1");
+  assert.equal(overbooking(entries, [], 40 * GIB, 2 * GIB), null);
+});
+
+// Règle 3 : au démarrage, ce qui ne tient pas reste arrêté, le contrôle jamais.
+test("at the host's start an executor starts only while the sum fits; a control not yet back is reserved", () => {
+  const stopped = (n: string) => e(n, { running: false, inPlace: 8 * GIB });
+  // 32 GiB, 2 reserved: 30 available. Control (2, still stopped) + exec-1 running (8) + 8 = 18, then 26.
+  const entries = [e("control", { kind: "control", running: false, inPlace: 2 * GIB }),
+    e("exec-1", { inPlace: 8 * GIB }), stopped("exec-2"), stopped("exec-3"), stopped("exec-4")];
+  assert.deepEqual(bootDecision(entries, 0, 32 * GIB, 2 * GIB, "exec-2"), { start: true });
+  const d = bootDecision(entries.map((x) => x.name === "exec-2" ? { ...x, running: true } : x), 0, 32 * GIB, 2 * GIB, "exec-3");
+  assert.deepEqual(d, { start: true });
+  const full = bootDecision(entries.map((x) => x.name === "exec-2" || x.name === "exec-3" ? { ...x, running: true } : x), 0, 32 * GIB, 2 * GIB, "exec-4");
+  // 2 + 8 + 8 + 8 + 8 = 34 against 30.
+  assert.deepEqual(full, { start: false, needBytes: 8 * GIB, missingBytes: 4 * GIB });
+});

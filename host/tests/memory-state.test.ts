@@ -1,0 +1,76 @@
+// Le démarrage de l'hôte et l'état en dépassement lus d'Incus (T-18.2).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { parseConfig } from "../src/services/config/config.ts";
+import { memoryProblems, startAfterBoot } from "../src/services/project/memory-state.ts";
+
+const GIB = 2 ** 30;
+const cfg = parseConfig("/c.json", {
+  limits: { memory: "2GiB" },
+  project: { repositories: { web: { repo: "o/web" } }, executors: { count: 3, memory: "8GiB" }, control: { memory: "2GiB" } },
+});
+
+function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean }>): FakeIncus {
+  const fake = FakeIncus.withRuntime();
+  fake.addProfile("agent-forge", "agent-forge");
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "limits.memory": "2GiB" } });
+  for (const [name, s] of Object.entries(states)) {
+    fake.addInstance("agent-forge", name, { status: s.status, config: { "limits.memory": "8GiB", ...(s.mission ? { "user.forge.mission": "{}" } : {}) } });
+  }
+  return fake;
+}
+const started = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => / start /.test(c));
+
+// Règle 3 + 4 : 32 GiB, 2 de réserve (0 ici : l'hôte de test n'en a pas) ; contrôle 2 + deux de 8 tiennent, pas trois.
+test("after the host's start the stopped executors restart one by one while the sum fits, the mission holder first, never the control", async () => {
+  const fake = host({ "agent-executor-1": { status: "Stopped" }, "agent-executor-2": { status: "Stopped" }, "agent-executor-3": { status: "Stopped", mission: true } });
+  const ctx = fakeContext({ incus: fake });
+  await startAfterBoot(ctx, cfg, { uptimeS: 60, ramBytes: 20 * GIB });
+  // 20 GiB: control 2 + 8 + 8 = 18; the third (8) would make 26.
+  assert.deepEqual(started(ctx).map((c) => /agent-executor-\d/.exec(c)![0]), ["agent-executor-3", "agent-executor-1"]);
+  assert.ok(ctx.err_lines.join("\n").includes("agent-executor-2"), ctx.err_lines.join("\n"));
+  assert.equal(fake.instances.get("agent-forge")!.get("agent-executor-2")!.status, "Stopped");
+  assert.equal(fake.instances.get("agent-forge")!.get("agent-control")!.status, "Running");
+});
+
+// Un service relancé bien après le démarrage ne rallume pas ce que l'humain a arrêté.
+test("a service started long after the host's start restarts nothing", async () => {
+  const ctx = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped" } }) });
+  await startAfterBoot(ctx, cfg, { uptimeS: 3600, ramBytes: 64 * GIB });
+  assert.deepEqual(started(ctx), []);
+});
+
+// Règle 7 : le problème lit l'état en place, pas le voulu.
+test("an overbooked state is a problem with figures; one that fits is none", async () => {
+  const over = fakeContext({ incus: host({ "agent-executor-1": { status: "Running" }, "agent-executor-2": { status: "Running" } }) });
+  const [line] = await memoryProblems(over, cfg, 16 * GIB);
+  assert.ok(line !== undefined);
+  const fits = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped" } }) });
+  assert.deepEqual(await memoryProblems(fits, cfg, 20 * GIB), []);
+});
+
+// Règle 2 (un contrat entre deux côtés) : le verbe que forge project lit avant d'écrire.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { cmdTeam } from "../src/commands/team/index.ts";
+import { home, useHome } from "../../tests/lib/control-fixture.ts";
+
+useHome();
+
+test("forge team project-waits answers one line, refuses what is not a project, and writes nothing", async () => {
+  const path = join(home, "agent-forge", "config.json");
+  const text = JSON.stringify({ limits: { memory: "1GiB" }, project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } } });
+  writeFileSync(path, text);
+  const fake = host({ "agent-executor-1": { status: "Running" } });
+  const ctx = fakeContext({ incus: fake });
+  assert.equal(await cmdTeam(ctx, ["project-waits"], { stdin: async () => JSON.stringify({ executors: { count: 2, memory: "1GiB" }, control: { memory: "1GiB" } }) }), 0);
+  const line = JSON.parse(ctx.out_lines.at(-1)!) as { version: number; waits: unknown };
+  assert.equal(line.version, 1);
+  assert.ok(Array.isArray(line.waits));
+  for (const bad of ["not json", JSON.stringify({ control: {} })]) {
+    await assert.rejects(() => cmdTeam(fakeContext({ incus: fake }), ["project-waits"], { stdin: async () => bad }), /project-waits/);
+  }
+  assert.equal((await import("node:fs")).readFileSync(path, "utf8"), text);
+});
