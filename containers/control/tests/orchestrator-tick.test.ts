@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
+=======
+>>>>>>> 1f7eb73c (test: l'analyseur de la revue déposée, ids de commentaire libres)
 import { test } from "node:test";
+import { pendingReviews, receivedText } from "../../../shared/src/ticket/review.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

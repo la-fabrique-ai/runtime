@@ -21,6 +21,7 @@ const PR_MARK = /^\[forge pr\] (\S+)$/;
 const REVIEW_MARK = "[forge review]";
 const REPORT_MARK = /^\[forge report\] (\S+)$/;
 
+<<<<<<< HEAD
 // Une section `## <titre>` d'un compte rendu : son titre, en minuscules et sans
 // ponctuation finale, et son texte. Le texte avant le premier titre n'est pas une section.
 export type Section = { title: string; text: string };
@@ -32,6 +33,32 @@ export function sectionsOf(report: string): Section[] {
     const h = fence ? null : /^##\s+(.+?)\s*#*\s*$/.exec(line);
     if (h) {
       out.push({ title: h[1].toLowerCase().replace(/[:.]+$/, "").trim(), text: "" });
+=======
+const RECEIVED = "[forge review] received";
+const CREATED = /^\[forge review\] created ([^\s:]{1,64}): ((?:[A-Za-z0-9.-]{1,40})(?: [A-Za-z0-9.-]{1,40})*)$/;
+
+export const receivedText = (fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
+export const createdText = (review: string, ids: string[]): string => `[forge review] created ${review}: ${ids.join(" ")}\n`;
+
+const isFix = (x: unknown): x is DepositedFix => {
+  if (typeof x !== "object" || x === null) return false;
+  const f = x as Record<string, unknown>;
+  return (f.fixes === null || typeof f.fixes === "string") && typeof f.title === "string" && typeof f.text === "string";
+};
+
+// Les revues d'un ticket, de la plus ancienne à la plus récente. Un commentaire
+// illisible est ignoré : il ne retient jamais le ticket.
+export function reviewsOf(comments: Comment[]): Review[] {
+  const out: Review[] = [];
+  for (const c of comments) {
+    if (c.author !== REVIEW_AUTHOR || c.kind !== "note") continue;
+    const [first, rest] = [c.text.split("\n", 1)[0] ?? "", c.text.slice((c.text.indexOf("\n") + 1) || c.text.length)];
+    if (first === RECEIVED) {
+      try {
+        const list: unknown = JSON.parse(rest);
+        if (Array.isArray(list) && list.length > 0 && list.every(isFix)) out.push({ id: c.id, fixes: list, created: null });
+      } catch {}
+>>>>>>> 1f7eb73c (test: l'analyseur de la revue déposée, ids de commentaire libres)
       continue;
     }
     const last = out.at(-1);
