@@ -206,7 +206,7 @@ async function main(): Promise<number> {
       if (agentRuns && r.closedRuns.length > 0) {
         const closed = r.closedRuns;
         reporting = reporting
-          .then(() => captureAgentRuns(host, agentRuns, closed, studioTicket, (line) => console.log(`[orchestrator] studio agent runs: ${line}`)))
+          .then(() => captureAgentRuns(host, agentRuns, closed, studioTicket, (line) => console.log(`[orchestrator] studio agent runs: ${line}`), journey ?? undefined))
           .catch(() => {});
       }
       const now = new Set(r.problems.map(problemText));

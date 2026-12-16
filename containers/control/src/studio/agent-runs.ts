@@ -16,6 +16,7 @@ import type { StudioSettings, StudioSource } from "../../../../shared/src/ticket
 import type { HostApi } from "../orchestrator/host-client.ts";
 import type { SessionUsage } from "../../../../shared/src/container-api/missions.ts";
 import type { ImportResult } from "./bridge.ts";
+import { type JourneyStore, usageEvents } from "./journey.ts";
 import { object, readStudioCredential, StudioError, studioRequest } from "../../../../shared/src/studio-http.ts";
 
 // Les rôles du Studio. Le runtime n'en a que deux à déclarer : une mission `dev` ou
@@ -111,9 +112,10 @@ export class AgentRunQueue {
 
 // Après un tour : chaque passage fermé d'une tâche du Studio devient une déclaration en
 // attente. Une session illisible ou un hôte muet ne fait que manquer ce passage.
+// La même lecture donne au trajet du ticket la consommation du passage, par étape (V5).
 export async function captureAgentRuns(
   host: Pick<HostApi, "usage">, queue: AgentRunQueue, closed: { run: Run; lost: boolean }[],
-  isStudioTicket: (ticket: string) => boolean, log: (line: string) => void,
+  isStudioTicket: (ticket: string) => boolean, log: (line: string) => void, journey?: Pick<JourneyStore, "addUsage">,
 ): Promise<void> {
   for (const { run, lost } of closed) {
     try {
@@ -122,6 +124,7 @@ export async function captureAgentRuns(
       const body = usage && agentRunBody(run.ticket, run, usage, lost);
       if (!body) continue;
       queue.add(run.ticket, body, run.id);
+      journey?.addUsage(run.ticket, run.id, usageEvents(run.ticket, run, usage!));
     } catch (e) {
       log(`${run.ticket}: run ${run.id} on ${run.executor}: not reported: ${e instanceof Error ? e.message : String(e)}`);
     }
