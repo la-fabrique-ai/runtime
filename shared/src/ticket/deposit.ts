@@ -61,6 +61,24 @@ const isFix = (x: unknown): x is DepositedFix => {
   return (f.fixes === null || typeof f.fixes === "string") && typeof f.title === "string" && typeof f.text === "string";
 };
 
+// Chaque sous-tâche créée pour une revue est liée à elle par un commentaire
+// `[forge fixes] item <id de la revue> <n>: <sous-tâche>` (n : rang de l'élément,
+// depuis 1), écrit tout de suite après sa création : une reprise après un arrêt
+// la retrouve, quel que soit l'état de la sous-tâche (finie comprise).
+export const itemText = (review: string, n: number, subtask: string): string => `[forge fixes] item ${review} ${n}: ${subtask}\n`;
+const ITEM = /^\[forge fixes\] item ([^\s:]{1,64}) (\d{1,3}): ([A-Za-z0-9.-]{1,40})$/;
+
+// Les sous-tâches déjà créées pour une revue : rang de l'élément -> sous-tâche.
+export function itemsOf(comments: Comment[], review: string): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const c of comments) {
+    if (c.author !== REVIEW_AUTHOR || c.kind !== "note") continue;
+    const m = ITEM.exec(c.text.split("\n", 1)[0] ?? "");
+    if (m && m[1] === review) out.set(Number(m[2]), m[3]!);
+  }
+  return out;
+}
+
 // Les revues d'un ticket, de la plus ancienne à la plus récente. Un commentaire
 // illisible est ignoré : il ne retient jamais le ticket.
 export function reviewsOf(comments: Comment[]): Review[] {
