@@ -541,6 +541,16 @@ export function browserStart(bin: string, cwd: string, page?: string): string[] 
  * finished), or not listed (a terminal just started, or an inventory that came late: never taken for an end at once).
  */
 export type BrowserState = "none" | "live" | "ended" | "unlisted";
+/**
+ * The base branch's preview terminal of each host (Prévisualiser), kept in the shared store: a reload of the screens
+ * (launch.sh reinstalls them) keeps it, so a click finds the preview still running instead of starting a second one,
+ * which forge refuses.
+ */
+export function mainPreviewTerminals(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, address]) => typeof address === "string" && address !== "")) as Record<string, string>;
+}
+
 export function browserState(list: readonly Record<string, unknown>[], kept: unknown): BrowserState {
   if (typeof kept !== "string" || kept === "") return "none";
   const one = list.find((terminal) => terminal.address === kept);
@@ -6145,8 +6155,8 @@ export default class Console extends View {
   }
 
   // ---- the base branch's preview, without a ticket (forge preview --main) ----
-  /** Per host: the terminal of its last preview of the base branch, while one starts, and why one did not. */
-  mainPreviews = new Map<string, { starting: boolean; terminal?: string; error?: string }>();
+  /** Per host: while its base branch's preview starts, and why one did not; the terminal itself is in the shared store. */
+  mainPreviews = new Map<string, { starting: boolean; error?: string }>();
 
   /**
    * Prévisualiser, on the Issues page: the project's base branch run in the host's preview container, in a terminal
@@ -6170,24 +6180,26 @@ export default class Console extends View {
       .when(run?.error !== undefined, (el) => el.child(div().text_size(12).text_color("#F1C25B").child(run!.error!)));
   }
 
-  /** Starts the base branch's preview; clicked again, the previous one is ended first (its services with it). */
+  /** Starts the base branch's preview; clicked while it runs, its window comes back (one preview per host at a time). */
   previewMain(host: string, cx: Context) {
     const argv = this.launchBy.get(host)?.previewMain;
     let run = this.mainPreviews.get(host);
     if (!run) this.mainPreviews.set(host, (run = { starting: false }));
     if (!argv || run.starting) return;
+    const title = `Prévisualisation · ${this.projectName(host) || host}`;
+    const known = mainPreviewTerminals(shared("console.mainPreviews"))[host];
+    if (known !== undefined && browserState(terminals(), known) === "live") return void this.showTerminal(known, title);
     run.starting = true;
     run.error = undefined;
     cx.notify();
-    const title = `Prévisualisation · ${this.projectName(host) || host}`;
     cx.spawn(async (cx) => {
       const failed = "Le terminal de la prévisualisation n’a pas démarré.";
       try {
-        if (run.terminal !== undefined && await this.endTerminal(run.terminal)) run.terminal = undefined;
+        if (known !== undefined) await this.endTerminal(known); // ended: only tidied away
         const started = await hc(deliveryStart(argv, home()));
         const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
         if (typeof address === "string") {
-          run.terminal = address;
+          setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
           if (this.page === "issues" && this.hostOnScreen() === host) this.showTerminal(address, title);
         } else run.error = failed;
       } catch {

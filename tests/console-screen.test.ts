@@ -5250,3 +5250,31 @@ test("Prévisualiser runs the engine's forge preview --main, and without a launc
   assert.equal(h.hcCalls.length, before); // nothing runs
   assert.deepEqual([page.page, page.settingsTab], ["settings", "preview"]);
 });
+
+// The bug that happened: launch.sh reloaded the screens while the base branch's preview ran, and the next click
+// started a second one, which forge refused (`a preview of forge-local already runs from this Mac`).
+test("Prévisualiser after a reload of the screens brings the running preview back, and starts no second one", async () => {
+  const h = harness();
+  const argv = ["/f/forge", "preview", "--main", "--yes", "--host", "forge-a"];
+  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH, previewMain: argv } } : new Promise(() => {});
+  H.home = () => "/home";
+  const shown: unknown[] = [];
+  H.openOverlay = (window: unknown) => { shown.push(window); return "w1"; };
+  h.store.set("console.mainPreviews", { "forge-a": "local/t7" }); // what the copy before the reload kept
+  H.terminals = () => [{ address: "local/t7", name: "t7", state: "live" }];
+  const page = h.view({ part: "page" }) as any; // a fresh copy: it knows nothing but the store
+  page.page = "issues";
+  page.project = "forge-a";
+  h.act(page, () => page.refresh(h.cx));
+  await flush();
+  const before = h.hcCalls.length;
+  await h.click(page, "preview-main");
+  assert.equal(h.hcCalls.length, before); // nothing started, nothing killed
+  assert.equal((shown.at(-1) as any)?.layout.children[1].content.terminal, "local/t7");
+  // Once that preview has ended, a click starts a new one.
+  H.terminals = () => [{ address: "local/t7", name: "t7", state: "ended" }];
+  await h.click(page, "preview-main");
+  assert.deepEqual(h.hcCalls.at(-1)?.[0], deliveryStart(argv, "/home"));
+  H.openOverlay = () => null;
+  H.terminals = () => [];
+});
