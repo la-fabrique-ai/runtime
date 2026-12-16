@@ -4,6 +4,7 @@
 // La note ne contient aucun secret : la date d'entrée au niveau 2 et celle de la dernière poussée reçue.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { mirrorsDir } from "../config/paths.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 
@@ -50,9 +51,14 @@ function withLock<T>(fn: () => T): T {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+          // Reprise atomique : un seul des processus en attente réussit le rename.
+          const gone = `${lock}.stale.${process.pid}`;
+          renameSync(lock, gone);
+          rmdirSync(gone);
+        }
       } catch { /* le verrou vient d'être levé */ }
-      if (Date.now() - start > LOCK_WAIT_MS) throw new Error(`pushed.json is locked: ${lock}`);
+      if (Date.now() - start > LOCK_WAIT_MS) throw new ForgeError(`pushed.json is locked: ${lock}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
   }
@@ -75,7 +81,8 @@ export function eligibleForPush(p: ProjectConfig, name: string): boolean {
 // ferait revenir la note avec son ancienne date.
 export function pushedNote(p: ProjectConfig, name: string): PushedNote | null {
   if (eligibleForPush(p, name)) return readNotes()[name] ?? null;
-  if (readNotes()[name] !== undefined) unmarkPushed(name);
+  // Un dépôt absent du projet garde sa note : seul un dépôt connu, devenu inéligible, la perd.
+  if (p.repositories[name] !== undefined && readNotes()[name] !== undefined) unmarkPushed(name);
   return null;
 }
 

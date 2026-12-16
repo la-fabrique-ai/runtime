@@ -732,8 +732,8 @@ repository gets a deploy key or `lfs`: the host then deletes it, so removing the
 back the old dates (run `init` again). The note file (`pushed.json`) is updated under a lock, so
 concurrent pushes lose no date.
 
-`pack` puts **no size limit** on a push it receives: the host does not bound the pack, nor the time it takes
-beyond the verb's own delay. The bound is the disk of the host and the mirror's `fsckObjects` check; a push
+`pack` puts **no size limit** on a push it receives: the host bounds neither the size of the pack nor the time it
+takes. The bound is the disk of the host and the mirror's `fsckObjects` check; a push
 that is too large is stopped by the machine that sends it (or fills the host's disk), not by the host.
 
 ### `forge init --json`
