@@ -51,3 +51,10 @@ test("control and invisible characters do not hide a mention from the checks", (
   assert.doesNotMatch(t.body, /[\x00-\x08\x1b​‮]/);
   assert.equal(prTextProblems(t, OR).length, 2);
 });
+
+// Rule 7: the title read from a proposal; a block heading taken for a title is refused.
+test("a title that is only a block name is refused, a real title is not", () => {
+  assert.equal(problems("Tests", "- protects: x").length, 1);
+  assert.equal(problems("Contracts").length, 1);
+  assert.deepEqual(problems("feat: add tests"), []);
+});

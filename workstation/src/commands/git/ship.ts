@@ -10,7 +10,7 @@ import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/sy
 import { fetchAgents, ticketClone } from "./fetch.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
-import { cleanPrText } from "../../services/git/pr-text.ts";
+import { cleanPrText, isBlockName } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
@@ -193,6 +193,10 @@ async function textItems(
   for (const [i, step] of steps.entries()) {
     const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
     if (!proposal) continue;
+    if (isBlockName(cleanPrText(proposal).title)) {
+      ctx.out(`${step.subtask.id}: the proposed title is only the name of a block ("${printable(proposal.title).slice(0, 40)}"): the proposal is not used`);
+      continue;
+    }
     const { plan } = step;
     const branch = `agent/${plan.task}`;
     const base = { branch, n: step.n, total: t.subtasks.length, proposal };

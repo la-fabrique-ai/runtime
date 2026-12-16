@@ -58,12 +58,18 @@ const SECRETS: [string, RegExp][] = [
   ["a secret assignment", /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["']?[^\s"'`]{8,}/i],
 ];
 
+// A title that is only the name of a block of the body (`Tests`, `Contracts`):
+// the proposal's first line was a block heading, not a title.
+const BLOCK_NAME = /^(?:tests|contracts)\s*:?$/i;
+export const isBlockName = (title: string): boolean => BLOCK_NAME.test(title.trim());
+
 // Why `t` (already cleaned) may not be published; [] when it may. The size is
 // checked first: the other checks are not run on a text out of bounds.
 export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   const out: string[] = [];
   if (t.title === "") out.push("the title is empty");
   if ([...t.title].length > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
+  if (isBlockName(t.title)) out.push("the title is only the name of a block of the body");
   if (t.title.includes("\n")) out.push("the title is on more than one line");
   if (t.body.length > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
   if (out.length > 0) return out;
