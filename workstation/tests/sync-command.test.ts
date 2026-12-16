@@ -181,3 +181,20 @@ test("a pass the human runs by hand still forwards the agent for the repository 
   assert.equal(joined(ctx).filter((c) => c.includes("'forge-host' 'team' 'sync'") && c.includes(" -A ")).length, 1);
   assert.deepEqual(readManualMirrors("forge-local"), ["web"]);
 });
+
+// Rule 2: forge sync --json's stdout is read by the console and by scripts: the final block never goes there, and
+// no colour code goes anywhere (these tests run off a terminal). Rule 7: no action, no block.
+test("a repository not refreshed ends on one block, on stderr with --json, and a clean pass has none", async () => {
+  const failing = hostSays("sync", "", 1, "Permission denied");
+  const ctx = fakeContext({ rules: [REPOSITORIES, failing, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  assert.equal(ctx.out_lines.length, 1);
+  assert.ok(JSON.parse(ctx.out_lines[0]!));
+  const all = [...ctx.out_lines, ...ctx.err_lines].join("\n");
+  assert.ok(!all.includes("\x1b["));
+  assert.equal(ctx.err_lines.filter((l) => l.trim() === "forge sync --host forge-local").length, 1);
+
+  const clean = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  await cmdSync(clean, [], { host: "forge-local" });
+  assert.ok(!clean.out_lines.some((l) => l.includes("To do next")));
+});

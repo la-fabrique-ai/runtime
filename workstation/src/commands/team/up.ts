@@ -5,8 +5,9 @@ import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { checkLocalHc } from "../../services/herdr/hc.ts";
 import { missingMachines, syncMachines } from "../../services/herdr/machines.ts";
 import { answered, banHint, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
-import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
 
@@ -34,7 +35,7 @@ export async function teamReady(ctx: Context, host: LaptopHost): Promise<boolean
   }
 }
 
-type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string };
+type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string; restart?: string };
 
 // The host's status is an object with `members`; an older host printed the
 // members as a bare array, which still gives the names (and no `present`).
@@ -87,8 +88,22 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
     ctx.err(`NOTE: Herdr App's machine ${name} still points at the container's previous core: click "Connect" on it in Herdr App.`);
   }
   if (added.length + replaced.length + removed.length + stale.length === 0) ctx.out("Herdr App's machines are up to date.");
+  // A VM that holds a mission waits for a restart: the host does it once the mission is released, and
+  // `forge team up` is what restarts it at once if it is free by then.
+  (todo ?? mine).push(...restartActions(host, rows));
   if (todo === undefined) printNextSteps(ctx, mine);
   return 0;
+}
+
+// One action for every VM the host marked as waiting for a restart (`restart` of its status row).
+export function restartActions(host: LaptopHost, rows: readonly StatusRow[]): NextAction[] {
+  return rows.filter((r) => typeof r.restart === "string").map((r) => ({
+    todo: "restart the VMs that wait for it, once their mission is released",
+    command: `forge team up --host ${host.name}`,
+    why: [`${printableText(r.name)} waits for a restart (${printableText(r.restart!)})`],
+    cost: "restarts the VM, which takes no new mission until then",
+    canWait: true,
+  }));
 }
 
 // The host's status says the Pilot's session runs on old instructions.

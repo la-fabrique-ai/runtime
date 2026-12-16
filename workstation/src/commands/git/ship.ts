@@ -14,6 +14,7 @@ import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
+import { printNextSteps } from "../../ui/next-steps.ts";
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "Usage: forge ship <ticket> [--host <name>]";
@@ -167,8 +168,11 @@ export async function cmdShip(
   const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(prs));
   if (told.code !== 0) {
     for (const p of prs) ctx.out(`  ${p.subtask}  ${p.url}`);
-    ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}. ` +
-      `Run forge ship ${t.id} again: it signs nothing new and marks it.`);
+    ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}.`);
+    printNextSteps(ctx, [{
+      todo: "mark the ticket shipped", command: `forge ship ${t.id} --host ${host.name}`,
+      why: ["the pull requests are open, the host does not know it"], cost: "signs nothing new", canWait: true,
+    }]);
     return 1;
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);

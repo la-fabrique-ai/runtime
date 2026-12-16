@@ -367,7 +367,10 @@ whole:
 T-3  human-review  Paginate the list
   agent/T-3.1  2 commits on origin/main
   agent/T-3.2  3 commits on agent/T-3.1, 1 not shipped
-Review it: git log -p refs/remotes/origin/main..refs/remotes/forge-web/agent/T-3.2
+
+To do next:
+  review the stack: can wait
+    git log -p refs/remotes/origin/main..refs/remotes/forge-web/agent/T-3.2
 ```
 
 A sub-task not done yet is said (`T-3 is still moving: …`), and so is a branch
