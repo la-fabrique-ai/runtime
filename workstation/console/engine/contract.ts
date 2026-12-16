@@ -296,6 +296,10 @@ export interface Payloads {
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };
   /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
   "agents.restartPilot": OnHost;
+  /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
+  "sync.mirrors": OnHost;
+  /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
+  "sync.run": OnHost;
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
@@ -359,6 +363,9 @@ export interface Results {
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": null;
+  "sync.mirrors": { manual: string[] };
+  /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
+  "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
   /** forge cancelled the ticket. Its new status is read again. */

@@ -2413,6 +2413,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   const pick = withAlias || action === "projects.list" ? 0 : DISCOVERY;
   if (action === "missions.create") return pick + PILOT_OPEN + MISSION_READ + MARGIN; // 285 s with an alias
   if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
+  if (action === "sync.run") return pick + 170_000 + MARGIN; // forge sync's own 170 s, then 15 s
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
@@ -2899,6 +2900,7 @@ export default class Console extends View {
       if (this.ticks % 10 === 0 || this.projectsError) this.loadProjects(cx);
       this.relist(cx);
       for (const host of this.hosts()) if (this.ticks % 5 === 0 || this.hostLists.get(host ?? "")?.up === false) this.readIssues(host, cx);
+      if (this.ticks % 5 === 0) for (const host of this.hosts()) this.readMirrors(host, cx);
     });
     this.refresh(cx);
   }
@@ -3144,8 +3146,63 @@ export default class Console extends View {
   refresh(cx: Spawner) {
     if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
     this.loadProjects(cx);
-    for (const host of this.hosts()) this.readIssues(host, cx);
+    for (const host of this.hosts()) { this.readIssues(host, cx); this.readMirrors(host, cx); }
     this.relist(cx);
+  }
+
+  // ---- the repositories no watch refreshes (forge sync) ---------------------
+  /** Per host: the repositories without a deploy key, `busy` while the human's own sync runs, `note` what it said. */
+  mirrorsBy = new Map<string, { manual: string[]; busy: boolean; note: string; warn: boolean }>();
+
+  mirrorsState(host: string) {
+    let state = this.mirrorsBy.get(host);
+    if (!state) { state = { manual: [], busy: false, note: "", warn: false }; this.mirrorsBy.set(host, state); }
+    return state;
+  }
+
+  readMirrors(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    cx.spawn(async (cx) => {
+      const reply = await call("sync.mirrors", { host });
+      if ("data" in reply && Array.isArray(reply.data.manual)) {
+        const state = this.mirrorsState(host);
+        state.manual = reply.data.manual.filter((n) => typeof n === "string");
+        if (state.manual.length === 0 && !state.busy) state.note = ""; // nothing left to refresh by hand: the last sync's note goes
+        cx.notify();
+      }
+    });
+  }
+
+  /** The button: a `forge sync` of the human's, the agent forwarded in a connection of its own (a hardware key asks for a touch). */
+  syncNow(host: string, cx: Context) {
+    const state = this.mirrorsState(host);
+    if (state.busy) return;
+    state.busy = true; state.warn = false; state.note = "Synchronisation en cours : une carte peut demander un appui…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("sync.run", { host });
+      state.busy = false;
+      if ("data" in reply) {
+        const { manual, refreshed, failed } = reply.data;
+        state.manual = manual;
+        state.warn = failed.length > 0;
+        state.note = failed.length > 0 ? `Non rafraîchis : ${failed.map((f) => `${f.name} (${f.error})`).join(", ")}.` : `Rafraîchis : ${refreshed.join(", ") || "aucun dépôt à rafraîchir"}.`;
+      } else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  /** What the Issues page says of the repositories a watch leaves: which, why, the remedy, and the button. */
+  mirrorsNotice(host: string | undefined): NativeElement[] {
+    const state = host ? this.mirrorsBy.get(host) : undefined;
+    if (!host || !state || (state.manual.length === 0 && !state.note)) return [];
+    const row = h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A");
+    const text = state.note || `${state.manual.join(", ")} : pas de clé de déploiement, donc rien ne les rafraîchit en arrière-plan (cela demanderait votre agent SSH). Donnez-leur une clé de déploiement (forge project), ou rafraîchissez-les ici.`;
+    const act = state.busy ? undefined : (cx: Context) => this.syncNow(host, cx);
+    const el = h_flex().id("sync-now").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+      .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child("Rafraîchir maintenant");
+    return [row.id("sync-notice").child(div().flex_1().min_w_0().text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(text))
+      .child(act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6))];
   }
 
   hosts(): (string | undefined)[] {
@@ -6018,6 +6075,7 @@ export default class Console extends View {
     const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
     return [
       this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
+      ...this.mirrorsNotice(this.project ?? this.servers()[0]?.host),
       this.list("issues", "", issues ? issueSections(issues).flatMap((section, index) => [
         ...(section.title === null ? [] : [this.sectionTitle(`issues-section-${index}`, section.title, section.issues.length, index === 0)]),
         ...section.issues.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),

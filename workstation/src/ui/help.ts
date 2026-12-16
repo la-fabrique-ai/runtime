@@ -155,6 +155,9 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     The computer's end of a Herdr App machine (Herdr App runs it)
   call <verb> [--params-file <file|->] [--by <name>] [--host <name>]
                                     One request of the protocol to a host, its answer line (forge call hello)
+  connection open|close [--host <name>]
+                                    The shared SSH connection to the host(s), opened once without the agent (the
+                                    console's launcher does it) or closed; brings the SSH alias up to date
   team summary --json               Every installed host's executors, as one line of JSON (read by the Herdr App bar)`;
 
 export type HelpList = "all" | "host" | "internal";

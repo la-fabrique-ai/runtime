@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdSync } from "../src/commands/git/sync.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
-import { readSyncNotes, syncNotesPath } from "../src/services/git/sync-notes.ts";
+import { readManualMirrors, readSyncNotes, syncNotesPath } from "../src/services/git/sync-notes.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
 
@@ -154,4 +154,30 @@ test("--json: tickets is null with the reason when gh could not read them; a dep
 // alone, the notes' path never leaves the state folder.
 test("syncNotesPath refuses a host name that is a path", () => {
   assert.throws(() => syncNotesPath("../evil"), /not a host name/);
+});
+
+// Rule 1: nothing in the background uses the human's personal key. A watch never forwards the agent,
+// never fetches a repository without a deploy key, and still tells the host which pull requests are merged.
+test("--watch never forwards the agent nor refreshes a repository without a deploy key, and still sends the merged sub-tasks", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", "Synced web.\n"), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "OPEN" }), PR_STATES] });
+  const stop = new AbortController();
+  stop.abort();
+  await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
+  const calls = joined(ctx);
+  assert.ok(!calls.some((c) => c.includes("'forge-host' 'team' 'sync'")), calls.join("\n"));
+  assert.ok(!calls.some((c) => /\bssh\b.* -A /.test(c)), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("'pr-states' 'T-4'")));
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.deepEqual(pass.repositories.map((r: { name: string; by: string; refreshed: unknown }) => [r.name, r.by, r.refreshed]),
+    [["web", "manual", null], ["api", "deploy-key", null]]);
+  // The console names the repositories a watch leaves.
+  assert.deepEqual(readManualMirrors("forge-local"), ["web"]);
+});
+
+test("a pass the human runs by hand still forwards the agent for the repository without a key", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  await cmdSync(ctx, [], { host: "forge-local" });
+  assert.equal(joined(ctx).filter((c) => c.includes("'forge-host' 'team' 'sync'") && c.includes(" -A ")).length, 1);
+  assert.deepEqual(readManualMirrors("forge-local"), ["web"]);
 });

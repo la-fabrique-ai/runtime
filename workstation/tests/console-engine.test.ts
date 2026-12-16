@@ -492,6 +492,16 @@ test("briefs.push still runs the console's forge, and reads the set back after a
   assert.equal((await r.action("briefs.push", { folder })).data.set, set);
 });
 
+// The button runs the human's own `forge sync` (its agent forwarding is the command's, tested with it); the engine reads
+// which repositories no background pass refreshes from what the last pass wrote.
+test("sync.run runs forge sync for the host and names the repositories fetched with the agent; sync.mirrors reads the list a pass wrote", async (t) => {
+  const r = runtime(t);
+  assert.deepEqual((await r.action("sync.mirrors", {})).data, { manual: [] });
+  const reply = await r.action("sync.run", {});
+  assert.deepEqual(reply.data, { manual: ["web"], refreshed: ["web"], failed: [] });
+  assert.deepEqual(r.forgeCalls()[0], ["sync", "--json", "--host", "forge-dev"]);
+});
+
 // ---------------------------------------------------------------- the mapping, moved from the old fixture unchanged
 
 test("ticket QA never assigns sub-task verdicts, a fix targets its implementation, and the list shows what waits for the human", async (t) => {

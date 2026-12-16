@@ -290,7 +290,9 @@ standard error):
 `by`: `agent` when the pass refreshed the repository through your SSH agent
 (`error` says why it could not), `deploy-key` when the host refreshes it by
 itself, at most every five minutes: `refreshed` is then `null`, since the pass
-neither does nor checks it. `tickets`: those in `pr-review`, with how many of
+neither does nor checks it. `manual` appears with `--watch` only, for a
+repository without a deploy key: a watch never forwards your agent, so
+`refreshed` is `null` and `error` says why; `forge sync` by hand refreshes it. `tickets`: those in `pr-review`, with how many of
 their sub-tasks' pull requests are merged (a sub-task whose branch has a newer
 pull request open does not count); `done` when every one is, and the ticket
 became `done`. `tickets` is `null` when `gh` could not read the pull requests,

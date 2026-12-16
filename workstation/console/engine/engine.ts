@@ -6,12 +6,12 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { webRun } from "../../src/services/git/preview.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
-import { readSyncNotes } from "../../src/services/git/sync-notes.ts";
+import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
@@ -224,6 +224,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const warnings = await restartPilot(forge);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
+      "sync.run": async () => ({ data: await syncNow(forge) }),
       "tickets.retry": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };

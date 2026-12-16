@@ -22,8 +22,9 @@ forge project
   another one, or a `git clone` into a folder you name (next to the current
   clone by default, never inside it), after a yes (see
   [The working clone](#the-working-clone));
-- **how the host refreshes it**: from your machine (`forge sync`, through your
-  SSH agent), or with a deploy key the host uses by itself. A deploy key is
+- **how the host refreshes it**: from your machine (`forge sync` by hand or
+  the console's button, through your SSH agent; nothing refreshes it in the
+  background), or with a deploy key the host uses by itself. A deploy key is
   created on the host; the guide shows its public half and the repository's
   deploy-keys page, `https://github.com/<owner>/<repo>/settings/keys/new`: add
   it **read-only** (leave write access off), then answer `check`, and the host
