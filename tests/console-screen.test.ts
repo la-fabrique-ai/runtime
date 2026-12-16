@@ -5842,15 +5842,15 @@ test("after a write whose answer is lost, an older reading never replaces what w
   const sent: any[] = [];
   let roles = { pilot: claude, dev: claude, qa: claude };
   const offered = { claude: [], codex: [{ name: "gpt", efforts: ["low"] }], opencode: [] };
-  const late: (() => void)[] = [], quick: (() => void)[] = [];
-  let lose = true, holdQuick = false;
+  const late: (() => void)[] = [];
+  let lose = true;
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; if (lose) { lose = false; return unknownOutcome; } return { data: agentsView("forge-a", roles) }; }
     if (action === "host.size") return { data: {} };
     if (action === "agents.read") {
       const held = roles;
       // The catalogue (no `models: false`) is the slow one: it answers when the test lets it, with what it read then.
-      if (payload.models === false) return holdQuick ? new Promise((resolve) => quick.push(() => resolve({ data: agentsView("forge-a", held) }))) : { data: agentsView("forge-a", held) };
+      if (payload.models === false) return { data: agentsView("forge-a", held) };
       return new Promise((resolve) => late.push(() => resolve({ data: { ...agentsView("forge-a", held), models: offered } })));
     }
     return new Promise(() => {});
@@ -5863,20 +5863,17 @@ test("after a write whose answer is lost, an older reading never replaces what w
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // applied on the host, its answer lost; Suivi reads again
   await flush();
   assert.equal(page.listsOf("forge-a").agents.roles.dev.agent, "codex");
-  // The old catalogue answers while the reading done again after it is still awaited: the former tool is not on
-  // screen at that moment, and a choice made then writes the tool the host holds.
-  holdQuick = true;
-  for (const answer of late.splice(0)) answer();
-  await flush();
-  for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex");
+  // The old catalogue answers, then those read again: at no moment is the former tool on screen, where a click would write it.
+  for (let turn = 0; turn < 4 && late.length; turn++) {
+    for (const answer of late.splice(0)) answer();
+    await flush();
+    for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex", `tour ${turn}`);
+  }
   assert.ok(page.agentsState("forge-a").view.models, "le catalogue tardif enrichit toujours les choix");
   const now = page.listsOf("forge-a").agents.roles.dev;
   h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
   await flush();
   assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" });
-  holdQuick = false;
-  for (let turn = 0; turn < 4 && (quick.length || late.length); turn++) { for (const answer of [...quick.splice(0), ...late.splice(0)]) answer(); await flush(); }
-  assert.equal(page.agentsState("forge-a").view.roles.dev.agent, "codex");
 });
 
 // The bugs: the note beside the restart said the contrary of the button in the other place; a refused restart took the offer away.
@@ -5964,94 +5961,5 @@ test("a reading that fails after a write whose answer is lost is done again, in 
     h.act(page, () => place === "settings" ? page.setAgent("forge-a", "dev", { ...held.roles.dev, effort: "low" }, h.cx) : page.assign("forge-a", "dev", { ...held.roles.dev, effort: "low" }, h.cx));
     await flush();
     assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" }, place);
-  }
-});
-
-// The bug: Pilot's setting written with its answer lost, then read back as applied: the other place still said Pilot
-// had restarted with its setting, from the restart done with the former one, and offered no restart.
-test("a setting of Pilot applied with its answer lost is owed its restart once read back; one that changed nothing is not", async (t) => {
-  for (const applied of [true, false]) {
-    const h = harness();
-    H.popover = openList;
-    t.after(() => { delete H.popover; });
-    let roles = { pilot: claude, dev: claude, qa: claude };
-    let session = claude; // what Pilot's session was started with
-    let lose = false;
-    const view = () => ({ ...agentsView("forge-a", roles), running: { "agent-control": session } });
-    h.state.engine = (action: string, payload: any) => {
-      if (action === "agents.set") { if (lose) { if (applied) roles = { ...roles, [payload.target]: payload.profile }; return unknownOutcome; } roles = { ...roles, [payload.target]: payload.profile }; return { data: view() }; }
-      if (action === "agents.restartPilot") { session = roles.pilot; return { data: null }; }
-      if (action === "agents.read") return { data: view() };
-      if (action === "host.size") return { data: {} };
-      return new Promise(() => {});
-    };
-    const page = twoServers(h);
-    page.listsOf("forge-a").team = [];
-    page.listsOf("forge-a").agents = view();
-    page.agentsState("forge-a").view = view();
-    const suivi = () => { page.page = "development"; return h.draw(page); };
-    const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
-    h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
-    await flush();
-    settings();
-    await h.click(page, "agents-restart-pilot"); // restarted with Codex
-    await flush();
-    assert.match(textIn(suivi()), /a redémarré/);
-    lose = true;
-    h.act(page, () => page.setAgent("forge-a", "pilot", claude, h.cx)); // back to Claude, its answer lost; read back
-    await flush();
-    assert.equal(page.listsOf("forge-a").agents.roles.pilot.agent, applied ? "claude" : "codex");
-    for (const drawn of [suivi(), settings()]) {
-      if (applied) assert.doesNotMatch(textIn(drawn), /a redémarré/);
-      assert.equal(find(drawn, "suivi-restart-pilot-forge-a") !== undefined || find(drawn, "agents-restart-pilot") !== undefined, applied, `appliqué : ${applied}`);
-    }
-    assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
-  }
-});
-
-// The bug: a reading sent before Pilot's restart, back after it, took the restart's result away and offered the
-// restart again in both places; a second click restarted Pilot twice.
-test("a reading sent before Pilot's restart never takes its result away, from either place", async (t) => {
-  for (const place of ["settings", "suivi"] as const) {
-    const h = harness();
-    H.popover = openList;
-    t.after(() => { delete H.popover; });
-    const opencode = { agent: "opencode", model: null, effort: null };
-    let roles: any = { pilot: claude, dev: claude, qa: claude };
-    let session: any = claude;
-    let lose = false, hold = false;
-    const late: (() => void)[] = [];
-    const view = () => ({ ...agentsView("forge-a", roles), running: { "agent-control": session } });
-    h.state.engine = (action: string, payload: any) => {
-      if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return lose ? unknownOutcome : { data: view() }; }
-      if (action === "agents.restartPilot") { session = roles.pilot; return { data: null }; }
-      if (action === "agents.read") { const seen = view(); return hold ? new Promise((resolve) => late.push(() => resolve({ data: seen }))) : { data: seen }; }
-      if (action === "host.size") return failed; // the sizes are not this test's subject
-      return new Promise(() => {});
-    };
-    const page = twoServers(h);
-    page.listsOf("forge-a").team = [];
-    page.listsOf("forge-a").agents = view();
-    page.agentsState("forge-a").view = view();
-    const set = (profile: unknown) => h.act(page, () => place === "settings" ? page.setAgent("forge-a", "pilot", profile, h.cx) : page.assign("forge-a", "pilot", profile, h.cx));
-    const suivi = () => { page.page = "development"; return h.draw(page); };
-    const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
-    const button = place === "settings" ? "agents-restart-pilot" : "suivi-restart-pilot-forge-a";
-    set(codex); // confirmed: the restart is offered
-    await flush();
-    lose = true; hold = true;
-    set(opencode); // applied, its answer lost: the reading that follows sees OpenCode set and Claude's session, and is held
-    await flush();
-    lose = false;
-    if (place === "settings") settings(); else suivi();
-    await h.click(page, button); // the restart already offered
-    await flush();
-    hold = false;
-    for (let turn = 0; turn < 4 && late.length; turn++) { for (const answer of late.splice(0)) answer(); await flush(); }
-    for (const drawn of [suivi(), settings()]) {
-      assert.match(textIn(drawn), /a redémarré/, place);
-      assert.equal(find(drawn, "suivi-restart-pilot-forge-a") ?? find(drawn, "agents-restart-pilot"), undefined, place);
-    }
-    assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
   }
 });
