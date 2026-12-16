@@ -132,6 +132,18 @@ test("Review Focus 3: write-mission on a spec ticket is read back by mission; on
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec, exit code 3\n" }), { ok: true });
 });
 
+test("write-mission refuses a spec whose required checks do not read, and keeps the file as it was", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec\n" });
+  for (const bad of ["## Vérifications à faire\n- V1 [équipe] a\n", "## Vérifications exigées\n- V1 [dev] a\n", "## Autre\n- V1 [équipe] a\n"]) {
+    refusal(await ask(d, { op: "write-mission", id, file: "spec", text: bad }), "refused", /required checks/);
+  }
+  assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: "# Spec\n", answers: null, split: null } });
+  assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "## Vérifications exigées\n- **V1** [equipe] a\n" }), { ok: true });
+});
+
 const STACK = [{ repository: "web", title: "T one", text: "one" }, { repository: "api", title: "T two", text: "two" }, { repository: "web", title: "T three", text: "three" }];
 
 test("create-stack: ranks 1, 2, 3, positions 1, 1, 2, all ready, ticket dev", async () => {

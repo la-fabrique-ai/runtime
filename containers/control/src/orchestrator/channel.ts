@@ -33,7 +33,7 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
-import { isChecksRequest, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
+import { isChecksRequest, proofsLeft, requiredChecksIssues } from "../../../../shared/src/ticket/required-checks.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
@@ -809,6 +809,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // En revue aussi : un correctif qui change la spec la met d'abord à jour
       // (skill review), pour que la QA d'après teste contre la bonne.
       await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"], true);
+      if (file === "spec") refuseUnreadChecks(body, "write-mission");
       await tickets.writeMission({ ticket: id, file: file as MissionFile, text: body });
       d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true };
@@ -1721,10 +1722,18 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   if (last === null || last.revision !== revision) {
     throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
   }
+  if (file === "spec" && last.text !== null) refuseUnreadChecks(last.text, "approve");
   const v = await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
   const extra = await afterApproval(d, id, v);
   d.log(`approve ${id}: ${file} ${revision}`);
   return gestureReply(tickets, id, { already: false, ...extra });
+}
+
+// Une section de vérifications exigées qui ne se lit pas rendrait la vérification
+// non exigée sans que personne le sache : la spec est refusée, avec les lignes en cause.
+function refuseUnreadChecks(spec: string, verb: string): void {
+  const issues = requiredChecksIssues(spec);
+  if (issues.length > 0) throw new ChannelError(`${verb}: the required checks of the spec do not read:\n${issues.map((i) => `- ${i}`).join("\n")}`);
 }
 
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });

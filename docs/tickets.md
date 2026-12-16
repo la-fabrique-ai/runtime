@@ -466,7 +466,14 @@ developer or of a QA repeats the lines that are theirs, one by one, in the form
 a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly). A required check of the team or of the
 QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
 never a "not verified" line. A check left to the QA is not "not done" in a
-developer's report. A spec without the section requires nothing and passes as
+developer's report. The reading forgives what does not change the meaning: case, accents
+(`equipe`), bold (`**V1**`), `V1:` or `V1.`, parentheses for the brackets, a
+numbered bullet, a heading that goes on (`Vérifications exigées (par qui)`).
+What looks like the list but does not read is never silent: a neighbouring
+heading (`Vérifications à faire`), a bullet of the section that is not a check
+(`[dev]`, no brackets), or `V<n> [who]` lines with no section. The spec is then
+refused, by `write-mission` and by `approve`, with the lines at fault, so the
+Pilot fixes it before the ticket starts. A spec without the section requires nothing and passes as
 before. A check that is not required stays a free line of the report and blocks
 nothing. The connector does not change: the spec and the reports are text the
 base already keeps.

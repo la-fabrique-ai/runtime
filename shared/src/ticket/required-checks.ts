@@ -16,10 +16,30 @@ import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 export type Who = "équipe" | "QA" | "humain";
 export type RequiredCheck = { id: string; who: Who; text: string };
 
-const SECTION = /^#{1,6}\s*Vérifications exigées\s*$/i;
+// La lecture tolère ce qui ne change pas le sens : la casse, les accents (`equipe`),
+// le gras (`**V1**`, `**[QA]**`), `V1:` ou `V1.`, des parenthèses pour les crochets,
+// la puce numérotée, un titre qui continue (`Vérifications exigées (par qui)`).
+// Ce qui lui ressemble sans se lire est un problème (`requiredChecksIssues`), jamais un silence.
 const HEADING = /^#{1,6}\s/;
-const SPEC_LINE = /^[-*]\s+(V[1-9][0-9]{0,3})\s+\[(équipe|QA|humain)\]\s*(.*)$/;
+const strip = (s: string): string => s.replace(/\*\*|__|`/g, "").trim();
+const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const SECTION_TITLE = /^(?:verifications?\s+(?:exigees?|requises?)|required\s+checks?)(?:\s*[:(\-–—].*)?$/;
+const LOOKS_LIKE_TITLE = /verif|required\s+check|checks?\s+required/;
+const BULLET = /^(?:[-*+]|[0-9]+[.)])\s+/;
+const SPEC_LINE = /^(V[1-9][0-9]{0,3})\s*[.:)]?\s*[\[(]\s*([^\])\s]+)\s*[\])]\s*(.*)$/i;
+const WHO: Record<string, Who> = { equipe: "équipe", qa: "QA", humain: "humain" };
 const DONE_LINE = /^[-*]\s+(V[1-9][0-9]{0,3}):\s*faite\s*\|([^|\n]+)\|([^|\n]+)\|\s*([0-9a-f]{7,40})\s*$/;
+
+const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
+const isSection = (line: string): boolean => SECTION_TITLE.test(titleOf(line.trim()) ?? "\0");
+
+function specLine(line: string): RequiredCheck | null {
+  const t = strip(line.trim());
+  const m = SPEC_LINE.exec(t.replace(BULLET, "").trim());
+  const who = m === null ? undefined : WHO[fold(m[2]!)];
+  if (!m || who === undefined || !BULLET.test(t)) return null;
+  return { id: m[1]!.toUpperCase(), who, text: m[3]!.trim() };
+}
 
 // Les vérifications exigées de la spec, dans l'ordre ; vide sans section.
 export function requiredChecks(spec: string | null): RequiredCheck[] {
@@ -27,12 +47,38 @@ export function requiredChecks(spec: string | null): RequiredCheck[] {
   const out: RequiredCheck[] = [];
   let inside = false;
   for (const line of spec.split(/\r?\n/)) {
-    if (SECTION.test(line)) { inside = true; continue; }
+    if (isSection(line)) { inside = true; continue; }
     if (inside && HEADING.test(line)) inside = false;
     if (!inside) continue;
-    const m = SPEC_LINE.exec(line.trim());
-    if (m && !out.some((c) => c.id === m[1])) out.push({ id: m[1]!, who: m[2] as Who, text: m[3]!.trim() });
+    const m = specLine(line);
+    if (m && !out.some((c) => c.id === m.id)) out.push(m);
   }
+  return out;
+}
+
+// Ce qui ressemble à la liste sans se lire : un titre voisin, une puce de la section
+// qui n'est pas une vérification, des lignes `V<n> [qui]` sans section. Une ligne
+// par défaut, que le Pilote voit à la préparation (write-mission, approve de la spec).
+export function requiredChecksIssues(spec: string | null): string[] {
+  if (spec === null) return [];
+  const out: string[] = [];
+  let inside = false;
+  let sections = 0;
+  const stray: string[] = [];
+  for (const [i, line] of spec.split(/\r?\n/).entries()) {
+    const title = titleOf(line.trim());
+    if (title !== null) {
+      inside = isSection(line);
+      if (inside) sections++;
+      else if (LOOKS_LIKE_TITLE.test(title)) out.push(`line ${i + 1}: the heading "${line.trim()}" looks like the required checks section but is not read: write exactly "## Vérifications exigées"`);
+      continue;
+    }
+    const t = strip(line.trim());
+    if (inside) {
+      if (BULLET.test(t) && specLine(line) === null) out.push(`line ${i + 1}: "${line.trim()}" is in the required checks section but is not a check: write "- V<n> [équipe|QA|humain] <check>"`);
+    } else if (specLine(line) !== null) stray.push(`line ${i + 1}`);
+  }
+  if (sections === 0 && stray.length > 0) out.push(`${stray.join(", ")}: check lines (V<n> [qui]) outside a "## Vérifications exigées" section: nothing is required until the section exists`);
   return out;
 }
 

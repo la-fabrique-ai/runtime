@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request } from "../src/ticket/model.ts";
-import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks } from "../src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
@@ -74,4 +74,26 @@ test("après un verdict fixes, une ligne « faite » d'avant ne compte plus ; ce
   const fixes = c("orchestrator", "note", "[forge qa] ko event 1: fixes\n");
   assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("a", "qa-report", "- V2: faite | t | r | abc1234")], []).map((x) => x.id), ["V1"]);
   assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("b", "note", "- V1: faite | t | r | def5678"), c("a", "qa-report", "- V2: faite | t | r | abc1234")], []).map((x) => x.id), []);
+});
+
+// Règle 6 : une variante de la liste ne rend jamais une vérification non exigée en silence.
+const ids = (spec: string) => requiredChecks(spec).map((x) => `${x.id}:${x.who}`);
+test("les variantes de la section se lisent : titre, qui sans accent, gras, ponctuation, puce numérotée", () => {
+  assert.deepEqual(ids("## Vérifications exigées (par qui)\n- V1 [equipe] a"), ["V1:équipe"]);
+  assert.deepEqual(ids("### **Verifications exigees**\n- V1 [Équipe] a"), ["V1:équipe"]);
+  assert.deepEqual(ids("## Vérifications exigées :\n- V1 [qa] a"), ["V1:QA"]);
+  assert.deepEqual(ids("## Vérifications exigées\n- **V1** [QA] a\n- **V2 [humain]** b\n1. V3: [équipe] c\n* V4 (QA) d\n* v5. [humain] e"), ["V1:QA", "V2:humain", "V3:équipe", "V4:QA", "V5:humain"]);
+  assert.equal(requiredChecks("## Vérifications exigées\n- **V1** [QA] le texte").at(0)?.text, "le texte");
+});
+
+test("ce qui ressemble à la liste sans se lire lève un problème", () => {
+  assert.equal(requiredChecksIssues(SPEC).length, 0);
+  assert.equal(requiredChecksIssues(null).length, 0);
+  assert.equal(requiredChecksIssues("## Vérifications exigées\n- V1 [equipe] a\n- **V2** [QA] b").length, 0);
+  assert.match(requiredChecksIssues("## Vérifications à faire\n- V1 [équipe] a")[0]!, /heading/);
+  assert.match(requiredChecksIssues("## Required verification\n- V1 [équipe] a")[0]!, /heading/);
+  assert.match(requiredChecksIssues("## Vérifications exigées\n- V1 [dev] a")[0]!, /not a check/);
+  assert.match(requiredChecksIssues("## Vérifications exigées\n- V1 équipe a")[0]!, /not a check/);
+  assert.match(requiredChecksIssues("## Autre\n- V1 [équipe] a")[0]!, /outside/);
+  assert.equal(requiredChecksIssues("## Autre\ntexte libre sur les vérifications").length, 0);
 });
