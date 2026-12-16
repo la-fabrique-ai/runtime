@@ -505,6 +505,9 @@ case.
 
     ```bash
     forge sync --watch        # every 5 minutes; --watch 10 for every 10
+                              # (pull requests only: it never uses your agent,
+                              # so a repository without a deploy key waits for
+                              # a forge sync by hand or the console's button)
     ```
 
   - **your trigger**, one pass:
@@ -514,8 +517,8 @@ case.
     ```
 
   `forge sync` refreshes the origin mirror of each repository without a
-  deploy key (through your SSH agent: a hardware key asks for a touch per
-  repository), reads with `gh` the state of the pull requests of every ticket
+  deploy key (through your SSH agent, forwarded in a connection of its own: a
+  hardware key asks for a touch per repository), reads with `gh` the state of the pull requests of every ticket
   in `pr-review`, and tells the host which are merged. Without `gh`, or logged
   out, it refreshes the mirrors and says it read no pull request. `forge pilot`
   and `forge team sync` keep refreshing as before.

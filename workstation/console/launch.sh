@@ -14,9 +14,10 @@ fi
 NODE_NO_WARNINGS=1 node "$(dirname "$0")/install.ts" >/dev/null
 # While the console is open, `forge sync --watch 10s` runs for each installed
 # host (`forge hosts --json`): a merged pull request moves its ticket within ten
-# seconds, without a manual sync (the mirrors are still fetched once a minute).
-# It inherits this shell's SSH agent and its output goes to sync-<host>.log of
-# the installation. One watch per installation (sync.pid): a console already
+# seconds, without a manual sync. A watch never forwards the SSH agent and never
+# fetches a repository without a deploy key (the console's button does, on
+# demand): nothing runs in the background with the personal key. Its output goes
+# to sync-<host>.log of the installation. One watch per installation (sync.pid): a console already
 # open starts it if none runs. It outlives the app process started here, since
 # Herdr restarts itself after an update, and stops once no Herdr of this
 # installation runs, then closes the shared SSH connections.

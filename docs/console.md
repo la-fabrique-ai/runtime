@@ -27,10 +27,15 @@ or the launcher.
 
 While the console it starts is open, the launcher runs `forge sync --watch 10s`
 in the background for each host that `forge hosts` lists: a pass every ten
-seconds, which reads the pull requests, and fetches the mirrors at most once a
-minute. A pull request merged on GitHub then moves its ticket within about ten
-seconds, without a manual `forge sync`. Each sync uses the launcher's SSH
-agent and writes to `sync-<host>.log` in the installation. One watch runs per
+seconds, which reads the pull requests and tells the host which are merged. A
+pull request merged on GitHub then moves its ticket within about ten seconds,
+without a manual `forge sync`. The watch never forwards your SSH agent, so it
+does not fetch a repository without a deploy key (a repository with one is
+refreshed by the host itself): it writes to `sync-<host>.log` in the
+installation which repositories it leaves, why, and that a deploy key refreshes
+them. The Issues page says the same, with a **Rafraîchir maintenant** button
+that runs `forge sync` for the host (your agent forwarded in a connection of
+its own, as when you type it: a hardware key asks for a touch). One watch runs per
 installation (`sync.pid`): launching a console that is already open starts it
 if none runs. The watch survives Herdr restarting itself after an update, and
 stops once no Herdr of the installation runs.

@@ -59,3 +59,35 @@ export function readSyncNotes(host: string, now = Date.now()): Record<string, Pr
     return {};
   }
 }
+
+// The repositories the host declares and whether each has a deploy key, written
+// by every pass that listed them. The console reads it to name those no watch
+// refreshes (no deploy key) and to offer the human's own sync. Unlike the pull
+// requests, it is a fact about the project, not a reading that goes stale: it
+// is kept until the next pass.
+export type MirrorLine = { name: string; deployKey: boolean };
+
+const mirrorsPath = (host: string): string => {
+  if (!NAME.test(host)) throw new Error(`not a host name: ${host}`);
+  return join(laptopStateDir(), "sync-repositories", `${host}.json`);
+};
+
+export function writeSyncMirrors(host: string, repositories: MirrorLine[]): void {
+  const path = mirrorsPath(host);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ version: 1, repositories }) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+// The names without a deploy key; none when nothing was written or it is unreadable.
+export function readManualMirrors(host: string): string[] {
+  try {
+    const v = JSON.parse(readFileSync(mirrorsPath(host), "utf8")) as { version?: unknown; repositories?: unknown };
+    if (v.version !== 1 || !Array.isArray(v.repositories)) return [];
+    return v.repositories.flatMap((r: Partial<MirrorLine> | null) =>
+      typeof r?.name === "string" && NAME.test(r.name) && r.deployKey === false ? [r.name] : []);
+  } catch {
+    return [];
+  }
+}

@@ -168,6 +168,30 @@ export async function restartPilot(forge: Forge): Promise<Warning[]> {
   return (await call(forge.host, "pilot.start", { fresh: true }, { pilot: true })).warnings;
 }
 
+const SYNC_TIMEOUT_MS = 170_000;
+
+/**
+ * The human's own `forge sync` (the console's button): the agent is forwarded in a connection of its own, as the
+ * command does when typed. Its `--json` line says what was fetched; the pull requests it reads too are not shown here.
+ */
+export async function syncNow(forge: Forge): Promise<Results["sync.run"]> {
+  const result = await createContext().exec([forge.bin, "sync", "--json", "--host", forge.host], { timeoutMs: SYNC_TIMEOUT_MS });
+  if (result.timedOut) throw new CommandError("La synchronisation n’a pas fini à temps : une carte attend peut-être un appui.");
+  let pass: { repositories?: unknown } | null = null;
+  try { pass = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as { repositories?: unknown }; } catch { /* Not a pass. */ }
+  if (result.code !== 0 || pass === null || !Array.isArray(pass.repositories)) {
+    throw new CommandError(result.code === 2 ? UNREACHABLE : "La synchronisation a échoué : lancez forge sync dans un terminal pour la raison.");
+  }
+  const out: Results["sync.run"] = { manual: [], refreshed: [], failed: [] };
+  for (const r of pass.repositories as { name?: unknown; refreshed?: unknown; by?: unknown; error?: unknown }[]) {
+    if (typeof r?.name !== "string" || r.by !== "agent") continue;
+    out.manual.push(r.name);
+    if (r.refreshed === true) out.refreshed.push(r.name);
+    else out.failed.push({ name: r.name, error: typeof r.error === "string" ? r.error : "" });
+  }
+  return out;
+}
+
 function briefFolder(folder: string): string {
   if (typeof folder === "string" && folder.length > 0) {
     const path = resolve(folder);
