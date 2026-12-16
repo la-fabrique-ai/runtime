@@ -110,7 +110,8 @@ export async function restartBeforeAssign(d: Deps, member: ProjectMember, waitMs
 // les `WAITING_RETRY_MS` ne coûte rien et ne rate aucune cause. Seule une VM de la config absente attend
 // (`remove` ne retire jamais un membre de la config) ; `createWaitingExecutors` relit l'état avant chaque
 // création et ne crée rien qui ne tienne pas, et ses créations se suivent dans ce processus. Un converge de
-// l'humain en cours a déjà posé l'instance (son marqueur de création) : elle est vue présente, et sautée.
+// l'humain, autre processus, n'est vu qu'une fois l'instance posée (après ses préconditions, miroirs compris) :
+// dans cette courte fenêtre les deux peuvent lancer la même VM, le second `incus init` échoue alors sur le nom.
 export const WAITING_RETRY_MS = 60_000;
 let lastRetryFailure = "";
 
