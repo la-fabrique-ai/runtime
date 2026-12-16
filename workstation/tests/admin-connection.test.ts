@@ -28,6 +28,7 @@ test("the admin connection opens once however many ask, without the agent", () =
   let master = false;
   const opens: string[][] = [];
   ctx.exec = async (argv) => {
+    ctx.calls.push(argv);
     if (argv.includes("-fN")) { opens.push(argv); await new Promise((r) => setTimeout(r, 30)); master = true; return { code: 0, stdout: "", stderr: "" }; }
     return { code: argv.includes("check") && !master ? 255 : 0, stdout: "", stderr: "" };
   };
@@ -37,6 +38,8 @@ test("the admin connection opens once however many ask, without the agent", () =
   assert.equal(opens.length, 1);
   assert.ok(opens[0].includes("ForwardAgent=no") && opens[0].includes("ControlMaster=yes"), opens[0].join(" "));
   await closeAdminConnections(ctx);
+  // Closed at the end: ssh is asked to exit the master it opened (rule 4's neighbour: nothing is left open).
+  assert.ok(ctx.calls.some((c) => c.includes("exit") && c.at(-1) === "ubuntu@203.0.113.10"));
 }));
 
 // Rule 1: Ansible gets the socket from the environment (the inventory is written once and does not know it),

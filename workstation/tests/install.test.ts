@@ -605,6 +605,8 @@ test("a remote admin that accepts the GitHub key uses its public half", async ()
   const [opened, ...more] = adminOpens(ctx);
   assert.deepEqual(more, []);
   assert.ok(opened.includes("-i") && opened.includes(forgeKeyPath("forge-acme")) && opened.includes("ForwardAgent=no") && opened.at(-1) === "ubuntu@203.0.113.10", opened.join(" "));
+  // Closed when the install ends.
+  assert.ok(ctx.calls.some((c) => c[0] === "ssh" && c.includes("exit") && c.at(-1) === "ubuntu@203.0.113.10"));
   const play = ctx.attachCalls.find((a) => a.argv[0] === "ansible-playbook")!;
   assert.match(play.opts?.env?.ANSIBLE_SSH_ARGS ?? "", /ControlPath=\S*admin-/);
 });
