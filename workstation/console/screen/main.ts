@@ -6180,7 +6180,11 @@ export default class Console extends View {
       .when(run?.error !== undefined, (el) => el.child(div().text_size(12).text_color("#F1C25B").child(run!.error!)));
   }
 
-  /** Starts the base branch's preview; clicked while it runs, its window comes back (one preview per host at a time). */
+  /**
+   * Starts the base branch's preview, in place of the last one: its terminal (kept across a reload of the screens) is
+   * ended first, with what runs in it, so a second preview is never refused. A terminal stays live on a shell once
+   * forge has exited: being live says nothing of a preview still running, and is never a reason to show it again.
+   */
   previewMain(host: string, cx: Context) {
     const argv = this.launchBy.get(host)?.previewMain;
     let run = this.mainPreviews.get(host);
@@ -6188,20 +6192,24 @@ export default class Console extends View {
     if (!argv || run.starting) return;
     const title = `Prévisualisation · ${this.projectName(host) || host}`;
     const known = mainPreviewTerminals(shared("console.mainPreviews"))[host];
-    if (known !== undefined && browserState(terminals(), known) === "live") return void this.showTerminal(known, title);
     run.starting = true;
     run.error = undefined;
     cx.notify();
     cx.spawn(async (cx) => {
       const failed = "Le terminal de la prévisualisation n’a pas démarré.";
       try {
-        if (known !== undefined) await this.endTerminal(known); // ended: only tidied away
-        const started = await hc(deliveryStart(argv, home()));
-        const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
-        if (typeof address === "string") {
-          setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
-          if (this.page === "issues" && this.hostOnScreen() === host) this.showTerminal(address, title);
-        } else run.error = failed;
+        // The last preview's terminal ends first (its preview with it): forge allows one preview per host from this Mac.
+        // A terminal the core no longer lists is gone already.
+        const gone = known === undefined || browserState(terminals(), known) === "unlisted" || await this.endTerminal(known);
+        if (!gone) run.error = "La prévisualisation précédente ne s’arrête pas : fermez sa fenêtre, puis recliquez.";
+        else {
+          const started = await hc(deliveryStart(argv, home()));
+          const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+          if (typeof address === "string") {
+            setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
+            if (this.page === "issues" && this.hostOnScreen() === host) this.showTerminal(address, title);
+          } else run.error = failed;
+        }
       } catch {
         run.error = failed;
       }

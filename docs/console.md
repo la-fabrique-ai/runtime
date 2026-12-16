@@ -136,9 +136,9 @@ its own setting is named, since it overrides its roles'.
 **Prévisualiser**, at the top right of the Issues page, previews the project's
 base branch without a ticket: a terminal running `forge preview --main --yes
 --host <host>` opens over the console, as **Voir** does for a ticket, and the
-click is your yes. Clicked while that preview runs, it brings its window back
-(one preview per host at a time; the console keeps its terminal across a
-relaunch). Without a launch list, it opens the **Prévisualisation** tab of
+click is your yes. Clicked again, it ends the last preview's terminal first
+(one preview per host at a time; the console keeps that terminal across a
+relaunch), then starts a new one. Without a launch list, it opens the **Prévisualisation** tab of
 **Paramètres** instead.
 
 ## Follow a ticket
