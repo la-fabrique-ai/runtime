@@ -3671,6 +3671,10 @@ export default class Console extends View {
       // and none is kept once the last server left.
       this.project = this.serverNow() ?? undefined;
       this.leavePilot();
+      // The page on screen reads the launch list it needs once its host is known (Prévisualiser, Paramètres).
+      const launchOf = this.page === "issues" ? this.hostOnScreen() : this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
+      if (launchOf && !this.launchBy.get(launchOf)?.read) this.readLaunch(launchOf, cx);
+      if (this.page === "settings" && this.settingsTab === "models" && this.settingsOn() && !this.agentsBy.get(this.settingsOn()!)?.view) this.readAgents(this.settingsOn(), cx);
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
@@ -3781,7 +3785,7 @@ export default class Console extends View {
       const lists = this.listsOf(host);
       lists.sizeError = "error" in size ? size.error.message : "";
       if ("data" in size) lists.size = size.data;
-      if ("data" in agents) lists.agents = { ...agents.data, models: lists.agents?.models };
+      if ("data" in agents) { lists.agents = { ...agents.data, models: lists.agents?.models }; this.agentsConfirmed(host ?? "", agents.data); }
       cx.notify();
       // The models on offer come after (Codex's and OpenCode's lists take up to 20 s): the page does not wait for them.
       if ("data" in agents && !lists.agents?.models) {
@@ -3794,7 +3798,7 @@ export default class Console extends View {
   /** Gives a role its tool from Suivi (forge agents set): the answer is the settings as forge now holds them; an unknown outcome reads them again. */
   assign(host: string, role: AgentRole, profile: AgentProfile, cx: Context) {
     const lists = this.listsOf(host);
-    if (lists.assigning) return;
+    if (lists.assigning || this.agentsBy.get(host)?.busy) return; // one write at a time on a host, from either place
     lists.assigning = role;
     lists.assignNote = "";
     lists.assignFailed = false;
@@ -3804,8 +3808,7 @@ export default class Console extends View {
       lists.assigning = undefined;
       if ("data" in reply) {
         lists.agents = { ...reply.data, models: lists.agents?.models };
-        const state = this.agentsState(host);
-        if (state.view) state.view = { ...reply.data, models: state.view.models };
+        this.agentsConfirmed(host, reply.data);
         if (role === "pilot") lists.pilotRestart = true;
         lists.assignNote = role === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage." : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
@@ -3820,7 +3823,7 @@ export default class Console extends View {
   /** Suivi's "Relancer le Pilote maintenant", offered once Pilot's setting changed: its session starts again with it. */
   restartFromSuivi(host: string, cx: Context) {
     const lists = this.listsOf(host);
-    if (lists.assigning) return;
+    if (lists.assigning || this.agentsBy.get(host)?.busy) return;
     lists.assigning = "pilot";
     lists.assignFailed = false;
     lists.assignNote = "Le Pilote redémarre…";
@@ -3828,7 +3831,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       lists.assigning = undefined;
-      lists.pilotRestart = false;
+      this.pilotRestartOffered(host, false);
       if ("data" in reply) lists.assignNote = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
       else {
         lists.assignFailed = true;
@@ -4618,7 +4621,7 @@ export default class Console extends View {
 
   // ---- frame: servers' rail, left menu, pinned PILOT tab, page header -------
   /**
-   * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
+   * A general entry of the side menu, as a picto: they share one line. Its name is said on hover; outlined and filled
    * when it is the page on screen.
    */
   tool(id: string, on: boolean, picto: Picto, label: string): NativeElement {
@@ -4779,11 +4782,17 @@ export default class Console extends View {
       // A server chosen is also the project on screen.
       this.server = command.host;
       this.project = this.server;
+      // The settings' own choice of a project gives way to the rail's: the page never writes to the server left.
+      if (from !== command.host) { this.settingsHost = undefined; this.agentsOpen = null; this.launchEdit = null; }
       // Back on a server: its page as it was left, the ticket included. A first visit keeps the page shown, except a
       // ticket, which belongs to the server left: its project's page.
       const back = from !== command.host ? this.left.get(command.host) : undefined;
       if (back?.page === "request" && back.ticket) return void this.open(back.ticket, cx, command.host);
-      if (back) this.page = back.page;
+      if (back) {
+        this.page = back.page;
+        // A general entry found again is every project's, as when its entry is clicked: its picto is lit.
+        if (back.page !== "issues" && back.page !== "inbox") this.scope = "all";
+      }
       else if (this.page === "request" && (this.requestedHost ?? "") !== this.server) this.page = "issues";
       this.refresh(cx);
       cx.notify();
@@ -6845,7 +6854,8 @@ export default class Console extends View {
           const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
           if (typeof address === "string") {
             setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
-            if (this.page === "issues" && this.hostOnScreen() === host) this.showTerminal(address, title);
+            // Shown over the project's page only: never over Pilot, a browser or another page chosen meanwhile.
+            if (this.page === "issues" && this.hostOnScreen() === host && (!this.part || tabOf(shared("console.tab")) === "console")) this.showTerminal(address, title);
           } else run.error = failed;
         }
       } catch {
@@ -7094,8 +7104,29 @@ export default class Console extends View {
   agentsRole: AgentRole = "pilot";
   agentsOpen: string | null = null;
 
+  /** The project chosen on the page while the window still offers it; else the project on screen. */
   settingsOn(): string | undefined {
-    return this.settingsHost ?? this.hostOnScreen();
+    const chosen = this.settingsHost;
+    return chosen !== undefined && this.servers().some((project) => project.host === chosen) ? chosen : this.hostOnScreen();
+  }
+
+  /**
+   * The agents' settings forge confirmed for a host, given to both places that edit them (Suivi's panel and the
+   * Paramètres page): neither sends a profile built on what the other has since changed.
+   */
+  agentsConfirmed(host: string, view: AgentsView) {
+    const lists = this.hostLists.get(host);
+    if (lists?.agents) lists.agents = { ...view, models: view.models ?? lists.agents.models };
+    const state = this.agentsBy.get(host);
+    if (state?.view) state.view = { ...view, models: view.models ?? state.view.models };
+  }
+
+  /** Whether Pilot's restart is offered on a host, in both places: asked by a change of its setting, cleared once restarted. */
+  pilotRestartOffered(host: string, offered: boolean) {
+    const lists = this.hostLists.get(host);
+    if (lists) lists.pilotRestart = offered;
+    const state = this.agentsBy.get(host);
+    if (state) state.restart = offered && state.note !== "";
   }
 
   agentsState(host: string) {
@@ -7115,7 +7146,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       // The settings first, at once; then the models, which take seconds (Codex and OpenCode are asked for theirs).
       const settings = await call("agents.read", { host, models: false });
-      if ("data" in settings) { state.view = { ...settings.data, models: state.view?.models }; state.error = ""; }
+      if ("data" in settings) { state.view = { ...settings.data, models: state.view?.models }; state.error = ""; this.agentsConfirmed(host, settings.data); }
       else if (!state.view) state.error = settings.error.message;
       cx.notify();
       const whole = await call("agents.read", { host });
@@ -7128,7 +7159,7 @@ export default class Console extends View {
   /** One choice, written at once: `profile` null gives a ticket back to its role, a role back to Claude Code. */
   setAgent(host: string, target: string, profile: AgentProfile | null, cx: Context) {
     const state = this.agentsState(host);
-    if (state.busy) return;
+    if (state.busy || this.hostLists.get(host)?.assigning) return; // one write at a time on a host, from either place
     state.busy = target;
     state.note = "";
     state.warn = false;
@@ -7138,7 +7169,9 @@ export default class Console extends View {
       state.busy = null;
       if ("data" in reply) {
         state.view = { ...reply.data, models: state.view?.models };
+        this.agentsConfirmed(host, reply.data);
         state.restart = target === "pilot";
+        if (target === "pilot") { const lists = this.hostLists.get(host); if (lists) lists.pilotRestart = true; }
         state.note = target === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage."
           : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
@@ -7152,7 +7185,7 @@ export default class Console extends View {
 
   restartPilot(host: string, cx: Context) {
     const state = this.agentsState(host);
-    if (state.busy) return;
+    if (state.busy || this.hostLists.get(host)?.assigning) return;
     state.busy = "restart";
     state.note = "Le Pilote redémarre…";
     state.warn = false;
@@ -7160,7 +7193,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       state.busy = null;
-      state.restart = false;
+      this.pilotRestartOffered(host, false);
       if ("data" in reply) state.note = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
       else {
         state.warn = true;
@@ -7171,7 +7204,6 @@ export default class Console extends View {
     });
   }
 
-  /** On a ticket's page: its agents, on the Agents page. */
   /**
    * One list of choices: a trigger showing the value, and the options in a surface under it. An option without `act`
    * is shown greyed, its `hint` saying why (a tool without its login on the host).

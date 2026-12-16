@@ -5612,3 +5612,118 @@ test("Prévisualiser ends the last preview's terminal, kept across a reload of t
   assert.deepEqual(h.store.get("console.mainPreviews"), { "forge-a": "local/t9" });
   H.terminals = () => [];
 });
+
+// ---------------------------------------------------------------- the settings under the rail, and the two places that set the agents
+
+const agentsView = (host: string, roles: Record<string, { agent: string; model: string | null; effort: string | null }>) => ({
+  host, roles, tickets: {}, credentials: { claude: true, codex: true, opencode: false }, running: {},
+});
+const claude = { agent: "claude", model: null, effort: null }, codex = { agent: "codex", model: null, effort: null };
+
+// The bug: Paramètres kept the project chosen on its page after another server was chosen on the rail, and wrote to it.
+test("a server chosen on the rail takes Paramètres with it: nothing is written to the server chosen on the page before", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "launch.read") return { data: { launch: LAUNCH } };
+    if (action === "launch.write") { sent.push(payload); return { data: { launch: null } }; }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.projects.push({ host: "forge-c", name: "C", reachable: true });
+  h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx));
+  await flush();
+  assert.equal(page.settingsOn(), "forge-a");
+  await h.click(page, "settings-project-forge-b");
+  await flush();
+  assert.equal(page.settingsOn(), "forge-b");
+  h.act(page, () => page.carryOut({ kind: "server", host: "forge-c" }, h.cx));
+  await flush();
+  assert.equal(page.settingsOn(), "forge-c");
+  await h.click(page, "launch-remove");
+  await h.click(page, "launch-remove-yes");
+  assert.deepEqual(sent, [{ host: "forge-c", launch: null }]);
+  // A project chosen on the page, then gone from the inventory: the page shows the server on screen, never its controls.
+  await h.click(page, "settings-project-forge-b");
+  page.projects = page.projects.filter((project: { host: string }) => project.host !== "forge-b");
+  assert.equal(page.settingsOn(), "forge-c");
+});
+
+// The bug: Suivi kept the tool it had read, and a choice of effort there sent it back over the tool set in Paramètres.
+test("a tool set in Paramètres is the one Suivi builds its next choice on", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles); // what Suivi read
+  page.agentsState("forge-a").view = agentsView("forge-a", roles); // what Paramètres read
+  h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
+  await flush();
+  assert.equal(page.listsOf("forge-a").agents.roles.dev.agent, "codex");
+  const now = page.listsOf("forge-a").agents.roles.dev;
+  h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
+  await flush();
+  assert.deepEqual(sent.at(-1), { host: "forge-a", target: "dev", profile: { agent: "codex", model: null, effort: "low" } });
+  // And the other way: what Suivi set is what Paramètres shows.
+  assert.equal(page.agentsState("forge-a").view.roles.dev.effort, "low");
+});
+
+// The bug: Pilot restarted from Paramètres was still offered its restart in Suivi, and a click there started it from nothing again.
+test("Pilot restarted from one place is no longer offered its restart in the other; one write at a time on a host", async () => {
+  const h = harness();
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+    if (action === "agents.restartPilot") return { data: {} };
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const restarts = () => h.calls.filter((call) => call.action === "agents.restartPilot").length;
+  h.act(page, () => page.assign("forge-a", "pilot", codex, h.cx));
+  await flush();
+  h.act(page, () => page.setAgent("forge-a", "pilot", { agent: "opencode", model: null, effort: null }, h.cx));
+  await flush();
+  assert.equal(page.listsOf("forge-a").pilotRestart, true);
+  assert.equal(page.agentsState("forge-a").restart, true);
+  h.act(page, () => page.restartPilot("forge-a", h.cx));
+  await flush();
+  assert.equal(restarts(), 1);
+  assert.equal(page.listsOf("forge-a").pilotRestart, false);
+  assert.equal(page.agentsState("forge-a").restart, false);
+  // Set in Paramètres, restarted from Suivi: the same.
+  h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
+  await flush();
+  assert.equal(page.listsOf("forge-a").pilotRestart, true);
+  h.act(page, () => page.restartFromSuivi("forge-a", h.cx));
+  await flush();
+  assert.equal(restarts(), 2);
+  assert.equal(page.agentsState("forge-a").restart, false);
+  // A write under way from Suivi: Paramètres sends nothing until it is answered.
+  page.listsOf("forge-a").assigning = "dev";
+  const before = h.calls.filter((call) => call.action === "agents.set").length;
+  h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
+  h.act(page, () => page.restartPilot("forge-a", h.cx));
+  await flush();
+  assert.equal(h.calls.filter((call) => call.action === "agents.set").length, before);
+  assert.equal(restarts(), 2);
+});
+
+// The bug: at start the page was drawn before the inventory, and Prévisualiser stayed greyed, its launch list never read.
+test("the launch list of the page on screen is read once the inventory names its host", async () => {
+  const h = harness();
+  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-a", name: "A", reachable: true }] }
+    : action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  const page = h.view({ part: "page" }) as any;
+  page.page = "issues";
+  const reads = () => h.calls.filter((call) => call.action === "launch.read").map((call) => call.payload.host);
+  h.act(page, () => page.refresh(h.cx)); // no host yet: nothing to read
+  await flush();
+  await flush();
+  assert.deepEqual(reads(), ["forge-a"]);
+});
