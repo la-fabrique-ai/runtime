@@ -721,16 +721,19 @@ export const previewMemory = (p: ProjectConfig): string => p.preview?.memory ?? 
 // Le lanceur des étapes et des services (containers/common/forge-preview-run), posé dans l'état propre.
 export const PREVIEW_RUNNER = "/usr/local/bin/forge-preview-run";
 const previewRunnerSource = () => join(repoRoot(), "containers", "common", "forge-preview-run");
+// Le relais d'une connexion du Mac jusqu'à un service (containers/common/forge-pipe), posé lui aussi dans l'état propre.
+export const PREVIEW_PIPE = "/usr/local/bin/forge-pipe";
+const previewPipeSource = () => join(repoRoot(), "containers", "common", "forge-pipe");
 // Le clone du commit de l'aperçu, dans le home d'aiuser : l'état propre n'en a pas.
 export const PREVIEW_DIR = "/home/aiuser/preview";
 
 function previewSpec(p: ProjectConfig, image: string): string {
   const repos = Object.entries(p.repositories).map(([name, r]) => [name, r.lfs]).sort();
-  const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).digest("hex").slice(0, 16);
+  const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).update(readFileSync(previewPipeSource())).digest("hex").slice(0, 16);
   return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos, runner });
 }
 
-async function previewInstance(ctx: Context): Promise<Instance | undefined> {
+export async function previewInstance(ctx: Context): Promise<Instance | undefined> {
   return (await listInstancesOrFail(ctx)).find((i) => i.name === PREVIEW);
 }
 
@@ -788,6 +791,7 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
   // Les filtres LFS du clone que l'aperçu fera depuis le miroir.
   await mustSucceed(`git-lfs filters in ${PREVIEW}`, execAsAgent(ctx, PREVIEW, lfsFilters(p)));
   await pushFile(ctx, "push forge-preview-run", previewRunnerSource(), PREVIEW, PREVIEW_RUNNER, 0, "755");
+  await pushFile(ctx, "push forge-pipe", previewPipeSource(), PREVIEW, PREVIEW_PIPE, 0, "755");
   await mustSucceed("stamp image commit", configSet(ctx, PREVIEW, "user.forge.image_commit", image));
   await mustSucceed("record the preview's settings", configSet(ctx, PREVIEW, PREVIEW_SPEC_KEY, spec));
   await mustSucceed("clear provisioning marker", configUnset(ctx, PREVIEW, PROVISIONING_KEY));

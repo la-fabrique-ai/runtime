@@ -155,32 +155,36 @@ to sign, push and open the pull requests. This opens a terminal running
 executable and check that the host and ID match the ticket on screen.
 
 **See the result.** Before them, **Voir** opens a visible terminal running
-`forge preview <ticket> --host <host>`. It fetches like **Relire**, then puts
-the top of the ticket's stack in a worktree of its own, under
-`~/.local/share/agent-forge/previews/`, so your clone's working tree does not
-move. Git LFS files get their content when git-lfs can download it; one it
-cannot reach stays a pointer, and the preview goes on. The terminal opens in a window over the console, and the window goes by
-itself once the server's page is in the browser. The click is your yes: the code
-comes from the agents and runs on your Mac with your rights (run by hand,
-`forge preview` asks first; `--yes` skips the question). It installs the
-dependencies (pnpm, yarn, bun or npm, from the lockfile) and runs the
-project's `dev` script (or `start`). The first local address the server prints
-opens in a tab of the console's browser, which the console then shows. The server runs as long as its
-terminal does. A ticket has one preview at a time: clicking **Voir** again
-ends the previous terminal and its server, then starts afresh on the ticket's
-latest code. There is one preview at a time on your machine: a new one,
-whatever its ticket, first stops the server of the one before (a project often
-fixes its port). Run by hand, `forge preview` does the same (it keeps each
-server's process group beside its worktree).
+`forge preview <ticket> --yes --host <host>`. The code never runs on your
+Mac: the host runs it in the project's preview container, `agent-preview`,
+by the project's launch list ([project](project.md)), on the top of the
+ticket's stack as the agents pushed it. The click is your yes (run by hand,
+`forge preview` asks first; `--yes` skips the question; `forge preview
+--main` runs the project's base branch).
 
-**Voir** is greyed when your clone of the ticket's repository is not a web
-project. A web project has a `dev` or `start` script in its `package.json`
-together with an `index.html` at its root or a web framework, bundler or HTTP
-server among its dependencies (Next, Vite, Nuxt, Astro, SvelteKit, Express and
-the like). An `index.html` without a script counts too: `forge preview` then
-serves the folder as static files on `127.0.0.1`, with no question, since none
-of the project's code runs. The console reads your clone's working tree;
-`forge preview` checks again on the ticket's code.
+Your Mac first opens, for each port the launch list forwards, a listener on
+`127.0.0.1` at a port the system picks, so nothing of yours is in the way and
+two previews never collide. The host then runs the list's steps and services,
+their output in the terminal. Each connection of the browser to one of those
+ports goes to the container through its own `ssh … forge-host team preview
+pipe <port>`, on an SSH connection apart from the console's. At most eight
+are open at once: one more waits for one to close, 30 seconds at most, and the
+terminal says so once. A connection silent for ten minutes is closed. Once
+every page of the list answers, the terminal prints which port of your Mac
+goes to which port of the container, and the first page opens in the
+console's browser.
+
+A page runs in your browser, so an address it calls must be your Mac's port,
+not the container's: each step and service gets
+`FORGE_PREVIEW_URL_<port>=http://localhost:<your Mac's port>` for each
+forwarded port, which the project reads at build time. Services reach each
+other inside the container on their own ports.
+
+Ctrl-C, or closing the terminal, stops the services, the container and the
+forwarding. A new preview, of any ticket, first stops the one before: there
+is one preview container per project. **Voir** is greyed when the host has no
+launch list. When the host lacks the memory, the terminal says how much it
+has and which executor to pause (`forge team pause`), and nothing starts.
 
 ## Show the app or a mockup in the browser
 

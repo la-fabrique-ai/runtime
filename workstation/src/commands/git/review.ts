@@ -11,7 +11,7 @@ import { readTicket } from "../../services/host/stack.ts";
 import { laptopDataDir } from "../../services/install/paths.ts";
 import { loadReviewCommand, reviewArgv, reviewSettingsPath, wantsTree } from "../../services/review/command.ts";
 import { fetchTicket } from "./fetch.ts";
-import { placeWorktree } from "./preview.ts";
+import { placeWorktree } from "../../services/git/worktree.ts";
 
 /** Where a ticket's review worktree lives ({tree}): one per clone and ticket, beside the previews, never one of them. */
 export function reviewDir(clonePath: string, ticket: string): string {

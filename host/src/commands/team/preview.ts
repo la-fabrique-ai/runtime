@@ -8,7 +8,7 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import type { ForgeConfig } from "../../services/config/config.ts";
 import { PREVIEW, preparePreview, stopPreview } from "../../services/project/provision.ts";
-import { previewRun } from "../../services/project/preview-run.ts";
+import { previewPipe, previewRun } from "../../services/project/preview-run.ts";
 import { TEAM_USAGE, type TeamOptions } from "../../services/project/project.ts";
 
 export async function previewCommand(
@@ -20,6 +20,7 @@ export async function previewCommand(
     if ((what === undefined) === (opts.main !== true)) throw new ForgeError(`forge team preview run takes a ticket or --main, one of them\n${TEAM_USAGE}`);
     return previewRun(ctx, cfg, what ?? "--main", opts.ports, opts.run);
   }
+  if (action === "pipe") return previewPipe(ctx, what);
   if (what !== undefined) throw new ForgeError(`forge team preview ${action} takes nothing more\n${TEAM_USAGE}`);
   if (action === "start") {
     await preparePreview(ctx, cfg);
@@ -30,5 +31,5 @@ export async function previewCommand(
     ctx.out(await stopPreview(ctx) ? `${PREVIEW} stopped.` : `${PREVIEW} is not running.`);
     return 0;
   }
-  throw new ForgeError(`forge team preview takes start, run or stop.\n${TEAM_USAGE}`);
+  throw new ForgeError(`forge team preview takes start, run, pipe or stop.\n${TEAM_USAGE}`);
 }

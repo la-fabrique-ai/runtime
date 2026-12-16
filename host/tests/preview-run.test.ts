@@ -234,3 +234,32 @@ test("clonePreview refuses what is not a commit hash before any incus exec", asy
   await assert.rejects(clonePreview(ctx, p, "web", "team", "--upload-pack=touch /tmp/x"), /not a commit/);
   assert.deepEqual(ctx.calls, []);
 });
+
+// Raison 1 : pipe ne relaie qu'un port de l'aperçu qui tourne maintenant, et seulement dans le container d'aperçu,
+// par forge-pipe : sans aperçu, un autre port, un port mal écrit, rien n'est lancé.
+test("pipe forwards only a port of the preview that runs now, into the preview container", async () => {
+  previewProject();
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const refused = async (port: string, why: RegExp) => {
+    const c = fakeContext({ incus: fake, rules: rules() });
+    await assert.rejects(cmdTeam(c, ["preview", "pipe", port]), why, port);
+    assert.deepEqual(c.attachCalls, [], port);
+  };
+  await refused("3000", /no preview runs/);
+  let hangUp!: () => void;
+  const s = streamer({ "pnpm dev": { forever: true }, mailpit: { forever: true } });
+  const run = cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; } } });
+  while (s.calls.length < 3) await new Promise((r) => setImmediate(r));
+  for (const [port, why] of [["22", /takes a port/], ["03000", /takes a port/], ["70000", /takes a port/], ["3000;id", /takes a port/], ["3001", /not a port the running preview forwards/]] as const) {
+    await refused(port, why);
+  }
+  const ok = fakeContext({ incus: fake, rules: rules() });
+  assert.equal(await cmdTeam(ok, ["preview", "pipe", "8025"]), 0);
+  assert.equal(ok.attachCalls.length, 1);
+  const argv = ok.attachCalls[0]!.argv.join(" ");
+  for (const part of [`exec ${PREVIEW}`, "--user 1001", "-- /usr/local/bin/forge-pipe 8025"]) assert.ok(argv.includes(part), `${part} in ${argv}`);
+  hangUp();
+  assert.equal(await run, 130);
+  await refused("8025", /no preview runs/);
+});

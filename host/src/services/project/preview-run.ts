@@ -20,7 +20,8 @@ import { TICKET_MS } from "../../workstation-api/control.ts";
 import { ticketStacks, type ReplyTicket } from "../../commands/team/ticket.ts";
 import { readLaunch } from "./launch.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
-import { clonePreview, PREVIEW, PREVIEW_DIR, PREVIEW_RUNNER, preparePreview, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
+import { clonePreview, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
+import { clearPreviewState, readPreviewState, writePreviewState } from "./preview-state.ts";
 import { limitBytes } from "./team-memory.ts";
 
 // Une ligne de sortie d'un service, au plus : au-delà, coupée.
@@ -205,10 +206,12 @@ export type RunDeps = {
   onSignal?: (stop: () => void) => () => void;
 };
 
+// La fin du terminal : un signal, ou, sans terminal (ssh sans -t), une sortie qui ne s'écrit plus (EPIPE).
 const processSignals = (stop: () => void): (() => void) => {
   const sigs: NodeJS.Signals[] = ["SIGHUP", "SIGINT", "SIGTERM"];
   for (const s of sigs) process.on(s, stop);
-  return () => { for (const s of sigs) process.off(s, stop); };
+  process.stdout.on("error", stop);
+  return () => { for (const s of sigs) process.off(s, stop); process.stdout.off("error", stop); };
 };
 
 /** `forge-host team preview run <ticket|--main> [--ports c=m,…]`: the run, attached; its exit code. */
@@ -228,6 +231,8 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
   if (refusal !== null) throw new ForgeError(`${refusal} Nothing started.`);
 
   await preparePreview(ctx, cfg);
+  // Les ports que pipe relaie, tant que ce run vit : ceux de la liste, rien d'autre.
+  writePreviewState({ pid: process.pid, ports: forwardedPorts(launch).map((f) => f.port) });
   const stream = deps.stream ?? spawnStreamed;
   const children: Streamed[] = [];
   let stopped = false;
@@ -264,7 +269,28 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     return stopped ? 130 : 0;
   } finally {
     detach();
+    clearPreviewState(process.pid);
     // Le container s'arrête avec tout ce qui tourne dedans, quelle que soit la fin.
     await stopPreviewInstance(ctx).catch(() => undefined);
   }
+}
+
+/**
+ * `forge-host team preview pipe <port>`: one connection of the Mac's browser carried by this command's stdin and
+ * stdout to the service, through forge-pipe in the preview container. Only a port the preview that runs now forwards
+ * (its state file), and only into forge's preview container: never a connection from the host to the container's
+ * address, so a service may listen on 127.0.0.1 and no firewall rule changes.
+ */
+export async function previewPipe(ctx: Context, raw: string | undefined): Promise<number> {
+  if (raw === undefined || !/^[1-9][0-9]{3,4}$/.test(raw) || Number(raw) > PORT_MAX) {
+    throw new ForgeError(`forge team preview pipe takes a port, from ${PORT_MIN} to ${PORT_MAX}`);
+  }
+  const port = Number(raw);
+  const state = readPreviewState();
+  if (state === null) throw new ForgeError("no preview runs on this host: nothing to forward");
+  if (!state.ports.includes(port)) throw new ForgeError(`${port} is not a port the running preview forwards`);
+  const inst = await previewInstance(ctx);
+  if (inst?.status !== "Running" || inst.config["user.forge.role"] !== PREVIEW_ROLE) throw new ForgeError(`${PREVIEW} does not run: nothing to forward`);
+  return ctx.attach(incus("exec", PREVIEW, "--mode", "non-interactive", "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser",
+    "--", PREVIEW_PIPE, String(port)));
 }
