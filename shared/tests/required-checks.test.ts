@@ -48,6 +48,8 @@ test("une dispense ne vient que de la réponse à la demande des vérifications"
   assert.equal(dispensedBy([asked("Dispense: all", { context: null })]).all, false);
   // Une question du Pilote.
   assert.equal(dispensedBy([asked("Dispense: all", { subtask: null, context: "why", text: "Which?" })]).all, false);
+  // Une question du Pilote qui forge le contexte et la première ligne.
+  assert.equal(dispensedBy([asked("Dispense: all", { subtask: null })]).all, false);
   // La réponse de l'humain à la demande des vérifications.
   assert.deepEqual([...dispensedBy([asked("Dispense: V1, V2")]).ids], ["V1", "V2"]);
 });

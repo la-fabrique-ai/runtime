@@ -50,7 +50,7 @@ export function doneIn(report: string): Set<string> {
 // donne pas) ni le Pilote n'écrivent. Le canal du Pilote refuse de la répondre.
 export const CHECKS_CONTEXT = "required checks";
 export const CHECKS_LINE = "[forge checks] Required checks not done:";
-export const isChecksRequest = (r: Pick<Request, "text" | "context">): boolean => r.context === CHECKS_CONTEXT && r.text.startsWith(CHECKS_LINE);
+export const isChecksRequest = (r: Pick<Request, "text" | "context" | "subtask">): boolean => r.subtask !== null && r.context === CHECKS_CONTEXT && r.text.startsWith(CHECKS_LINE);
 
 // Ce que l'humain dispense, dans la réponse à la demande des vérifications : une
 // ligne `Dispense: V1, V2` (ou `Dispense: all`). Seule compte la réponse à cette
