@@ -6,9 +6,9 @@ description: "Use before you report a task as done or a review as finished: no c
 # Verify before you report
 
 1. Find the checks the repository names: its `CLAUDE.md`, its scripts (`package.json`, a Makefile, CI files). Find too how it installs its dependencies (`npm ci`, …): a fresh clone has none, so install them first.
-2. Run them one by one, on the final state of the work (the committed branch, or the checkout under review).
+2. Run them one by one, on the final state of the work (the committed branch, or the checkout under review). Judge which ones: the cheap checks you find necessary and sufficient run; an expensive one (a long run, a full install, a test VM) runs only when the work cannot be built without it, a QA running once on the top of the stack after the developers. Name the commit each check ran on (`git rev-parse --short HEAD`) and say what you leave to the QA.
 3. Put each command and its result in your report, in the form `command: result`. A result is what you saw, not what you expect.
-4. Name the checks that cannot run in this container, with the reason (a missing tool, a missing service, no network).
+4. Name the checks that cannot run in this container, with the reason (a missing tool, a missing service, no network), and those you chose not to run because they are expensive (a review or a QA does not run them for you unless it says so).
 5. If a check fails, the work is not done: fix it, or report the failure as it is.
 
 Report: the list of commands with their results, then the checks you could not run.
