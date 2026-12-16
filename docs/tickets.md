@@ -554,7 +554,10 @@ case.
   is put back on that branch only when the branch was rewritten (the commit it
   is built on is no longer an ancestor) or when the trial merge conflicts, never
   because the awaited ticket only moved, and never before that ticket has
-  passed its QA again.
+  passed its QA again. If the awaited ticket was shipped but its pull request was
+  closed without being merged, nothing in forge sees it: `forge ship` of the
+  ticket that starts from it stops and says so; reopen the pull request, or put
+  the ticket back on the default branch (`undepend`).
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is

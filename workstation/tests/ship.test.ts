@@ -624,6 +624,22 @@ test("a ticket that starts from another ticket's branch is not shipped before it
   assert.equal(onGithub("agent/T-1.2"), null);
 });
 
+test("a ticket that starts from a cancelled ticket says so, not 'ship it first'", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const ctx = teamContext({ rules: stacked("cancelled"), answers: [1] });
+  await assert.rejects(ship(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /cancelled/.test(e.message) && !/first/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});
+
+test("a ticket that starts from a shipped ticket whose pull request was closed without merge is refused", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(first), 0);
+  const ctx = teamContext({ rules: [...stacked("pr-review"), prs("agent/T-1.2", [url(2), "CLOSED"])], answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /closed without being merged/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});
+
 test("once the ticket it starts from is shipped, its first pull request aims at that ticket's branch", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
   const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });

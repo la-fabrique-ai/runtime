@@ -740,7 +740,7 @@ them. Before `forge project` ran here, `repositories` is empty and
 Printed once the fetch succeeded, as the last and only line on standard
 output; what the fetch says goes to standard error. `clonePath` is the
 ticket's repository's working clone, where the stack was fetched; `baseSha`
-the commit of the ticket's base in that clone (`origin/<base>`), `headSha`
+the commit the review starts from in that clone: the ticket's base (`origin/<base>`), or, for a ticket that starts from another ticket's branch, the top of that ticket's stack (the merge base of the review, not the repository's base), `headSha`
 the commit at the top of its stack, `null` when that branch is not in the
 clone (not in the team mirror yet). `unfinished` lists the sub-tasks not done:
 while it is not empty, the stack is still moving. A screen that offers
