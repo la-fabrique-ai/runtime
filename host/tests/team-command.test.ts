@@ -986,7 +986,7 @@ test("team repositories lists the project's repositories and which ones have a d
   } }));
   assert.equal(await cmdTeam(ctx, ["repositories"]), 0);
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { version: 1, repositories: [
-    { name: "web", repo: "o/web", deployKey: true, base: null, pushed: false, pushedAt: null }, { name: "api", repo: "o/api", deployKey: false, base: null, pushed: false, pushedAt: null },
+    { name: "web", repo: "o/web", deployKey: true, lfs: false, base: null, pushed: false, pushedAt: null }, { name: "api", repo: "o/api", deployKey: false, lfs: false, base: null, pushed: false, pushedAt: null },
   ] });
   assert.ok(!ctx.out_lines.join("\n").includes("web-deploy"));
 });
