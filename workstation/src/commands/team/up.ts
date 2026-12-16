@@ -5,6 +5,7 @@ import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { checkLocalHc } from "../../services/herdr/hc.ts";
 import { missingMachines, syncMachines } from "../../services/herdr/machines.ts";
 import { answered, banHint, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 
 export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
@@ -50,7 +51,10 @@ function parseMembers(stdout: string): StatusRow[] | null {
 // hc first: a Mac whose hc is not the pinned version converges nothing, so that
 // the host is never changed for machines that cannot be added. forge update
 // runs it too, after deploying forge.
-export async function up(ctx: Context, host: LaptopHost): Promise<number> {
+// `todo`: where what is left to do goes, for the caller's final block (forge
+// update adds its own); without it, up writes its own block.
+export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): Promise<number> {
+  const mine: NextAction[] = [];
   await checkLocalHc(ctx);
   // Which containers exist before the host converges: the ones that appear were
   // created by this `team up`, and their machines (if any) hold an old core.
@@ -65,6 +69,15 @@ export async function up(ctx: Context, host: LaptopHost): Promise<number> {
   }
   const rows = parseMembers(status.stdout);
   if (rows === null) throw new ForgeError(`forge team status on ${host.name} printed something unreadable`);
+  if (pilotIsStale(status.stdout)) {
+    (todo ?? mine).push({
+      todo: "give the Pilot a new session",
+      command: `forge pilot <ticket> --fresh --host ${host.name}`,
+      why: ["its instructions changed, and its session keeps the old ones"],
+      cost: "ends the Pilot's current conversation",
+      canWait: true,
+    });
+  }
   const recreated = before === null ? [] : rows.filter((r) => r.present === true && !before.has(r.name)).map((r) => r.name);
   const { added, removed, replaced, stale } = await syncMachines(ctx, host, rows.map((m) => m.name), recreated);
   for (const name of added) ctx.out(`Added Herdr App machine ${name}.`);
@@ -74,7 +87,17 @@ export async function up(ctx: Context, host: LaptopHost): Promise<number> {
     ctx.err(`NOTE: Herdr App's machine ${name} still points at the container's previous core: click "Connect" on it in Herdr App.`);
   }
   if (added.length + replaced.length + removed.length + stale.length === 0) ctx.out("Herdr App's machines are up to date.");
+  if (todo === undefined) printNextSteps(ctx, mine);
   return 0;
+}
+
+// The host's status says the Pilot's session runs on old instructions.
+function pilotIsStale(stdout: string): boolean {
+  try {
+    return (JSON.parse(stdout) as { pilotStale?: unknown }).pilotStale === true;
+  } catch {
+    return false;
+  }
 }
 
 // The containers that exist on the host, or null when it cannot say (nothing is

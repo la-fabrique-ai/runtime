@@ -7,7 +7,7 @@
 // une ligne qui nomme le brief qu'il vient d'écrire, par `forge pilot --brief`)
 // et `forge notify` (le surveillant de mémoire), rien d'autre ; aucune question de développeur,
 // aucun message de l'orchestrateur.
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withMissionLock } from "../../container-api/mission-lock.ts";
 import { apiDataDir } from "../config/paths.ts";
@@ -24,6 +24,16 @@ import { isConversationId } from "../../../../shared/src/workstation-api/pilot-c
 import { CONTROL } from "../project/project.ts";
 
 export { PilotRefusal };
+
+// Le Pilote tourne avec d'anciennes instructions : converge le note ici, la
+// station de l'humain le lit dans `forge team status --json` pour le dire en
+// bloc final (T-22). Une session lancée l'efface.
+const staleMarker = (): string => join(apiDataDir(), "pilot-instructions-stale");
+export const pilotInstructionsStale = (): boolean => existsSync(staleMarker());
+export function markPilotInstructionsStale(): void {
+  mkdirSync(apiDataDir(), { recursive: true });
+  writeFileSync(staleMarker(), "");
+}
 
 export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";
 
@@ -134,6 +144,7 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
       throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
     }
     await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
+    rmSync(staleMarker(), { force: true });
     return "started";
   }, budget === undefined);
 }

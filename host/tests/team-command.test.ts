@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pilotInstructionsStale } from "../src/services/sessions/pilot.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { INSTANCE_CALL_MS } from "../src/services/incus/incus.ts";
@@ -347,12 +349,19 @@ test("assign to a busy executor is refused by the host and journaled refused; re
 });
 
 test("converge: a running Pilot is left alone, and a change of its instructions is said; with none, it is started", async () => {
+  // The stale marker lives in the data dir: a dir of its own, never the developer's.
+  const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
+  const before = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = data;
+  try {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake, [LIVE_IDLE]);
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
-  assert.ok(ctx.out_lines.some((l) => l.startsWith("NOTE: the Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  // Not a line of converge's output: the workstation reads it in status and writes it in its final block.
+  assert.ok(!ctx.out_lines.some((l) => l.includes("Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  assert.equal(pilotInstructionsStale(), true);
   assert.ok(!ctx.calls.some((c) => c.includes("agent-control") && c.join(" ").includes("-- hc run ")));
 
   const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
@@ -365,7 +374,12 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
     return exec(argv, opts);
   };
   assert.equal(await cmdTeam(none, ["converge"]), 0);
+  assert.equal(pilotInstructionsStale(), false, "a started session reads the new instructions");
   assert.ok(none.calls.some((c) => c.join(" ").includes("exec agent-control") && c.join(" ").includes("-- hc run ")), none.calls.map((c) => c.join(" ")).join("\n"));
+  } finally {
+    if (before === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = before;
+    rmSync(data, { recursive: true, force: true });
+  }
 });
 
 test("status shows the kind of a mission that is not dev", async () => {

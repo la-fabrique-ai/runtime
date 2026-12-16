@@ -44,6 +44,7 @@ import {
   type LaptopHost, type Question,
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
@@ -238,7 +239,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
     const what = QUESTION_LABELS.filter(([q]) => declined.has(q)).map(([, l]) => l).join(", ");
     ctx.out(`  declined: ${what} (forge install --ask-again asks again)`);
   }
-  ctx.out(await nextLine(ctx, host));
+  printNextSteps(ctx, [await nextAction(ctx, host)]);
   return 0;
 }
 
@@ -249,11 +250,13 @@ const QUESTION_LABELS: [Question, string][] = [
 
 // What comes after an install: the team, once the host has a project. A cloud
 // host has none: its agent is reached in herdr, as forge cloud start does.
-async function nextLine(ctx: Context, host: LaptopHost): Promise<string> {
-  if (host.kind === "cloud") return `Next: herdr --remote ${host.name} --remote-keybindings server`;
+async function nextAction(ctx: Context, host: LaptopHost): Promise<NextAction> {
+  if (host.kind === "cloud") {
+    return { todo: "open the host's agent in herdr", command: `herdr --remote ${host.name} --remote-keybindings server`, canWait: true };
+  }
   return (await hasProject(ctx, host))
-    ? `Next: forge team up --host ${host.name}`
-    : `Next: forge project --host ${host.name}`;
+    ? { todo: "start the team", command: `forge team up --host ${host.name}`, why: ["the host has a project that no team runs yet"], canWait: true }
+    : { todo: "describe the project", command: `forge project --host ${host.name}`, why: ["the host has no project yet"], canWait: true };
 }
 
 // No option: forge-local when it is listed or nothing is (a first install),

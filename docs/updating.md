@@ -19,8 +19,8 @@ and writes the new bash completion itself, converge or not. When the checkout is
 host runs, it says both versions and asks before going back. A host whose
 install did not finish is refused, with the command that resumes it.
 
-When it says that the Pilot's instructions changed, `forge pilot <ticket>
---fresh` gives the Pilot a new session that reads them.
+When the Pilot's instructions changed, the final block of the command lists `forge pilot <ticket>
+--fresh`, which gives the Pilot a new session that reads them.
 
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the

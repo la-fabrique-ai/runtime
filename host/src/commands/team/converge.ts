@@ -11,7 +11,7 @@ import { forgeProject, incus, listInstances, type Instance } from "../../service
 import { checkDeployKey } from "../../services/project/deploy-key.ts";
 import { hostPath } from "../../services/config/host-paths.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { ensurePilot } from "../../services/sessions/pilot.ts";
+import { ensurePilot, markPilotInstructionsStale } from "../../services/sessions/pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
@@ -110,7 +110,8 @@ async function pilotSession(ctx: Context, instructionsChanged: boolean): Promise
     if ((await ensurePilot(ctx)) === "started") {
       ctx.out(`Started the Pilot's session in ${CONTROL}.`);
     } else if (instructionsChanged) {
-      ctx.out("NOTE: the Pilot's instructions changed; its session keeps the old ones until you run forge pilot <ticket> --fresh.");
+      // Dit en bloc final par la station (forge team status --json : pilotStale), pas ici.
+      markPilotInstructionsStale();
     }
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;

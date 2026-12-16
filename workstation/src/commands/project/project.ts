@@ -27,6 +27,7 @@ import { hostLine } from "../../services/host/host-line.ts";
 import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { printNextSteps } from "../../ui/next-steps.ts";
 
 export type ProjectOptions = {
   host?: string; json?: boolean; cwd?: string; tty?: boolean;
@@ -587,7 +588,11 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
     await connectStudio(ctx, host, null, Object.keys(p.repositories));
   }
-  ctx.out(`Next: forge team up --host ${host.name} (it creates the control container and the ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""}, then adds them to Herdr App)`);
+  printNextSteps(ctx, [{
+    todo: "start the team", command: `forge team up --host ${host.name}`, why: ["the project is written, nothing runs it yet"],
+    cost: `creates the control container and the ${p.executors.count} executor${p.executors.count > 1 ? "s" : ""}, then adds them to Herdr App`,
+    canWait: true,
+  }]);
   return 0;
 }
 

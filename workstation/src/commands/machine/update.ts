@@ -12,6 +12,7 @@ import { ensureConnection } from "../../services/host/connection.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
 import { up } from "../team/up.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date };
 
@@ -121,14 +122,18 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
     ? `${host.name}: forge ${short(head)}, already up to date`
     : `${host.name}: forge ${short(old)} → ${short(head || undefined)}`];
   const whole = host.kind === "cloud" ? resumeCommand(host) : `forge install --host ${host.name}`;
+  // Ce qui reste à faire : un seul `forge install`, avec toutes ses raisons, en bloc final.
+  const todo: NextAction[] = [];
+  const install = (why: string, cost?: string) =>
+    todo.push({ todo: "run the whole playbook", command: whole, why: [why], cost, canWait: true });
   // Ce que la release change hors du tag, depuis le dernier playbook entier (#230).
   const since = host.playbookDeployed ?? old;
   if (head && since && head !== since) {
     const outside = await outsideDeploy(ctx, host, checkout, since, head);
     if (outside === null) {
-      lines.push(`forge cannot tell what changed since the whole playbook's last run (${short(since)}): ${whole} deploys all of it`);
+      install(`forge cannot tell what changed since its last run (${short(since)})`);
     } else if (outside.length > 0) {
-      lines.push(`this release also changes what forge update does not deploy (${outside.join(", ")}): ${whole} deploys it`);
+      install(`this release changes what forge update does not deploy: ${outside.join(", ")}`);
     }
   }
   const ran = host.playbookAt === undefined ? NaN : Date.parse(host.playbookAt);
@@ -136,18 +141,19 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
   if (!Number.isFinite(ran)) {
     // Dit une fois : il ne change qu'au prochain forge install.
     if (!host.playbookUnrecordedSaid) {
-      lines.push(`the whole playbook's last run is not recorded: ${whole} also updates the system`);
+      install("the whole playbook's last run is not recorded: it also updates the system");
       host.playbookUnrecordedSaid = true;
       saveHost(host);
     }
   } else if (days > SYSTEM_DAYS) {
-    lines.push(`the whole playbook last ran ${days} days ago: ${whole} also updates the system`);
+    install(`the whole playbook last ran ${days} days ago: it also updates the system`);
   }
   // Un hôte cloud n'a pas de projet : ni forge setup ni converge (forge install
   // ne les y lance pas non plus).
   if (host.kind === "cloud") {
     lines.push(`${host.name} is a cloud host: forge is deployed, and it has no project to converge`);
     for (const l of lines) ctx.out(l);
+    printNextSteps(ctx, todo);
     return 0;
   }
   // The shared connection, opened once and without the agent, for what follows.
@@ -157,10 +163,11 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
   for (const kind of hostImages(host)) {
     const image = await imageDecision(ctx, host, checkout, kind);
     const name = imageName(kind);
-    if (image === "build") lines.push(`${name} is older than what builds it in this release: ${whole} rebuilds it`);
-    else if (image === "ask") lines.push(`${name} was built from a commit this checkout does not know: ${whole} asks whether to rebuild it`);
+    if (image === "build") install(`${name} is older than what builds it in this release`, `rebuilds ${name}: long`);
+    else if (image === "ask") install(`${name} was built from a commit this checkout does not know`, `asks whether to rebuild ${name}`);
   }
-  const code = await up(ctx, host);
+  const code = await up(ctx, host, todo);
   for (const l of lines) ctx.out(l);
+  printNextSteps(ctx, todo);
   return code;
 }

@@ -5,6 +5,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
+import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
 import { baseState, memberStatuses } from "../../workstation-api/reads.ts";
 
 // Les problèmes du dernier tour de l'orchestrateur, demandés à son canal par
@@ -60,12 +61,14 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean)
 export async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: boolean): Promise<number> {
   const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
+  const pilotStale = pilotInstructionsStale();
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   if (json) {
-    ctx.out(JSON.stringify({ members, problems, tickets } satisfies ProjectStatus));
+    ctx.out(JSON.stringify({ members, problems, tickets, ...(pilotStale ? { pilotStale: true } : {}) } satisfies ProjectStatus));
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
+  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot <ticket> --fresh gives it a new one.");
   if (quick) return 0;
   if (tickets === null) {
     ctx.out("tickets: unavailable");

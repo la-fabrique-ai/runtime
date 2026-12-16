@@ -57,8 +57,9 @@ deploy key) and its default branch; a repository it cannot read stops the
 guide before the team, with what to check. The repositories read with your
 agent go through one forwarded connection, whatever their number: one touch
 of a hardware key for that connection, then one for each fetch from GitHub.
-It ends on
-`Next: forge team up --host <host>`, with what that creates.
+It ends on a separate final block: `forge team up --host <host>`, alone on its
+line, with what that creates and that it can wait. The block is coloured only
+on a terminal (never when piped, with `NO_COLOR`, or with `--json`).
 
 Run again on a host that has a project, `forge project` first checks the
 repositories the host has never read (showing a deploy key's public half
